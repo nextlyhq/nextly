@@ -19,6 +19,7 @@ import type {
 } from "@nextlyhq/plugin-sdk";
 
 import type { ContentAddressService } from "../address-claims/content-addresses";
+import type { StartPurpose } from "../address-claims/start-run";
 import type { RemovalInstall } from "../breakpoint-removal/service";
 import { canvasPathOption } from "../canvas-path";
 import type { CommittedWriteReconciler } from "../class-usage-hook";
@@ -73,7 +74,12 @@ export interface AddressStart {
    * (said in the log), since the passes read the same rows.
    */
   readonly check: () => Promise<boolean>;
-  readonly passes: () => Promise<void>;
+  /** Runs every pass once, bounded; whether the store is settled after. */
+  readonly passes: () => Promise<boolean>;
+  /** Where the last run of the passes could not settle (`unsettledPlace`). */
+  readonly unsettled: () => readonly string[];
+  /** What this start began for, which decides whether it runs the passes. */
+  readonly purpose: StartPurpose | undefined;
 }
 
 /**
@@ -137,6 +143,9 @@ export interface DefinitionState {
   // sweep, then entries. The addresses listed for pre-rendering wait for it,
   // so a build never lists a store the passes are still filling or moving.
   addressStartup: Promise<void> | null;
+  // Why the addresses a build prerenders may not be listed: its passes could
+  // not settle the claims in two tries (`settleAtStart`). Null otherwise.
+  addressStartupRefusal: string | null;
   // Stops the running start's passes where they wait for the boot to
   // finish, set by `init`: a teardown during a failed boot's rollback must
   // not wait on the boot it is rolling back (`stopAddressClaims`).
@@ -292,6 +301,7 @@ export function createDefinition(opts: PageBuilderOptions): Definition {
     homePage: null,
     beginAddressStart: null,
     addressStartup: null,
+    addressStartupRefusal: null,
     stopAddressStart: null,
     waitingEntriesOf: null,
     publishReachOf: null,

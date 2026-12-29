@@ -4,6 +4,7 @@ import { Breadcrumbs, type BreadcrumbItem } from "@admin/components/shared";
 import { ROUTES } from "@admin/constants/routes";
 import { useBranding } from "@admin/context/providers/BrandingProvider";
 import { useSettingsLanding } from "@admin/hooks/useSettingsLanding";
+import { buildersLanding } from "@admin/lib/permissions/authorization";
 
 interface UserBreadcrumbsProps {
   /**
@@ -49,7 +50,8 @@ export function UserBreadcrumbs({
   const settingsHref = useSettingsLanding();
   // Linked only once the server has said the schema builder is on, as the
   // page's guard opens it on that answer alone.
-  const builderOn = useBranding()?.showBuilder === true;
+  const workspace = useBranding();
+  const builderOn = workspace?.showBuilder === true;
   const items: BreadcrumbItem[] = [
     { label: "Dashboard", href: ROUTES.DASHBOARD, isDashboard: true },
   ];
@@ -57,8 +59,9 @@ export function UserBreadcrumbs({
   // The user fields screens live under Builders, so their trail runs
   // Builders › User fields, and the create and edit screens add their own
   // crumb under User fields. Builders leads where the rail's Builders entry
-  // does, and User fields to its page, only where the schema builder is on,
-  // as those pages are offered; elsewhere each is a plain label.
+  // does (`buildersLanding`: the user fields, for a reader who may not change
+  // the schema), and User fields to its page, only where the schema builder
+  // is on, as those pages are offered; elsewhere each is a plain label.
   if (
     currentPage === "fields" ||
     currentPage === "fields-create" ||
@@ -66,7 +69,7 @@ export function UserBreadcrumbs({
   ) {
     items.push({
       label: "Builders",
-      href: builderOn ? ROUTES.BUILDER_COLLECTIONS : undefined,
+      href: builderOn ? buildersLanding(workspace ?? {}) : undefined,
     });
     if (currentPage === "fields") {
       items.push({ label: PAGE_LABELS.fields });

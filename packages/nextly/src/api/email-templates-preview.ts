@@ -21,6 +21,7 @@ import { z } from "zod";
 import { container } from "../di";
 import { SYSTEM_WRITE_POLICY } from "../domains/auth/system-write-policy";
 import { getCachedNextly } from "../init";
+import { claimedWrite } from "../route-handler/request/session-write-checks";
 import type { EmailTemplateService } from "../services/email/email-template-service";
 
 import { readJsonBody } from "./read-json-body";
@@ -65,7 +66,7 @@ const previewSchema = z.object({
  *
  * Response: `{ "data": { "subject": string, "html": string } }`
  */
-export const POST = withErrorHandler(
+const handlePost = withErrorHandler(
   async (request: Request, context: RouteContext): Promise<Response> => {
     await requireRouteAnyPermission(request, [
       ...SYSTEM_WRITE_POLICY.emailTemplates.preview.anyOf,
@@ -91,3 +92,6 @@ export const POST = withErrorHandler(
     return respondData(preview);
   }
 );
+
+/** `handlePost`, asked the session-write checks first (`claimedWrite`). */
+export const POST = claimedWrite(handlePost);

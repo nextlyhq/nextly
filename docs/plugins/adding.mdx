@@ -140,10 +140,12 @@ than another installed in its place.
 
 Once approved, the command takes a copy of every project file the plan may touch, then, in order:
 
-1. installs the packages at the versions the plan shows. Nextly's own packages (`nextly` and every
-   `@nextlyhq/*` package) are recorded in `package.json` at exactly that version, as a new project
-   declares them, since they are released together; any other package is recorded as your package
-   manager records it by default, usually a caret range;
+1. installs the packages at the versions the plan shows, and records each one the plan shows as
+   "(exact)" in `package.json` at exactly that version: Nextly's own packages (`nextly` and every
+   `@nextlyhq/*` package), which are released together, and any plugin or companion read from the
+   registry. A later install without the lockfile then can't move to a version the fit and access
+   checks never saw. A companion read without the registry, which the plan shows with its range, is
+   recorded as your package manager records it by default, and a folder by its path;
 2. reads the plugin's declaration again from the installed package and checks it against the
    plugin's own definition: where they disagree it is refused, each difference named
    ([`PLUGIN_DECLARATION_DISAGREES`](/docs/cli/errors/plugin-declaration-disagrees)). It also
@@ -173,6 +175,12 @@ passes. It then prints each step and how it ended, says where what it did differ
 what to do next (the env vars to fill in, the files to add) and how to remove the plugin again.
 With `--json`, the document's `result` is the plan with `applied`, what was done.
 
+Where [`nextly agents setup`](/docs/cli/agents-setup) set up your coding tools, a run that is done
+then brings their Nextly entries up to date (`nextly agents setup --refresh`), so the plugin's
+commands get their permission rules, and prints each rule it added or took out, and each file it
+left alone and why; `--json` carries that as `codingTools`. The plan says this refresh follows,
+before you approve it. Where it set up none, the run says how to set them up.
+
 ### Nothing hidden, and nothing left half done
 
 The package manager gets no input and writes to standard error: a script that asks a question
@@ -188,11 +196,12 @@ already applied is not undone by the command yet.
 
 ### Access only your config grants
 
-Two kinds of access reach beyond a plugin's own data: reaching the database directly
-(`capabilities.db.rawSql`) and deciding who is signed in (`capabilities.auth.login`). Your site
-starts a plugin that asks for either only once `nextly.config.ts` lists it, under
-`db.rawSqlPlugins` or `auth.loginPlugins`. That line is your approval, in your own code where it
-is reviewed, so the command never writes it, with or without `--yes`.
+Three kinds of access reach beyond a plugin's own data: reaching the database directly
+(`capabilities.db.rawSql`), deciding who is signed in (`capabilities.auth.login`), and letting AI
+apps act for the people who connect them (`capabilities.auth.aiAppPasses`). Your site starts a
+plugin that asks for any of them only once `nextly.config.ts` lists it, under `db.rawSqlPlugins`,
+`auth.loginPlugins` or `auth.aiAppPassPlugins`. That line is your approval, in your own code where
+it is reviewed, so the command never writes it, with or without `--yes`.
 
 When the config does not list the plugin, the plan shows the line, marked `!`:
 
@@ -270,7 +279,9 @@ the path it names in your project. It never overwrites a file:
   as it is, and the plan prints the lines to add. A file wrapped already is left alone.
 - **A file of yours that stops the plugin working.** For example, your own `app/sitemap.ts` keeps
   the SEO plugin's sitemap from being served. The plan and the health check name the file and the
-  reason. The command never deletes it: you decide.
+  reason. The command never deletes it: you decide. While it is there, the command copies none of
+  the plugin's files, since a file beside yours could stop the build (two routes for `/`, or a
+  `middleware.ts` beside a `proxy.ts`); the plan says to copy each once yours is moved or removed.
 
 Nothing is written outside your project folder: a declaration naming a path that climbs out of it
 (`../x`) or an absolute one is refused, and a path that leads out through a link, or into `.git` or

@@ -15,6 +15,15 @@ so your keys and your spending stay in one place.
 ## Install
 
 ```bash
+nextly plugins add @nextlyhq/plugin-ai
+```
+
+This adds `ai()` to your config with no provider yet: the site starts, and AI stays off until you
+name a provider as below. `--option provider=openai` names one as you add it, writing
+`ai({ provider: "openai" })`, short for `ai({ providers: [{ kind: "openai" }] })`; it takes
+`openai`, `anthropic`, `google`, `mistral` or `gateway`. To install by hand instead:
+
+```bash
 npm install --save-exact @nextlyhq/plugin-ai@alpha @nextlyhq/plugin-sdk@alpha
 ```
 

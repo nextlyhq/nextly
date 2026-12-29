@@ -839,3 +839,45 @@ describe("a value an import can't take", () => {
     expect(within(notice).getByText(/^Other bad: “nope”/)).toBeDefined();
   });
 });
+
+describe("a light-only file changing a color with a dark value", () => {
+  /** The brand color in a new red, and no dark value for it. */
+  const LIGHT_ONLY = JSON.stringify({ color: { brand: COLOUR } });
+  const REMOVE =
+    "Remove this site's dark values from the colors this file changes";
+
+  it("says in the color's row that its dark value stays", async () => {
+    render(<Host tokens={WITH_DARK} />);
+    const preview = await previewOf(LIGHT_ONLY);
+    expect(
+      within(preview).getByText("#8fa7ff → kept (the file has none)")
+    ).toBeDefined();
+  });
+
+  it("offers, unticked, to remove it, and keeps it when left unticked", async () => {
+    const onChange = vi.fn();
+    render(<Host tokens={WITH_DARK} onChange={onChange} />);
+    const preview = await previewOf(LIGHT_ONLY);
+    const offer = within(preview).getByRole("checkbox", { name: REMOVE });
+    expect(offer.getAttribute("aria-checked")).toBe("false");
+    fireEvent.click(within(preview).getByRole("button", { name: "Import" }));
+    const stored = onChange.mock.calls[0]?.[0] as SiteTokenSet;
+    expect(
+      stored.tokens.find(token => token.name === "color.brand")?.values
+    ).toEqual({ light: "#ff0000", dark: "#8fa7ff" });
+  });
+
+  it("ticked, says none in the row and stores the light value alone", async () => {
+    const onChange = vi.fn();
+    render(<Host tokens={WITH_DARK} onChange={onChange} />);
+    const preview = await previewOf(LIGHT_ONLY);
+    fireEvent.click(within(preview).getByRole("checkbox", { name: REMOVE }));
+    expect(within(preview).getByText("#8fa7ff → none")).toBeDefined();
+    fireEvent.click(within(preview).getByRole("button", { name: "Import" }));
+    expect(onChange).toHaveBeenCalledTimes(1);
+    const stored = onChange.mock.calls[0]?.[0] as SiteTokenSet;
+    expect(
+      stored.tokens.find(token => token.name === "color.brand")?.values
+    ).toEqual({ light: "#ff0000" });
+  });
+});

@@ -169,7 +169,7 @@ async function start(
   };
 }
 
-type Method = "GET" | "PUT" | "DELETE";
+type Method = "GET" | "PUT" | "POST" | "DELETE";
 
 /** One call to the package's routes through core's handler, as `bearer`. */
 async function call(
@@ -621,6 +621,40 @@ describe.each(getConfiguredTestDialects())("provider keys on %s", dialect => {
         "PUT /never-send": {
           fields: [{ collection: "posts", field: "notes" }],
         },
+        "PUT /budgets": { site: 50, perPerson: null, tasks: [] },
+        "PUT /prices": {
+          overrides: [
+            {
+              provider: "stub",
+              model: "small",
+              inUsdPerMillion: 0,
+              outUsdPerMillion: 0,
+            },
+          ],
+        },
+        // Clears the kept answers, of which this site has none.
+        "POST /cache/clear": {},
+        // Test my key reads no body; it checks every provider and role.
+        "POST /test": {},
+        // The owner's instructions: a brand voice, terms, and an
+        // instruction, which this site, having no posts, refuses (400).
+        "PUT /instructions/brand-voice": { text: "Warm and plain." },
+        "PUT /instructions/protected-terms": { terms: ["Harbor Roast"] },
+        "PUT /instructions/item": { collection: "posts", text: "Be brief." },
+      };
+      // What each POST route needs done before it is asked, so it runs
+      // nothing costly: Test my key, over a budget too small for any check,
+      // refuses every check before anything is sent.
+      const before: Record<string, () => Promise<unknown>> = {
+        "POST /test": () =>
+          call("PUT", ["budgets"], bearer, {
+            site: "0.000001",
+            perPerson: null,
+            tasks: [],
+          }),
+        // Clearing the kept answers sends nothing to a provider, and this
+        // site keeps none, so nothing needs doing first.
+        "POST /cache/clear": () => Promise.resolve(),
       };
       const answers: string[] = [];
       const routes = definition.contributes?.routes ?? [];
@@ -628,12 +662,21 @@ describe.each(getConfiguredTestDialects())("provider keys on %s", dialect => {
       for (const route of routes) {
         const name = `${route.method} ${route.path}`;
         const method = route.method;
-        if (method !== "GET" && method !== "PUT" && method !== "DELETE") {
+        if (
+          method !== "GET" &&
+          method !== "PUT" &&
+          method !== "POST" &&
+          method !== "DELETE"
+        ) {
           throw new Error(`${name}: add a case for this method`);
         }
-        if (method === "PUT" && !(name in bodies)) {
+        if ((method === "PUT" || method === "POST") && !(name in bodies)) {
           throw new Error(`${name}: add a body for this route`);
         }
+        if (method === "POST" && !(name in before)) {
+          throw new Error(`${name}: add what this route needs before it runs`);
+        }
+        await before[name]?.();
         const path = route.path
           .split("/")
           .filter(part => part !== "")
@@ -644,6 +687,11 @@ describe.each(getConfiguredTestDialects())("provider keys on %s", dialect => {
         expect(answer.status, `${name}: ${answer.text}`).toBeLessThan(500);
         answers.push(`${name} -> ${answer.text}`);
       }
+      // Test my key ran with every check refused by the budget before
+      // anything was sent: no provider was asked, so nothing passed.
+      const tested = answers.find(answer => answer.startsWith("POST /test "));
+      expect(tested).toContain("AI_BUDGET_USED_UP");
+      expect(tested).not.toContain('"result":"passed"');
       // Core's own AI status, which the package answers through its service.
       answers.push(
         (await call("GET", ["ai", "status"], bearer, undefined, [])).text

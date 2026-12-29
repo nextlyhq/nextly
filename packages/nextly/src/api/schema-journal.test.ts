@@ -325,6 +325,79 @@ describe("getSchemaJournal", () => {
     expect(readJournal).not.toHaveBeenCalled();
   });
 
+  describe("the cursor's id, the second half of where the next page starts", () => {
+    function asSuperAdmin(): void {
+      (requireAuthentication as ReturnType<typeof vi.fn>).mockResolvedValueOnce(
+        { userId: "user-1" }
+      );
+      (isErrorResponse as ReturnType<typeof vi.fn>).mockReturnValueOnce(false);
+      (isSuperAdmin as ReturnType<typeof vi.fn>).mockResolvedValueOnce(true);
+    }
+
+    it("forwards `beforeId` with `before`", async () => {
+      asSuperAdmin();
+      (readJournal as ReturnType<typeof vi.fn>).mockResolvedValueOnce({
+        rows: [],
+        hasMore: false,
+      });
+
+      await getSchemaJournal(
+        makeReq(
+          "http://x/api/schema/journal?before=2026-04-29T18:00:00.002Z&beforeId=00000000-0000-4000-8000-000000000007"
+        )
+      );
+
+      expect(readJournal).toHaveBeenCalledWith(
+        expect.objectContaining({
+          before: "2026-04-29T18:00:00.002Z",
+          beforeId: "00000000-0000-4000-8000-000000000007",
+        })
+      );
+    });
+
+    it("leaves `beforeId` out when only `before` is sent, so the read is by time as before", async () => {
+      asSuperAdmin();
+      (readJournal as ReturnType<typeof vi.fn>).mockResolvedValueOnce({
+        rows: [],
+        hasMore: false,
+      });
+
+      await getSchemaJournal(
+        makeReq("http://x/api/schema/journal?before=2026-04-29T18:00:00.002Z")
+      );
+
+      expect(readJournal).toHaveBeenCalledWith(
+        expect.objectContaining({ beforeId: undefined })
+      );
+    });
+
+    it.each([
+      ["without `before`", "beforeId=00000000-0000-4000-8000-000000000007"],
+      ["empty", "before=2026-04-29T18:00:00.002Z&beforeId="],
+      [
+        "longer than any row's id",
+        `before=2026-04-29T18:00:00.002Z&beforeId=${"a".repeat(37)}`,
+      ],
+    ])(
+      "refuses a `beforeId` %s with a 400 in the usual shape",
+      async (_, query) => {
+        asSuperAdmin();
+
+        const res = await getSchemaJournal(
+          makeReq(`http://x/api/schema/journal?${query}`)
+        );
+
+        expect(res.status).toBe(400);
+        const body = (await res.json()) as {
+          error: { code: string; data?: { errors?: Array<{ path: string }> } };
+        };
+        expect(body.error.code).toBe("VALIDATION_ERROR");
+        expect(body.error.data?.errors?.[0]?.path).toBe("beforeId");
+        expect(readJournal).not.toHaveBeenCalled();
+      }
+    );
+  });
+
   it("clamps fractional limit values via floor", async () => {
     (requireAuthentication as ReturnType<typeof vi.fn>).mockResolvedValueOnce({
       userId: "user-1",

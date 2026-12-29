@@ -59,30 +59,6 @@ export interface SchemaApplyOutcome {
 }
 
 /**
- * Mirror a schema change into the committable ui-schema.json, so a
- * database-mode entity carries the same migration record a code-first one does.
- *
- * Best-effort by design: the database write has already succeeded by the time
- * this runs, so a failure here warns and never undoes it.
- */
-export async function mirrorSchemaFile(
-  write: () => Promise<unknown>,
-  /** How the warning opens, e.g. "Collection updated". */
-  warningLead: string
-): Promise<void> {
-  try {
-    await write();
-  } catch (err) {
-    // Read through the API's envelope, so a refusal's own reasons reach the user rather than its
-    // generic summary; empty when there is none.
-    const message = apiErrorMessage(err, "");
-    toast.warning(
-      `${warningLead}, but ui-schema.json could not be updated${message ? `: ${message}` : ""}.`
-    );
-  }
-}
-
-/**
  * Run whatever follows a landed apply, reporting its own failure as its own.
  *
  * It runs after the success toast, so letting a rejection reach the apply's
@@ -151,7 +127,7 @@ export interface UseSchemaSaveOptions {
    * settings it changes is confirmed.
    */
   onNoChanges: (fields: FieldDefinition[]) => void;
-  /** The schema landed — re-pin the baselines, persist settings, mirror the file. */
+  /** The schema landed: re-pin the baselines and persist the settings. */
   onApplied: (fields: FieldDefinition[]) => void | Promise<void>;
   /**
    * The settings `preview` and `apply` are sent besides the fields, such as

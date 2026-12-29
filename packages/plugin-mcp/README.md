@@ -20,8 +20,10 @@ It serves five tools: `get_initial_context`, `get_workflow`, `get_review_state`,
 npm install --save-exact @nextlyhq/plugin-mcp@alpha @nextlyhq/plugin-sdk@alpha
 ```
 
-Use the same version as your other Nextly packages. `@nextlyhq/plugin-sdk` is a peer dependency
-that a new Nextly project does not have.
+Use the same version as your other Nextly packages. `@nextlyhq/plugin-sdk` is an optional peer
+dependency that the endpoint needs and a new Nextly project does not have. A project that installs
+this package only for a coding tool's `nextly mcp`, which loads its `./stdio` export, needs neither
+the SDK nor the plugin in its config.
 
 ## Usage
 
@@ -83,6 +85,10 @@ The answer names the server and says it offers tools.
 - **Limits.** A request body may be up to 4 MiB; a larger one gets `413`. One tool call's
   arguments may hold up to 10,000 array elements and object members, counted together at every
   depth.
+- **AI apps signing in: not served yet.** The package holds the first parts of the OAuth
+  sign-in to come: how an app is identified, and apps added by hand. A site gets none of it before
+  sign-in is served, so the plugin adds no table and no migration to your database, and no address
+  beside the endpoint. The MCP docs say how it will work.
 
 ## Documentation
 

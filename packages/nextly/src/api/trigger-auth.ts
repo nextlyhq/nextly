@@ -17,6 +17,7 @@
 
 import { createHash, timingSafeEqual } from "node:crypto";
 
+import { runDetachedFromRequest } from "../auth/caller-scope";
 import { validateOrigin } from "../auth/csrf/validate";
 import {
   isErrorResponse,
@@ -119,7 +120,12 @@ export async function authorizeTrigger(
     });
   }
 
-  const authResult = await options.requirePermission(request);
+  // Who may start the pass is asked apart from the request: the pass itself
+  // is nobody's, as a scheduler's is, so its work is not held to the key that
+  // started it by hand.
+  const authResult = await runDetachedFromRequest(() =>
+    options.requirePermission(request)
+  );
   if (isErrorResponse(authResult)) throw toNextlyAuthError(authResult);
 
   if (

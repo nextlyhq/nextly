@@ -37,7 +37,7 @@ New uploads to the `media` collection now go to the Blob store. On Vercel, a sto
 
 - **You don't need it on your own machine.** With no storage plugin, Nextly stores uploads on local disk in `.nextly/uploads/`. That disk does not last on Vercel, which is when this package is needed.
 - **The store is public.** Every file in it is served by its URL. Private files need a second, private store: another `vercelBlobStorage({ access: "private" })` entry.
-- **No uploads straight from the browser.** Vercel Blob can't sign an upload bound to a checked type and size, so `clientUploads` is refused and every file takes Nextly's standard, checked upload. That upload is held to Vercel's request-body limit of about 4.5 MB. For larger files, store that collection with `@nextlyhq/storage-s3`.
+- **No uploads straight from the browser.** Vercel Blob can't sign an upload bound to a checked type and size, so `clientUploads` is refused and every file takes Nextly's standard, checked upload. That upload is held to Vercel's request-body limit of about 4.5 MB: the admin states it and refuses a larger file before sending it. For larger files from your own code, use `@nextlyhq/storage-s3` with `clientUploads`; the admin's own uploads take the standard upload with either package.
 - **Files are cached for a year** by default. Change it with `cacheControlMaxAge`, in seconds.
 - **Switching storage moves nothing.** Files uploaded before stay where they were, and their stored URLs still point there.
 

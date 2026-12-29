@@ -251,27 +251,103 @@ function starterParts(ctx: InstallContext): StarterParts {
 export function seedDefaultLayoutAtStart(
   setup: DefaultLayoutSetup
 ): Promise<void> {
-  const run = seedAtStart(setup);
-  lastSeed = run;
+  let stop!: () => void;
+  const stopped: SeedStop = {
+    is: false,
+    signal: new Promise<null>(resolve => {
+      stop = () => {
+        stopped.is = true;
+        resolve(null);
+      };
+    }),
+  };
+  const run = seedAtStart(setup, stopped);
+  lastSeed = { run, stop, warn: setup.warn };
   return run;
 }
 
-/** The last start's seed, kept so it can be waited for. */
-let lastSeed: Promise<void> | undefined;
+/**
+ * The last start's seed, kept so it can be waited for, with how to stop its
+ * wait for the boot and where it says what it does.
+ */
+let lastSeed:
+  | {
+      readonly run: Promise<void>;
+      readonly stop: () => void;
+      readonly warn: DefaultLayoutSetup["warn"];
+    }
+  | undefined;
 
 /**
  * The seed the last start began, to wait for: it never rejects, since it
  * catches and logs every failure. Undefined before any start has seeded.
  */
 export function lastSeedAtStart(): Promise<void> | undefined {
-  return lastSeed;
+  return lastSeed?.run;
 }
 
-/** {@link seedDefaultLayoutAtStart}'s run. */
-async function seedAtStart(setup: DefaultLayoutSetup): Promise<void> {
+/**
+ * How long the plugin's teardown waits for the start's seed before it goes
+ * on without it. A seed's writes end on their own, so this is a bound for a
+ * wait nothing here can see, not a time the seed is expected to take.
+ */
+export const SEED_TEARDOWN_WAIT_MS = 30_000;
+
+/**
+ * End the last start's seed as the plugin is torn down: at a shutdown, a
+ * reload, a failed boot's rollback, and a command that booted the site to run
+ * a hook, which destroys the plugins and clears the services as soon as the
+ * hook returns. A seed left running then writes through services that are
+ * gone, fails part way, and cannot remove the starter component it already
+ * made; with no starter recorded, the next start seeds another.
+ *
+ * A seed still waiting for the boot to finish stops waiting and writes
+ * nothing: a teardown can be a failed boot's rollback, which waits for this
+ * while the boot waits for the rollback. The next start or jobs sweep seeds.
+ * A seed already writing is waited for, so it finishes, or fails and removes
+ * what it made while the services are still there; for at most
+ * {@link SEED_TEARDOWN_WAIT_MS}, so a wait that never ends cannot hold the
+ * teardown open, and the log says when it did not finish. Never rejects.
+ */
+export async function endSeedAtStart(): Promise<void> {
+  const seed = lastSeed;
+  if (seed === undefined) return;
+  seed.stop();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timedOut = new Promise<false>(resolve => {
+    timer = setTimeout(() => resolve(false), SEED_TEARDOWN_WAIT_MS);
+  });
+  const finished = await Promise.race([seed.run.then(() => true), timedOut]);
+  clearTimeout(timer);
+  if (!finished) {
+    seed.warn(
+      "[page-builder] the start's seed of the default header and footer had not finished when the plugin was stopped; if it stops part way, a starter header or footer it made may be left behind",
+      { waitedMs: SEED_TEARDOWN_WAIT_MS }
+    );
+  }
+}
+
+/** Whether a teardown stopped the seed's wait for the boot, and its signal. */
+interface SeedStop {
+  is: boolean;
+  readonly signal: Promise<null>;
+}
+
+/** {@link seedDefaultLayoutAtStart}'s run, until `stopped` while it waits for the boot. */
+async function seedAtStart(
+  setup: DefaultLayoutSetup,
+  stopped: SeedStop
+): Promise<void> {
   try {
     const { getCachedNextly } = await import("@nextlyhq/plugin-sdk");
-    const nextly = await getCachedNextly();
+    // Not asked at all once stopped, since asking can start Nextly. `race`
+    // handles a later rejection of the boot's wait too, so a boot that fails
+    // after the teardown stopped this leaves no unhandled rejection.
+    const nextly = stopped.is
+      ? null
+      : await Promise.race([stopped.signal, getCachedNextly()]);
+    // Torn down before the boot finished: nothing was written.
+    if (nextly === null) return;
     await setsPass({ ...setup, nextly });
   } catch (error) {
     setup.warn(

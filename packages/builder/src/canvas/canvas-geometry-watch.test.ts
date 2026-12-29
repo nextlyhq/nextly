@@ -48,22 +48,96 @@ afterEach(() => {
 });
 
 describe("a block that moves without resizing", () => {
-  it("re-measures when a block's keyframe animation ends or is cancelled", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  /** Frames requested and not yet run, and a way to run the ones due. */
+  function frames(): {
+    pending: Map<number, FrameRequestCallback>;
+    run: () => void;
+  } {
+    const pending = new Map<number, FrameRequestCallback>();
+    let next = 0;
+    vi.stubGlobal("requestAnimationFrame", (run: FrameRequestCallback) => {
+      next += 1;
+      pending.set(next, run);
+      return next;
+    });
+    vi.stubGlobal("cancelAnimationFrame", (id: number) => {
+      pending.delete(id);
+    });
+    return {
+      pending,
+      run: () => {
+        const due = [...pending.values()];
+        pending.clear();
+        for (const callback of due) callback(0);
+      },
+    };
+  }
+
+  it("re-measures on the frame after a block's keyframe animation ends or is cancelled", () => {
     // An entrance animation or a site's @keyframes moves a block by
     // transform: nothing resizes, mutates or finishes a transition, so the
     // marks stay at the starting geometry unless the animation's own end is
     // heard. The events bubble, so a block's reaches the root.
+    const frame = frames();
     const { layer, block } = canvas();
     const moved = vi.fn();
     const stop = watchCanvasFor(() => layer, moved);
     block.dispatchEvent(new Event("animationend", { bubbles: true }));
+    expect(moved).not.toHaveBeenCalled();
+    frame.run();
     expect(moved).toHaveBeenCalledTimes(1);
     block.dispatchEvent(new Event("animationcancel", { bubbles: true }));
+    frame.run();
     expect(moved).toHaveBeenCalledTimes(2);
     stop?.();
     // Released with the rest: nothing is heard after the watch stops.
     block.dispatchEvent(new Event("animationend", { bubbles: true }));
+    frame.run();
     expect(moved).toHaveBeenCalledTimes(2);
+  });
+
+  it("measures once a frame for a transition that restarts whenever it is measured", () => {
+    /*
+     * A block's own CSS can restart a transition each time the editor reads
+     * its style: a transitioned transform built from container query units,
+     * which a browser resolved one way for a style read and another way for
+     * layout, started a transition on every read and cancelled it on the
+     * next. Measuring inside the event then raises the next event, and an
+     * editor that measured synchronously never yielded: the tab froze for
+     * good. The measurement below plays that block, capped so the old code
+     * ends rather than hangs.
+     */
+    const frame = frames();
+    const { layer, block } = canvas();
+    let measurements = 0;
+    const measure = (): void => {
+      measurements += 1;
+      if (measurements >= 50) return;
+      block.dispatchEvent(new Event("transitioncancel", { bubbles: true }));
+      block.dispatchEvent(new Event("transitionend", { bubbles: true }));
+    };
+    const stop = watchCanvasFor(() => layer, measure);
+
+    block.dispatchEvent(new Event("transitionend", { bubbles: true }));
+    // Nothing measured inside the event, so the event cannot feed itself.
+    expect(measurements).toBe(0);
+
+    // Each frame measures once, however many events the last one raised,
+    // and the thread is handed back between them.
+    frame.run();
+    expect(measurements).toBe(1);
+    frame.run();
+    expect(measurements).toBe(2);
+    expect(frame.pending.size).toBe(1);
+    stop?.();
+    // Stopping drops the frame still owed: a stopped watch measures nothing.
+    expect(frame.pending.size).toBe(0);
+    frame.run();
+    expect(measurements).toBe(2);
   });
 });
 

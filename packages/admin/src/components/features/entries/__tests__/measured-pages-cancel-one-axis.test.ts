@@ -181,13 +181,17 @@ const HORIZONTAL_CANCEL = /(?:^|[\s:"'`{(,!])-mx?-8\b/;
 
 describe("a measured entry page", () => {
   it("reads every tree the build reads", () => {
-    // Five trees, not one: the admin's own source plus `@nextlyhq/ui` and the
-    // three first-party plugin admin trees, which `globals.css` pulls in so a
-    // utility used only there is not dropped from the build. A class in any of
-    // them reaches the same stylesheet.
+    // Six trees, not one: the admin's own source plus `@nextlyhq/ui` and the
+    // four first-party plugin admin trees (form builder, page builder, SEO and
+    // AI), which `globals.css` pulls in so a utility used only there is not
+    // dropped from the build. A class in any of them reaches the same
+    // stylesheet.
     const roots = scannedRoots();
-    expect(roots).toHaveLength(5);
+    expect(roots).toHaveLength(6);
     expect(roots.some(r => r.endsWith("packages/ui/src"))).toBe(true);
+    expect(roots.some(r => r.endsWith("packages/plugin-ai/src/admin"))).toBe(
+      true
+    );
 
     const files = sourceFiles();
     expect(files.length).toBeGreaterThan(500);

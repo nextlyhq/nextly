@@ -83,6 +83,7 @@ import * as formStateEntry from "./form-state";
 import * as iconsEntry from "./icons/lucide";
 import * as rootEntry from "./index";
 import * as nextEntry from "./next";
+import * as softLinkEntry from "./soft-link";
 
 const PACKAGE_ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -99,6 +100,7 @@ const SENTINELS: Readonly<Record<string, string>> = {
   "./environment": "useBlockEnvironment",
   "./form-state": "SendingForm",
   "./form-send": "sendPageForm",
+  "./soft-link": "IntentLink",
   "./icons/lucide": "resolveLucideIcon",
 };
 
@@ -110,6 +112,7 @@ const ENTRY_MODULES: Readonly<Record<string, Record<string, unknown>>> = {
   "./environment": environmentEntry,
   "./form-state": formStateEntry,
   "./form-send": formSendEntry,
+  "./soft-link": softLinkEntry,
   "./icons/lucide": iconsEntry,
 };
 
@@ -124,6 +127,7 @@ const ENGINE_FREE_ENTRIES: ReadonlySet<string> = new Set([
   "./environment",
   "./form-state",
   "./form-send",
+  "./soft-link",
 ]);
 
 /** The root entry, whose exports satisfy every other entry's obligation. */

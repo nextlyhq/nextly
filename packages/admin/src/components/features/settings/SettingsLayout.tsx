@@ -5,8 +5,13 @@ import type React from "react";
 
 // From its own module: the shared barrel brings every shared component, forms and all, into each
 // settings page that only shows a trail.
-import { Breadcrumbs } from "@admin/components/shared/breadcrumbs";
+import {
+  Breadcrumbs,
+  type BreadcrumbItem,
+} from "@admin/components/shared/breadcrumbs";
 import { ROUTES } from "@admin/constants/routes";
+import { useSettingsLanding } from "@admin/hooks/useSettingsLanding";
+import { contentTrail } from "@admin/lib/navigation/content-trail-model";
 
 interface SettingsLayoutProps {
   /** The page's name, rendered as its `h1`. */
@@ -25,6 +30,57 @@ interface SettingsLayoutProps {
   parentCrumb?: { label: string; href: string };
   actions?: React.ReactNode;
   children: React.ReactNode;
+}
+
+/**
+ * A settings page's trail, by the one trail model: Settings, the heading of
+ * the group a page a plugin hosts is listed under, the page's parent where it
+ * has one, then the page; the settings root is Settings alone.
+ */
+function settingsTrailItems(
+  crumb: string | undefined,
+  parentCrumb: { label: string; href: string } | undefined,
+  group?: string,
+  settingsHref: string = ROUTES.SETTINGS
+): BreadcrumbItem[] {
+  const trail = contentTrail(
+    {
+      kind: "settings",
+      settingsHref,
+      ...(group === undefined ? {} : { group }),
+      ...(parentCrumb ? { parent: parentCrumb } : {}),
+      ...(crumb ? { current: crumb } : {}),
+    },
+    undefined
+  );
+  return [...trail.steps.map(step => ({ ...step })), { label: trail.current }];
+}
+
+/**
+ * The trail of a page a plugin hosts in Settings, drawn by its host: Settings,
+ * the heading of the group the menu lists it under, then the page, by the one
+ * trail model core's settings pages are drawn by.
+ *
+ * Its Settings step leads where the rail's Settings entry lands this reader
+ * (`useSettingsLanding`): a reader whose only grant is a hosted page's would
+ * be turned away by General settings, and on a narrow bar that step is the
+ * only way back.
+ */
+export function HostedSettingsTrail({
+  group,
+  label,
+}: {
+  /** The group's heading, as the Settings menu draws it. */
+  group: string;
+  /** The page's label, as the Settings menu lists it. */
+  label: string;
+}): React.JSX.Element {
+  const settingsHref = useSettingsLanding();
+  return (
+    <Breadcrumbs
+      items={settingsTrailItems(label, undefined, group, settingsHref)}
+    />
+  );
 }
 
 /**
@@ -63,16 +119,7 @@ export function SettingsLayout({
         description={description}
         actions={actions}
         breadcrumbs={
-          <Breadcrumbs
-            items={[
-              { label: "Dashboard", href: ROUTES.DASHBOARD, isDashboard: true },
-              { label: "Settings", href: ROUTES.SETTINGS },
-              ...(parentCrumb
-                ? [{ label: parentCrumb.label, href: parentCrumb.href }]
-                : []),
-              ...(crumb ? [{ label: crumb }] : []),
-            ]}
-          />
+          <Breadcrumbs items={settingsTrailItems(crumb, parentCrumb)} />
         }
       />
 

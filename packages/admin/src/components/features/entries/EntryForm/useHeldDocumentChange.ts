@@ -76,6 +76,11 @@ export interface HeldDocumentChange {
   /** The editor's answer to the change. */
   choose: (choice: HeldChangeChoice) => void;
   /**
+   * Load the current version a refused save's conflict asked for, keeping the
+   * edits first. Rejects, with the edits still on screen, when it cannot.
+   */
+  loadCurrent: () => Promise<void>;
+  /**
    * A change over unsaved edits waits for the editor's answer: until then the
    * editor stays in this language, whose edits the answer is about.
    */
@@ -131,6 +136,36 @@ function overEditsNotice(
     `${said}${away}. Your unsaved edits are still here.${discards}`,
     [LOAD_CURRENT, KEEP_EDITING]
   );
+}
+
+/** Whether a notice asks the editor about a change told over their edits. */
+function offersToLoad(notice: DocumentLockNotice | null): boolean {
+  return (
+    notice?.choices?.some(option => option.choice === "load-current") ?? false
+  );
+}
+
+/**
+ * Keeps the edits and loads the current version over them, over a form
+ * already withheld. When it cannot, nothing is awaited any more: a version
+ * arriving later must not replace the edits the editor is shown again.
+ */
+async function replaceWithCurrent(
+  form: Pick<
+    HeldDocumentChangeOptions,
+    "loadCurrent" | "reload" | "stopLoading"
+  >,
+  done: () => void
+): Promise<void> {
+  try {
+    await form.loadCurrent();
+    await form.reload();
+  } catch (error) {
+    form.stopLoading();
+    throw error;
+  } finally {
+    done();
+  }
 }
 
 export function useHeldDocumentChange({
@@ -211,18 +246,18 @@ export function useHeldDocumentChange({
    * it has. A failure leaves the edits on screen and nothing replaced, and
    * answers false for the strip to say so.
    */
-  const keepAndLoad = useCallback(async (): Promise<boolean> => {
+  const loadCurrentNow = useCallback(async (): Promise<void> => {
     await withhold();
-    try {
-      await pieces.current.loadCurrent();
-      await reloadCurrent();
-      return true;
-    } catch {
-      return false;
-    } finally {
-      setHolding(false);
-    }
-  }, [withhold, reloadCurrent]);
+    await replaceWithCurrent(pieces.current, () => setHolding(false));
+  }, [withhold]);
+  const keepAndLoad = useCallback(
+    () =>
+      loadCurrentNow().then(
+        () => true,
+        () => false
+      ),
+    [loadCurrentNow]
+  );
 
   /** Nothing unsaved: the current version replaces the copy, said once it has. */
   const refreshClean = useCallback(
@@ -346,10 +381,15 @@ export function useHeldDocumentChange({
   );
 
   // Waiting on the editor: a change told over edits, offered to load.
-  const awaitingAnswer =
-    notice?.choices?.some(option => option.choice === "load-current") ?? false;
+  const awaitingAnswer = offersToLoad(notice);
 
-  return { notice, holding, choose, awaitingAnswer };
+  return {
+    notice,
+    holding,
+    choose,
+    loadCurrent: loadCurrentNow,
+    awaitingAnswer,
+  };
 }
 
 /**
@@ -365,11 +405,17 @@ export function withHeldChange<T extends DocumentLockAffordances>(
 ): T & {
   readonly answerChange: (choice: HeldChangeChoice) => void;
   readonly changeAwaitingAnswer: boolean;
+  /** Whether the current version is replacing the copy on screen. */
+  readonly loadingCurrent: boolean;
+  /** See `HeldDocumentChange.loadCurrent`. */
+  readonly loadCurrent: () => Promise<void>;
 } {
   const answered = {
     ...lock,
     answerChange: held.choose,
     changeAwaitingAnswer: held.awaitingAnswer,
+    loadingCurrent: held.holding,
+    loadCurrent: held.loadCurrent,
   };
   if (lock.readOnly) return answered;
   return {

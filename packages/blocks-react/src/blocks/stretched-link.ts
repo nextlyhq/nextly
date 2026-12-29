@@ -1,9 +1,9 @@
 /**
  * A linked Box, Card or Column as a stretched link: the container keeps its
- * own tag, and one real link, first inside it, is laid over the whole
- * container by the page's stylesheet. A visitor clicks anywhere on the card to
- * follow it, while a Button, a link in its text, an enlarging picture or an
- * inner linked box each keep their own destination, drawn above that area.
+ * own tag, and one real link, first inside it, fills the whole container by
+ * the page's stylesheet. A visitor clicks anywhere on the card to follow it,
+ * while a Button, a link in its text, an enlarging picture or an inner linked
+ * box each keep their own destination, and a box that scrolls its scrolling.
  *
  * Why its own element rather than the heading's words wrapped in the link:
  * it works with no heading, with a heading whose words a field fills, and
@@ -24,6 +24,7 @@ import {
 } from "@nextlyhq/blocks-engine";
 
 import type { PageContext } from "../context";
+import { SCROLLS_CLASS } from "../scrolling-blocks";
 import { conditionAllows } from "../visibility";
 
 import { fillItemBindings } from "./list-batch";
@@ -42,11 +43,11 @@ const LINKED = `[${LINKED_ATTRIBUTE}]`;
 const LINK = `[${STRETCHED_LINK_ATTRIBUTE}]`;
 
 /**
- * What a visitor can press inside a linked container, each drawn above the
- * link so it keeps its own destination: links and buttons (an enlarging
- * picture is a button), form controls, a disclosure's summary, frames and
- * players, anything made focusable, and an inner linked container, whose own
- * link then covers only it.
+ * What a visitor can press inside a linked container, each keeping its
+ * presses and so its own destination: links, the container's own and an
+ * inner linked container's among them, and buttons (an enlarging picture is
+ * a button), form controls, a disclosure's summary, frames and players, and
+ * anything made focusable.
  */
 const CONTROLS = [
   "a[href]",
@@ -60,7 +61,6 @@ const CONTROLS = [
   "video[controls]",
   "audio[controls]",
   "[tabindex]",
-  LINKED,
 ].join(",");
 
 /**
@@ -71,15 +71,25 @@ const CONTROLS = [
  * - The container is the box the link fills, and a stacking context of its
  *   own, so nothing in it is drawn over the page around it. Its position is
  *   at no weight (`:where()`), so a Position an author sets still wins.
- * - The link itself is laid over the whole container, out of the flow, so
- *   a flex row or a grid lays the container's blocks out as it did. It is
- *   drawn over the words and pictures inside (a click there follows it) and
- *   under every control, which is lifted above it at no weight. A block in
- *   between with an effect that makes a stacking context of its own (an
- *   opacity, a transform) is drawn over it too: its own controls still
- *   work, and only its area stops following the link.
- * - Its focus ring is its own outline, inset so a card that clips its
- *   corners still shows it, and rounded as the container is.
+ * - The link itself fills the container beneath everything in it, out of the
+ *   flow, so a flex row or a grid lays the container's blocks out as it did.
+ * - A press goes through the container and its blocks to the link, whatever
+ *   draws them: a Position, an overlap order either way, an opacity, a
+ *   transform. Laid over them instead, no order given to the link could pass
+ *   them all and still leave a button inside one above it. The container
+ *   lets presses through too, not its blocks alone: the line a picture sits
+ *   on is the container's own, and is drawn over the link.
+ * - A block that scrolls takes its presses back, for itself and all it
+ *   holds, or no wheel or finger could scroll it (`scrolling-blocks` marks
+ *   it). A linked container that scrolls is left as any other: its link is
+ *   inside what scrolls, so a wheel over the link scrolls it.
+ * - Every control takes its presses back the same way. So does a popover or
+ *   a dialog (an enlarged picture, a menu's panel), which is drawn over the
+ *   whole page wherever it is written. All at no weight, so a block's own
+ *   rule still wins.
+ * - Its focus ring is drawn over the container's blocks, so a picture that
+ *   fills the card can't hide it; inset, so a card that clips its corners
+ *   still shows it, and rounded as the container is.
  * - Its name is drawn for screen readers only, in the usual way.
  * - The block after it starts as the container's first block does: the
  *   space a container puts between its blocks (a top margin on each after
@@ -89,9 +99,14 @@ const CONTROLS = [
 export const STRETCHED_LINK_CSS: string = [
   `:where(${LINKED}){position:relative}`,
   `${LINKED}{isolation:isolate}`,
-  `${LINK}{position:absolute;inset:0;z-index:0;border-radius:inherit}`,
-  `:where(${LINKED} :is(${CONTROLS}):not(${LINK})){position:relative;z-index:1}`,
+  `${LINK}{position:absolute;inset:0;z-index:-2147483647;border-radius:inherit}`,
+  `:where(${LINKED}){pointer-events:none}`,
+  `:where(${LINKED} .${SCROLLS_CLASS}:not(${LINKED})){pointer-events:auto}`,
+  `:where(${LINKED} :is(${CONTROLS})){pointer-events:auto}`,
+  `:where(${LINKED} :is([popover],dialog)){pointer-events:auto}`,
+  // Its own, for a browser without :has(); the ring over it, for the rest.
   `${LINK}:focus-visible{outline:2px solid currentColor;outline-offset:-2px}`,
+  `${LINKED}:has(>${LINK}:focus-visible)::after{content:"";position:absolute;inset:0;z-index:2147483647;border-radius:inherit;outline:2px solid currentColor;outline-offset:-2px;pointer-events:none}`,
   `${LINK}>span{position:absolute;width:1px;height:1px;margin:-1px;padding:0;border:0;overflow:hidden;clip:rect(0 0 0 0);clip-path:inset(50%);white-space:nowrap}`,
   `.nx-pb-page :where(${LINKED})>a:where(${LINK})+*{margin-block-start:0}`,
 ].join("");

@@ -394,6 +394,20 @@ A written entry gives no `htmlContent` or `plainTextContent`, since both are wri
 - blocks that don't pass the rules above;
 - HTML that isn't text.
 
+A template can be a variant of another, such as a shorter version of the same email. Name that one with `sentInPlaceOf` (`@experimental`), and the variant is sent only while both are switched on, so a site turns the email off in one place:
+
+```typescript
+{
+  slug: "orders-paid-short",
+  name: "Order paid, short",
+  sentInPlaceOf: "orders-paid",
+  subject: "Thanks for your payment",
+  htmlContent: "<p>Paid.</p>",
+},
+```
+
+It must name another template of the same plugin, one that isn't a variant itself. Otherwise the variant is left out, and the server log says why at start. Its wording, sender, reply-to and layout are its own.
+
 The site's copy follows the plugin's version until the site changes it. A site's override of a written template stays written. When the plugin later updates it, the update is reviewed **block by block**:
 
 - Each block the plugin changed, added or removed is one change. A block it moved is one change for both places.

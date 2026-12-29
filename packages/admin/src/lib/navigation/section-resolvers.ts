@@ -3,10 +3,9 @@ import {
   type ActiveNavSection,
   type NavSection,
 } from "@admin/constants/nav-sections";
-import {
-  isPlacedInMainMenu,
-  pluginPlace,
-} from "@admin/lib/plugins/plugin-place";
+import { collectionOnPath } from "@admin/lib/content-address";
+import { mainMenuEntryHolds } from "@admin/lib/plugins/main-menu-claim";
+import { pluginPlace } from "@admin/lib/plugins/plugin-place";
 import { pluginSlug } from "@admin/lib/plugins/plugin-slug";
 import type { RouteSectionContext } from "@admin/types/route-section";
 
@@ -70,20 +69,16 @@ export function builderSection(
 }
 
 /**
- * The main-menu entry whose plugin lists the collection at `pathname`, if
- * any. Only a plugin placed in the main menu lists its collections in its own
- * entry; one placed elsewhere leaves them to the panel of its place.
+ * The main-menu entry that holds the collection `slug`, if any
+ * (`mainMenuEntryHolds`). A plugin placed elsewhere leaves its collections to
+ * the panel of its place, and one Content lists instead stays in Content.
  */
 function mainMenuClaim(
-  pathname: string,
-  standalonePlugins: RouteSectionContext["standalonePlugins"]
+  slug: string,
+  { standalonePlugins, collections }: RouteSectionContext
 ): ActiveNavSection | undefined {
-  const owner = standalonePlugins.find(
-    plugin =>
-      isPlacedInMainMenu(plugin) &&
-      (plugin.collections ?? []).some(name =>
-        pathname.includes(`/admin/collections/${name}`)
-      )
+  const owner = standalonePlugins.find(plugin =>
+    mainMenuEntryHolds(plugin, slug, collections)
   );
   return owner === undefined
     ? undefined
@@ -104,15 +99,14 @@ function mainMenuClaim(
 export function collectionContentSection(
   context: RouteSectionContext
 ): ActiveNavSection {
-  const { pathname, collections, getCollectionPlacement, standalonePlugins } =
-    context;
+  const { pathname, collections, getCollectionPlacement } = context;
+  const slug = collectionOnPath(pathname);
 
-  const claimed = mainMenuClaim(pathname, standalonePlugins);
+  const claimed = slug === null ? undefined : mainMenuClaim(slug, context);
   if (claimed !== undefined) return claimed;
 
-  const pluginCollections = (collections ?? []).filter(c => c.admin?.isPlugin);
-  const owner = pluginCollections.find(collection =>
-    pathname.includes(`/admin/collections/${collection.name}`)
+  const owner = (collections ?? []).find(
+    collection => collection.admin?.isPlugin && collection.name === slug
   );
 
   if (owner) {

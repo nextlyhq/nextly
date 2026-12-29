@@ -21,3 +21,5 @@ export const SECTION = `${COMPONENTS}#FixtureSection`;
 export const ACTION_DIALOG = `${COMPONENTS}#FixtureActionDialog`;
 /** The replacement of the edit page's `editor`. */
 export const REPLACEMENT = `${COMPONENTS}#FixtureReplacement`;
+/** The page the fixture hosts in Settings, in a group of its own. */
+export const SETTINGS_PAGE = `${COMPONENTS}#FixtureSettingsPage`;

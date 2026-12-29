@@ -72,7 +72,7 @@ describe.each(getConfiguredTestDialects())(
     });
 
     it("reports a page of accounts to a transaction until none are left, telling other plugins of each", async () => {
-      const { deps, emitted, ids, named } = await boot();
+      const { deps, emitted, recorded, ids, named } = await boot();
 
       expect(await reportEveryAccountDeleted(deps, { batch: 2 })).toBe(3);
       expect(await named()).toEqual({ naming: 0, all: 3 });
@@ -84,6 +84,8 @@ describe.each(getConfiguredTestDialects())(
           .map(event => (event.payload as { accountId: string }).accountId)
           .sort()
       ).toEqual([...ids].sort());
+      // And recorded as the durable event, each in its page's transaction.
+      expect(recorded).toEqual(emitted);
     });
   }
 );

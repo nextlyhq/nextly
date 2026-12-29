@@ -28,6 +28,8 @@ import {
   readStructuredDataSettings,
 } from "../rules";
 import { SEO_SETTINGS_SLUG } from "../contract";
+import { statementsOf, writesAmong } from "../../__tests__/count-statements";
+import { lastStartWork } from "../../start-work";
 
 /** A 1x1 PNG, the smallest file the media library accepts as an image. */
 const PNG = Buffer.from(
@@ -122,6 +124,38 @@ describe.each(getConfiguredTestDialects())(
         otherNames: [],
         profiles: [],
       });
+    });
+
+    it("reads the rules of a site that never saved them without storing or locking anything", async () => {
+      const { t, ctx } = await boot();
+      // Whatever the start still runs in the background reads them too.
+      await lastStartWork();
+      const stored = () =>
+        t.nextly.findSingle({
+          slug: SEO_SETTINGS_SLUG,
+          createIfMissing: false,
+          overrideAccess: true,
+        });
+      expect(await stored()).toBeNull();
+
+      let rules: unknown;
+      const sent = await statementsOf(dialect, async () => {
+        rules = await readSeoRules(ctx);
+      });
+
+      // Read as the defaults, as before anything is saved.
+      expect(rules).toEqual({
+        productionAddresses: [],
+        defaultPatterns: { title: "{Title} | {Site name}" },
+        patterns: {},
+      });
+      // A site served on a login that may only read refuses both a write
+      // and a locking read, so the read sends neither, and stores nothing.
+      expect(writesAmong(sent)).toEqual([]);
+      expect(sent.filter(sql => /\bfor (update|share)\b/i.test(sql))).toEqual(
+        []
+      );
+      expect(await stored()).toBeNull();
     });
 
     it("reads the other settings while the database waits to be migrated for one, and says so once", async () => {

@@ -49,8 +49,7 @@ import {
   type TextFormatType,
   type ElementFormatType,
 } from "lexical";
-import type { RefObject } from "react";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 
 import { offersRichTextFeature } from "../rich-text-features";
 import { OPEN_BUTTON_GROUP_DIALOG_COMMAND } from "../RichTextButtonGroupPlugin";
@@ -82,8 +81,6 @@ export interface ToolbarState {
   fontSize: string;
   fontColor: string;
   bgColor: string;
-  fontColorRef: RefObject<HTMLInputElement | null>;
-  bgColorRef: RefObject<HTMLInputElement | null>;
   canUndo: boolean;
   canRedo: boolean;
   // Handlers
@@ -142,8 +139,6 @@ export function useToolbarState(
   const [fontSize, setFontSize] = useState("");
   const [fontColor, setFontColor] = useState("#000000");
   const [bgColor, setBgColor] = useState("#ffffff");
-  const fontColorRef = useRef<HTMLInputElement>(null);
-  const bgColorRef = useRef<HTMLInputElement>(null);
 
   // History state, read from the editor's `HistoryExtension` rather than
   // collected from `CAN_UNDO_COMMAND` / `CAN_REDO_COMMAND`, which Lexical
@@ -530,8 +525,6 @@ export function useToolbarState(
     fontSize,
     fontColor,
     bgColor,
-    fontColorRef,
-    bgColorRef,
     canUndo,
     canRedo,
     // Handlers

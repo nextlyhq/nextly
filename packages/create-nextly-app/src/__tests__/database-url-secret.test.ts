@@ -12,9 +12,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   connectionSecrets,
   holdsCredentials,
-  redactConnection,
-  redactUrlsIn,
   safeConnection,
+  scrubbed,
 } from "../lib/connection-string";
 
 import { createNextly } from "../create-nextly";
@@ -327,35 +326,33 @@ describe("scrubbing printed text", () => {
   it("masks the URL, the user name, the password and every query value", () => {
     const message = `connect to ${URL_WITH_SECRETS} failed for user "${USER}" (password ${PASSWORD}, sslpassword=${QUERY_SECRET})`;
 
-    const scrubbed = redactConnection(message, URL_WITH_SECRETS);
+    const said = scrubbed(message, [], URL_WITH_SECRETS);
 
-    for (const secret of SECRETS) expect(scrubbed).not.toContain(secret);
-    expect(scrubbed).toContain("db.example.com");
+    for (const secret of SECRETS) expect(said).not.toContain(secret);
+    expect(said).toContain("db.example.com");
   });
 
   it("masks percent-encoded credentials in both spellings", () => {
     const url = "mysql://us%40er:p%40ss%21word@localhost/app";
-    const scrubbed = redactConnection(
-      "us@er p@ss!word us%40er p%40ss%21word",
-      url
-    );
-    expect(scrubbed).not.toMatch(/us@er|p@ss!word|us%40er|p%40ss%21word/);
+    const said = scrubbed("us@er p@ss!word us%40er p%40ss%21word", [], url);
+    expect(said).not.toMatch(/us@er|p@ss!word|us%40er|p%40ss%21word/);
     expect(connectionSecrets(undefined)).toEqual([]);
   });
 
   it("masks a password holding an unencoded @, and one no URL parser reads", () => {
     const withAt = "mysql://root:p@ss@localhost/db";
     expect(
-      redactConnection("Access denied for root:p@ss@localhost", withAt)
+      scrubbed("Access denied for root:p@ss@localhost", [], withAt)
     ).not.toMatch(/p@ss|ss@/);
     const unparsable = "postgresql://admin:pa#ss/wd@db.example.com/app";
-    const said = redactConnection(
+    const said = scrubbed(
       'auth failed for "admin" with pa#ss/wd',
+      [],
       unparsable
     );
     expect(said).not.toContain("admin");
     expect(said).not.toContain("pa#ss/wd");
-    expect(redactConnection(unparsable, unparsable)).toBe(
+    expect(scrubbed(unparsable, [], unparsable)).toBe(
       "postgresql://***@db.example.com/app"
     );
   });
@@ -363,10 +360,10 @@ describe("scrubbing printed text", () => {
   it("masks a fragment only where it stands alone, so messages stay readable", () => {
     const url =
       "postgresql://postgres:pw-secret@localhost:5432/app?sslmode=require";
-    expect(redactConnection(`connect to ${url}`, url)).toBe(
+    expect(scrubbed(`connect to ${url}`, [], url)).toBe(
       "connect to postgresql://***@localhost:5432/app?***"
     );
-    expect(redactConnection('SSL is required for user "postgres"', url)).toBe(
+    expect(scrubbed('SSL is required for user "postgres"', [], url)).toBe(
       'SSL is required for user "***"'
     );
   });
@@ -374,24 +371,22 @@ describe("scrubbing printed text", () => {
   it("masks a one- or two-character user name and password", () => {
     const url = "postgresql://ab:xy@host/db";
     expect(
-      redactConnection(
-        'authentication failed for user "ab" (password "xy")',
-        url
-      )
+      scrubbed('authentication failed for user "ab" (password "xy")', [], url)
     ).toBe('authentication failed for user "***" (password "***")');
   });
 
   it("masks the whole of an ambiguous URL, whose host may be the password's end", () => {
     const url = "postgresql://user:pa@ss?word@db.example/app";
     expect(safeConnection(url)).toBe("postgresql://***");
-    const said = redactConnection(`cannot reach ${url}; user:pa@ss?word`, url);
+    const said = scrubbed(`cannot reach ${url}; user:pa@ss?word`, [], url);
     expect(said).not.toMatch(/pa@ss|ss\?word|word@/);
   });
 
   it("masks a query value whose valid escapes sit beside a malformed one", () => {
     const url = "postgresql://db.example.com/app?sslpassword=secret%20word%ZZ";
-    const said = redactConnection(
+    const said = scrubbed(
       "could not authenticate with sslpassword 'secret word%ZZ'",
+      [],
       url
     );
     expect(said).not.toContain("secret word");
@@ -399,8 +394,9 @@ describe("scrubbing printed text", () => {
 
   it("masks a query value in its form-decoded spelling, where + reads as a space", () => {
     const url = "postgresql://db.example.com/app?sslpassword=secret+word";
-    const said = redactConnection(
+    const said = scrubbed(
       "could not authenticate with sslpassword 'secret word'",
+      [],
       url
     );
     expect(said).not.toContain("secret word");
@@ -409,8 +405,9 @@ describe("scrubbing printed text", () => {
   it("masks a query value holding an @, which reads like the credentials' end", () => {
     const url = "postgresql://localhost/app?sslpassword=S3cr3t@TailSecret";
     expect(safeConnection(url)).toBe("postgresql://***");
-    const said = redactConnection(
+    const said = scrubbed(
       `cannot reach ${url}; sslpassword=S3cr3t@TailSecret, TailSecret`,
+      [],
       url
     );
     expect(said).not.toMatch(/S3cr3t|TailSecret/);
@@ -419,18 +416,19 @@ describe("scrubbing printed text", () => {
   it("masks the whole of a URL whose @ was left out, keeping file: messages intact", () => {
     const url = "postgresql://alice:swordfish/db";
     expect(safeConnection(url)).toBe("postgresql://***");
-    const said = redactConnection(`connect to ${url} failed for alice`, url);
+    const said = scrubbed(`connect to ${url} failed for alice`, [], url);
     expect(said).not.toMatch(/alice|swordfish/);
     const file = "file:./data/nextly.db";
-    expect(redactConnection(`file not found: ${file}`, file)).toBe(
+    expect(scrubbed(`file not found: ${file}`, [], file)).toBe(
       "file not found: ***"
     );
   });
 
   it("reduces every URL in a message to its safe form", () => {
     expect(
-      redactUrlsIn(
-        `error: unknown option '--database-urll=${URL_WITH_SECRETS}'`
+      scrubbed(
+        `error: unknown option '--database-urll=${URL_WITH_SECRETS}'`,
+        []
       )
     ).toBe(
       "error: unknown option '--database-urll=postgresql://***@db.example.com:5432/app?***'"

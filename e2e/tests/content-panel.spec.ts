@@ -13,7 +13,7 @@
  */
 import { expect, type Locator, type Page } from "@playwright/test";
 
-import { test } from "./support/test";
+import { includingHidden, test } from "./support/test";
 import { gotoAdmin } from "./support/admin";
 import { LOCK } from "./support/locks";
 import { waitForShellAnswers } from "./support/shell-geometry";
@@ -129,8 +129,14 @@ test("its box opens the command palette holding what was typed, and leaves the p
   await expect(
     contentList(page).getByRole("link", { name: "Posts", exact: true })
   ).toBeVisible();
+  // An absence check sees hidden elements too: a hidden copy of the page
+  // holding the old search field would otherwise pass it. Both halves keep
+  // them: the test-id lookup through `includingHidden`, and the role lookup,
+  // which leaves hidden elements out unless asked.
   await expect(
-    page.getByTestId("sub-sidebar").getByRole("textbox")
+    includingHidden(page)
+      .getByTestId("sub-sidebar")
+      .getByRole("textbox", { includeHidden: true })
   ).toHaveCount(0);
 });
 

@@ -66,6 +66,14 @@ export interface ApprovalItem {
   readonly group: ApprovalGroup | null;
   readonly steps: readonly string[] | null;
   readonly summary: OperationPlanSummary | null;
+  /**
+   * Set where the operation's run hands a secret over (a new API key): the
+   * request holds this item alone, it runs only while its approval is
+   * answered on the page, and the page answers the secret to the approving
+   * person once. Kept after the request ends, so the page can say a lost
+   * hand-over's key may have been made.
+   */
+  readonly handsOver?: true;
 }
 
 /**

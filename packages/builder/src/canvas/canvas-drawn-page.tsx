@@ -32,6 +32,7 @@ import { useEntryFrameAround } from "./canvas-entry-frame";
 import { useLayoutParts, type LayoutParts } from "./canvas-layout-parts";
 import type { CanvasEditingRegion } from "./canvas-props";
 import type { CanvasRegion } from "./canvas-regions";
+import { useSiteFonts } from "./canvas-site-fonts";
 import { useDrawnDocument } from "./drawn-document";
 import { PagePlaceholder } from "./page-placeholder";
 import { addressedDocuments, textPlaceholderRules } from "./text-placeholders";
@@ -138,7 +139,7 @@ function drawnRenderOf(
 export function useDrawnPage({
   regions,
   rendered,
-  sheet,
+  siteStyles,
   document: edited,
   environment,
   applied,
@@ -148,7 +149,7 @@ export function useDrawnPage({
 }: {
   regions: readonly CanvasRegion[] | undefined;
   rendered: Omit<PageRendererProps, "document" | "siteStyles"> | undefined;
-  sheet: NonNullable<PageRendererProps["siteStyles"]>;
+  siteStyles: NonNullable<PageRendererProps["siteStyles"]>;
   document: BlockDocument;
   environment: BlockEnvironment | undefined;
   applied: AppliedConditions | undefined;
@@ -170,6 +171,9 @@ export function useDrawnPage({
    */
   region?: CanvasEditingRegion | undefined;
 }): { drawn: LayoutParts | undefined; page: React.JSX.Element } {
+  // The site's fonts apart from its sheet, so saving a style doesn't have the
+  // browser load them again.
+  const { sheet, fonts } = useSiteFonts(siteStyles);
   // The entry's shared frame, where the host draws the page inside one.
   const drawn = useLayoutParts(regions, rendered, sheet, useEntryFrameAround());
   // Kept on screen while a block's new output is on its way.
@@ -218,6 +222,7 @@ export function useDrawnPage({
   const page = useMemo(
     () => (
       <BlockEnvironmentProvider value={environment}>
+        {fonts}
         <PageRenderer
           {...drawnRender}
           document={drawable}
@@ -246,6 +251,7 @@ export function useDrawnPage({
       drawnRender,
       drawable,
       sheet,
+      fonts,
       environment,
       drawn,
       addressed,

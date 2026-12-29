@@ -207,6 +207,34 @@ describe("adding a plugin's project files", () => {
     expect(read(cwd, "app/sitemap.ts")).toBe("// my sitemap\n");
   });
 
+  it("copies no file while a conflicting file of the person's own is there, since the two would clash, and says what to do", async () => {
+    // A page route of the person's own for "/" beside the plugin's catch-all
+    // stops `next build`, so the copy waits until the person moves theirs.
+    const cwd = folder({ "src/app/page.tsx": "// my home\n" });
+    const clashing: AddProjectFilesInput["declaration"] = {
+      files: [{ from: "templates/route.ts", to: "app/seo/[...slug]/route.ts" }],
+      conflictingFiles: [
+        { path: "src/app/page.tsx", reason: "it serves / too" },
+      ],
+    };
+    const planned = await plannedFiles(cwd, "@acme/seo", clashing, parse);
+    expect(planned.map(file => [file.path, file.change])).toEqual([
+      ["app/seo/[...slug]/route.ts", "by-hand"],
+      ["src/app/page.tsx", "conflict"],
+    ]);
+    expect(planned[0]?.reason).toContain("src/app/page.tsx");
+    expect(planned[0]?.byHand).toEqual([
+      "Copy @acme/seo/templates/route.ts to app/seo/[...slug]/route.ts once src/app/page.tsx is moved or removed.",
+    ]);
+    const result = await addProjectFiles(
+      input(cwd, packageDir(), { declaration: clashing })
+    );
+    expect(result.added).toEqual([]);
+    expect(result.left).toEqual(planned);
+    expect(existsSync(join(cwd, "app/seo/[...slug]/route.ts"))).toBe(false);
+    expect(read(cwd, "src/app/page.tsx")).toBe("// my home\n");
+  });
+
   it("wraps the next.config the project has, in whichever language it is written", async () => {
     const cwd = folder({
       "next.config.mjs": "const nextConfig = {};\nexport default nextConfig;\n",

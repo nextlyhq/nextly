@@ -49,13 +49,6 @@ vi.mock("@admin/services/addressCheckApi", () => ({
   },
 }));
 
-const writeFieldGroup = vi.fn();
-vi.mock("@admin/services/schemaFileApi", () => ({
-  schemaFileApi: {
-    writeFieldGroup: (...args: unknown[]) => writeFieldGroup(...args),
-  },
-}));
-
 const navigate = vi.fn();
 vi.mock("@admin/lib/navigation", async importOriginal => ({
   ...(await importOriginal<typeof import("@admin/lib/navigation")>()),
@@ -99,7 +92,6 @@ beforeEach(() => {
     refusal: null,
   });
   mockCreate.mockResolvedValue({ id: "fg_1", slug: "hero_banner" });
-  writeFieldGroup.mockResolvedValue(undefined);
   addUnsavedEntity({
     kind: "field-group",
     address: "hero_banner",
@@ -144,7 +136,6 @@ describe("the field group editor on a field group not saved yet", () => {
     await waitFor(() =>
       expect(unsavedEntity("field-group", "hero_banner")).toBeUndefined()
     );
-    expect(writeFieldGroup).toHaveBeenCalledTimes(1);
   });
 
   it("keeps it unsaved, with the create's reason, when the server refuses the create", async () => {
@@ -168,7 +159,6 @@ describe("the field group editor on a field group not saved yet", () => {
 
     expect(await screen.findByText(reason)).toBeInTheDocument();
     expect(unsavedEntity("field-group", "hero_banner")).toBeDefined();
-    expect(writeFieldGroup).not.toHaveBeenCalled();
   });
 
   it("lets it go, and returns to the list, on Discard all", async () => {

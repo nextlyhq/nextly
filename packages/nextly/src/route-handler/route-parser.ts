@@ -12,6 +12,7 @@
 import { parseActivityLogRoutes } from "./routes/activity-log";
 import { parseAIRoutes } from "./routes/ai";
 import { parseApiKeyRoutes, parseCliSignInRoutes } from "./routes/api-access";
+import { parseApprovalPageRoutes } from "./routes/approvals";
 import { parseCollectionRoutes } from "./routes/collections";
 import { parseComponentRoutes } from "./routes/components";
 import { parseDashboardRoutes } from "./routes/dashboard";
@@ -497,6 +498,12 @@ export function parseRestRoute(
     if (result) return result;
   }
 
+  // The approval page's read and decision, for the person a request is for.
+  if (resource === "approvals") {
+    const result = parseApprovalPageRoutes(params, httpMethod, routeParams);
+    if (result) return result;
+  }
+
   // Review state, steps, assignments and settings under a workflow.
   if (resource === "workflows") {
     const result = parseWorkflowRoutes(
@@ -643,6 +650,23 @@ export function parseRestRoute(
     const method = httpMethod === "GET" ? "getAIAccess" : "updateAIAccess";
     const operation = httpMethod === "GET" ? "single" : "update";
     return { service: "aiAccess", operation, method, routeParams };
+  }
+
+  // The emails plugins may send the site's owners, for Settings (@experimental). Only the bare
+  // path, as for the AI access setting; named whatever the verb, so the handler answers a verb it
+  // does not serve as not allowed.
+  if (resource === "plugin-super-admin-emails" && id === undefined) {
+    const method =
+      httpMethod === "GET"
+        ? "getPluginSuperAdminEmails"
+        : "updatePluginSuperAdminEmail";
+    const operation = httpMethod === "GET" ? "list" : "update";
+    return {
+      service: "pluginSuperAdminEmails",
+      operation,
+      method,
+      routeParams,
+    };
   }
 
   // The usage data notice for the person asking (@experimental): `/notice` reads it and

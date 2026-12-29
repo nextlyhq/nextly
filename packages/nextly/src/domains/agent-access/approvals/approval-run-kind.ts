@@ -37,6 +37,16 @@ import type { ApprovalItemResult, ApprovalRequestRow } from "./types";
 /** The run kind's name, as its runs are recorded. */
 const APPROVAL_RUN_KIND = "approvals.run";
 
+/**
+ * The code a request ends with when its data run reaches an item that runs
+ * only while its approval is answered on the page: one that hands a secret
+ * over, or a page-only operation. A data run has no page to answer, so the
+ * item never runs there.
+ *
+ * @experimental
+ */
+export const APPROVAL_PAGE_ONLY_IN_DATA_RUN = "APPROVAL_PAGE_ONLY_IN_DATA_RUN";
+
 type ApprovalRunInput = { requestId: string };
 type ApprovalRunPosition = { next: number };
 
@@ -147,14 +157,41 @@ async function beforeItem(
   results: readonly ApprovalItemResult[]
 ): Promise<{ readonly end: ApprovalRunEnd } | { readonly runner: ItemRunner }> {
   try {
+    if (await runsOnlyFromPage(deps, request)) {
+      return {
+        end: {
+          state: "failed",
+          result: [...results],
+          errorCode: APPROVAL_PAGE_ONLY_IN_DATA_RUN,
+        },
+      };
+    }
     const fallen = await standingEnd(deps, request, results);
     if (fallen !== null) return { end: fallen };
-    const runner = await itemRunnerFor(deps, request);
+    const runner = await itemRunnerFor(deps, request, "data-run");
     const stale = next === 0 ? await runner.check() : null;
     return stale === null ? { runner } : { end: stale };
   } catch (error) {
     return { end: failedEnd(results, error) };
   }
+}
+
+/**
+ * Whether any of `request`'s items runs only while its approval is answered
+ * on the page: one marked as handing a secret over, or one whose operation
+ * the site lists as page-only now. Asked before an item starts, so a request
+ * that reached a data run however it was stored runs none of it there; the
+ * run path refuses such an item too.
+ */
+async function runsOnlyFromPage(
+  deps: Pick<ApprovedRunDeps, "operations">,
+  request: ApprovalRequestRow
+): Promise<boolean> {
+  if (request.items.some(item => item.handsOver === true)) return true;
+  const list = await deps.operations();
+  return request.items.some(
+    item => list.byId(item.operation)?.pageOnly === true
+  );
 }
 
 /**

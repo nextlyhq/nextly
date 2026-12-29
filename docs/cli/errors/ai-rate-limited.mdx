@@ -1,0 +1,24 @@
+---
+title: AI_RATE_LIMITED
+description: "A key test found an AI provider limiting the requests its key may make, so the check wasn't answered."
+---
+
+## Cause
+
+A key test found an AI provider limiting the requests its key may make, so the check wasn't answered.
+
+The provider answered that the key has made too many requests for now. The limit frees itself after a while; the key and the model may well be fine.
+
+## Fix
+
+- Wait a minute and run `nextly ai test` again.
+- If it keeps happening, check the account's rate limits with the provider.
+
+## Example
+
+```text
+✗ "openai" is limiting requests from this key. Wait a minute and test again, or check the account's limits.
+  Why:  The provider answered that the key has made too many requests for now (a 429, or its own code for a rate limit). The limit frees itself after a while; the key and the model may be fine.
+  Next: Wait a minute and test again with `nextly ai test`, or check the account's limits with the provider.
+  Docs: https://nextlyhq.com/docs/cli/errors/ai-rate-limited  (AI_RATE_LIMITED)
+```

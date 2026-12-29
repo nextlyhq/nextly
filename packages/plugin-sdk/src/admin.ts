@@ -2036,6 +2036,11 @@ export type {
   PluginMenuItemFields,
   PluginPanelGroup,
 } from "nextly";
+/**
+ * @experimental The groups and pages a plugin hosts in the admin's Settings,
+ * as the package root exports them.
+ */
+export type { PluginSettingsGroup, PluginSettingsPage } from "nextly";
 
 /**
  * `WEB_FONT_FORMATS` — the web font formats the host accepts, serves and

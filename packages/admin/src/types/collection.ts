@@ -438,8 +438,9 @@ export interface UpdateCollectionPayload {
   /** Toggle version history. Every save is recorded as a restorable version. */
   versions?: boolean;
   /** Durable versions kept per document. `false` = unlimited, a number = keep
-   *  that many, undefined = the default (50). Ignored when `versions` is off. */
-  versionsMaxPerDoc?: number | false;
+   *  that many, null = the default (50); undefined leaves it as it is. Ignored
+   *  when `versions` is off. */
+  versionsMaxPerDoc?: number | false | null;
   /** Toggle cache revalidation. Default true; false opts the collection out. */
   revalidate?: boolean;
   /** Toggle webhook recording. Default true; false keeps the collection's

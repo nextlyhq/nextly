@@ -25,6 +25,10 @@
  * - the two registry tables, for the rules left in their retired
  *   `access_rules` column;
  * - the plugin readiness check's reads of the ledger;
+ * - the super admins' schema-change catch-up, background work after the start
+ *   resolves, which reads the ledger's last day of applied changes to tell
+ *   them of a deploy's migration, and compares nothing with the
+ *   configuration;
  * - on PostgreSQL, the check that the configured schema is the one holding the
  *   installation, which asks which schemas hold the migration history table,
  *   so a moved `db.postgres.schema` is refused before a table is created;
@@ -89,6 +93,7 @@ interface Asker {
     | "per-language layout"
     | "component discriminator"
     | "plugin readiness"
+    | "schema-change catch-up"
     | "installation schema"
     | "sqlite timestamp repair";
   /**
@@ -202,6 +207,18 @@ vi.mock(
     };
   }
 );
+vi.mock("../../domains/schema/journal/schema-change-notice", async original => {
+  const actual =
+    await original<
+      typeof import("../../domains/schema/journal/schema-change-notice")
+    >();
+  return {
+    ...actual,
+    catchUpSchemaChangeNotices: asking.label(() => ({
+      kept: "schema-change catch-up",
+    }))(actual.catchUpSchemaChangeNotices),
+  };
+});
 vi.mock("../../domains/schema/services/postgres-schema", async original => {
   const actual =
     await original<
@@ -323,6 +340,13 @@ const EXISTENCE =
   /information_schema\.tables\b|^\s*SELECT\s+(COUNT\(\*\)|name\b)[\s\S]*\bFROM\s+sqlite_(master|schema)\b/i;
 /** A statement that reads or writes the migration ledger. */
 const LEDGER = /nextly_schema_events/i;
+/**
+ * The schema-change catch-up's one read of the ledger: the finished changes'
+ * columns and when they were read, from the ledger. Nothing else that read
+ * sends is allowed, so any other read of production's ledger still fails.
+ */
+const SCHEMA_CHANGE_READ =
+  /^\s*select\s+[`"]?ended_at[`"]?\s*,\s*[`"]?status[`"]?\s*,\s*[`"]?applied_by[`"]?[\s\S]*\bfrom\s+[`"]?nextly_schema_events[`"]?/i;
 
 /**
  * Whether `introspection` is the start's read of the two registry tables for
@@ -356,6 +380,13 @@ function unlabelledBreach(text: string, sent: string): string | undefined {
 function breach(call: RecordedStatement): string | undefined {
   const asker = call.context as Asker | undefined;
   const sent = call.text.replace(/\s+/g, " ").slice(0, 90);
+  // The catch-up is kept for its one journal read only: everything else it
+  // sends is judged as if nothing had labelled it.
+  if (asker?.kept === "schema-change catch-up") {
+    return SCHEMA_CHANGE_READ.test(call.text)
+      ? undefined
+      : unlabelledBreach(call.text, sent);
+  }
   if (asker?.kept) return undefined;
   if (
     asker?.translatedUniqueCheck &&
@@ -482,6 +513,9 @@ describe.each(getConfiguredTestDialects())(
           "per-language layout",
           "plugin readiness",
           ...(dialect === "postgresql" ? ["installation schema"] : []),
+          // Background work a request's start does not wait for, so only the
+          // Direct API's start, which waits for it (`startSettled`), sees it.
+          ...(entry === "the Direct API" ? ["schema-change catch-up"] : []),
         ]) {
           expect(kept, `${reader} is seen`).toContain(reader);
         }
@@ -492,6 +526,16 @@ describe.each(getConfiguredTestDialects())(
               (call.context as Asker | undefined)?.kept === "plugin readiness"
           )
         ).toBe(true);
+        // One journal read by the catch-up, where the start waits for it.
+        if (entry === "the Direct API") {
+          expect(
+            calls.filter(
+              call =>
+                (call.context as Asker | undefined)?.kept ===
+                  "schema-change catch-up" && LEDGER.test(call.text)
+            )
+          ).toHaveLength(1);
+        }
         // The retired access rules notice still reads the registry tables.
         expect(
           calls.some(call =>

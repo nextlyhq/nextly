@@ -299,6 +299,7 @@ describe("a run's deletions with the entities they remove", () => {
       "nextly_version_pins",
       "nextly_version_views",
       "nextly_dashboard_pins",
+      "nextly_recent_items",
       "nextly_media_usage",
       "nextly_review_states",
     ]);
@@ -586,6 +587,23 @@ describe("counting an entity's rows in each shared table", () => {
       { ...suggestions, count: 5 },
       { ...autosaves, count: 2 },
     ]);
+  });
+
+  it("counts a collection's recent items by the kind they are stored under, naming them in the consent", async () => {
+    const recent = entityRowsOf(posts).find(
+      d => d.kind === "rows" && d.table === "nextly_recent_items"
+    );
+    expect(recent).toMatchObject({
+      reason: "its readers' records of having opened it",
+    });
+    // An entry's record is stored as kind "entry", not "collection": counted
+    // under any other kind, the people's records would be missed.
+    const db = connection(["nextly_recent_items"], (_table, params) =>
+      params[0] === "entry" && params[1] === "posts" ? 4 : 0
+    );
+    expect(await countEntityRows([recent!], { db, dialect: "sqlite" })).toEqual(
+      [{ ...recent, count: 4 }]
+    );
   });
 
   it("lists the archive's entry uncounted while rows of the slug have no recorded kind", async () => {

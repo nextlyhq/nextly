@@ -18,6 +18,7 @@ import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { within } from "@testing-library/react";
+import type { ComponentProps } from "react";
 
 import { FormBuilderView } from "./FormBuilderView";
 
@@ -32,7 +33,9 @@ afterEach(cleanup);
 
 function builder(
   documentLock: { readOnly: boolean; actionsDisabled: boolean } | undefined,
-  onSave: ReturnType<typeof vi.fn>
+  // Typed as the prop it stands in for: a bare `vi.fn()` type is also a
+  // constructor, which the prop does not take.
+  onSave: ComponentProps<typeof FormBuilderView>["onSave"]
 ) {
   return (
     <QueryClientProvider client={new QueryClient()}>

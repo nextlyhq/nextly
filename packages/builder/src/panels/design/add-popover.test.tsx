@@ -17,11 +17,20 @@ import {
   within,
 } from "@testing-library/react";
 import * as React from "react";
-import { afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import {
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vitest";
 
 import { pressOutside } from "../../shared/press-outside.fixture";
 
 import { fill, openAddForm, press } from "./add-form.fixture";
+import { AddPopover } from "./add-popover";
 import { FontChoicesContext } from "./font-choices";
 import { TokensPanel } from "./tokens-panel";
 
@@ -398,5 +407,102 @@ describe("a duration", () => {
       label: "Duration 2 s",
       values: { light: "2s" },
     });
+  });
+});
+
+describe("where focus goes when the new row is drawn late", () => {
+  /** An add whose row is drawn only when the returned function is called. */
+  function addOneLate(): { draw: () => void; opener: HTMLElement } {
+    let show: (shown: boolean) => void = () => undefined;
+    function Late(): React.JSX.Element {
+      const [shown, setShown] = React.useState(false);
+      show = setShown;
+      return (
+        <>
+          {shown ? <button type="button">New row</button> : null}
+          <button type="button">Elsewhere</button>
+          <AddPopover
+            words="Add thing"
+            kinds={[["thing", "Thing"]]}
+            formName={() => "Add a thing"}
+          >
+            {(_kind, host) => (
+              <button
+                type="button"
+                onClick={() =>
+                  host.added(
+                    "Added",
+                    page =>
+                      [...page.querySelectorAll("button")].find(
+                        each => each.textContent === "New row"
+                      ),
+                    false
+                  )
+                }
+              >
+                Make it
+              </button>
+            )}
+          </AddPopover>
+        </>
+      );
+    }
+    render(<Late />);
+    const opener = screen.getByRole("button", { name: "Add thing" });
+    fireEvent.click(opener);
+    fireEvent.click(screen.getByRole("button", { name: "Make it" }));
+    return { draw: () => act(() => show(true)), opener };
+  }
+
+  it("waits on the button, then goes to the row once it is drawn", async () => {
+    const { draw, opener } = addOneLate();
+    await waitFor(() => expect(document.activeElement).toBe(opener));
+    draw();
+    await waitFor(() =>
+      expect(document.activeElement?.textContent).toBe("New row")
+    );
+  });
+
+  it("stays where the author has gone meanwhile", async () => {
+    const { draw, opener } = addOneLate();
+    await waitFor(() => expect(document.activeElement).toBe(opener));
+    const elsewhere = screen.getByRole("button", { name: "Elsewhere" });
+    act(() => elsewhere.focus());
+    draw();
+    await new Promise(resolve => window.setTimeout(resolve, 100));
+    expect(document.activeElement).toBe(elsewhere);
+  });
+
+  it("stays on the button where no row is ever drawn in time", async () => {
+    const { draw, opener } = addOneLate();
+    await waitFor(() => expect(document.activeElement).toBe(opener));
+    await new Promise(resolve => window.setTimeout(resolve, 2_200));
+    draw();
+    await new Promise(resolve => window.setTimeout(resolve, 100));
+    expect(document.activeElement).toBe(opener);
+  });
+
+  it("stays on the button when a frame runs after the two seconds", async () => {
+    const frames: FrameRequestCallback[] = [];
+    let now = 1_000;
+    const clock = vi.spyOn(performance, "now").mockImplementation(() => now);
+    const frame = vi
+      .spyOn(window, "requestAnimationFrame")
+      .mockImplementation(callback => frames.push(callback));
+    try {
+      const { draw, opener } = addOneLate();
+      await waitFor(() => expect(document.activeElement).toBe(opener));
+      await waitFor(() => expect(frames.length).toBeGreaterThan(0));
+      // The row is drawn, but the frame that finds it comes too late.
+      now += 2_001;
+      draw();
+      act(() => {
+        for (const run of frames.splice(0)) run(now);
+      });
+      expect(document.activeElement).toBe(opener);
+    } finally {
+      frame.mockRestore();
+      clock.mockRestore();
+    }
   });
 });

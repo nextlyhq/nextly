@@ -4,8 +4,16 @@
  * is marked as data, and no tools anywhere, so a model can only answer.
  * Read off the request the provider actually received.
  */
+import type { PluginContext } from "@nextlyhq/plugin-sdk";
 import { describe, expect, it } from "vitest";
 
+import { startInstructions } from "../../instructions/started";
+import {
+  brandVoiceRow,
+  instructionRow,
+  protectedTermsRow,
+} from "../../instructions/store";
+import type { NeverSendField } from "../never-send";
 import { buildRequest, DATA_CLOSE, DATA_OPEN } from "../request";
 import { pipelineRunner } from "../runner";
 
@@ -32,6 +40,56 @@ function runOver(
     site: siteWith({ "posts/p1": POST }),
     tracer: noTracer,
     steps: { instructions: () => Promise.resolve(siteInstructions) },
+  }).run(requestFor(TASK));
+}
+
+/** The owner's stored rows, as the instructions collection holds them. */
+const OWNER_ROWS = [
+  brandVoiceRow("Warm, plain and short."),
+  // "Spring Ride" is in the post's title; "Autumn Loop" in nothing sent.
+  protectedTermsRow(["Spring Ride", "Autumn Loop"]),
+  instructionRow({ collection: "posts", field: null }, "POSTS-RULE"),
+  instructionRow({ collection: "posts", field: "title" }, "TITLE-RULE"),
+  instructionRow({ collection: "posts", field: "body" }, "BODY-RULE"),
+  instructionRow({ collection: "posts", field: "internalNotes" }, "NOTES-RULE"),
+].map((row, index) => ({ ...row, id: String(index + 1) }));
+
+/**
+ * A started plugin's context as the instructions step reads it: the
+ * instructions collection holding `OWNER_ROWS`, answering a read by key as
+ * the collection service does.
+ */
+function ownerSite(): PluginContext {
+  const listEntries = (
+    _slug: string,
+    query: { where?: { partKey?: { in?: string[] } } }
+  ) =>
+    Promise.resolve({
+      data: OWNER_ROWS.filter(row =>
+        (query.where?.partKey?.in ?? []).includes(row.partKey)
+      ),
+      // One page holds them all.
+      pagination: { hasMore: false },
+    });
+  return {
+    services: { collections: { listEntries } },
+    self: { collections: {} },
+  } as unknown as PluginContext;
+}
+
+/**
+ * A run of the task with the pipeline's own instructions step, over a
+ * plugin started with the owner's rows, and the never-send list given.
+ */
+function runWithOwnerRows(
+  fetch: ReturnType<typeof transport>,
+  neverSend: readonly NeverSendField[] = []
+) {
+  const runtime = runtimeOver(fetch);
+  startInstructions(runtime, ownerSite());
+  return pipelineRunner(runtime, {
+    site: siteWith({ "posts/p1": POST }, neverSend),
+    tracer: noTracer,
   }).run(requestFor(TASK));
 }
 
@@ -126,6 +184,44 @@ describe("the request a run builds", () => {
     expect(messages.user?.startsWith(DATA_OPEN)).toBe(true);
     // Only the declared fields are in it.
     expect(messages.user).not.toContain(POST.internalNotes);
+  });
+
+  it("sends the model the owner's instructions for the content gathered: the brand voice, only the protected terms that content uses, and the collection's and sent fields' instructions", async () => {
+    const fetch = transport(() =>
+      Promise.resolve(completion('{"alt":"A red bicycle."}'))
+    );
+    await runWithOwnerRows(fetch);
+
+    expect(fetch.bodies).toHaveLength(1);
+    const messages = messagesOf(fetch.bodies[0] ?? {});
+    expect(messages.system).toContain("Brand voice:\nWarm, plain and short.");
+    // The term as the owner wrote it, in its list; the unused one nowhere.
+    expect(messages.system).toContain('\n["Spring Ride"]');
+    expect(messages.system).not.toContain("Autumn Loop");
+    expect(messages.system).toContain("POSTS-RULE");
+    expect(messages.system).toContain("TITLE-RULE");
+    expect(messages.system).toContain("BODY-RULE");
+    // `internalNotes` isn't among the fields the task reads.
+    expect(messages.system).not.toContain("NOTES-RULE");
+    // None of it in the data part, and the content still only there.
+    for (const owner of ["Warm, plain", "Spring Ride", "POSTS-RULE"]) {
+      expect(messages.user).not.toContain(owner);
+    }
+    expect(messages.system).not.toContain(CONTENT_PHRASE);
+  });
+
+  it("sends neither the instruction of a field the site never sends nor a term only that field holds", async () => {
+    const fetch = transport(() =>
+      Promise.resolve(completion('{"alt":"A red bicycle."}'))
+    );
+    // The title, holding "Spring ride", is on the never-send list.
+    await runWithOwnerRows(fetch, [{ collection: "posts", field: "title" }]);
+
+    const messages = messagesOf(fetch.bodies[0] ?? {});
+    expect(messages.user).not.toContain(POST.title);
+    expect(messages.system).not.toContain("Spring Ride");
+    expect(messages.system).not.toContain("TITLE-RULE");
+    expect(messages.system).toContain("BODY-RULE");
   });
 
   it("offers the model no tools on any request", async () => {

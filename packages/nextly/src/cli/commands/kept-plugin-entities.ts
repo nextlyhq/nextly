@@ -5,11 +5,14 @@
  *
  * No road drops a plugin's data because the plugin left the configuration, so
  * the line names the one way to remove it today, which is a choice of its own:
- * add the plugin back to the configuration, then uninstall it.
+ * add the plugin back to the configuration, then uninstall it. `nextly prune`
+ * says the same, except of a plugin already uninstalled, whose collections the
+ * migration history carries (`reportPruneKeptCollections`).
  *
  * @module cli/commands/kept-plugin-entities
  */
 
+import { sourceOfPlugin } from "../../domains/dynamic-collections/services/removed-from-code";
 import type { CommandContext } from "../context";
 
 /** A registry row, as far as this reads it. */
@@ -72,4 +75,48 @@ export function reportKeptPluginEntities(
   for (const plugin of [...new Set(kept.map(entry => entry.plugin))].sort()) {
     logger.item(`"${removePluginDataCommand(plugin)}"`, 1);
   }
+}
+
+/** A collection `nextly prune` keeps for a plugin no longer in the config. */
+interface PruneKeptCollection {
+  slug: string;
+  plugin: string;
+  /** Whether the plugin's full uninstall has finished. */
+  uninstalled: boolean;
+}
+
+/**
+ * What `nextly prune` says of the collections it keeps for plugins no longer in the config. A
+ * plugin not uninstalled gets the line `db:sync` writes, naming the add-back-then-uninstall way to
+ * remove its data. A plugin already uninstalled does not: a full uninstall leaves the collections
+ * the app's migrations made, and the migration history still carries them, so each is named with
+ * its plugin as staying until `nextly plugins remove --data` drops the plugin's data. Says nothing
+ * where there is none.
+ */
+export function reportPruneKeptCollections(
+  kept: readonly PruneKeptCollection[],
+  declared: readonly { slug: string }[],
+  logger: Pick<CommandContext["logger"], "newline" | "info" | "item">
+): void {
+  reportKeptPluginEntities(
+    "collection",
+    kept
+      .filter(entry => !entry.uninstalled)
+      .map(({ slug, plugin }) => ({ slug, source: sourceOfPlugin(plugin) })),
+    declared,
+    { logger, leftBy: "nextly prune" }
+  );
+  const slugs = new Set(declared.map(entity => entity.slug));
+  const carried = kept.filter(
+    entry => entry.uninstalled && !slugs.has(entry.slug)
+  );
+  if (carried.length === 0) return;
+  logger.newline();
+  logger.info(
+    `${carried.length} ${KINDS.collection} kept, contributed by a plugin already uninstalled and no longer in your config:`
+  );
+  for (const { slug, plugin } of carried) logger.item(`${slug} (${plugin})`, 1);
+  logger.info(
+    "A full plugin uninstall leaves them in place, since the app's migrations made them, and the migration history still carries them. Removing a departed plugin's data is a step of its own, which `nextly plugins remove --data` will take once it ships; until then they stay."
+  );
 }

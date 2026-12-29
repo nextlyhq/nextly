@@ -183,6 +183,24 @@ describe("what a field's list offers: its own family", () => {
     expect(names(shapeOf("height") as unknown as StyleLeaf)).toEqual([]);
   });
 
+  it("offers what says it is a width to widths alone, whatever its name", () => {
+    const tokens: SiteTokenSet = {
+      tokens: [
+        {
+          name: "space.article",
+          kind: "dimension",
+          values: { light: "720px" },
+          purpose: "width",
+        },
+      ],
+    };
+    const offered = (leaf: StyleLeaf): string[] =>
+      variablesFor(leaf, tokens).map(variable => variable.name);
+    expect(offered(WIDTH)).toContain("space.article");
+    expect(offered(PADDING_START)).not.toContain("space.article");
+    expect(offered(GAP)).not.toContain("space.article");
+  });
+
   it("offers a field nothing where the site has none of its kinds", () => {
     // No number variable anywhere, the engine's defaults included.
     expect(names(OPACITY)).toEqual([]);
@@ -190,7 +208,7 @@ describe("what a field's list offers: its own family", () => {
 });
 
 describe("a variable's sample", () => {
-  const sample = (name: string) => {
+  const at = (name: string) => {
     const found = [
       ...variablesFor(FONT_SIZE, TOKENS),
       ...variablesFor(PADDING_START, TOKENS),
@@ -198,8 +216,9 @@ describe("a variable's sample", () => {
       ...variablesFor(BOX_SHADOW, TOKENS),
     ].find(token => token.name === name);
     if (found === undefined) throw new Error(`not offered: ${name}`);
-    return variableSample(found);
+    return found;
   };
+  const sample = (name: string) => variableSample(at(name));
 
   it("draws a type size as its name at that size, capped to fit a row", () => {
     expect(sample("font-size.display")).toEqual({ kind: "type", px: 28 });
@@ -209,8 +228,33 @@ describe("a variable's sample", () => {
     expect(sample("space.sm")).toEqual({ kind: "bar", px: 8 });
     // 2rem is 32px at the browser's default root size.
     expect(sample("spacing.large")).toEqual({ kind: "bar", px: 32 });
-    // The engine's default content width, 72rem, is far wider than a row.
-    expect(sample("content.width")).toEqual({ kind: "bar", px: 64 });
+    // Far longer than a row has room for.
+    expect(variableSample({ ...at("spacing.large"), value: "120px" })).toEqual({
+      kind: "bar",
+      px: 64,
+    });
+  });
+
+  it("draws a width as its share of the desktop screen, so widths tell apart", () => {
+    const width = (value: string) =>
+      variableSample({ ...at("content.width"), value });
+    // The engine's default, 72rem: 1152 of the desktop preview's 1280px.
+    expect(sample("content.width")).toEqual({ kind: "bar", px: 58 });
+    expect(width("960px")).toEqual({ kind: "bar", px: 48 });
+    expect(width("720px")).toEqual({ kind: "bar", px: 36 });
+    // The whole bar for one as wide as the screen, or wider.
+    expect(width("1280px")).toEqual({ kind: "bar", px: 64 });
+    expect(width("120rem")).toEqual({ kind: "bar", px: 64 });
+    // By what it says it is for, whatever its name.
+    expect(
+      variableSample({
+        ...at("spacing.large"),
+        value: "720px",
+        purpose: "width",
+      })
+    ).toEqual({ kind: "bar", px: 36 });
+    // One that changes with the page has no one size, as any other length.
+    expect(width("clamp(20rem, 50vw, 60rem)")).toEqual({ kind: "fluid" });
   });
 
   it("draws a shadow as itself", () => {
@@ -570,6 +614,56 @@ describe("a corner large enough to round any block", () => {
     ).toBe("9999px");
     expect(variableValueText({ kind: "dimension", value: "9999px" })).toBe(
       "9999px"
+    );
+    // A width named as a radius is a width, as large as it is.
+    expect(
+      variableValueText({
+        name: "radius.article",
+        kind: "dimension",
+        purpose: "width",
+        value: "10000px",
+      })
+    ).toBe("10000px");
+  });
+});
+
+describe("a width's value in words", () => {
+  const width = (value: string) =>
+    ({ name: "content.width", kind: "dimension", value }) as const;
+
+  it("is its px, as the Design panel says it, whatever unit it is stored in", () => {
+    expect(variableValueText(width("72rem"))).toBe("1152px");
+    expect(variableValueText(width("45.03rem"))).toBe("720px");
+    expect(variableValueText(width("720px"))).toBe("720px");
+    // Told by what it says it is for as well as by its name.
+    expect(
+      variableValueText({
+        ...width("60rem"),
+        name: "size.article",
+        purpose: "width",
+      })
+    ).toBe("960px");
+    // The value as stored stays in the tooltip.
+    expect(variableValueTitle(width("72rem"))).toBe("72rem");
+  });
+
+  it("is as written where no px can be read, and its two ends where it is fluid", () => {
+    expect(variableValueText(width("100%"))).toBe("100%");
+    expect(variableValueText(width("clamp(20rem, 50vw, 60rem)"))).toBe(
+      "320 → 960 px"
+    );
+  });
+
+  it("leaves every other length as written", () => {
+    expect(
+      variableValueText({
+        name: "space.card",
+        kind: "dimension",
+        value: "2rem",
+      })
+    ).toBe("2rem");
+    expect(variableValueText({ ...width("2rem"), purpose: "gap" })).toBe(
+      "2rem"
     );
   });
 });

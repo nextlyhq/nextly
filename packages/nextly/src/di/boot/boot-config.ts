@@ -81,6 +81,10 @@ import { assertNoLegacyFieldGroupKey } from "../../shared/legacy-field-group-key
 import { assertPluginFieldDeclarations } from "../../shared/lib/assert-plugin-field-declarations";
 import { configurationProblems } from "../../shared/lib/config-problems";
 
+import {
+  codedPluginStartError,
+  pluginStartMessage,
+} from "./plugin-start-error";
 import type { NextlyServiceConfig } from "./service-config";
 
 // ============================================================
@@ -325,21 +329,36 @@ export function validateBootContributions(
   // the start names them all. An entity declared through `define*` stops the start before the
   // adapter connects. One written as a plain object was never judged at the start before: a
   // site serving one is told of each problem, with where and what to do, and starts as it did;
-  // every command refuses it. A plugin's contributions keep the checks of their own type below.
+  // every command refuses it. So is a site whose problem keeps something from being made and
+  // nothing from running (`startsAnyway`), which has always started: an upgrade must not stop it.
+  // A plugin's contributions keep the checks of their own type below.
   const problems = configurationProblems(declaredConfig, transformedConfig);
   // Refused for an entity declared through `define*`, and for any rule across entities, which
-  // `defineConfig` refused at import before.
+  // `defineConfig` refused at import before. The refusal names the others too.
   if (
     problems.some(
-      problem => problem.declaredByDefine || problem.crossEntity === true
+      problem =>
+        (problem.declaredByDefine && problem.startsAnyway !== true) ||
+        problem.crossEntity === true
     )
   ) {
+    const errors = problems.map(({ path, code, message }) => ({
+      path,
+      code,
+      message,
+    }));
     throw NextlyError.validation({
-      errors: problems.map(({ path, code, message }) => ({
-        path,
-        code,
-        message,
-      })),
+      errors,
+      // Each problem in the line a failed start logs ("Nextly failed to
+      // start." and this): no request receives this refusal, so its data is
+      // printed nowhere, and the generic public message alone told a site
+      // that would not start nothing about why.
+      logMessage: [
+        `The configuration has ${errors.length === 1 ? "a problem" : `${errors.length} problems`}:`,
+        ...errors.map(
+          problem => `  ${problem.path}: ${problem.message} (${problem.code})`
+        ),
+      ].join("\n"),
       logContext: { reason: "config-invalid" },
     });
   }
@@ -650,9 +669,17 @@ async function applyPluginConfigTransformers(
     try {
       transformed = plugin.setup(transformed);
     } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
+      // The plugin's own error stays the cause, as a failed `init`'s does
+      // (`plugin-start-error`).
+      const coded = codedPluginStartError(
+        plugin.name,
+        "setup transformer",
+        error
+      );
+      if (coded) throw coded;
       throw new Error(
-        `Plugin "${plugin.name}" setup transformer failed: ${message}`
+        pluginStartMessage(plugin.name, "setup transformer", error),
+        { cause: error }
       );
     }
   }

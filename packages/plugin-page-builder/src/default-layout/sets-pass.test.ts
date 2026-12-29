@@ -15,14 +15,21 @@ vi.mock("./empty-seed", async importOriginal => ({
 vi.mock("./carry-over", async importOriginal => ({
   ...(await importOriginal<typeof import("./carry-over")>()),
   carryOverSets: vi.fn(async () => ({ kind: "carried", pages: 2, sets: 1 })),
+  // A site holding sets, unless a case says it names none.
+  namesAnySet: vi.fn(async () => true),
+}));
+vi.mock("./fresh-start", () => ({
+  startWithOwnParts: vi.fn(async () => undefined),
 }));
 
 import {
   carryOverSets,
   holdSetsCarryOverForTestHarness,
+  namesAnySet,
   SETS_RETIRING,
 } from "./carry-over";
 import { ensureDefaultLayout, type EnsureDefaultDeps } from "./ensure-default";
+import { startWithOwnParts } from "./fresh-start";
 import { CARRY_OVER_UNFINISHED, setsPass } from "./sets-pass";
 
 /** Where a pass's deps record why it stopped, watched. */
@@ -82,6 +89,30 @@ describe("setsPass", () => {
     await setsPass(deps(SETS_RETIRING));
     expect(ensureDefaultLayout).not.toHaveBeenCalled();
     expect(carryOverSets).toHaveBeenCalledTimes(1);
+  });
+
+  it("starts a site that names no set with its own header and footer, with no set's upkeep and nothing carried", async () => {
+    vi.mocked(namesAnySet).mockResolvedValueOnce(false);
+    const run = deps(null);
+    expect(await setsPass(run)).toStrictEqual({ kind: "fresh" });
+    expect(startWithOwnParts).toHaveBeenCalledTimes(1);
+    expect(ensureDefaultLayout).not.toHaveBeenCalled();
+    expect(carryOverSets).not.toHaveBeenCalled();
+  });
+
+  it("asks whether anything names a set only while the carry-over never started", async () => {
+    await setsPass(deps(SETS_RETIRING));
+    expect(namesAnySet).not.toHaveBeenCalled();
+    expect(startWithOwnParts).not.toHaveBeenCalled();
+  });
+
+  it("keeps the set seed for the integration harness's sites before the upgrade", async () => {
+    holdSetsCarryOverForTestHarness(true);
+    await setsPass(deps(null));
+    // Not even asked: the harness's sites are sites before the upgrade.
+    expect(namesAnySet).not.toHaveBeenCalled();
+    expect(startWithOwnParts).not.toHaveBeenCalled();
+    expect(ensureDefaultLayout).toHaveBeenCalledTimes(1);
   });
 
   it("carries nothing over while the integration harness holds it", async () => {

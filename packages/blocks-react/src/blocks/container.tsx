@@ -43,6 +43,7 @@ import {
   firstBackgroundSource,
   sizedFirstBackground,
 } from "../image-sources";
+import { drawLink } from "../link-element";
 
 import {
   addressLinkFor,
@@ -576,10 +577,17 @@ function drawLinked(
     reading: headingReadingOf(ctx),
   });
   return (
-    <Tag className={classes} {...{ [LINKED_ATTRIBUTE]: "" }}>
-      <a {...link} {...{ [STRETCHED_LINK_ATTRIBUTE]: "" }}>
+    <Tag
+      className={classes}
+      {...mainLandmarkAttributes(Tag, ctx)}
+      {...{ [LINKED_ATTRIBUTE]: "" }}
+    >
+      {/* A page of the site moves without a reload where the route turned it on. */}
+      {drawLink(
+        ctx.link,
+        { ...link, ...{ [STRETCHED_LINK_ATTRIBUTE]: "" } },
         <span>{name}</span>
-      </a>
+      )}
       {/* Hoisted and deduped by React: one copy per page. */}
       <style href={STRETCHED_LINK_STYLE_KEY} precedence="default">
         {STRETCHED_LINK_CSS}
@@ -611,9 +619,22 @@ export function renderContainer(
   const classes = withRevision(withContentWidth(className, props), args);
   // The children's images are sized to the width this container leaves them.
   return (
-    <Tag className={classes}>
+    <Tag className={classes} {...mainLandmarkAttributes(Tag, ctx)}>
       {firstBackground(args)}
       {renderSlot("children", childImageContext(ctx, node))}
     </Tag>
   );
+}
+
+/**
+ * A container drawn as the page's `<main>` takes the id the route's skip link
+ * points at (`PageContext.mainLandmarkId`), and a tab index that lets the
+ * link move focus there; any other tag, or a page with no skip link, none.
+ */
+function mainLandmarkAttributes(
+  tag: string,
+  ctx: PageContext
+): { id?: string; tabIndex?: number } {
+  if (tag !== "main" || ctx.mainLandmarkId === undefined) return {};
+  return { id: ctx.mainLandmarkId, tabIndex: -1 };
 }

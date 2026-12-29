@@ -3,6 +3,7 @@
  * shares one in flight, and releases a failed one.
  */
 
+import { transactionBoundsFrom } from "../../database/transaction-bounds";
 import { assertBootMigrationsNotRefused } from "../../init/boot-migrations-gate";
 import { ensureSupportedFrameworkVersions } from "../../runtime/framework-versions";
 import { container } from "../container";
@@ -14,6 +15,7 @@ import type {
   NextlyServiceConfig,
   RegisterServicesOptions,
 } from "./service-config";
+import { startAlone } from "./start-alone";
 import { destroyRegisteredPlugins, releaseServices } from "./teardown";
 
 export async function registerServices(
@@ -53,8 +55,11 @@ export async function registerServices(
 
   // Nothing awaits between the loop above finding no attempt in flight and
   // this line publishing one, so no other caller can start an attempt in
-  // between.
-  await startRegistrationAttempt(config, options);
+  // between. Run outside the transaction bounds of whoever's call started
+  // it (a request, a script inside `withTransactionBounds`): the start, and
+  // the work its plugins schedule from it, belong to no one caller, and a
+  // first caller's opt-out must not reach a plugin's timer for good.
+  await startAlone(() => startRegistrationAttempt(config, options));
 }
 
 /**
@@ -120,6 +125,11 @@ async function runRegistrationAttempt(
     globalForReg.__nextly_servicesInTeardown = undefined;
     if (inTeardown !== undefined) container.withdraw(inTeardown.restored);
   }
+  // A site's transaction bounds that are not usable fail the start, saying
+  // which, rather than every transaction as it opens. After the teardown
+  // above, so an earlier registration's plugins are never left running
+  // beside a start that fails here.
+  transactionBoundsFrom(config.db?.transactionBounds);
   // Next.js / React version gate, here because every way of starting nextly
   // registers services through `registerServices()`, whose every attempt runs
   // this: `getNextly()`, a route handler's request-path boot and the CLI. nextly imports the supported

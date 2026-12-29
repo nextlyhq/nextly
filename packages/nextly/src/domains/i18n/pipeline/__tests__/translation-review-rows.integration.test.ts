@@ -59,8 +59,13 @@ afterEach(async () => {
 
 const POSTS = "posts";
 const TRUSTED: DocumentCaller = { overrideAccess: true };
-/** What no row may hold: a text suggested or translated. */
-const MARKER = /6d1f/;
+/**
+ * What no row may hold: a text suggested or translated. A phrase with a space
+ * in it, which no id, hash or token a row carries can hold: a marker of hex
+ * digits alone ("6d1f") was found inside a person's random id, and failed the
+ * test for a row that held no text at all.
+ */
+const MARKER = /texto privado/;
 
 async function boot(dialect: TestDialect): Promise<{
   t: TestNextly;
@@ -89,7 +94,7 @@ async function boot(dialect: TestDialect): Promise<{
     slug: POSTS,
     id: created.item.id,
   };
-  await save(post, "es", { title: "Hola 6d1f" });
+  await save(post, "es", { title: "Hola texto privado" });
   return { t, admin, post };
 }
 
@@ -118,7 +123,7 @@ function suggest(document: TranslatedDocument, from: string): Promise<string> {
   return submitSuggestion(document, TRUSTED, {
     locale: "es",
     address: fieldUnit("title"),
-    value: "Buenas 6d1f",
+    value: "Buenas texto privado",
     origin: "machine",
     engine: "e1",
     sourceLocale: "en",
@@ -210,7 +215,7 @@ describe.each(getConfiguredTestDialects())(
       await post(admin, [...entryPath(document), "keep-current"], {
         locale: "es",
         field: "title",
-        valueFingerprint: valueFingerprint("Hola 6d1f"),
+        valueFingerprint: valueFingerprint("Hola texto privado"),
         sourceFingerprint: valueFingerprint("Hello"),
       });
 
@@ -352,7 +357,7 @@ describe.each(getConfiguredTestDialects())(
             post(admin, [...entryPath(document), "keep-current"], {
               locale: "es",
               field: "title",
-              valueFingerprint: valueFingerprint("Hola 6d1f"),
+              valueFingerprint: valueFingerprint("Hola texto privado"),
               sourceFingerprint: valueFingerprint("Hello"),
             }),
         },

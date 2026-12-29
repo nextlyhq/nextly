@@ -24,6 +24,10 @@ export interface RegistryPackage {
   tags: Readonly<Record<string, string>>;
   /** Extra `package.json` fields of every version, such as `scripts`. */
   manifest?: Readonly<Record<string, unknown>>;
+  /** Extra `package.json` fields of one version, by version, such as its `peerDependencies`. */
+  versionManifests?: Readonly<
+    Record<string, Readonly<Record<string, unknown>>>
+  >;
 }
 
 export interface LocalRegistry {
@@ -88,6 +92,7 @@ export async function startLocalRegistry(
     name: pkg.name,
     version,
     ...pkg.manifest,
+    ...pkg.versionManifests?.[version],
   });
 
   const server: Server = createServer((request, response) => {

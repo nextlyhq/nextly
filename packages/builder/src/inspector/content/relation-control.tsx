@@ -44,9 +44,27 @@ type Matches =
   | { readonly kind: "found"; readonly entries: readonly FoundEntry[] }
   | { readonly kind: "failed" };
 
+/** What a read answered, with the collection and search it answered. */
+type MatchesAnswer = {
+  readonly collection: string;
+  readonly search: string;
+  readonly matches: Extract<Matches, { kind: "found" } | { kind: "failed" }>;
+};
+
+const IDLE: Matches = { kind: "idle" };
+const LOADING: Matches = { kind: "loading" };
+
 /**
  * Read the matches for `search` in `collection`, once `active`, a pause after
  * the last change, cancelling a read a newer one replaces.
+ *
+ * Only the answer is kept, with what it answered; that a read is pending is
+ * worked out while drawing, from an answer for another search or none yet.
+ * Nothing changes as a key is typed: setting a pending state from the effect
+ * on every key left an update waiting after each key's drawing, and keys typed
+ * faster than React gets a turn between them piled those up until React
+ * refused the next key's update as a runaway loop ("Maximum update depth
+ * exceeded"), and the field lost that key.
  */
 function useMatches(
   find: FindEntries | undefined,
@@ -54,11 +72,15 @@ function useMatches(
   search: string,
   active: boolean
 ): Matches {
-  const [matches, setMatches] = React.useState<Matches>({ kind: "idle" });
+  const [answer, setAnswer] = React.useState<MatchesAnswer | undefined>();
   React.useEffect(() => {
     if (!active || find === undefined || collection === undefined) return;
     const controller = new AbortController();
-    setMatches({ kind: "loading" });
+    const answered = (matches: MatchesAnswer["matches"]): void => {
+      if (!controller.signal.aborted) {
+        setAnswer({ collection, search, matches });
+      }
+    };
     const timer = setTimeout(() => {
       find({
         collection,
@@ -66,14 +88,8 @@ function useMatches(
         limit: MATCHES_SHOWN,
         signal: controller.signal,
       }).then(
-        entries => {
-          if (!controller.signal.aborted) {
-            setMatches({ kind: "found", entries });
-          }
-        },
-        () => {
-          if (!controller.signal.aborted) setMatches({ kind: "failed" });
-        }
+        entries => answered({ kind: "found", entries }),
+        () => answered({ kind: "failed" })
       );
     }, SEARCH_PAUSE_MS);
     return () => {
@@ -81,7 +97,13 @@ function useMatches(
       controller.abort();
     };
   }, [find, collection, search, active]);
-  return matches;
+  // Not reading: what was last shown stays, as it did when no read ran.
+  if (!active || find === undefined || collection === undefined) {
+    return answer?.matches ?? IDLE;
+  }
+  return answer?.collection === collection && answer.search === search
+    ? answer.matches
+    : LOADING;
 }
 
 /**

@@ -565,7 +565,7 @@ export const COMPONENTS_METHODS: Record<
 
       const { fields } = body as { fields: unknown[] };
       if (!fields) throw new Error("fields is required in request body");
-      // Same rules as the ui-schema.json mirror (see api/fields-payload):
+      // Same rules as ui-schema.json has (see api/fields-payload):
       // an invalid field must fail HERE, not only at the file write, or
       // the DB and the committed manifest diverge silently.
       // A field name the field group already holds keeps working whatever its case.
@@ -732,7 +732,7 @@ export const COMPONENTS_METHODS: Record<
       // The counts of removed fields' values the review showed and the person confirmed, compared
       // by the save just before it deletes them; refused here where malformed.
       const confirmedDeletions = readConfirmedDeletions(body);
-      // Same rules as the ui-schema.json mirror (see api/fields-payload):
+      // Same rules as ui-schema.json has (see api/fields-payload):
       // an invalid field must fail HERE, not only at the file write, or
       // the DB and the committed manifest diverge silently.
       assertValidFieldsPayload(fields, { stored: "under-lock" });

@@ -103,21 +103,29 @@ describe("the scaffold build's scope on main", () => {
 
 /**
  * The action's `Ask` step run by bash for one event and ref, with `gh` a stub
- * that records its arguments and lists no runs. Returns what the step wrote to
- * its outputs and the `gh` calls it made.
+ * that records its arguments and lists `runs` (none unless given, as the
+ * step's own `--jq` would print them, one JSON object a line). Returns what
+ * the step wrote to its outputs and job summary, and the `gh` calls it made.
  */
 const scratch = [];
 afterEach(() => {
   for (const dir of scratch.splice(0)) rmSync(dir, { recursive: true, force: true });
 });
-function ask({ event, ref }) {
+function ask({ event, ref, runs = [] }) {
   const dir = mkdtempSync(join(tmpdir(), "superseded-"));
   scratch.push(dir);
   const calls = join(dir, "calls");
-  writeFileSync(join(dir, "gh"), `#!/bin/sh\nprintf '%s\\n' "$*" >> '${calls}'\n`);
+  const listed = join(dir, "runs");
+  writeFileSync(listed, runs.map(run => JSON.stringify(run)).join("\n"));
+  writeFileSync(
+    join(dir, "gh"),
+    `#!/bin/sh\nprintf '%s\\n' "$*" >> '${calls}'\ncase "$*" in *"/runs?branch="*) cat '${listed}' ;; esac\n`
+  );
   chmodSync(join(dir, "gh"), 0o755);
   const output = join(dir, "output");
   writeFileSync(output, "");
+  const summary = join(dir, "summary");
+  writeFileSync(summary, "");
   writeFileSync(calls, "");
   const action = load(read(".github/actions/superseded-on-main/action.yml"));
   const step = action.runs.steps.find(entry => entry.id === "ask");
@@ -126,6 +134,8 @@ function ask({ event, ref }) {
     env: {
       PATH: `${dir}:${process.env.PATH}`,
       GITHUB_OUTPUT: output,
+      GITHUB_STEP_SUMMARY: summary,
+      GITHUB_SERVER_URL: "https://github.com",
       EVENT: event,
       REF: ref,
       WORKFLOW: "ci.yml",
@@ -137,7 +147,7 @@ function ask({ event, ref }) {
     },
   });
   if (result.status !== 0) throw new Error(`the step failed: ${result.stderr}`);
-  return { outputs: readFileSync(output, "utf8"), calls: readFileSync(calls, "utf8"), stdout: result.stdout };
+  return { outputs: readFileSync(output, "utf8"), calls: readFileSync(calls, "utf8"), stdout: result.stdout, summary: readFileSync(summary, "utf8") };
 }
 
 describe("which pushes superseded-on-main asks about", () => {
@@ -159,5 +169,26 @@ describe("which pushes superseded-on-main asks about", () => {
       expect(calls, `${event} ${ref}`).toBe("");
       expect(outputs, `${event} ${ref}`).toBe("superseded=false\nlast_tested_sha=\n");
     }
+  });
+});
+
+describe("what a superseded run says about itself", () => {
+  const NEWER_SHA = "b".repeat(40);
+
+  it("warns that nothing was tested, naming the covering run and its commit, in an annotation and the job summary", () => {
+    const newer = { n: 8, sha: NEWER_SHA, id: 51231744563, status: "queued", conclusion: null };
+    const { outputs, stdout, summary } = ask({ event: "push", ref: "refs/heads/dev", runs: [newer] });
+    expect(outputs).toBe("superseded=true\nlast_tested_sha=\n");
+    expect(stdout).toContain(`::warning title=Superseded; nothing tested here::superseded by run 51231744563 at ${NEWER_SHA}; nothing tested here`);
+    expect(summary).toContain("Superseded: nothing tested here");
+    expect(summary).toContain("https://github.com/nextlyhq/nextly/actions/runs/51231744563");
+  });
+
+  it("says nothing of the kind when the newer run was cancelled, since it covers nothing and this run tests", () => {
+    const cancelled = { n: 8, sha: NEWER_SHA, id: 51231744563, status: "completed", conclusion: "cancelled" };
+    const { outputs, stdout, summary } = ask({ event: "push", ref: "refs/heads/dev", runs: [cancelled] });
+    expect(outputs).toContain("superseded=false");
+    expect(stdout).not.toContain("::warning title=Superseded");
+    expect(summary).toBe("");
   });
 });

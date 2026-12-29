@@ -25,7 +25,7 @@ import type {
 import { assertSchemaLockHeld } from "../pipeline/schema-lock";
 
 import { pluginOfLedgerRow } from "./ledger-scope";
-import { standingOf } from "./migration-state";
+import { appliedFromOneRead, standingOf } from "./migration-state";
 import { newestEventsByFilename } from "./newest-event";
 import { asRepositoryDb, type RepositoryDb } from "./repository-db";
 
@@ -399,6 +399,14 @@ export class SchemaEventsRepository {
   async isFileApplied(filename: string): Promise<boolean> {
     const rows = await this.findFileApplies(filename);
     return standingOf(filename, rows).state === "applied";
+  }
+
+  /**
+   * `isFileApplied` for many files from one read of the ledger (`appliedFromOneRead`): for a pass
+   * that asks about each migration of a folder and records nothing between its questions.
+   */
+  appliedFileReader(): (filename: string) => Promise<boolean> {
+    return appliedFromOneRead(() => this.listFileApplies());
   }
 
   /** Find a row by id. */

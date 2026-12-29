@@ -129,6 +129,24 @@ describe("placementValueIssues", () => {
     ]);
   });
 
+  it("says which placement, component and property an unknown id is on, and what takes it off", () => {
+    const [issue] = placementValueIssues(
+      page({ ...placed({ subtitle: "Hi" }), name: "Top bar" } as BlockNode),
+      LOOKUP
+    );
+    expect(issue?.message).toBe(
+      'The placement "Top bar" (id "p1") of component "header" sets "subtitle", which that component does not expose. Remove "subtitle" from the placement\'s overrides, or expose the field on the component first.'
+    );
+    // A placement with no name of its own is named by its id.
+    const [unnamed] = placementValueIssues(
+      page(placed({ subtitle: "Hi" })),
+      LOOKUP
+    );
+    expect(unnamed?.message).toContain(
+      'The placement with id "p1" of component'
+    );
+  });
+
   it("keeps an unknown id and a wrongly typed value the stored page already held", () => {
     const stored = page(placed({ subtitle: "Hi", title: 42 }));
     expect(

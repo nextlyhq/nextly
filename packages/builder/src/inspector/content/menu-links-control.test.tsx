@@ -240,6 +240,14 @@ describe("the rows", () => {
     ).toBeTruthy();
   });
 
+  it("gives a typed link's address, cut short where it is long, as its tooltip", () => {
+    const href = "https://www.example.com/parts-and-service/financing-options";
+    render(<Host initial={[{ id: "x", label: "Financing", href }]} />);
+    const type = row("Financing").querySelector(".nx-form-fields__type");
+    expect(type?.textContent).toBe(href);
+    expect(type?.getAttribute("title")).toBe(href);
+  });
+
   it("reads where every picked page stands in one read, never one per page", async () => {
     const { findSitePages, asked } = sitePages(SITE);
     render(
@@ -298,6 +306,140 @@ describe("the rows", () => {
     expect(
       row("Services").querySelector(":scope > .nx-menu-links__standing")
     ).toBeNull();
+  });
+
+  it("says a link with no words is left out of the menu, and Write a label opens its row", async () => {
+    const { findSitePages } = sitePages(SITE);
+    render(
+      <Host
+        initial={[
+          { id: "typed", href: "/contact" },
+          page("about"),
+          { id: "labelled", href: "/faq", label: "FAQ" },
+        ]}
+        services={{ findSitePages }}
+      />
+    );
+    // The page's title stands in for an empty label: nothing to say there.
+    await screen.findByRole("button", { name: "Move About" });
+    expect(
+      row("About").querySelector(":scope > .nx-menu-links__standing")
+    ).toBeNull();
+    expect(
+      row("FAQ").querySelector(":scope > .nx-menu-links__standing")
+    ).toBeNull();
+    // A typed link with no label has nothing to be drawn with.
+    const typed = row("/contact");
+    expect(
+      within(typed).getByText(/No label · left out of the menu on the site/)
+    ).toBeTruthy();
+    fireEvent.click(
+      within(typed).getByRole("button", { name: "Write a label" })
+    );
+    const label = (await within(typed).findByLabelText(
+      "Label"
+    )) as HTMLInputElement;
+    // Its note says what an empty label does here: no page title stands in.
+    expect(
+      within(typed).getByText(
+        "Left empty, the link is left out of the menu on the site."
+      )
+    ).toBeTruthy();
+    expect(label.placeholder).toBe("");
+  });
+
+  it("says a picked page with no title and no label is left out too, with the same note", async () => {
+    const { findSitePages } = sitePages([
+      ...SITE,
+      {
+        collection: "pages",
+        id: "blank",
+        title: "  ",
+        path: "/blank",
+        published: true,
+      },
+    ]);
+    render(<Host initial={[page("blank")]} services={{ findSitePages }} />);
+    expect(
+      await screen.findByText(/No label · left out of the menu on the site/)
+    ).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Write a label" }));
+    expect(
+      await screen.findByText(
+        "Left empty, the link is left out of the menu on the site."
+      )
+    ).toBeTruthy();
+  });
+
+  it("says a link with nowhere to go is left out of the menu, and Add a link opens its row", async () => {
+    render(
+      <Host
+        initial={[
+          { id: "nowhere", label: "Contact" },
+          {
+            id: "opener",
+            label: "Services",
+            children: [{ id: "shop", label: "Shop", href: "/shop" }],
+          },
+          {
+            id: "empty-opener",
+            label: "Parts",
+            children: [{ id: "nowhere-child", label: "Engines" }],
+          },
+        ]}
+      />
+    );
+    const nowhere = row("Contact");
+    expect(
+      within(nowhere).getByText(/No link · left out of the menu on the site/)
+    ).toBeTruthy();
+    // A top link with a sub-link drawn opens it by its label: it is drawn.
+    expect(
+      row("Services").querySelector(":scope > .nx-menu-links__standing")
+    ).toBeNull();
+    // One whose every sub-link is left out is left out with them.
+    expect(
+      within(row("Parts")).getAllByText(
+        /No link · left out of the menu on the site/
+      )
+    ).toHaveLength(2);
+    fireEvent.click(
+      within(nowhere).getByRole("button", { name: "Add a link" })
+    );
+    expect(await within(nowhere).findByLabelText("Label")).toBeTruthy();
+  });
+
+  it("says nothing of a top link whose sub-link stands in by its typed address for a page that's gone", async () => {
+    const { findSitePages } = sitePages(SITE);
+    render(
+      <Host
+        initial={[
+          {
+            id: "opener",
+            label: "Services",
+            children: [page("deleted", { label: "Repairs", href: "/repairs" })],
+          },
+        ]}
+        services={{ findSitePages }}
+      />
+    );
+    // The sub-link's own row says its page is gone, once read.
+    expect(
+      await within(row("Repairs")).findByText(/Page not found/)
+    ).toBeTruthy();
+    // Its typed address is drawn in the page's place, so the dropdown is.
+    expect(
+      row("Services").querySelector(":scope > .nx-menu-links__standing")
+    ).toBeNull();
+  });
+
+  it("says nothing of a picked page's label until the page is read", async () => {
+    const findSitePages = vi.fn(
+      () => new Promise<{ pages: SitePage[] }>(() => undefined)
+    );
+    render(<Host initial={[page("about")]} services={{ findSitePages }} />);
+    await waitFor(() => expect(findSitePages).toHaveBeenCalled());
+    expect(screen.queryByText(/No label/)).toBeNull();
   });
 
   it("says nothing of where pages stand when they couldn't be read", async () => {

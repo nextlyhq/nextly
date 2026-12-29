@@ -36,13 +36,12 @@ import type { DrizzleAdapter } from "@nextlyhq/adapter-drizzle";
 import { z } from "zod";
 
 import { container } from "../../di/container";
-import { isServicesRegistered } from "../../di/service-access";
-import { bootNameOf } from "../../plugins/plugin-consent";
-import { pluginAdminSlug } from "../../plugins/plugin-slug";
 import {
-  bootedPlugins,
-  getHandlerConfig,
-} from "../../route-handler/handler-config";
+  bootedPluginLabels,
+  pluginDisplayLabel,
+  type BootedPluginLabel,
+} from "../../plugins/plugin-label";
+import { pluginAdminSlug } from "../../plugins/plugin-slug";
 import { NOTICES_TABLE } from "../../schemas/notices/table-name";
 import { PLUGIN_EVENT_DELIVERIES_TABLE } from "../../schemas/plugin-events";
 import { isSuperAdmin } from "../../services/lib/permissions";
@@ -121,60 +120,17 @@ export function pluginPagePath(plugin: string): string {
 }
 
 /**
- * The plugins this site booted with turned on, by name, each with the label
- * the admin shows it by; or `undefined` before anything has booted, when
- * there is no plugin list to ask. Every boot publishes its plugin list, after
- * its config transformers ran, in the app and in a command alike, so a start
- * without a plugin is known as soon as it has booted. A plugin turned off
- * (`enabled: false`) registers no subscribers, so no later delivery can ever
- * fix its alerts: it counts as gone.
- *
- * The label is the sidebar's: a site's `admin.pluginOverrides` appearance laid
- * over the plugin's own, field by field as the admin's plugin list lays it,
- * then its label, else its name. The overrides are the route's config, so
- * where the route has not loaded it yet, a plugin is named by its own label.
- * Read here rather than through the admin's plugin list, which would bring
- * the whole plugin admin surface into the dispatcher for one string.
- */
-function configuredPlugins(): Map<string, BootedPlugin> | undefined {
-  if (!isServicesRegistered()) return undefined;
-  const overrides = getHandlerConfig()?.admin?.pluginOverrides;
-  return new Map(
-    bootedPlugins()
-      .filter(plugin => plugin.enabled !== false)
-      .map(plugin => {
-        // Shown as the admin shows it now, by its live name.
-        const appearance = {
-          ...plugin.admin?.appearance,
-          ...overrides?.[pluginAdminSlug(plugin.name)]?.appearance,
-        };
-        // Known by the name it booted under: what its subscribers, and so
-        // its alerts, are keyed by, though its `init` may rename it.
-        return [
-          bootNameOf(plugin),
-          { name: plugin.name, label: appearance.label || plugin.name },
-        ];
-      })
-  );
-}
-
-/** A booted plugin as the alert shows it: its live name and its label. */
-interface BootedPlugin {
-  name: string;
-  label: string;
-}
-
-/**
  * What the admin calls `plugin` now: its label, else its name; its name alone
- * before anything has booted.
+ * before anything has booted. The one reading, shared with every other place
+ * core names a plugin (`plugins/plugin-label`).
  */
 export function pluginLabelOf(plugin: string): string {
-  return configuredPlugins()?.get(plugin)?.label ?? plugin;
+  return pluginDisplayLabel(plugin);
 }
 
 /** The booted plugins' names, by the alert subject each is known by. */
-function bootedBySubject(): Map<string, BootedPlugin> | undefined {
-  const configured = configuredPlugins();
+function bootedBySubject(): Map<string, BootedPluginLabel> | undefined {
+  const configured = bootedPluginLabels();
   if (configured === undefined) return undefined;
   return new Map(
     [...configured].map(([plugin, booted]) => [pluginSubjectOf(plugin), booted])
@@ -341,7 +297,7 @@ export const PLUGIN_EVENT_ABANDONED_NOTICE: OperationalNoticeKind<AbandonedDeliv
       abandonedDeliveryWords(
         {
           ...data,
-          label: configuredPlugins()?.get(data.plugin)?.label ?? data.label,
+          label: bootedPluginLabels()?.get(data.plugin)?.label ?? data.label,
         },
         grouped ?? 1
       ),

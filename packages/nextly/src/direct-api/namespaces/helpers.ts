@@ -14,7 +14,9 @@ import { readsAsVisitor } from "../../auth/access/resolve-actor";
 import {
   scopeHoldsSuperAdmin,
   type AuthenticatedScope,
+  keyOfScope,
 } from "../../auth/authenticated-scope";
+import { actorOfKey, requestsKeyOf } from "../../auth/caller-scope";
 import {
   authorizeCaller,
   authorizeCallerForAny,
@@ -220,7 +222,8 @@ function runAsCallerInMemo<A extends DirectAPIConfig & RunAsPrincipal, R>(
  * owner's `user` so the operation can be authorized, and reading that as the
  * acting identity would put a person's name against a write they did not make
  * -- which is worse than an absent entry, because it is a plausible one. The
- * key's own id is not on this config, so the entry carries the type alone:
+ * key's own id goes with it where authentication made the scope. One built by
+ * hand belongs to no key, so the entry carries the type alone:
  * `RequestActor.id` is optional precisely so an actor can be named less
  * precisely rather than wrongly.
  */
@@ -231,12 +234,18 @@ export function directApiActor(
   // Read as the access check reads the call (`suppliedByCall`): a call naming a
   // user without a key is that person, not the instance's key, so the record
   // names whoever the check judged.
-  const config = mergeConfig(defaultConfig, suppliedByCall(args));
-  if (config.actor?.actorType === "apiKey") return { type: "apiKey" };
+  const access = callAccess(defaultConfig, args);
+  if (access.authenticatedScope?.actorType === "apiKey") {
+    return keyActor(access.authenticatedScope);
+  }
 
-  const id = config.user?.id;
+  const id = access.user?.id;
   return id ? { type: "user", id } : undefined;
 }
+
+/** A key as the actor of a change: by its id, where its scope belongs to one. */
+const keyActor = (scope: AuthenticatedScope): RequestActor =>
+  actorOfKey(scope) ?? { type: "apiKey" };
 
 /**
  * Every option of a Direct API call that says who is calling, under which
@@ -334,7 +343,8 @@ export function accessOptions(config: DirectAPIConfig): AccessOptions {
     enforceFieldAccess: config.enforceFieldAccess,
     fieldAccessUser: config.fieldAccessUser,
     trusted: config.trusted,
-    authenticatedScope: config.actor,
+    // A scope of another kind names no key, and the call is the person's.
+    authenticatedScope: isKeys(config.actor) ? config.actor : undefined,
     request: config.request,
   };
 }
@@ -350,13 +360,81 @@ export function accessOptions(config: DirectAPIConfig): AccessOptions {
  * user without naming a key is made as that person, not under the instance's
  * key: keeping the instance's scope while swapping the user would authorize
  * the call by grants that were never the new user's. A call that names
- * `user: undefined` names nobody, and is refused.
+ * `user: undefined` names nobody, and is refused. A call that forwards an
+ * `actor` it has none for names no key, as one that leaves it out.
  */
 export function suppliedByCall(args: DirectAPIConfig): DirectAPIConfig {
   const supplied: DirectAPIConfig = { ...args };
   if (supplied.overrideAccess === undefined) delete supplied.overrideAccess;
-  if ("user" in args && !("actor" in args)) supplied.actor = undefined;
+  if (supplied.actor === undefined || supplied.actor === null) {
+    delete supplied.actor;
+  }
+  if ("user" in args && !("actor" in supplied)) supplied.actor = undefined;
   return supplied;
+}
+
+/**
+ * Who a call is made as, over the instance's defaults: the one place a
+ * namespace reads its caller from.
+ *
+ * A call that names a key, its own or the instance's, is that key's. A checked
+ * call that names a person and no key, inside a request an API key made, is the
+ * request's key where the person is its owner, and is refused where it is
+ * somebody else ({@link requestsKeyOf}). Any other call is the person's it
+ * names, and a trusted one is left as it is.
+ */
+export function callAccess(
+  defaultConfig: DirectAPIConfig,
+  args: DirectAPIConfig
+): AccessOptions {
+  return contentAccess(mergeConfig(defaultConfig, suppliedByCall(args)));
+}
+
+/**
+ * What a call on content is made as, over the config it was merged into: its
+ * access with the request's key where that key decides, so everything the
+ * service reads beside the entry (its relations, who may publish it) is asked
+ * of that key and not of the person who owns it.
+ */
+export function contentAccess(config: DirectAPIConfig): AccessOptions {
+  const access = accessOptions(config);
+  if (access.overrideAccess === true || access.authenticatedScope) {
+    return access;
+  }
+  const key = requestsKeyOf(access.user?.id);
+  return key === undefined ? access : { ...access, authenticatedScope: key };
+}
+
+/** {@link contentAccess} of a write, and the key it is recorded under, if one makes it. */
+export function writeAccess(
+  config: DirectAPIConfig
+): AccessOptions & { actor?: RequestActor } {
+  const access = contentAccess(config);
+  const actor =
+    access.overrideAccess === true
+      ? undefined
+      : actorOfKey(access.authenticatedScope);
+  return actor === undefined ? access : { ...access, actor };
+}
+
+/** Whether a scope is an API key's; one of another kind names no key. */
+function isKeys(scope: AuthenticatedScope | null | undefined): boolean {
+  return scope?.actorType === "apiKey";
+}
+
+/**
+ * The id of the key a call is made with where the request's own key decides,
+ * for an operation that names the key beside its scope. `undefined` where the
+ * call or the instance names a key, whose id the call gives itself.
+ */
+export function requestsKeyIdFor(
+  defaultConfig: DirectAPIConfig,
+  args: DirectAPIConfig
+): string | undefined {
+  if (isKeys(mergeConfig(defaultConfig, suppliedByCall(args)).actor)) {
+    return undefined;
+  }
+  return keyOfScope(callAccess(defaultConfig, args).authenticatedScope)?.keyId;
 }
 
 /**
@@ -407,9 +485,7 @@ export function checkedCaller(
   defaultConfig: DirectAPIConfig,
   args: DirectAPIConfig
 ): AuthContext | null {
-  const access = accessOptions(
-    mergeConfig(defaultConfig, suppliedByCall(args))
-  );
+  const access = callAccess(defaultConfig, args);
   if (access.overrideAccess === true) return null;
 
   const userId = access.user?.id;
@@ -425,17 +501,15 @@ export function checkedCaller(
 export type { RouteGrant };
 
 /**
- * The key scope a call is checked with: the instance's and the call's, read
- * as `checkedCaller` reads them, so a call naming a user without a key has
- * none. A write runs what it sets going under this, so a handler it starts
- * cannot use grants the call gave up.
+ * The key scope a call is checked with, read as `checkedCaller` reads it
+ * ({@link callAccess}). A write runs what it sets going under this, so a
+ * handler it starts cannot use grants the call gave up.
  */
 export function checkedScope(
   defaultConfig: DirectAPIConfig,
   args: DirectAPIConfig
 ): AuthenticatedScope | undefined {
-  return accessOptions(mergeConfig(defaultConfig, suppliedByCall(args)))
-    .authenticatedScope;
+  return callAccess(defaultConfig, args).authenticatedScope;
 }
 
 /**
@@ -510,9 +584,7 @@ export async function checkMediaRead(
   defaultConfig: DirectAPIConfig,
   args: DirectAPIConfig
 ): Promise<void> {
-  const access = accessOptions(
-    mergeConfig(defaultConfig, suppliedByCall(args))
-  );
+  const access = callAccess(defaultConfig, args);
   if (
     access.overrideAccess === false &&
     access.authenticatedScope === undefined &&
@@ -658,7 +730,9 @@ export function createErrorFromResult(result: ServiceResultLike): NextlyError {
   // dropped on the way through the public envelope. The converter chains the
   // original back on as `cause` by reading it off the envelope, and the spread
   // below is what carries it there — it is an enumerable own property, so it
-  // survives into the object handed over.
+  // survives into the object handed over. The converter also copies the
+  // original's `logContext` under the keys given here, since a cause reaches
+  // the log as its name, message and stack only.
   return errorFromServiceEnvelope(result, {
     // The service's own text, kept for the operator. A code-less failure now
     // answers with a generic sentence, because its message may be a raw
@@ -1026,17 +1100,15 @@ export function buildMutationMessage(
  * reads them, so the row names who the call is authorized as. As a key, by
  * that user as its maker, when the effective scope is a key's; a call naming
  * a user without a key drops the instance's key scope, as it does for its
- * authorization. The scope carries no key id, so none is recorded. No user,
- * from the call or the instance, or one cleared by the call: null, recorded
- * as trusted server code's.
+ * authorization. The key's id goes with it where the scope belongs to one. No
+ * user, from the call or the instance, or one cleared by the call: null,
+ * recorded as trusted server code's.
  */
 export function directApiSecurityActor(
   defaultConfig: DirectAPIConfig,
   args: DirectAPIConfig
 ): SecurityActor | null {
-  const access = accessOptions(
-    mergeConfig(defaultConfig, suppliedByCall(args))
-  );
+  const access = callAccess(defaultConfig, args);
   const id = access.user?.id;
   if (id === undefined || id === null || String(id) === "") return null;
   const userId = String(id);
@@ -1044,7 +1116,7 @@ export function directApiSecurityActor(
     userId,
     actor:
       access.authenticatedScope?.actorType === "apiKey"
-        ? { type: "apiKey" }
+        ? keyActor(access.authenticatedScope)
         : { type: "user", id: userId },
   };
 }

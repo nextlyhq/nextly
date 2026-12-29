@@ -103,7 +103,7 @@ export const EVERY_NODE: RichTextValue = {
       {
         type: "video",
         provider: "youtube",
-        videoId: "abc123",
+        videoId: "dQw4w9WgXcQ",
         caption: "A video",
       },
       {

@@ -109,11 +109,13 @@ const METHODS = Object.keys({
   endAccountSessions: true,
   deactivateAccount: true,
   reactivateAccount: true,
+  accountStatus: true,
   visitorFrom: true,
   checkOrigin: true,
   returnPath: true,
   signInPath: true,
   cookieWrite: true,
+  linkCookie: true,
 } satisfies Record<keyof AccountsServer, true>);
 
 function isAccountsServer(value: unknown): value is AccountsServer {

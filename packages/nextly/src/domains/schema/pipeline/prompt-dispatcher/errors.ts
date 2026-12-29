@@ -19,10 +19,24 @@ const TTY_REQUIRED_ADVICE =
  * via `nextly migrate:create`.
  */
 export class TTYRequiredError extends Error {
-  constructor(detail: string) {
+  /**
+   * Every rename the refused confirmation would have asked about, for a caller that words the
+   * refusal its own way: the message lists only the first few, as text.
+   */
+  readonly renames: readonly RefusedRename[];
+
+  constructor(detail: string, renames: readonly RefusedRename[] = []) {
     super(`${TTY_REQUIRED_LEAD} ${detail} ${TTY_REQUIRED_ADVICE}`);
     this.name = "TTYRequiredError";
+    this.renames = renames;
   }
+}
+
+/** A column a refused confirmation would have asked to rename, on its table. */
+export interface RefusedRename {
+  tableName: string;
+  fromColumn: string;
+  toColumn: string;
 }
 
 /**
@@ -39,6 +53,20 @@ export function ttyRequiredDetail(message: string): string {
     detail = detail.slice(0, -TTY_REQUIRED_ADVICE.length);
   }
   return detail.trim();
+}
+
+/**
+ * The renames a `TTYRequiredError` in `err`'s cause chain carries, `err` itself first; none where
+ * there is no such error. Read through the chain because a SQLite apply runs in the adapter's
+ * transaction, which wraps what its work threw. Bounded, so a chain that loops back ends the search.
+ */
+export function ttyRequiredRenames(err: unknown): readonly RefusedRename[] {
+  let current: unknown = err;
+  for (let depth = 0; depth < 10 && current !== undefined; depth++) {
+    if (current instanceof TTYRequiredError) return current.renames;
+    current = current instanceof Error ? current.cause : undefined;
+  }
+  return [];
 }
 
 /**

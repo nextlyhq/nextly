@@ -1,3 +1,4 @@
+import { iconsTheAdminCannotDraw } from "@nextlyhq/plugin-sdk/testing/admin";
 import { describe, expect, it } from "vitest";
 
 import { group, select, text } from "nextly";
@@ -15,6 +16,11 @@ import { formBuilder } from "../plugin";
 const FORM_EDITOR_VIEW = "@nextlyhq/plugin-form-builder/admin#FormBuilderView";
 
 describe("form-builder contributes.admin (P5 dogfood)", () => {
+  it("names only icons the admin draws, for the rail and its menu item", () => {
+    // A name the admin's icon set lacks is drawn as its fallback, silently.
+    expect(iconsTheAdminCannotDraw(formBuilder().plugin)).toEqual([]);
+  });
+
   it("declares standalone main-rail placement with a single Forms identity", () => {
     const { plugin } = formBuilder();
     // Forms lives in the main rail: standalone placement + appearance, and
@@ -129,13 +135,18 @@ describe("the fields a host adds to submissions", () => {
         ],
       },
     });
-    expect(submissionExtensionFields(config)).toEqual([
+    expect(
+      submissionExtensionFields(config, submissionsCollection(config))
+    ).toEqual([
       { name: "priority", label: "Priority", type: "select" },
       { name: "source", label: "source", type: "text" },
     ]);
   });
 
   it("are none on a plain install", () => {
-    expect(submissionExtensionFields(formBuilder().config)).toEqual([]);
+    const { config } = formBuilder();
+    expect(
+      submissionExtensionFields(config, submissionsCollection(config))
+    ).toEqual([]);
   });
 });

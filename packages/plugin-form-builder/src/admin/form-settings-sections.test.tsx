@@ -96,7 +96,7 @@ function view(
   return { user: userEvent.setup(), fetchMock };
 }
 
-const save = () => screen.getByRole("button", { name: "Save", exact: true });
+const save = () => screen.getByRole("button", { name: "Save" });
 
 /** Picks `option` in the select named `name`. */
 async function pick(

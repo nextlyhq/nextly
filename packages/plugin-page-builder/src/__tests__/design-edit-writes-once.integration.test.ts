@@ -571,7 +571,7 @@ describe.each(getConfiguredTestDialects())(
       const stored = await boot();
       const { act, fireEvent, render, screen, waitFor, within } = ui.dom;
       render(createElement(Editor, { tab: "type" }));
-      const editor = await openRow(/^Heading,/, "Fonts and weights");
+      const editor = await openRow(/^Headings font,/, "Fonts and weights");
       act(() => {
         fireEvent.click(
           within(editor).getByRole("button", { name: /^Font, / })

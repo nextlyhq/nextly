@@ -46,6 +46,7 @@ import {
 import type { UseFormSetError, FieldValues } from "react-hook-form";
 
 import { toast } from "@admin/components/ui/toaster";
+import { noAnswerWords } from "@admin/lib/api/no-answer";
 import {
   parseServerErrorMessage,
   placeServerRefusal,
@@ -263,6 +264,7 @@ export function useCreateEntry<
       if (showToast && !placed.handled) {
         const message =
           placed.toastMessage ??
+          noAnswerWords(error) ??
           (parseServerErrorMessage(error) ||
             error.message ||
             "Failed to create entry");

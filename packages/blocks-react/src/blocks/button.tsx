@@ -18,6 +18,7 @@ import {
 import type { ReactElement, ReactNode } from "react";
 
 import type { BlockRenderArgs, PageContext } from "../context";
+import { drawLink } from "../link-element";
 
 import { INTERACTIVE } from "./categories";
 import { renderIconSvg } from "./icon";
@@ -201,11 +202,8 @@ export async function renderButton({
     );
   }
 
-  return (
-    <a {...shared} {...link}>
-      {content}
-    </a>
-  );
+  // A page of the site moves without a reload where the route turned it on.
+  return drawLink(ctx.link, { ...shared, ...link }, content);
 }
 
 /**

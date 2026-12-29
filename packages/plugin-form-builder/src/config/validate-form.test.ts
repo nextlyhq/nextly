@@ -204,3 +204,40 @@ describe("a set of checkboxes asking for a number of picks", () => {
     }
   });
 });
+
+describe("a hidden field filled from the page", () => {
+  const codes = (prefill: unknown, type = "hidden") =>
+    validateFormConfig({
+      name: "Lead",
+      slug: "lead",
+      fields: [
+        { type: "email", name: "email", label: "Email" },
+        { type, name: "campaign", label: "Campaign", prefill },
+      ],
+    } as unknown as FormConfig).errors.map(error => error.code);
+
+  it("takes every source the page can fill it from", () => {
+    expect(codes({ source: "query", param: "utm_campaign" })).toEqual([]);
+    expect(codes({ source: "query", param: "items[0].id" })).toEqual([]);
+    for (const source of ["path", "title", "url", "referrer"]) {
+      expect(codes({ source }), source).toEqual([]);
+    }
+  });
+
+  it("refuses a source it doesn't know, or an address parameter without a usable name", () => {
+    for (const prefill of [{ source: "cookie" }, "query", { param: "x" }]) {
+      expect(codes(prefill), JSON.stringify(prefill)).toEqual([
+        "PREFILL_SOURCE_INVALID",
+      ]);
+    }
+    for (const param of [undefined, "", "a b", "x".repeat(101), 7]) {
+      expect(codes({ source: "query", param }), String(param)).toEqual([
+        "PREFILL_PARAM_INVALID",
+      ]);
+    }
+  });
+
+  it("leaves another type's kept setting alone, which nothing reads", () => {
+    expect(codes({ source: "cookie" }, "text")).toEqual([]);
+  });
+});

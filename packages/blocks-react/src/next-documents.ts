@@ -16,6 +16,7 @@ import {
   type BlockDocument,
   type DefinitionsById,
   type LayoutRegion,
+  type StoredPageParts,
 } from "@nextlyhq/blocks-engine";
 import {
   cachedFind,
@@ -50,7 +51,7 @@ import { readerFor } from "./next-readers";
 import { effectiveLimits } from "./page-read-stages";
 
 /** An empty page, for a field that exists and holds no document yet. */
-function emptyDocument(): BlockDocument {
+export function emptyDocument(): BlockDocument {
   return { formatVersion: DOCUMENT_FORMAT_VERSION, kind: "page", nodes: [] };
 }
 
@@ -824,6 +825,8 @@ export async function layoutRegions(args: {
   budget: QueryBudget;
   /** As for {@link componentSource}: the embedded drafts this render may draw. */
   drafts?: () => Promise<EmbeddedDrafts>;
+  /** The site frame's own choice of parts, in place of the entry's (`regionsFor`). */
+  parts?: StoredPageParts;
 }): Promise<{
   regions: readonly LayoutRegion[];
   regionDefinitions: DefinitionsById;
@@ -837,6 +840,7 @@ export async function layoutRegions(args: {
   const regions = await regionsFor({
     provider,
     entry,
+    ...(args.parts === undefined ? {} : { parts: args.parts }),
     readRows: regionRowReader(
       config,
       {

@@ -135,6 +135,55 @@ export function reportMissingFromChain(
 }
 
 /**
+ * Next's record of the render under way, its work-unit store: one instance per process, which
+ * every copy of Next's server code shares (`getOrCreateGlobalAsyncLocalStorage`).
+ */
+export const NEXT_WORK_UNIT_STORE_ENTRY =
+  "next/dist/server/app-render/work-unit-async-storage.external.js";
+
+/** The store as nextly reads it: only its current value. */
+interface WorkUnitStorage {
+  getStore(): unknown;
+}
+
+// Loaded once: undefined until asked, null where it can't be read as nextly reads it.
+let workUnitStorage: WorkUnitStorage | null | undefined;
+
+function loadWorkUnitStorage(): WorkUnitStorage | null {
+  try {
+    const loaded = nodeRequire(
+      "next/dist/server/app-render/work-unit-async-storage.external.js"
+    ) as { workUnitAsyncStorage?: unknown } | null;
+    const storage = loaded?.workUnitAsyncStorage;
+    return typeof storage === "object" &&
+      storage !== null &&
+      typeof (storage as { getStore?: unknown }).getStore === "function"
+      ? (storage as WorkUnitStorage)
+      : null;
+  } catch {
+    // Next.js isn't installed here, or keeps the record elsewhere: a render nextly can't name.
+    return null;
+  }
+}
+
+/**
+ * What Next.js is drawing now, as its own record of the render names it: the `type` of its
+ * work-unit store (`"request"` for a render drawn for one visit, `"prerender"` for one kept for
+ * later visitors, `"cache"` inside a `"use cache"` function, ...). Undefined with no render under
+ * way, without Next.js, or where the installed release keeps its record in another shape: a
+ * caller takes that as a render it knows nothing about.
+ */
+export function nextRenderType(): string | undefined {
+  workUnitStorage ??= loadWorkUnitStorage();
+  const store = workUnitStorage?.getStore();
+  const type =
+    typeof store === "object" && store !== null
+      ? (store as { type?: unknown }).type
+      : undefined;
+  return typeof type === "string" ? type : undefined;
+}
+
+/**
  * `specifier`'s exports, or null when Next.js is not installed here. Any other
  * failure to load it is a real error, and is rethrown.
  */

@@ -581,7 +581,7 @@ describe.each(getConfiguredTestDialects())(
       );
     });
 
-    it("reports a pending change an unpublish would fold in, to a field the author may not write", async () => {
+    it("takes a document down whose pending change edits a field the author may not write", async () => {
       const t = await boot(dialect);
       const author = await mayRelease(t, await seedPlainAuthor(t));
       const id = await entry(t, "dossiers", "published");
@@ -591,42 +591,44 @@ describe.each(getConfiguredTestDialects())(
         id,
         data: { guarded: "secret", _overwrite: true } as never,
       });
-      const { releaseId, memberIds } = await releaseOf(t, author, [
+      const { releaseId } = await releaseOf(t, author, [
         { collection: "dossiers", id, action: "unpublish" },
       ]);
 
-      // The takedown itself, as the author, folds the pending change in and
-      // refuses the guarded field.
+      // The takedown writes the status alone and leaves the change pending, so
+      // there is nothing of the guarded field to refuse.
+      expect((await t.nextly.releases.readiness({ releaseId })).hard).toEqual(
+        []
+      );
+      await t.nextly.releases.schedule({
+        id: releaseId,
+        at: LATER,
+        timezone: "UTC",
+      });
+
+      // The takedown itself, as the author.
       const authorUser = (await t.nextly.users.findByID({
         id: author,
       })) as unknown as { email: string };
-      await expect(
-        t.nextly.update({
+      await t.nextly.update({
+        collection: "dossiers" as never,
+        id,
+        data: { status: "draft", _overwrite: true } as never,
+        locale: "*",
+        overrideAccess: false,
+        user: { id: author, email: authorUser.email, roles: [] },
+      } as never);
+      const read = (draft: boolean) =>
+        t.nextly.findByID({
           collection: "dossiers" as never,
           id,
-          data: { status: "draft", _overwrite: true } as never,
-          locale: "*",
-          overrideAccess: false,
-          user: { id: author, email: authorUser.email, roles: [] },
-        } as never)
-      ).rejects.toMatchObject({ code: "VALIDATION_ERROR" });
-
-      expect((await t.nextly.releases.readiness({ releaseId })).hard).toEqual([
-        expect.objectContaining({
-          memberId: memberIds[0],
-          code: "FIELD_NOT_PERMITTED",
-          detail: { fields: ["guarded"] },
-        }),
-      ]);
-      expect(
-        await problemsOf(
-          t.nextly.releases.schedule({
-            id: releaseId,
-            at: LATER,
-            timezone: "UTC",
-          })
-        )
-      ).toEqual([{ memberId: memberIds[0], code: "FIELD_NOT_PERMITTED" }]);
+          status: "all",
+          draft,
+        } as never) as unknown as Promise<Record<string, unknown>>;
+      const [row, pending] = [await read(false), await read(true)];
+      expect(row.status).toBe("draft");
+      expect(row.guarded).not.toBe("secret");
+      expect(pending.guarded).toBe("secret");
     });
 
     it("judges many collection documents' pending changes from batched reads, without a read per document", async () => {

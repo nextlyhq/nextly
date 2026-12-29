@@ -11,7 +11,7 @@
  *
  * @module components/features/entries/EntryForm/submit-outcome
  */
-import { apiErrorMessage } from "@admin/lib/api/parseApiError";
+import { failureWords } from "@admin/lib/api/no-answer";
 
 /** Why a submission stored nothing. */
 export type SubmitRefusal =
@@ -76,12 +76,12 @@ export const submitInvalid: SubmitOutcome = {
   message: "Some fields need attention before this can be saved.",
 };
 
-/** A request the server or the network refused, in the words the toast uses. */
+/** A request the server refused, in its words, or one it never answered. */
 export function submitFailed(error: unknown): SubmitOutcome {
   return {
     ok: false,
     reason: "failed",
-    message: apiErrorMessage(error, "The document couldn't be saved."),
+    message: failureWords(error, "The document couldn't be saved."),
   };
 }
 
@@ -106,6 +106,6 @@ export function deleteFailed(error: unknown): DeleteOutcome {
   return {
     ok: false,
     reason: "failed",
-    message: apiErrorMessage(error, "The document couldn't be deleted."),
+    message: failureWords(error, "The document couldn't be deleted."),
   };
 }

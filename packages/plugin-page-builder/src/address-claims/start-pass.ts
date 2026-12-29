@@ -181,10 +181,13 @@ export interface AddressStartupDeps {
  * (which keeps its own claims) leaves the next start skipping rather than
  * running again. When the mark cannot be removed the passes do not run: the
  * next start, finding the inputs still differ from it, tries again.
+ *
+ * @returns Whether the store is settled: the passes skipped, or every pass
+ *   settled everything.
  */
 export async function runAddressStartup(
   deps: AddressStartupDeps
-): Promise<void> {
+): Promise<boolean> {
   // Undefined when it cannot be read: there may be one to remove.
   const previous = await deps.mark.read().catch((error: unknown) => {
     deps.warn("Could not read when the address store was last settled.", {
@@ -201,7 +204,7 @@ export async function runAddressStartup(
     (await markNow(deps)) === previous
   ) {
     deps.skipped();
-    return;
+    return true;
   }
   if (previous !== null) {
     try {
@@ -211,9 +214,12 @@ export async function runAddressStartup(
         "Could not clear when the address store was last settled, so its start-up passes wait for the next start.",
         { error: String(error) }
       );
-      return;
+      return false;
     }
   }
+  // Whether every pass settled everything, so a failure past that point (the
+  // mark's write) costs the mark alone.
+  let settledAll = false;
   try {
     const complete = await deps.pages();
     // Releasing a removed collection's claims takes nothing a page is owed,
@@ -221,13 +227,19 @@ export async function runAddressStartup(
     // only once every page holds its address, which an entry could take.
     const swept = await deps.sweep();
     const settled = complete && (await deps.entries());
-    if (!(complete && swept && settled) || !deps.current()) return;
+    if (!(complete && swept && settled)) return false;
+    settledAll = true;
+    // A start a reload replaced settled the store all the same; only its mark
+    // is left to the start that replaced it.
+    if (!deps.current()) return true;
     const now = await markNow(deps);
     if (now !== null) await deps.mark.write(now);
+    return true;
   } catch (error) {
     deps.warn("Could not record that the address store is settled.", {
       error: String(error),
     });
+    return settledAll;
   }
 }
 

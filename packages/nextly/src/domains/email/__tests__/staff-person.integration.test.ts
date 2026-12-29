@@ -18,7 +18,7 @@ process.env.NEXTLY_SECRET =
   process.env.NEXTLY_SECRET ??
   "test-secret-must-be-at-least-32-characters-long!!";
 
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { NextlyError } from "../../../errors";
 import { runPostInitTasks } from "../../../init/post-init-tasks";
@@ -33,6 +33,7 @@ import {
   type TestDialect,
   type TestNextly,
 } from "../../../plugins/test-nextly";
+import { _resetEnvCache } from "../../../shared/lib/env";
 import type { AuthService } from "../../auth/services/auth-service";
 import { recipientDigest } from "../delivery-record";
 import { defineEmailProvider } from "../provider-definition";
@@ -51,11 +52,21 @@ let current: TestNextly | undefined;
 let ctx: PluginContext | undefined;
 const sent: string[] = [];
 
+// A reset or verification link needs the site's address, and with no
+// request being handled only NEXT_PUBLIC_APP_URL gives one: without it the
+// email is refused before it is sent. A placeholder, as a deployed site sets.
+beforeEach(() => {
+  vi.stubEnv("NEXT_PUBLIC_APP_URL", "http://localhost:3000");
+  _resetEnvCache();
+});
+
 afterEach(async () => {
   await current?.destroy();
   current = undefined;
   ctx = undefined;
   sent.length = 0;
+  vi.unstubAllEnvs();
+  _resetEnvCache();
 });
 
 /** Contributes a provider that accepts every message, and a template. */

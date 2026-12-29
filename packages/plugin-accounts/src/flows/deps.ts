@@ -43,7 +43,16 @@ export interface FlowDeps {
  * plugin's events to begin with its own name.
  */
 export interface AccountsEventPayloads {
-  /** An account is gone: other plugins remove or anonymise what they hold for it. */
+  /**
+   * An account is gone: other plugins remove or anonymise what they hold for
+   * it. Durable: subscribe with `ctx.events.onDurable` to be handed it at
+   * least once, retried after a handler fails or the server stops. What a
+   * handler does must be safe to run twice for the same account: the same
+   * event can come again, and an uninstall stopped part-way and run again
+   * announces its accounts again under new event ids, so de-duplicating on
+   * the event's id alone is not enough. A plain `ctx.events.on` listener
+   * hears it once, best-effort.
+   */
   "nextlyhq-plugin-accounts.account.deleted": { accountId: string };
   /** Staff, or the site's own code, deactivated an account: it signs in nowhere until reactivated. */
   "nextlyhq-plugin-accounts.account.deactivated": { accountId: string };
@@ -72,11 +81,39 @@ export const ACCOUNTS_EVENTS: readonly [
   "nextlyhq-plugin-accounts.invitation.accepted",
 ] as const satisfies ReadonlyArray<keyof AccountsEventPayloads>;
 
+/**
+ * The events the plugin declares durable: each is recorded with the work
+ * that emits it and handed to every `onDurable` subscriber at least once.
+ */
+export const ACCOUNTS_DURABLE_EVENTS: readonly [
+  "nextlyhq-plugin-accounts.account.deleted",
+] = [
+  "nextlyhq-plugin-accounts.account.deleted",
+] as const satisfies ReadonlyArray<(typeof ACCOUNTS_EVENTS)[number]>;
+
+export type AccountsDurableEvent = (typeof ACCOUNTS_DURABLE_EVENTS)[number];
+
+/** Whether `name` is one of the events the plugin declares durable. */
+export function isDurableEvent(name: string): name is AccountsDurableEvent {
+  return (ACCOUNTS_DURABLE_EVENTS as readonly string[]).includes(name);
+}
+
 export interface AccountsEvents {
+  /** Tells the process's listeners once the work commits, best-effort. */
   emit<K extends keyof AccountsEventPayloads>(
     name: K,
     payload: AccountsEventPayloads[K]
   ): void;
+  /**
+   * Records a durable event in `tx`, the transaction doing the work it
+   * reports, so it commits or rolls back with that work and then reaches
+   * every durable subscriber at least once.
+   */
+  emitDurable<K extends AccountsDurableEvent>(
+    name: K,
+    payload: AccountsEventPayloads[K],
+    options: { tx: PluginTransaction }
+  ): Promise<{ id: string }>;
 }
 
 export const MINUTE = 60_000;

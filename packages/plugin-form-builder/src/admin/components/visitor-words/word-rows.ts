@@ -102,6 +102,17 @@ export const WORD_GROUPS: readonly WordGroup[] = [
         label: "Couldn't send",
         description: "When a form couldn't be sent for any other reason.",
       },
+      {
+        key: "botCheckFailed",
+        label: "Spam check couldn't finish",
+        description:
+          "Beside a form whose spam check couldn't finish, so nothing was sent.",
+      },
+      {
+        key: "botCheckRetry",
+        label: "Run the spam check again",
+        description: "The button beside that message.",
+      },
     ],
   },
   {
@@ -136,6 +147,12 @@ export const WORD_GROUPS: readonly WordGroup[] = [
         key: "picksExactly",
         label: "Not the exact number of picks",
         description: `When a field needs an exact number of choices. ${MIN}`,
+      },
+      {
+        key: "fileTooLarge",
+        label: "File too large",
+        description:
+          "When a file is larger than its field takes. Use {size} for the limit.",
       },
     ],
   },

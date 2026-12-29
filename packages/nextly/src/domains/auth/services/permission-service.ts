@@ -655,9 +655,9 @@ export class PermissionService extends BaseService {
     meta?: {
       /**
        * Who declared it — a plugin name, or omitted for the framework's own
-       * per-collection seeds. Recorded so the admin can tell a plugin's custom
-       * permission from a content type's, rather than inferring one from the
-       * slug and inventing a collection that does not exist.
+       * seeds — so the admin tells a plugin's permission from a content type's.
+       * Its resource is the owner's own, which only this declaration registers:
+       * not looked up among system resources and entities, nor warned of.
        */
       owner?: string;
       /** Heading within the owner's section of the matrix. */
@@ -677,7 +677,7 @@ export class PermissionService extends BaseService {
     /** True if this call inserted a new row, false if a matching row already existed. */
     created: boolean;
   }> {
-    await this.validateResource(resource);
+    if (meta?.owner === undefined) await this.validateResource(resource);
     const declared = { action, resource, name, slug, description, meta };
     if (by === undefined) {
       const existing = await this.findByActionResource(action, resource);

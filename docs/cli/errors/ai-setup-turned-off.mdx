@@ -1,0 +1,24 @@
+---
+title: AI_SETUP_TURNED_OFF
+description: '`nextly ai setup` ran on a site where AI is turned off, by `NEXTLY_AI=off` or `ai: "off"` in its config, so nothing was changed.'
+---
+
+## Cause
+
+`nextly ai setup` ran on a site where AI is turned off, by `NEXTLY_AI=off` or `ai: "off"` in its config, so nothing was changed.
+
+AI is turned off by `NEXTLY_AI=off` in the environment or `ai: "off"` in the Nextly config, which wins over everything setup could change, so it changed nothing.
+
+## Fix
+
+- Remove `NEXTLY_AI=off` or `ai: "off"` to turn AI on.
+- Run `nextly ai setup` again.
+
+## Example
+
+```text
+✗ AI is turned off for this site, so `nextly ai setup` changed nothing.
+  Why:  AI is turned off by `NEXTLY_AI=off` in the environment or `ai: "off"` in the Nextly config, which wins over everything setup could change.
+  Next: Remove `NEXTLY_AI=off` or `ai: "off"` to turn AI on, then run `nextly ai setup` again.
+  Docs: https://nextlyhq.com/docs/cli/errors/ai-setup-turned-off  (AI_SETUP_TURNED_OFF)
+```

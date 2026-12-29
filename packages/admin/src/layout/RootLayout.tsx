@@ -1,8 +1,5 @@
 "use client";
-// `toast` comes from @nextlyhq/ui, not sonner directly: the Toaster mounted
-// below is ui's, and sonner keeps its queue in module state, so a toast
-// published into admin's own bundled copy would never reach that Toaster.
-import { PortalProvider, ShortcutProvider, toast } from "@nextlyhq/ui";
+import { PortalProvider, ShortcutProvider } from "@nextlyhq/ui";
 import { useQueryClient } from "@tanstack/react-query";
 import { ADMIN_ROBOTS } from "nextly/config";
 import type React from "react";
@@ -31,7 +28,6 @@ import {
 } from "../context/providers/ThemeProvider";
 import { RestartProvider } from "../context/RestartContext";
 import { RoutedPathnameContext } from "../context/RoutedPathnameContext";
-import { invalidateContentCaches } from "../hooks/schema-change-invalidation";
 import { useRouter } from "../hooks/useRouter";
 import { cn } from "../lib/utils";
 import LoginPage from "../pages/(auth)/login";
@@ -39,6 +35,7 @@ import { RouteLoadingOutline } from "../pages/route-loading-outline";
 
 import "../styles/globals.css";
 import { DashboardLayout } from "./DashboardLayout";
+import { announceSchemaRefresh } from "./schema-refresh-notice";
 
 const RestartOverlay = lazy(() =>
   import("../components/features/schema-builder/RestartOverlay").then(m => ({
@@ -60,10 +57,7 @@ function AdminAppContent({ nonce }: RootLayoutProps) {
   // Listen for external schema changes (code-first or another tab).
   // The fetcher detects X-Nextly-Schema-Version header bumps and dispatches this event.
   useEffect(() => {
-    const handler = () => {
-      toast.info("Schema updated externally, refreshing...");
-      invalidateContentCaches(queryClient);
-    };
+    const handler = () => announceSchemaRefresh(queryClient);
     window.addEventListener("nextly:schema-updated", handler);
     return () => window.removeEventListener("nextly:schema-updated", handler);
   }, [queryClient]);
@@ -105,6 +99,8 @@ function AdminAppContent({ nonce }: RootLayoutProps) {
     accessSubject,
     entityAccess,
     requiresBuilder,
+    superAdminOnly,
+    frame,
   } = route;
 
   // Wrap component with appropriate route guard
@@ -114,8 +110,11 @@ function AdminAppContent({ nonce }: RootLayoutProps) {
     // A private screen's code arriving shows the screen's outline, which is
     // also what it shows while its data loads, so the outline stays put.
     // The same while a lazily fetched route's code arrives (`lazyRoute`).
+    // A screen drawn on its own has no frame to outline.
     const routeOutline =
-      routeType === "private" ? <ScreenOutlineFor pathname={pathname} /> : null;
+      routeType === "private" && frame !== "solo" ? (
+        <ScreenOutlineFor pathname={pathname} />
+      ) : null;
     const suspended = (
       <Suspense fallback={routeOutline}>
         <RouteLoadingOutline.Provider value={routeOutline}>
@@ -133,32 +132,51 @@ function AdminAppContent({ nonce }: RootLayoutProps) {
     );
 
     if (routeType === "private") {
-      const content = requiredPermission ? (
-        <PermissionGuard
-          requiredPermission={requiredPermission}
-          subject={accessSubject}
-          entity={entityAccess}
-        >
-          {componentElement}
-        </PermissionGuard>
-      ) : (
-        componentElement
+      // Guarded where the route asks a grant, or asks for an owner.
+      const content =
+        requiredPermission || superAdminOnly ? (
+          <PermissionGuard
+            requiredPermission={requiredPermission ?? []}
+            superAdminOnly={superAdminOnly === true}
+            subject={accessSubject}
+            entity={entityAccess}
+          >
+            {componentElement}
+          </PermissionGuard>
+        ) : (
+          componentElement
+        );
+
+      // In the admin's column, scrolling on its own where the form is taller
+      // than the window.
+      const signIn = (
+        <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
+          <LoginPage />
+        </div>
       );
+
+      // A screen drawn on its own is signed in like any other, but outside
+      // the admin's frame: it draws its own bar. While the session is checked
+      // it shows nothing of the reader's, as the frame's outline shows
+      // nothing; a check the server holds long offers to try again.
+      if (frame === "solo") {
+        return (
+          <PrivateRoute signIn={signIn}>
+            {confirmed => (
+              <div className="h-full min-h-0 flex-1 overflow-y-auto">
+                {confirmed ? content : <SessionStallNotice />}
+              </div>
+            )}
+          </PrivateRoute>
+        );
+      }
 
       // One frame for both moments: while the session is checked it draws
       // the screen's outline and no data, and once the server confirms it,
       // the screen. The same layout element across both, so the frame is
       // never redrawn when the answer lands.
       return (
-        <PrivateRoute
-          signIn={
-            // In the admin's column, scrolling on its own where the form is
-            // taller than the window.
-            <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
-              <LoginPage />
-            </div>
-          }
-        >
+        <PrivateRoute signIn={signIn}>
           {confirmed => (
             <div className="flex-1 min-h-0 h-full overflow-hidden">
               <DashboardLayout sessionConfirmed={confirmed}>

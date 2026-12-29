@@ -20,6 +20,9 @@ const UNREACHABLE = new Set([
   "PROTOCOL_CONNECTION_LOST",
 ]);
 
+/** mysql2's code for a login it will not finish over a plain connection. */
+const PUBLIC_KEY_NEEDED = "PUBLIC_KEY_RETRIEVAL_NOT_ALLOWED";
+
 /** PostgreSQL's SQLSTATEs and MySQL's codes for a refused login. */
 const LOGIN_REFUSED = new Set([
   "28P01", // invalid_password
@@ -27,6 +30,12 @@ const LOGIN_REFUSED = new Set([
   "ER_ACCESS_DENIED_ERROR",
   "ER_DBACCESS_DENIED_ERROR",
   "ER_NOT_SUPPORTED_AUTH_MODE",
+  // mysql2's own: the server asked for a password it has not cached, which
+  // the driver sends only over TLS or with the server's key. A wrong
+  // password is never cached, so over a plain connection this is the answer
+  // to it, and the server's own refusal never comes. A right password the
+  // server has not cached since it started gets the same answer.
+  PUBLIC_KEY_NEEDED,
 ]);
 
 /** A query the server took and did not answer in time: reached, then stalled. */
@@ -81,9 +90,13 @@ export function failureMessage(
     case "login-refused":
       // MySQL answers this for a login without rights on the database, and
       // for a database that does not exist when the login may not see it.
-      return errorCode(error) === "ER_DBACCESS_DENIED_ERROR"
-        ? `${capitalise(at)} did not let this login use the database${target.database ? ` "${printable(target.database)}"` : ""}. Check that it exists and that the login may use it.`
-        : `${capitalise(at)} refused the login. Check the user name and password in the connection string.`;
+      if (errorCode(error) === "ER_DBACCESS_DENIED_ERROR") {
+        return `${capitalise(at)} did not let this login use the database${target.database ? ` "${printable(target.database)}"` : ""}. Check that it exists and that the login may use it.`;
+      }
+      if (errorCode(error) === PUBLIC_KEY_NEEDED) {
+        return `${capitalise(at)} refused the login over an unencrypted connection. Either the user name or password in the connection string is wrong, or this is the first login since the server started, which needs TLS (or allowPublicKeyRetrieval=true in the connection string, on a network you trust) until the server has cached it.`;
+      }
+      return `${capitalise(at)} refused the login. Check the user name and password in the connection string.`;
     case "no-answer":
       return `${capitalise(at)} let the installer in but did not answer in time. Check that it is not overloaded, and try again.`;
     case "database-missing":

@@ -9,7 +9,7 @@ import {
 } from "../storage/accounts";
 import { endAccountSessions } from "../storage/sessions";
 
-import { accountDeleted, reportAccountDeleted } from "./account-deleted";
+import { accountDeleted, accountDeletedInTransaction } from "./account-deleted";
 import type { FlowDeps } from "./deps";
 import { queueNotice } from "./mail";
 import { mintResetLink, queueResetLink } from "./reset-request";
@@ -209,7 +209,7 @@ async function deleteAccountByStaff(
         return false;
       await deps.core.secrets.voidFor({ subject: account.id }, { tx });
       if (!(await deleteAccount(tx, account.id))) return false;
-      await reportAccountDeleted(deps, tx, account.id);
+      await accountDeletedInTransaction(deps, tx, account.id);
       return true;
     }
   );

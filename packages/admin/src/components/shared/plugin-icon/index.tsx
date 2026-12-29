@@ -1,7 +1,7 @@
 import type React from "react";
 import { useState } from "react";
 
-import * as Icons from "@admin/components/icons";
+import { iconByName } from "@admin/components/icons/icon-by-name";
 import { resolvePluginIconFrom } from "@admin/lib/plugins/resolve-plugin-icon";
 import { cn } from "@admin/lib/utils";
 import type { PluginMetadata } from "@admin/types/branding";
@@ -95,11 +95,10 @@ export function PluginIconFrom({
     );
   }
 
-  const registry = Icons as unknown as Record<string, React.ElementType>;
   // An unknown lucide name resolves to nothing, so fall through to the
   // caller's fallback rather than rendering a hole. A plugin can name any
   // string here and the icon barrel only carries the icons this admin uses.
-  const Named = registry[source.name] ?? registry[fallback];
+  const Named = iconByName(source.name) ?? iconByName(fallback);
   if (!Named) return <span className={className} aria-hidden="true" />;
 
   return <Named className={className} />;

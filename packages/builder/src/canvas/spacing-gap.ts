@@ -87,11 +87,19 @@ function spacesWithGap(display: string): boolean {
  *   margin outranks it, so the gap does not reach this block.
  *
  * `ownerId` is the node whose gap it is: the container, or the loop around
- * the entry wrapper that holds the rule.
+ * the entry wrapper that holds the rule. `size` is the gap as the length the
+ * block sits apart by, or would without its own margin ("24px"): the margin
+ * the gap rule gives it, never the container's CSS `gap`, which differs where
+ * a Grid's gap stays behind as the Grid becomes a Stack on a smaller device.
+ * `undefined` where no block beside it, its text set alike, shows that length.
  */
 export type GapReading =
   | { readonly kind: "none" }
-  | { readonly kind: "gap" | "own"; readonly ownerId: string };
+  | {
+      readonly kind: "gap" | "own";
+      readonly ownerId: string;
+      readonly size: string | undefined;
+    };
 
 const NO_GAP: GapReading = { kind: "none" };
 
@@ -133,11 +141,76 @@ export function gapReadingOf(block: Element): GapReading {
   // is taken off; a margin there is the child's own.
   const held = view.getComputedStyle(holder);
   if (spacesWithGap(held.display)) return NO_GAP;
-  if (gapDecidesMargin(view, block, holder)) return { kind: "gap", ownerId };
+  const size = marginFromGap(view, block, holder);
+  if (size !== undefined) return { kind: "gap", ownerId, size };
+  const beside = gapBeside(view, block, holder);
+  if (beside !== undefined) return { kind: "own", ownerId, size: beside.size };
   // Taking out a gap of zero moves no margin either, and there is no gap for
   // the block's own to override. The compiler writes the container type's
-  // gap as `gap` on the container too, so its size is read there.
-  return isZeroLength(held.rowGap) ? NO_GAP : { kind: "own", ownerId };
+  // gap as `gap` on the container too, so a container with none says so.
+  return isZeroLength(held.rowGap)
+    ? NO_GAP
+    : { kind: "own", ownerId, size: undefined };
+}
+
+/**
+ * The gap as a block beside this one shows it: the container gives every
+ * block after the first the same gap, so one the gap does space has the
+ * length this one's own margin overrides. `undefined` where the gap spaces
+ * none of them.
+ *
+ * Read from a neighbour because the block's own rule cannot be taken out to
+ * look under it: taking its classes off, even for one synchronous read,
+ * restarts its animations. A gap in `em`, `lh` or `ch` is a different length
+ * on each block, so the size is said only where the two set their text alike
+ * ({@link sameTextMetrics}). A neighbour's margin equal to the container's CSS
+ * gap doesn't show the gap is the same length on both: a `1em` gap beside text
+ * of the container's size is equal too.
+ */
+function gapBeside(
+  view: Window,
+  block: Element,
+  holder: Element
+): { readonly size: string | undefined } | undefined {
+  for (const neighbour of block.parentElement?.children ?? []) {
+    if (neighbour === block) continue;
+    const size = marginFromGap(view, neighbour, holder);
+    if (size === undefined) continue;
+    const alike = sameTextMetrics(
+      view.getComputedStyle(neighbour),
+      view.getComputedStyle(block)
+    );
+    return { size: alike ? size : undefined };
+  }
+  return undefined;
+}
+
+/**
+ * The computed properties a length relative to a block's own text is measured
+ * by: its font size (`em`), line height (`lh`), and the font and the way its
+ * glyphs are laid (`ex`, `ch`, `cap`, `ic`). Every other length, one relative
+ * to the page's root, the viewport or a container around the blocks included,
+ * is the same on two blocks side by side.
+ */
+const TEXT_METRICS = [
+  "fontSize",
+  "lineHeight",
+  "fontFamily",
+  "fontWeight",
+  "fontStyle",
+  "fontStretch",
+  "fontSizeAdjust",
+  "fontVariationSettings",
+  "writingMode",
+  "textOrientation",
+] as const satisfies readonly (keyof CSSStyleDeclaration)[];
+
+/** Whether any one length is the same length on two blocks side by side. */
+function sameTextMetrics(
+  a: CSSStyleDeclaration,
+  b: CSSStyleDeclaration
+): boolean {
+  return TEXT_METRICS.every(name => a[name] === b[name]);
 }
 
 /**
@@ -154,18 +227,19 @@ function isZeroLength(value: string | undefined): boolean {
 }
 
 /**
- * Whether the gap is the rule deciding a block's block-start margin: whether
- * the margin changes while `holder` goes without the marker.
+ * A block's block-start margin where the gap is the rule deciding it, which
+ * the margin changing while `holder` goes without the marker says; else
+ * `undefined`.
  *
  * A block's own transition is held off meanwhile. One over its margin starts
  * from the margin it had, so the margin read without the gap would still be
  * the gap's, and a spaced block would read as having a margin of its own.
  */
-function gapDecidesMargin(
+function marginFromGap(
   view: Window,
   block: Element,
   holder: Element
-): boolean {
+): string | undefined {
   const style = view.getComputedStyle(block);
   const side = blockStartSide(style.writingMode);
   const margin = () => marginOn(view.getComputedStyle(block), side);
@@ -173,7 +247,7 @@ function gapDecidesMargin(
     const shown = margin();
     holder.classList.remove(CHILD_GAP_CLASS);
     try {
-      return margin() !== shown;
+      return margin() === shown ? undefined : shown;
     } finally {
       holder.classList.add(CHILD_GAP_CLASS);
       // Settled on the margin it had before its transition is let back.

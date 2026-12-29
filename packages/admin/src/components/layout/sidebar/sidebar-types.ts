@@ -3,9 +3,9 @@ import {
   LayoutDashboard,
   Languages,
   Image as ImageIcon,
+  PencilRuler,
   Settings,
   Puzzle,
-  ShieldAlert,
 } from "@admin/components/icons";
 import type { ActiveNavSection } from "@admin/constants/nav-sections";
 import { SIDEBAR_NAVIGATION } from "@admin/constants/navigation";
@@ -107,8 +107,9 @@ export const MAIN_MENU_ITEMS: MainMenuItem[] = [
   // because a translator's question is "what needs me, anywhere" — the page
   // exists precisely to cross collection boundaries, so filing it inside one
   // would hide the only view that does not belong to a single collection.
-  // Shown only on a site with more than one locale (`isMultilingual`), where
-  // there is something to translate.
+  // Shown only on a site with more than one locale, to a reader who may update
+  // at least one collection or Single with translated fields
+  // (`mayUseTranslations`): the page's work is for whoever can do it.
   {
     id: "translations",
     label: "Translations",
@@ -119,10 +120,13 @@ export const MAIN_MENU_ITEMS: MainMenuItem[] = [
   // People (Users, Roles) and Email live in the Settings panel, with no
   // top-level icon of their own.
   { id: "settings", label: "Settings", icon: Settings, href: ROUTES.SETTINGS },
+  // A pencil and ruler: the Builders are where the content model is drawn
+  // up. Not `ShieldAlert`, which is Settings › Roles' icon and reads as a
+  // warning.
   {
     id: "builders",
     label: "Builders",
-    icon: ShieldAlert,
+    icon: PencilRuler,
     href: ROUTES.BUILDER_COLLECTIONS,
   },
 ];
@@ -131,8 +135,22 @@ export const MAIN_MENU_ITEMS: MainMenuItem[] = [
 // entry is the only route to `/admin/plugins`, which is the installed-plugins
 // list; hiding it until a plugin exists leaves a new install unable to reach
 // that page at all.
-export const getFilteredMenuItems = (showBuilder: boolean): MainMenuItem[] =>
+// `buildersShown` is the reader's answer (`mayUseBuilders`): the builder on,
+// and the right to change the schema.
+export const getFilteredMenuItems = (buildersShown: boolean): MainMenuItem[] =>
   MAIN_MENU_ITEMS.filter(item => {
-    if (item.id === "builders" && !showBuilder) return false;
+    if (item.id === "builders" && !buildersShown) return false;
     return true;
   });
+
+/**
+ * The rail's entries for a reader: those `getFilteredMenuItems` keeps, with
+ * Builders leading where this reader may go (`buildersEntry`).
+ */
+export const railMenuItems = (builders: {
+  shown: boolean;
+  href: string;
+}): MainMenuItem[] =>
+  getFilteredMenuItems(builders.shown).map(item =>
+    item.id === "builders" ? { ...item, href: builders.href } : item
+  );

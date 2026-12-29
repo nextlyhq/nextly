@@ -9,6 +9,7 @@
  * Next.js's own reader.
  */
 import * as fs from "node:fs";
+import { deflateSync } from "node:zlib";
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -30,6 +31,26 @@ import { expireTags, publishTagExpiryLedger } from "../tag-expiry-view";
 const BUILT_AT = Date.UTC(2026, 10, 11, 9, 0, 0);
 const PAGE = { kind: "APP_PAGE", html: "<p>admin</p>", headers: {} };
 const SITE_STYLE = "nextly:single:site-style";
+
+/**
+ * A route's shell the build filled from another page: its header names the
+ * route alone, its postponed reads name the site style.
+ */
+function fallbackShell() {
+  const resumeData = JSON.stringify({
+    store: {
+      fetch: {},
+      cache: { styles: { entry: { value: "", tags: [SITE_STYLE] } } },
+      encryptedBoundArgs: {},
+    },
+  });
+  const postponed = '11["slug"]null';
+  return {
+    ...PAGE,
+    headers: { "x-next-cache-tags": "_N_T_/[[...slug]]/page" },
+    postponed: `${postponed.length}:${postponed}${deflateSync(resumeData).toString("base64")}`,
+  };
+}
 
 /** A ledger answering that each of `expired`'s tags expired when it says. */
 function ledgerSaying(expired: Record<string, number> = {}): TagExpiryLedger {
@@ -102,6 +123,18 @@ describe("a miss in a new process", () => {
     const handler = new IncrementalHandler({ fs, serverDistDir: "/app/.next" });
 
     expect(await handler.get("/nowhere", { kind: "APP_PAGE" })).toBeNull();
+  });
+
+  it("is expired by a write to what a fallback shell's reads name, though the shell's own tags do not", async () => {
+    const shell = fallbackShell();
+    built.read.mockResolvedValue({ lastModified: BUILT_AT, value: shell });
+    const handler = new IncrementalHandler({ fs, serverDistDir: "/app/.next" });
+    expect(
+      (await handler.get("/[[...slug]]", { kind: "APP_PAGE" }))?.value
+    ).toEqual(shell);
+
+    await expireTags([SITE_STYLE]);
+    expect(await handler.get("/[[...slug]]", { kind: "APP_PAGE" })).toBeNull();
   });
 
   it("is expired by a write made since the build", async () => {
@@ -194,6 +227,16 @@ describe("a miss while the start has not yet connected", () => {
     const handler = new IncrementalHandler({ fs, serverDistDir: "/app/.next" });
 
     expect(await handler.get("/admin", { kind: "APP_PAGE" })).toBeNull();
+  });
+
+  it("waits for a fallback shell whose reads name a content tag, though its own tags do not", async () => {
+    built.read.mockResolvedValue({
+      lastModified: BUILT_AT,
+      value: fallbackShell(),
+    });
+    const handler = new IncrementalHandler({ fs, serverDistDir: "/app/.next" });
+
+    expect(await handler.get("/[[...slug]]", { kind: "APP_PAGE" })).toBeNull();
   });
 
   it("is a miss when no start is under way to connect", async () => {

@@ -15,6 +15,7 @@ import { dirname, join } from "node:path";
 import { z } from "zod";
 
 import {
+  manifestArgs,
   runManager,
   viewArgs,
   type PackageManager,
@@ -106,32 +107,52 @@ export function registryFor(projectDir: string, name: string): string {
   return scoped ?? nearest("registry") ?? DEFAULT_REGISTRY;
 }
 
-/** The package's document, asked of the registry itself. */
-async function askRegistry(
+/** What the registry itself answered for a package's document. */
+type DocumentAnswer =
+  | { kind: "found"; document: unknown }
+  | { kind: "missing" }
+  | { kind: "unreadable"; why: string };
+
+/** The package's whole document, asked of the registry the project's `.npmrc` names. */
+async function fetchDocument(
   projectDir: string,
   name: string
-): Promise<RegistryAnswer> {
+): Promise<DocumentAnswer> {
   const registry = registryFor(projectDir, name).replace(/\/+$/, "");
   try {
     const response = await fetch(`${registry}/${name.replace("/", "%2f")}`, {
       headers: { accept: "application/json" },
     });
     if (response.status === 404) return { kind: "missing" };
-    const releases = response.ok
-      ? parseReleases(await response.json())
-      : undefined;
-    return releases === undefined
-      ? {
-          kind: "unreadable",
-          why: `${registry} answered ${String(response.status)} for ${name}`,
-        }
-      : { kind: "found", releases };
+    if (!response.ok) {
+      return {
+        kind: "unreadable",
+        why: `${registry} answered ${String(response.status)} for ${name}`,
+      };
+    }
+    return { kind: "found", document: await response.json() };
   } catch (error) {
     return {
       kind: "unreadable",
       why: `${registry} could not be reached: ${error instanceof Error ? error.message : String(error)}`,
     };
   }
+}
+
+/** The package's document, asked of the registry itself. */
+async function askRegistry(
+  projectDir: string,
+  name: string
+): Promise<RegistryAnswer> {
+  const answer = await fetchDocument(projectDir, name);
+  if (answer.kind !== "found") return answer;
+  const releases = parseReleases(answer.document);
+  return releases === undefined
+    ? {
+        kind: "unreadable",
+        why: `${registryFor(projectDir, name)} gave no versions for ${name}`,
+      }
+    : { kind: "found", releases };
 }
 
 /** What the registry holds for `name`, as the project's manager reads it. */
@@ -152,4 +173,78 @@ export async function releasesOf(
   // The manager's own answer could not be read: asked directly, which also
   // tells a package the registry lacks from a registry that is not there.
   return askRegistry(projectDir, name);
+}
+
+/** One release's peer ranges, or why they could not be read. */
+export type PeersAnswer =
+  | { kind: "found"; peers: Readonly<Record<string, string>> }
+  | { kind: "unreadable"; why: string };
+
+/**
+ * One release's manifest as a manager prints it (`manifestArgs`), or Yarn 1's wrapped one: its
+ * version, and its peer ranges where it declares any.
+ */
+const manifestSchema = z.object({
+  version: z.string(),
+  peerDependencies: z.record(z.string(), z.string()).optional(),
+});
+const manifestAnswerSchema = z.union([
+  manifestSchema,
+  z.object({ data: manifestSchema }).transform(wrapped => wrapped.data),
+]);
+
+/** A registry's own document of a package: each release's manifest, by version. */
+const versionsSchema = z.object({
+  versions: z.record(z.string(), z.unknown()),
+});
+
+/**
+ * The peer ranges `version`'s manifest declares (none where it declares none), or undefined where
+ * the answer is not that release's manifest: one naming another version answers nothing, so a
+ * range is never read off the wrong release.
+ */
+export function parsePeers(
+  answer: unknown,
+  version: string
+): Readonly<Record<string, string>> | undefined {
+  const read = manifestAnswerSchema.safeParse(answer);
+  if (!read.success || read.data.version !== version) return undefined;
+  return read.data.peerDependencies ?? {};
+}
+
+/**
+ * The peer ranges release `version` of `name` declares, as the project's manager reads them, or,
+ * where its answer can't be read, from the registry's document of the package. Unreadable where
+ * neither answers: the caller says so rather than guess.
+ */
+export async function releasePeersOf(
+  manager: PackageManager,
+  projectDir: string,
+  name: string,
+  version: string,
+  yarn: YarnKind = {}
+): Promise<PeersAnswer> {
+  const run = await runManager(
+    manager,
+    manifestArgs(manager, name, version, yarn),
+    projectDir
+  );
+  const peers =
+    run.status === 0 ? parsePeers(parsed(run.stdout), version) : undefined;
+  if (peers !== undefined) return { kind: "found", peers };
+  const answer = await fetchDocument(projectDir, name);
+  if (answer.kind === "unreadable") return answer;
+  const byVersion =
+    answer.kind === "found"
+      ? versionsSchema.safeParse(answer.document)
+      : undefined;
+  const fromDocument = byVersion?.success
+    ? parsePeers(byVersion.data.versions[version], version)
+    : undefined;
+  return fromDocument === undefined
+    ? {
+        kind: "unreadable",
+        why: `${registryFor(projectDir, name)} gave no manifest for ${name}@${version}`,
+      }
+    : { kind: "found", peers: fromDocument };
 }

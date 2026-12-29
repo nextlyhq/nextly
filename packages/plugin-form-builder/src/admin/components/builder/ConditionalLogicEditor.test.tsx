@@ -13,6 +13,7 @@
  * use for a DOM.
  */
 import { render, screen, cleanup } from "@testing-library/react";
+import type { ComponentProps } from "react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 
@@ -105,7 +106,12 @@ const subject = {
   },
 } as unknown as AnyFormField;
 
-function renderEditor(onUpdate: ReturnType<typeof vi.fn>, field = subject) {
+function renderEditor(
+  // Typed as the prop it stands in for: a bare `vi.fn()` type is also a
+  // constructor, which the prop does not take.
+  onUpdate: ComponentProps<typeof ConditionalLogicEditor>["onUpdate"],
+  field = subject
+) {
   render(
     <ConditionalLogicEditor
       field={field}

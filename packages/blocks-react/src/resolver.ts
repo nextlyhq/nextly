@@ -154,7 +154,12 @@ export type FormPostTaken =
       readonly refused: readonly FormRefusedAnswer[];
       readonly answers: Readonly<Record<string, readonly string[]>>;
     }
-  | { readonly kind: "go"; readonly location: string };
+  | {
+      readonly kind: "go";
+      readonly location: string;
+      /** Set where the send was accepted; absent for a closed or failing one. */
+      readonly sent?: true;
+    };
 
 /**
  * The page builder's `site-forms` service as an instance offers it (its

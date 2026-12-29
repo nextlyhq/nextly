@@ -336,7 +336,7 @@ export function setPlacementConfig(
  * the admin's one fresh-id maker (`freshId`) serves it.
  */
 export function newPlacementId(): string {
-  return freshId("placement");
+  return freshId();
 }
 
 /**

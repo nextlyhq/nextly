@@ -67,6 +67,10 @@ import {
   resetNoticeSettings,
   updateNoticeSetting,
 } from "../../api/notices";
+import {
+  getPluginSuperAdminEmails,
+  updatePluginSuperAdminEmail,
+} from "../../api/plugin-super-admin-emails";
 import { readOrGenerateRequestId } from "../../api/request-id";
 import { getSchemaJournal } from "../../api/schema-journal";
 import { getTranslationQueue } from "../../api/translation-queue";
@@ -258,6 +262,26 @@ export async function handleAIAccessRequest(
       return getAIAccess(req);
     case "PATCH":
       return updateAIAccess(req);
+    default:
+      return methodNotAllowed(req, ["GET", "PATCH"]);
+  }
+}
+
+/**
+ * Delegate a request about the emails plugins may send the site's owners to
+ * its handler, which manages its own auth and body
+ * (`/api/plugin-super-admin-emails`, @experimental): GET lists them and
+ * PATCH turns one off or on.
+ */
+export async function handlePluginSuperAdminEmailsRequest(
+  req: Request,
+  httpMethod: string
+): Promise<Response> {
+  switch (httpMethod) {
+    case "GET":
+      return getPluginSuperAdminEmails(req);
+    case "PATCH":
+      return updatePluginSuperAdminEmail(req);
     default:
       return methodNotAllowed(req, ["GET", "PATCH"]);
   }

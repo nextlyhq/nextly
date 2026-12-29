@@ -34,13 +34,21 @@ import {
   copiedFromOf,
   type SourceReadCopy,
 } from "../../domains/collections/services/copied-from";
+import { instanceHeld } from "../../domains/field-groups/one-instance";
 import {
   extractFieldGroupReferences,
   isFieldGroupFieldType,
 } from "../../domains/field-groups/storage/field-group-field-type";
 import { readFieldGroupType } from "../../domains/field-groups/storage/field-group-type-key";
 import { getFieldType } from "../../domains/schema/field-types/field-type-registry";
-import { numberFieldStoresFractions } from "../../domains/schema/services/field-column-descriptor";
+import {
+  numberFieldStoresFractions,
+  type SupportedDialect,
+} from "../../domains/schema/services/field-column-descriptor";
+import {
+  exactNumber,
+  keptByDouble,
+} from "../../domains/schema/value-conversion/value-readings";
 import type { ValidationPublicData } from "../../errors/public-data";
 import type {
   PluginFieldType,
@@ -50,8 +58,14 @@ import type {
   PluginStoredValuesTarget,
   PluginStoredValueTarget,
 } from "../../plugins/contributions";
-import { addressableFields } from "../addressable-fields";
+import { addressableFields, addressableFieldsOf } from "../addressable-fields";
 
+import {
+  decimalOrder,
+  isDecimalField,
+  isDecimalText,
+  isWellFormedDecimal,
+} from "./decimal-text";
 import { detachedField } from "./detached-field";
 import { applyFieldDefaults } from "./field-defaults";
 import {
@@ -59,6 +73,8 @@ import {
   getFieldFunctions,
   storedAtThisLevel,
 } from "./field-level-registry";
+import { notAnInstance } from "./not-an-instance";
+import { isPlainObject } from "./plain-copy";
 
 export type ValidationIssue = ValidationPublicData["errors"][number];
 
@@ -66,7 +82,7 @@ export type ValidationIssue = ValidationPublicData["errors"][number];
 const MAX_REGEX_PATTERN_LENGTH = 200;
 
 /** The signature every concrete field-config `validate` narrows from. */
-export type CustomFieldValidator = (
+type CustomFieldValidator = (
   value: unknown,
   args: { data: Record<string, unknown>; req: Record<string, unknown> }
 ) => string | true | Promise<string | true>;
@@ -102,7 +118,31 @@ export interface ValidatableField {
   ): string | true | Promise<string | true>;
 }
 
-export interface ValidateEntryOptions {
+/**
+ * How a write is judged. Judging stored field group rows (`judgeComponentInstances`) needs the
+ * database the rows are on (`dialect`): on SQLite a row's decimal is a floating-point number, and
+ * its bounds are as exact as that number. Required there by the type, so no caller leaves it out.
+ */
+export type ValidateEntryOptions = ValidateEntryBase &
+  (
+    | { judgeComponentInstances: true; dialect: SupportedDialect }
+    | { judgeComponentInstances?: false; dialect?: SupportedDialect }
+  );
+
+/**
+ * The options that judge a write's stored field group rows (`judgeComponentInstances`) where
+ * `judge`, always naming the database they are on, as `ValidateEntryOptions` requires.
+ */
+export function judgingStoredRows(
+  judge: boolean,
+  dialect: SupportedDialect
+):
+  | { judgeComponentInstances: true; dialect: SupportedDialect }
+  | { dialect: SupportedDialect } {
+  return judge ? { judgeComponentInstances: true, dialect } : { dialect };
+}
+
+interface ValidateEntryBase {
   mode: "create" | "update";
   /** Request context forwarded to custom `validate` functions. */
   req?: Record<string, unknown>;
@@ -212,13 +252,21 @@ export interface ValidateEntryOptions {
   /** Set by the walk itself once it is inside a group or repeater's value. */
   insideContainer?: boolean;
   /**
+   * Whether the document is one field group's instance, which is a row of its
+   * own. Its decimals are read as their text, so that no digit is lost, and
+   * are taken back that way, judged by their digits. What a group or repeater
+   * in it holds is one JSON value, whose numbers are read as numbers.
+   */
+  fieldGroupRow?: boolean;
+  /**
    * Judge a top-level component's value against its own fields' rules too.
    * A component's instance is judged when it is written, so an ordinary write
    * leaves it to that write; a publish sets this, since a rule tightened since
    * the instance was saved is then judged as it goes live. Needs
-   * `componentFields` to resolve the top-level components.
+   * `componentFields` to resolve the top-level components. With it comes the database the rows are
+   * on (`dialect`, in `ValidateEntryOptions`): on SQLite a field group row's decimal is stored as a
+   * floating-point number (a REAL), so its bounds are as exact as that number (`decimalBoundIssues`).
    */
-  judgeComponentInstances?: boolean;
   /**
    * `false` leaves a component held in a group or repeater unjudged by its
    * own fields' rules too. A publish in a language whose component rules are
@@ -226,6 +274,12 @@ export interface ValidateEntryOptions {
    * ordinary write leaves it on, since nothing else judges such a component.
    */
   judgeContainedComponents?: boolean;
+  /**
+   * Set on the walk through an optional field group's one instance that nobody filled in
+   * ({@link untouchedOptionalInstance}). It counts as absent, so nothing in it is required; every
+   * other rule still judges what it holds.
+   */
+  untouchedInstance?: boolean;
 }
 
 /**
@@ -400,13 +454,21 @@ function rule(field: ValidatableField, key: string): unknown {
  * A field's numeric rule `key`, in either spelling (on the field or under
  * `validation`). Exported so a caller deciding whether a field can be left
  * empty reads the same rule this validator enforces.
+ *
+ * MySQL's driver hands a number beyond 9007199254740991 in a stored definition
+ * back as text: it is the same rule, so it counts as its number. Any other
+ * text, `"5"` too, is no rule.
  */
 export function numberRule(
   field: ValidatableField,
   key: string
 ): number | undefined {
   const v = rule(field, key);
-  return typeof v === "number" ? v : undefined;
+  if (typeof v === "number") return v;
+  if (typeof v !== "string" || exactNumber(v) === null) return undefined;
+  const read = Number(v);
+  const size = Math.abs(read);
+  return size > Number.MAX_SAFE_INTEGER && size < Infinity ? read : undefined;
 }
 
 /**
@@ -423,6 +485,126 @@ export function numberRule(
 function fieldJudgesFractions(field: ValidatableField): boolean {
   if (field.type !== "number") return false;
   return numberFieldStoresFractions(field);
+}
+
+/**
+ * Whether `value` is a decimal written as its text, judged as the number it names. A decimal
+ * column is exact, so its value may come back as text: from a read, from a version that holds
+ * what a read gave, or from a group an earlier release or an import stored that way, which a save
+ * then sends back. So wherever a decimal is judged, its text in the strict spelling
+ * (`isWellFormedDecimal`: a sign, digits, a fraction) is that number. A field group row's own
+ * decimal may also be spelled as SQLite reads a very small or large one back, with an exponent
+ * (`isDecimalText`), and only there. A list of decimals (`hasMany`) holds JSON numbers and takes no text.
+ */
+function readsAsDecimalText(
+  field: ValidatableField,
+  value: unknown,
+  options: ValidateEntryOptions
+): value is string {
+  if (!isDecimalField(field)) return false;
+  if (isWellFormedDecimal(value)) return true;
+  return (
+    options.fieldGroupRow === true &&
+    options.insideContainer !== true &&
+    isDecimalText(value)
+  );
+}
+
+/**
+ * What a field's own validator is handed for `value`, which is written for the number: a decimal
+ * read as its text is handed over as the number it names, as the same value typed into a form is,
+ * where that number is exactly the text. A longer one is handed over as its text, so the validator
+ * judges its every digit rather than a rounded number.
+ */
+function valueForValidator(
+  field: ValidatableField,
+  value: unknown,
+  options: ValidateEntryOptions
+): unknown {
+  return readsAsDecimalText(field, value, options) && keptByDouble(value)
+    ? Number(value)
+    : value;
+}
+
+/**
+ * The database whose REALs hold this document's decimals, for `decimalBoundIssues`: SQLite for a
+ * field group row's own decimals, which its numeric column keeps as a floating-point number. A
+ * decimal in a group or a repeater is JSON and keeps its text, exact on every database.
+ */
+function realDecimalsOn(
+  options: ValidateEntryOptions
+): SupportedDialect | undefined {
+  return options.fieldGroupRow === true && options.insideContainer !== true
+    ? options.dialect
+    : undefined;
+}
+
+/** Whether a whole number's digits fit SQLite's 64-bit INTEGER. */
+function fitsSqliteInteger(text: string): boolean {
+  const digits = BigInt(text);
+  return (
+    digits <= 9_223_372_036_854_775_807n &&
+    digits >= -9_223_372_036_854_775_808n
+  );
+}
+
+/**
+ * What a number, or a decimal's text, breaks of its field's bounds, judged by its digits against
+ * the bound's: past a bound by any digit is past it. A bound is a JavaScript number, read by its
+ * shortest spelling (`0.1` is 0.1). `dialect` names the database whose REALs hold the value, where
+ * they do (`realDecimalsOn`).
+ */
+function decimalBoundIssues(
+  field: ValidatableField,
+  value: number | string,
+  path: string,
+  label: string | undefined,
+  dialect: SupportedDialect | undefined
+): ValidationIssue[] {
+  const issues: ValidationIssue[] = [];
+  const min = numberRule(field, "min");
+  const max = numberRule(field, "max");
+  if (min !== undefined && pastBound(value, min, dialect) < 0) {
+    issues.push({
+      path,
+      code: "TOO_LOW",
+      message: `${label} must be at least ${min}.`,
+    });
+  }
+  if (max !== undefined && pastBound(value, max, dialect) > 0) {
+    issues.push({
+      path,
+      code: "TOO_HIGH",
+      message: `${label} must be at most ${max}.`,
+    });
+  }
+  return issues;
+}
+
+/**
+ * Where `value` stands to `bound`: below zero under it, zero at it, above zero over it.
+ *
+ * By the decimal's digits, never as a JavaScript number, which would take "1.0000000000000001"
+ * for 1 and let it past a maximum of 1 into an exact column. One with no digits to read is judged
+ * as the number it is, as before.
+ *
+ * Where SQLite keeps the value as a REAL (`dialect`: a field group row's own decimal), a text naming
+ * the bound's very double stores exactly the bound, and is at it: so the bound's own value, which
+ * SQLite reads back with digits of its own (`"0.0009859999999999999"` for 0.000986), always saves
+ * again untouched. Not a whole number written without a point that fits 64 bits: SQLite stores that
+ * one exactly, as an INTEGER. Every other value is judged by its digits.
+ */
+function pastBound(
+  value: number | string,
+  bound: number,
+  dialect: SupportedDialect | undefined
+): number {
+  const order = decimalOrder(value, bound) ?? Number(value) - bound;
+  if (order === 0 || dialect !== "sqlite" || typeof value !== "string") {
+    return order;
+  }
+  const storedAsInteger = /^-?\d+$/.test(value) && fitsSqliteInteger(value);
+  return !storedAsInteger && Number(value) === bound ? 0 : order;
 }
 
 /**
@@ -732,6 +914,8 @@ function requiredIsEnforced(
   path: string,
   options: ValidateEntryOptions
 ): boolean {
+  // An optional field group nobody filled in is absent, a password in it included.
+  if (options.untouchedInstance === true) return false;
   // A draft waits for publishing to be complete; see `draft`. A password is
   // the exception: no read returns a stored one, so publishing cannot see
   // whether it was ever given, and it is required of the draft that sets it.
@@ -758,6 +942,141 @@ function requiredIsEnforced(
  */
 export function isEmptyRequiredValue(value: unknown): boolean {
   return isEmpty(value);
+}
+
+/**
+ * Whether `value`, the instance a field group field holds, counts as absent: the field holds one
+ * instance, does not itself require it, and the instance holds nothing a person put there.
+ *
+ * A field group added to a collection reaches every existing entry empty, and the editor sends it
+ * as its form seeds it, each field blank or at its declared default. Judged as a value, a required
+ * field inside it refused every later save of those entries, though nobody had asked for the group.
+ * An optional group with nothing in it is absent instead, so its fields are required once it holds
+ * a value; a field that requires the group requires its fields always. A list's row is never
+ * absent: someone added it. Exported because three steps ask this one question: a held change
+ * leaves out a new instance nobody filled in, the instance write leaves one absent, and the entry's
+ * own walk asks nothing of one held in a group or repeater.
+ */
+export function untouchedOptionalInstance(
+  field: ValidatableField & { repeatable?: unknown },
+  value: unknown,
+  fields: readonly ValidatableField[]
+): boolean {
+  if (field.repeatable === true || isRequired(field)) return false;
+  return holdsNothingPut(instanceHeld(value), fields);
+}
+
+/** Whether an instance or a group's value holds only blanks and the defaults it was seeded with. */
+function holdsNothingPut(
+  value: unknown,
+  fields: readonly ValidatableField[]
+): boolean {
+  if (value === null || value === undefined) return true;
+  if (!isPlainObject(value)) return false;
+  // The fields stored on the instance, a group with no name contributing its own where it sits.
+  return addressableFieldsOf(fields).every(
+    field =>
+      typeof field.name !== "string" ||
+      isVirtualField(field) ||
+      // Its own value only: a field's name may be one every object inherits (`toString`).
+      leftAsSeeded(
+        field,
+        Object.hasOwn(value, field.name) ? value[field.name] : undefined
+      )
+  );
+}
+
+/**
+ * Whether a judging's issues are all required fields left empty: the one refusal a new field-group
+ * instance nobody filled in is spared, by staying absent. Asked of the issues as judged, before any
+ * is hidden from the writer. Exported for the instance write and the held change, which both ask.
+ */
+export function refusedOnlyForRequired(
+  issues: readonly ValidationIssue[]
+): boolean {
+  return issues.length > 0 && issues.every(issue => issue.code === "REQUIRED");
+}
+
+/**
+ * Whether one field's value is what the form seeds it with: nothing at all, its declared default,
+ * or, for a field declaring none, blank, an unticked box, or a group holding only those. Each field
+ * is held to its OWN default, so a box declared ticked that someone unticked holds a value, as does
+ * a default someone cleared. A field group placed inside is a value unless empty, as its own fields
+ * are not known here: the conservative answer, which keeps its required rules.
+ */
+function leftAsSeeded(
+  field: ValidatableField & { defaultValue?: unknown },
+  value: unknown
+): boolean {
+  // Left out, it holds nothing; an explicit null is a value judged against its default below.
+  if (value === undefined) return true;
+  const declared = declaredDefault(field);
+  if (declared !== undefined) {
+    // As the form seeds it (a list for a field holding many), or as declared, as a script sends it.
+    return (
+      isDeepStrictEqual(value, seededShapeOf(field, declared)) ||
+      isDeepStrictEqual(value, declared)
+    );
+  }
+  return blankForItsType(field, value);
+}
+
+/** The field types whose one value or list of values `hasMany` decides. */
+const HOLDS_ONE_OR_MANY = new Set([
+  "select",
+  "radio",
+  "relationship",
+  "upload",
+]);
+
+/**
+ * A declared default in the shape the editor's form seeds it, as the admin's form defaults do
+ * (`fromMultiplicityDefault` and `fromTextDefault`): a field holding many takes a list, a scalar
+ * default wrapped in one; a select, radio, relationship or upload holding one takes a list
+ * default's first entry. Any other field takes its default as declared. Exported so a test can hold
+ * it to the admin's seeding, which this package cannot import.
+ */
+export function seededShapeOf(
+  field: ValidatableField,
+  declared: unknown
+): unknown {
+  const many = field.hasMany === true;
+  if (field.type === "text" || HOLDS_ONE_OR_MANY.has(field.type)) {
+    if (many) {
+      if (Array.isArray(declared)) return declared;
+      return declared === "" ? [] : [declared];
+    }
+    if (field.type !== "text" && Array.isArray(declared)) {
+      return declared[0] ?? null;
+    }
+  }
+  return declared;
+}
+
+/**
+ * The default a field declares as a value, or `undefined` for none: a default written as a
+ * function is not known until it runs, so it counts as none, as does a declared `null`.
+ */
+function declaredDefault(
+  field: ValidatableField & { defaultValue?: unknown }
+): unknown {
+  const declared = field.defaultValue;
+  return declared === null || typeof declared === "function"
+    ? undefined
+    : declared;
+}
+
+/** Whether a value is what a field declaring no default starts as: blank, unticked, or a group of those. */
+function blankForItsType(field: ValidatableField, value: unknown): boolean {
+  if (isEmpty(value)) return true;
+  if (field.type === "checkbox" || field.type === "boolean") {
+    return value === false;
+  }
+  return (
+    field.type === "group" &&
+    Array.isArray(field.fields) &&
+    holdsNothingPut(value, field.fields)
+  );
 }
 
 function isEmpty(value: unknown): boolean {
@@ -1048,6 +1367,12 @@ async function validateFieldValue(
       for (let i = 0; i < singles.length; i++) {
         const v = singles[i];
         const p = values ? `${path}[${i}]` : path;
+        if (readsAsDecimalText(field, v, options)) {
+          issues.push(
+            ...decimalBoundIssues(field, v, p, label, realDecimalsOn(options))
+          );
+          continue;
+        }
         if (typeof v !== "number" || Number.isNaN(v)) {
           issues.push({
             path: p,
@@ -1078,22 +1403,9 @@ async function validateFieldValue(
             message: `${label} must be a whole number.`,
           });
         }
-        const min = numberRule(field, "min");
-        const max = numberRule(field, "max");
-        if (min !== undefined && v < min) {
-          issues.push({
-            path: p,
-            code: "TOO_LOW",
-            message: `${label} must be at least ${min}.`,
-          });
-        }
-        if (max !== undefined && v > max) {
-          issues.push({
-            path: p,
-            code: "TOO_HIGH",
-            message: `${label} must be at most ${max}.`,
-          });
-        }
+        issues.push(
+          ...decimalBoundIssues(field, v, p, label, realDecimalsOn(options))
+        );
       }
       break;
     }
@@ -1331,7 +1643,9 @@ async function validateFieldValue(
     // type's validator is: none for the default language.
     const locale = writtenLanguage(entryWriteOf(options));
     try {
-      const result = await customValidate(value, {
+      // A decimal's text goes over as its number only where that is exact.
+      const judged = valueForValidator(field, value, options);
+      const result = await customValidate(judged, {
         data,
         req: {
           ...(options.req ?? {}),
@@ -1517,11 +1831,7 @@ async function validateContainedComponents(
     // The component write refuses a value that is not an object, and none
     // reaches this one, so the shape is refused here or it is stored as sent.
     if (typeof instance !== "object" || Array.isArray(instance)) {
-      issues.push({
-        path: at,
-        code: "INVALID_TYPE",
-        message: "Component data must be an object.",
-      });
+      issues.push(notAnInstance(at));
       continue;
     }
     const slug =
@@ -1542,6 +1852,10 @@ async function validateContainedComponents(
     // defaults filled only to judge it, so they are filled again here.
     const storedRow =
       options.judgeComponentInstances === true && !options.insideContainer;
+    // One held in a group or repeater that nobody filled in asks for nothing: it is stored as sent,
+    // in that container's value. A stored row is judged as stored, its required fields included:
+    // the write leaves a new one nobody filled in absent, so one going live was written.
+    const nothingRequired = requiredWaitsFor(storedRow, field, instance, own);
     if (!storedRow) {
       applyFieldDefaults(filled, own, getFieldFunctions("fieldGroup", slug));
     }
@@ -1562,10 +1876,29 @@ async function validateContainedComponents(
         ...(storedRow ? withoutEntryWrite(options) : options),
         mode: "create",
         insideContainer: !storedRow,
+        fieldGroupRow: storedRow,
+        ...nothingRequired,
       },
       issues
     );
   }
+}
+
+/**
+ * The options that spare an instance held in a group or repeater its required rules where nobody
+ * filled it in. A stored row (`storedRow`) is spared nothing, nor is one sent with an id.
+ */
+function requiredWaitsFor(
+  storedRow: boolean,
+  field: ValidatableField,
+  instance: unknown,
+  own: readonly ValidatableField[]
+): Pick<ValidateEntryOptions, "untouchedInstance"> {
+  // One sent with an id names an instance, judged as the instance write judges one.
+  const named = isPlainObject(instance) && instance.id !== undefined;
+  return !storedRow && !named && untouchedOptionalInstance(field, instance, own)
+    ? { untouchedInstance: true }
+    : {};
 }
 
 /**

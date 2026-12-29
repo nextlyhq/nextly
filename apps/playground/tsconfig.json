@@ -53,6 +53,11 @@
       "nextly/field-catalog": [
         "../../packages/nextly/src/collections/fields/catalog.ts"
       ],
+      // And for the AI plugin, which names its roles and test codes from here,
+      // on the browser suite's server.
+      "nextly/ai-contract": [
+        "../../packages/nextly/src/domains/ai/ai-contract.ts"
+      ],
       "nextly/*": ["../../packages/nextly/src/*"],
       "@nextlyhq/adapter-drizzle": [
         "../../packages/adapter-drizzle/src/index.ts"

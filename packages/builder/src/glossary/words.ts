@@ -100,6 +100,36 @@ export function ownMarginOverridesGap(names: readonly string[]): string {
     : `${who} have their own margins, which override this gap.`;
 }
 
+/** The site's widths in Design › Spacing. */
+export const WIDTH_WORDS = {
+  // Beside Content width, the width a page's content takes unless a block
+  // says otherwise.
+  siteDefault: "Site default",
+} as const;
+
+/**
+ * Under a block's Width while a site width holds it: picked in Width, it is
+ * kept in Max width, where it is changed and taken away.
+ */
+export function heldInMaxWidth(name: string): string {
+  return `No wider than ${name}, set in Max width.`;
+}
+
+/**
+ * Said under a block's Margin where its own margin overrides the gap of the
+ * container holding it, the same rule the container's gap names it by
+ * ({@link ownMarginOverridesGap}), told from the block's side: "This block's
+ * own margin overrides the 24 px gap from Section." Without a size where the
+ * gap's is not known.
+ */
+export function marginOverridesGapFrom(
+  gap: string | undefined,
+  container: string
+): string {
+  const named = gap === undefined ? "gap" : `${gap} gap`;
+  return `This block's own margin overrides the ${named} from ${container}.`;
+}
+
 /** A block's size, set in one place. */
 export const SIZE_WORDS = {
   width: "Width",
@@ -870,9 +900,11 @@ export const MENU_WORDS = {
   open: "Open",
   noLinks: "No links",
   // The style groups for the link to the page a visitor is on, and for the
-  // link to the part of the site that page is in.
-  currentLink: "Current link",
-  currentPageLink: "Current page link",
+  // link to the part of the site that page is in (a link the page sits
+  // under: /blog while /blog/hello is read). Named for what each marks, so
+  // the two read apart; the stored keys and CSS variables keep their names.
+  currentPage: "Current page",
+  currentSection: "Current section",
 } as const;
 
 /** "5 links", "1 link", "No links": how many links a Menu holds. */
@@ -923,3 +955,24 @@ export function hideOnScreenSize(screenSize: string): string {
 export function showOnScreenSize(screenSize: string): string {
   return `Show on ${screenSize} · ${visitorsOn(screenSize)} will see it again`;
 }
+
+/**
+ * Why a control is held for a person whose role lacks the switch its change
+ * needs, one sentence per kind of change the server judges a page write by,
+ * each saying what the role can do and who to ask.
+ */
+export const ROLE_RIGHT_WORDS = {
+  content:
+    "Your role can't change words and images. Ask your designer to change them.",
+  structure:
+    "Your role can change words and images. Ask your designer to add or move blocks.",
+  layout:
+    "Your role can change words and images. Ask your designer to change the layout.",
+  customValues:
+    "Your role can pick the site's named values. Ask your designer to type a value of your own.",
+  code: "Your role can't edit code. Ask your designer to change it.",
+} as const;
+
+/** Why the Design panel is read-only for a role that can't change the site's design. */
+export const DESIGN_SYSTEM_RIGHT_WORDS =
+  "Your role can't change the site's design. Ask your designer to change it.";

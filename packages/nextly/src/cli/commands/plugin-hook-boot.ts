@@ -147,8 +147,9 @@ export async function withBootedPlugins<T>(
           }),
           appRoot: inputs.projectRoot,
         },
-        // `full` unless the command asks for a start that writes nothing of its own.
-        { mode: inputs.mode ?? "full" }
+        // `full` unless the command asks for a start that writes nothing of its own. Started
+        // only for the hooks, so a plugin leaves out work only a serving start can finish.
+        { mode: inputs.mode ?? "full", forPluginHooks: true }
       );
     };
     await (inputs.wrapBoot === undefined ? boot() : inputs.wrapBoot(boot));

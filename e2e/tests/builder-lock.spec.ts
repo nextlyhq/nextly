@@ -100,13 +100,13 @@ test.describe("two editors on one page", { tag: EVERY_DIALECT }, () => {
     await expect(block(page, "first")).toBeVisible({ timeout: 30_000 });
     // The canvas draws before the claim lands; a second editor arriving first
     // would claim the page themself.
-    await claimedBy(page.request, await homepage(page));
+    const holder = await claimedBy(page.request, await homepage(page));
 
     const other = await secondEditor(browser, page, baseURL);
     try {
       await arriveAtBuilder(other.page);
       await expect(
-        other.page.getByText(/is editing this document/)
+        other.page.getByText(`${holder} is editing this document.`)
       ).toBeVisible({ timeout: 30_000 });
       // Read-only: the page is drawn, the editor's toolbar is not.
       await expect(
@@ -186,13 +186,13 @@ test.describe("two editors on one page", { tag: EVERY_DIALECT }, () => {
     await freeDocument(page.request, "homepage");
     await openBuilder(page);
     await expect(block(page, "first")).toBeVisible({ timeout: 30_000 });
-    await claimedBy(page.request, await homepage(page));
+    const holder = await claimedBy(page.request, await homepage(page));
 
     const other = await secondEditor(browser, page, baseURL);
     try {
       await arriveAtBuilder(other.page);
       await expect(
-        other.page.getByText(/is editing this document/)
+        other.page.getByText(`${holder} is editing this document.`)
       ).toBeVisible({ timeout: 30_000 });
 
       // The first person saves a page with a section the second never read.

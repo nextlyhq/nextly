@@ -15,6 +15,7 @@ import { fileURLToPath } from "url";
 import { skillsVersion, skillsVersionIn } from "../lib/bundled-skills";
 import { EXACT_VERSION } from "../lib/exact-version";
 import { installedVersion } from "../lib/nextly-release";
+import type { CodingTool } from "../plan/values";
 
 import type { GeneratedFiles } from "./generated-files";
 
@@ -25,6 +26,31 @@ import type { GeneratedFiles } from "./generated-files";
  * checks a symbolic link out as a text file holding its target.
  */
 export const AGENT_SKILL_HOMES = [".agents/skills", ".claude/skills"] as const;
+
+/** One of {@link AGENT_SKILL_HOMES}. */
+export type AgentSkillHome = (typeof AGENT_SKILL_HOMES)[number];
+
+/** The folder each coding tool reads its skills from. */
+const SKILL_HOME_OF: Readonly<Record<CodingTool, AgentSkillHome>> = {
+  "claude-code": ".claude/skills",
+  codex: ".agents/skills",
+  // Cursor reads both; the shared folder serves it.
+  cursor: ".agents/skills",
+};
+
+/**
+ * The folders the skills go to for `agents`, in {@link AGENT_SKILL_HOMES}'
+ * order: only those the chosen tools read, as {@link SKILL_HOME_OF} gives them, so a
+ * project whose tools all read one folder has no other. Without a list, as
+ * when the skills are asked for with no tools named, both.
+ */
+export function skillHomesFor(
+  agents: readonly CodingTool[] | undefined
+): AgentSkillHome[] {
+  if (agents === undefined) return [...AGENT_SKILL_HOMES];
+  const read = new Set(agents.map(agent => SKILL_HOME_OF[agent]));
+  return AGENT_SKILL_HOMES.filter(home => read.has(home));
+}
 
 /** One skill as this CLI ships it: its folder name and every file in it. */
 export interface BundledSkill {
@@ -228,10 +254,11 @@ const SKILLS_DOCS = "https://nextlyhq.com/docs/guides/coding-agents";
 export async function writeAgentSkills(
   projectRoot: string,
   skills: BundledSkill[],
-  releaseTag: string
+  releaseTag: string,
+  homes: readonly AgentSkillHome[] = AGENT_SKILL_HOMES
 ): Promise<GeneratedFiles> {
   const report: GeneratedFiles = { written: [], changed: [], skipped: [] };
-  for (const home of AGENT_SKILL_HOMES) {
+  for (const home of homes) {
     for (const skill of skills) {
       const folder = `${home}/${skill.name}`;
       const blocked = await whyNotWritable(projectRoot, folder);

@@ -39,6 +39,7 @@ import { Link } from "@admin/components/ui/link";
 import { ROUTES } from "@admin/constants/routes";
 import { useBranding } from "@admin/context/providers/BrandingProvider";
 import { useDashboardStats } from "@admin/hooks/queries/useDashboardStats";
+import { builderLinkFor } from "@admin/lib/permissions/authorization";
 import type { StatsCardProps } from "@admin/types/dashboard/stats";
 
 function LoadingSkeleton() {
@@ -56,6 +57,12 @@ export const ProjectStatsGrid: React.FC = () => {
   const { data, isLoading, error } = useDashboardStats();
   const branding = useBranding();
   const localeCount = branding.locales?.locales.length ?? 1;
+  // The schema builder's screens refuse a reader who may not change the
+  // schema, so for them the model cards keep their figures without a link
+  // (`builderLinkFor`), as they do where no workspace answer is given.
+  const collectionsLink = builderLinkFor(branding, ROUTES.BUILDER_COLLECTIONS);
+  const fieldGroupsLink = builderLinkFor(branding, ROUTES.BUILDER_FIELD_GROUPS);
+  const singlesLink = builderLinkFor(branding, ROUTES.BUILDER_SINGLES);
 
   const stats: Pick<StatsCardProps, "title" | "value" | "icon" | "href">[] =
     useMemo(() => {
@@ -74,7 +81,7 @@ export const ProjectStatsGrid: React.FC = () => {
           title: "Entries",
           value: data.content.totalEntries,
           icon: <FileText className="h-5 w-5" />,
-          href: ROUTES.BUILDER_COLLECTIONS,
+          href: collectionsLink,
         },
         {
           title: "Media",
@@ -86,19 +93,19 @@ export const ProjectStatsGrid: React.FC = () => {
           title: "Models",
           value: data.content.contentTypes,
           icon: <Layers className="h-5 w-5" />,
-          href: ROUTES.BUILDER_COLLECTIONS,
+          href: collectionsLink,
         },
         {
           title: "Field Groups",
           value: data.fieldGroups,
           icon: <Puzzle className="h-5 w-5" />,
-          href: ROUTES.BUILDER_FIELD_GROUPS,
+          href: fieldGroupsLink,
         },
         {
           title: "Singles",
           value: data.singles,
           icon: <Globe className="h-5 w-5" />,
-          href: ROUTES.BUILDER_SINGLES,
+          href: singlesLink,
         },
         {
           title: "Users",
@@ -121,7 +128,7 @@ export const ProjectStatsGrid: React.FC = () => {
       return figures.flatMap(({ value, ...figure }) =>
         value === undefined ? [] : [{ ...figure, value }]
       );
-    }, [data, localeCount]);
+    }, [data, localeCount, collectionsLink, fieldGroupsLink, singlesLink]);
 
   return (
     <Card className="border-border bg-card/80 backdrop-blur-md rounded-lg overflow-hidden transition-all duration-500 hover:border-border">

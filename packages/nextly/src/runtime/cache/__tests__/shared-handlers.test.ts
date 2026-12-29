@@ -14,7 +14,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { setNextlyLogger } from "../../../observability/logger";
 import { applyCache, type UnstableCache } from "../cached-find";
 import IncrementalHandler from "../incremental-cache-handler";
-import { registerCachedRead, setCachedRead } from "../registered-read";
+import {
+  recordCacheComponents,
+  registerCachedRead,
+  setCachedRead,
+} from "../registered-read";
 import {
   noteCachedRead,
   publicReadLifetime,
@@ -46,6 +50,8 @@ beforeEach(() => {
 afterEach(() => {
   vi.unstubAllEnvs();
   setCachedRead(undefined);
+  // Registering the function also keeps the app's setting; forgotten with it.
+  recordCacheComponents(false);
   setNextlyLogger(undefined);
   reset();
 });

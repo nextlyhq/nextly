@@ -6,6 +6,8 @@ name: Cancel closed pull request runs
 # when a newer one joins it, and closing starts none, so this cancels them, for
 # every workflow at once. Runs of a push to `main` or `dev`, the merge queue
 # and schedules are never touched: see `scripts/cancel-closed-pull-request-runs.mjs`.
+# A run GitHub accepted a cancel for but left cancelling a minute later is
+# force-cancelled, since such a run can stay queued for hours, holding its place.
 #
 # The same job then deletes the Actions caches a closed pull request's runs
 # saved under its merge ref, which nothing reads once it is closed and which would

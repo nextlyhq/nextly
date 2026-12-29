@@ -235,5 +235,7 @@ export async function superAdminSession(
     }),
     process.env.NEXTLY_SECRET!
   );
-  return { cookie: `nextly_session=${token}` };
+  // With the admin's own origin, as its pages name it: a write the session
+  // makes from nowhere the site accepts is refused before it runs.
+  return { cookie: `nextly_session=${token}`, origin: "http://localhost" };
 }

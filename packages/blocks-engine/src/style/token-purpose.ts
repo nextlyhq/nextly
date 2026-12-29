@@ -9,10 +9,11 @@
  */
 
 /**
- * What a value is for: one kind of spacing, or any of them. Stored in a site's
- * data and in its exports, so a word here is never renamed.
+ * What a value is for: one kind of spacing, any of them, or the width of a
+ * block or a page's content. Stored in a site's data and in its exports, so a
+ * word here is never renamed.
  */
-export type TokenPurpose = "padding" | "margin" | "gap" | "any";
+export type TokenPurpose = "padding" | "margin" | "gap" | "any" | "width";
 
 /** Each of them, held to the type so neither can be added to alone. */
 const PURPOSES: Readonly<Record<TokenPurpose, true>> = {
@@ -20,6 +21,7 @@ const PURPOSES: Readonly<Record<TokenPurpose, true>> = {
   margin: true,
   gap: true,
   any: true,
+  width: true,
 };
 
 /**

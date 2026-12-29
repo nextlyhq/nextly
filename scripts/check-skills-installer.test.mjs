@@ -3,23 +3,32 @@
  * needs the network, so it is watched in its own CI job; what is decided here
  * is whether a given report and set of folders pass.
  */
-import { spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { execFileSync, spawnSync } from "node:child_process";
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
   GUIDE,
+  GUIDE_SOURCE,
   AGENT_HOMES,
   INSTALLER,
+  agentsIn,
   guideArguments,
   shellWords,
   installedHomes,
   installedSkills,
   installerFindings,
+  main,
   reportOf,
 } from "./check-skills-installer.mjs";
 
@@ -263,6 +272,110 @@ describe("the command itself", () => {
       }
     }
   );
+
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    vi.restoreAllMocks();
+  });
+
+  /*
+   * The installer is handed the guide's words, with the guide's source alone
+   * replaced by the checkout. A checkout holding a guide whose words are known
+   * here is checked, with an `npx` first on the PATH that records each word it
+   * is given and exits 127. The expected words are written out, not read back
+   * through the check's own parsing, so a word the check dropped, reordered or
+   * left as the guide's source fails here. A shell script, as above, so not on
+   * Windows.
+   */
+  it.skipIf(process.platform === "win32")(
+    "gives the installer the guide's words, with only the source replaced by the checkout",
+    () => {
+      const work = mkdtempSync(join(tmpdir(), "skills-installer-args-"));
+      try {
+        const base = join(work, "checkout");
+        mkdirSync(dirname(join(base, GUIDE)), { recursive: true });
+        // The check lists the checkout's files with git, as it lists this one's.
+        execFileSync("git", ["init", "-q", base]);
+        writeFileSync(
+          join(base, GUIDE),
+          `Install:\n\n\`\`\`bash\nnpx skills add '${GUIDE_SOURCE}' --skill '*' --agent claude-code -a codex --copy -y\n\`\`\`\n`
+        );
+        const bin = join(work, "bin");
+        const record = join(work, "installer-words");
+        mkdirSync(bin);
+        writeFileSync(
+          join(bin, "npx"),
+          `#!/bin/sh\nprintf '%s\\0' "$@" > "$INSTALLER_WORDS_FILE"\nexit 127\n`,
+          { mode: 0o755 }
+        );
+        vi.stubEnv("PATH", `${bin}${delimiter}${process.env.PATH ?? ""}`);
+        vi.stubEnv("INSTALLER_WORDS_FILE", record);
+        const stderr = vi.spyOn(console, "error").mockImplementation(() => {});
+
+        expect(main(base)).toBe(2);
+        // It ran the installer: the run's answer, not a refusal before it.
+        expect(stderr).toHaveBeenCalledWith(
+          expect.stringContaining(
+            `skills installer: NOT CHECKED — ${INSTALLER} exited 127`
+          )
+        );
+        expect(readFileSync(record, "utf8").split("\0").slice(0, -1)).toEqual([
+          "--yes",
+          INSTALLER,
+          "add",
+          base,
+          "--skill",
+          "*",
+          "--agent",
+          "claude-code",
+          "-a",
+          "codex",
+          "--copy",
+          "-y",
+          "--json",
+        ]);
+      } finally {
+        rmSync(work, { recursive: true, force: true });
+      }
+    }
+  );
+});
+
+describe("the agents the guide's command names", () => {
+  /*
+   * The pinned installer reads agents after `--agent` and after `-a`, each
+   * group up to the next option, and adds every group together. A reading of
+   * the first `--agent` group alone gives none for `-a`, and only the first
+   * group of several.
+   */
+  it.each([
+    [
+      "`-a` alone",
+      ["--skill", "*", "-a", "claude-code", "codex", "--copy"],
+      ["claude-code", "codex"],
+    ],
+    [
+      "two `--agent` groups",
+      ["--agent", "claude-code", "--copy", "--agent", "codex", "cursor", "-y"],
+      ["claude-code", "codex", "cursor"],
+    ],
+    [
+      "a mix of `--agent` and `-a`",
+      ["-a", "codex", "--skill", "*", "--agent", "claude-code", "--copy"],
+      ["codex", "claude-code"],
+    ],
+    [
+      "an agent named in two groups, once",
+      ["--agent", "codex", "-a", "codex", "claude-code", "--copy"],
+      ["codex", "claude-code"],
+    ],
+  ])("are every group's, added together, for %s", (_case, args, agents) => {
+    expect(agentsIn(args)).toEqual(agents);
+  });
+
+  it("are none for a command naming no agent in any group", () => {
+    expect(agentsIn(["--skill", "*", "--copy", "-y"])).toEqual([]);
+  });
 });
 
 describe("the folders the guide's command installs into", () => {
@@ -282,6 +395,16 @@ describe("the folders the guide's command installs into", () => {
     expect(installedHomes(["--agent", "claude-code", "--copy"])).toEqual([
       ".claude/skills",
     ]);
+  });
+
+  // A guide that writes `-a`, or names agents in several groups, is checked in full.
+  it("are those of every agent group, `-a` included", () => {
+    expect(installedHomes(["-a", "claude-code", "--copy"])).toEqual([
+      ".claude/skills",
+    ]);
+    expect(
+      installedHomes(["--agent", "codex", "--copy", "-a", "claude-code"])
+    ).toEqual([".agents/skills", ".claude/skills"]);
   });
 
   // Each is a command this cannot hold to what it wrote, so it is not run.

@@ -47,6 +47,7 @@ function single(
     editingLocale: null,
     mayEdit: true,
     writesRefused: false,
+    expectOwnChange: vi.fn(),
     document: { id: "single-1", _rev: "rev-7" },
     ...overrides,
   };
@@ -115,6 +116,21 @@ describe("a Single's view history", () => {
     expect(result.current.facts.documentId).toBeUndefined();
   });
 
+  it("is told which version a restore made, and waits for none where the restore named none", async () => {
+    const { wrapper } = withClient();
+    const expectOwnChange = vi.fn();
+    const { result } = renderHook(
+      () => useSingleViewHistory(single({ expectOwnChange })),
+      { wrapper }
+    );
+
+    await result.current.takeOwnChange(undefined);
+    expect(expectOwnChange).not.toHaveBeenCalled();
+
+    await result.current.takeOwnChange("rev-8");
+    expect(expectOwnChange).toHaveBeenCalledWith("rev-8");
+  });
+
   it("reads the restored draft back through the Single's document reads", async () => {
     const { invalidate, wrapper } = withClient();
     const { result } = renderHook(() => useSingleViewHistory(single()), {
@@ -158,9 +174,15 @@ describe("a collection entry's view history", () => {
     expect(result.current.readVersion).toBe("rev-2");
     expect(result.current.mayRestore).toBe(true);
 
-    await result.current.takeOwnChange();
+    // A restore that named no version it made is not guessed at.
+    await result.current.takeOwnChange(undefined);
+    expect(expectOwnChange).not.toHaveBeenCalled();
+
+    await result.current.takeOwnChange("rev-3");
 
     expect(expectOwnChange).toHaveBeenCalledTimes(1);
+    // Told which version the restore made, the only copy that is the author's.
+    expect(expectOwnChange).toHaveBeenCalledWith("rev-3");
     expect(invalidated(invalidate, entryKeys.detail("pages", "e1"))).toBe(true);
   });
 });

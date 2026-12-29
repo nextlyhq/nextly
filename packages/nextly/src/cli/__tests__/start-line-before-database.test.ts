@@ -179,8 +179,13 @@ async function run(args: readonly string[]): Promise<Run> {
 }
 
 describe("a command that may finish without a database starts with its own line", () => {
-  it("setup-token --generate says what it is doing and names no database", async () => {
-    const { lines, said, says } = await run(["setup-token", "--generate"]);
+  it("setup token --generate says what it is doing and names no database", async () => {
+    const { lines, said, says } = await run([
+      "setup",
+      "token",
+      "--generate",
+      "--reveal",
+    ]);
 
     expect(lines[0], said).toBe("Setting up the setup token...");
     // The run reached its answer, so the missing line is one it never printed.

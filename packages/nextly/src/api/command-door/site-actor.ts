@@ -7,7 +7,9 @@
  *   access level caps it apart from this, in the door's approval rules).
  * - An API key acts for its maker, held to the key's own grants and never
  *   its maker's: its scope is the one API key authentication made, and the
- *   Direct API is handed it as `actor`, as REST does.
+ *   Direct API is handed it as `actor`, as REST does. A key an admin marked
+ *   as an agent's is an agent's key: the policy's `agent-key` caller, and
+ *   its runs are recorded as an agent's.
  *
  * Whether a caller holds a permission is asked of the site's one access
  * decision, through `readAccessCaller` and `holdsPermissionAnswer`, the
@@ -31,7 +33,12 @@ import {
   getRBACService,
   readAccessCaller,
 } from "../../auth/entity-read-access";
+import { getService } from "../../di/service-access";
 import { Nextly } from "../../direct-api/nextly";
+import {
+  AGENT_KEY_AGENT,
+  apiKeyCallerKind,
+} from "../../domains/agent-access/caller/agent-key";
 import type { CommandDoorCredentialKind } from "../../domains/command-door/door-level";
 import { NextlyError } from "../../errors/nextly-error";
 import { CORE_OPERATIONS } from "../../operations/core";
@@ -45,8 +52,11 @@ import {
   type OperationRunCredential,
 } from "../../operations/run/activity";
 import type { RunCaller, SiteHandles } from "../../operations/run/request";
+import type { PluginDefinition } from "../../plugins/plugin-context";
+import { pluginOperationSources } from "../../plugins/plugin-operations";
 import { isSuperAdminOrRefuse } from "../../services/lib/permissions";
 
+import { apiKeysForRun } from "./api-keys-for-run";
 import type { CommandDoorCaller } from "./authenticate";
 import type { CommandDoorActor } from "./run";
 
@@ -64,14 +74,21 @@ interface Acting {
 function actingOf(caller: CommandDoorCaller): Acting {
   if (caller.kind === "api-key") {
     const { key } = caller;
+    const kind = apiKeyCallerKind(key.forAgent);
     return {
-      kind: "api-key",
+      kind,
       userId: key.userId,
       // The scope API key authentication made the key's own, as REST
       // builds it, super-admin authority included only where it was found.
       scope: apiKeyScopeFrom(key),
       roles: key.roles,
-      credential: { kind: "api-key", id: key.apiKeyId },
+      credential: {
+        kind,
+        id: key.apiKeyId,
+        // An agent's key names no agent and has no session: its runs are
+        // an agent's, acting for the key.
+        ...(kind === "agent-key" ? { agent: AGENT_KEY_AGENT } : {}),
+      },
     };
   }
   const { credential } = caller;
@@ -129,12 +146,13 @@ async function personOf(
   return { id: userId, name };
 }
 
-/** The run path's caller for `acting`, asked of the site's access decision. */
-function runCallerOf(
-  adapter: Pick<DrizzleAdapter, "getDrizzle">,
-  acting: Acting,
-  person: RunPerson
-): RunCaller {
+/**
+ * Whether the user `acting` names holds a stored permission, asked of the
+ * site's one access decision: a key on its own scope, a person by their roles.
+ */
+function holdsAs(
+  acting: Pick<Acting, "userId" | "roles" | "scope">
+): (permission: string) => Promise<boolean> {
   const reader = readAccessCaller({
     user: {
       id: acting.userId,
@@ -142,11 +160,34 @@ function runCallerOf(
     },
     ...(acting.scope === undefined ? {} : { authenticatedScope: acting.scope }),
   });
+  return permission =>
+    holdsPermissionAnswer(permission, reader, getRBACService());
+}
+
+/**
+ * Whether the person `userId` holds a stored permission now: the question a
+ * run of their command-line sign-in or agent pass asks (`holds` on its
+ * caller), for a page that must ask it before the run, such as the approval
+ * page before an approval.
+ *
+ * @experimental
+ */
+export function personHolds(
+  userId: string
+): (permission: string) => Promise<boolean> {
+  return holdsAs({ userId });
+}
+
+/** The run path's caller for `acting`, asked of the site's access decision. */
+function runCallerOf(
+  adapter: Pick<DrizzleAdapter, "getDrizzle">,
+  acting: Acting,
+  person: RunPerson
+): RunCaller {
   return {
     kind: "person",
     person,
-    holds: permission =>
-      holdsPermissionAnswer(permission, reader, getRBACService()),
+    holds: holdsAs(acting),
     // A key holds super-admin authority only where authentication found
     // it; a person, by their roles.
     isSuperAdmin: () =>
@@ -180,45 +221,71 @@ function siteFor(acting: Acting): SiteHandles {
 }
 
 /**
- * Who callers run as on the site whose database is `adapter`.
+ * Who callers run as on the site whose database is `adapter`. `approval`,
+ * given only for the server's run of an approved request, is named on each
+ * run's Activity row beside the credential.
  *
  * @experimental
  */
 export function siteActorFor(
   adapter: Pick<DrizzleAdapter, "select" | "getDrizzle">
-): (caller: CommandDoorCaller) => Promise<CommandDoorActor> {
-  return async caller => {
+): (
+  caller: CommandDoorCaller,
+  approval?: OperationRunCredential["approval"]
+) => Promise<CommandDoorActor> {
+  return async (caller, approval) => {
     const acting = actingOf(caller);
     const maker = await personOf(adapter, acting.userId);
     // A key's refusal names the key, which holds its own grants, not its
     // maker, who may hold more.
     const person =
-      acting.kind === "api-key"
+      acting.scope !== undefined
         ? { id: maker.id, name: `${maker.name}'s API key` }
         : maker;
     return {
       credential: acting.kind,
       caller: runCallerOf(adapter, acting, person),
       site: siteFor(acting),
-      activity: siteActivityLogFor(acting.credential),
+      activity: siteActivityLogFor(
+        approval === undefined
+          ? acting.credential
+          : { ...acting.credential, approval }
+      ),
+      // The person's keys, for an operation that hands a key over; none for a key's call.
+      apiKeys: apiKeysForRun(acting.userId, { ...acting.credential, approval }),
     };
   };
 }
 
-let assembled: Promise<OperationList> | undefined;
+/** What the list reads of the configuration a site started with: its plugins. */
+interface SitePlugins {
+  readonly plugins?: readonly PluginDefinition[];
+}
+
+/** Each started site's list, by the configuration it started with. */
+const assembled = new WeakMap<SitePlugins, Promise<OperationList>>();
 
 /**
- * The site's operation list, assembled once per process: core's operations.
- * A list that failed to assemble is assembled again on the next call.
+ * The site's operation list: core's operations, then those of each plugin the site started with
+ * and has not turned off, from their declarations. Assembled once for each configuration the site
+ * starts with, so a plugin turned off or removed leaves the list at the next start, and a list
+ * that failed to assemble is assembled again on the next call.
  *
+ * @param config - The configuration the running site started with, unless given.
  * @experimental
  */
-export function siteOperationList(): Promise<OperationList> {
-  assembled ??= assembleOperationList({ core: CORE_OPERATIONS }).catch(
-    (error: unknown) => {
-      assembled = undefined;
-      throw error;
-    }
-  );
-  return assembled;
+export function siteOperationList(
+  config: SitePlugins = getService("config")
+): Promise<OperationList> {
+  const known = assembled.get(config);
+  if (known !== undefined) return known;
+  const list = assembleOperationList({
+    core: CORE_OPERATIONS,
+    plugins: pluginOperationSources(config.plugins ?? []),
+  }).catch((error: unknown) => {
+    assembled.delete(config);
+    throw error;
+  });
+  assembled.set(config, list);
+  return list;
 }

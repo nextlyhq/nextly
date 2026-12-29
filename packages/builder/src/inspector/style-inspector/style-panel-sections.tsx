@@ -18,6 +18,11 @@ import {
 import { Accordion, AccordionContent, AccordionItem } from "@nextlyhq/ui";
 import * as React from "react";
 
+import {
+  useAllowedEdits,
+  type EditorAllowedEdits,
+} from "../../rights/editor-rights";
+import { styleSectionHeldForRole } from "../../rights/style-edit-kind";
 import type { ParentArrangement } from "../../styles/plain-layout";
 import type { StyleProvenance } from "../../styles/style-provenance";
 import { ChoiceLineSubject } from "../choice-line";
@@ -41,6 +46,8 @@ import {
   offersArrange,
 } from "./css-properties";
 import { FocalFrame } from "./focal-frame";
+import { NamedWidthLine } from "./named-width-line";
+import { NamedWidthPicks } from "./named-width-picks";
 import {
   ArrangeFields,
   arrangedAway,
@@ -160,34 +167,45 @@ export function StyleSections({
   // the same way.
   const css = sections.length === 0 ? undefined : arranged.extras;
   const { open, onOpenChange } = useTabFolds("style", styleFolds(placed, css));
+  // What the person's role lets them change: a section none of whose
+  // properties they may set is held, saying why.
+  const heldFor = useHeldReasons(readOnlyReason);
   return (
     <RevealedRows.Provider value={revealed}>
       <HeightChoicesOffered.Provider value={offersHeightChoices(placed)}>
-        <FocalFrame.Provider value={{ picture, position, fit }}>
-          <Accordion type="multiple" value={open} onValueChange={onOpenChange}>
-            {placed.map(section => (
-              <StyleSectionItem
-                // Keyed by group alone, so a closed section whose heading reads
-                // the same is kept as it is for the next block. What a field
-                // holds is keyed by node inside it (`SectionBody`).
-                key={section.key}
-                section={section}
-                open={open.includes(section.key)}
-                hidden={!sectionShown(match, "style", section.key)}
-                readOnlyReason={readOnlyReason}
-                {...surroundings}
-              />
-            ))}
-            {css === undefined ? null : (
-              <CssPropertiesSection
-                extras={css}
-                added={added}
-                readOnlyReason={readOnlyReason}
-                surroundings={surroundings}
-              />
-            )}
-          </Accordion>
-        </FocalFrame.Provider>
+        <NamedWidthPicks surroundings={surroundings}>
+          <FocalFrame.Provider value={{ picture, position, fit }}>
+            <Accordion
+              type="multiple"
+              value={open}
+              onValueChange={onOpenChange}
+            >
+              {placed.map(section => (
+                <StyleSectionItem
+                  // Keyed by group alone, so a closed section whose heading reads
+                  // the same is kept as it is for the next block. What a field
+                  // holds is keyed by node inside it (`SectionBody`).
+                  key={section.key}
+                  section={section}
+                  open={open.includes(section.key)}
+                  hidden={!sectionShown(match, "style", section.key)}
+                  {...heldFor(section.properties.map(each => each.property))}
+                  {...surroundings}
+                />
+              ))}
+              {css === undefined ? null : (
+                <CssPropertiesSection
+                  extras={css}
+                  added={added}
+                  readOnlyReason={
+                    heldFor(css.map(each => each.row.property)).readOnlyReason
+                  }
+                  surroundings={surroundings}
+                />
+              )}
+            </Accordion>
+          </FocalFrame.Provider>
+        </NamedWidthPicks>
       </HeightChoicesOffered.Provider>
     </RevealedRows.Provider>
   );
@@ -292,7 +310,38 @@ type StyleSectionItemProps = {
   hidden: boolean;
   /** Why every control is read-only. */
   readOnlyReason: string | undefined;
+  /**
+   * Why the person's role holds the section, said above its fields; the
+   * same sentence as `readOnlyReason` where it is the role that holds it.
+   */
+  roleReason?: string | undefined;
 } & StyleFieldSurroundings;
+
+/** A section's read-only reason, and its role's where the role holds it. */
+type HeldReasons = {
+  readOnlyReason: string | undefined;
+  roleReason: string | undefined;
+};
+
+/**
+ * A section's reasons by the properties it sets: a lock's reason where one
+ * holds the design, else the role's, where the person may set none of them.
+ */
+function useHeldReasons(
+  readOnlyReason: string | undefined
+): (properties: readonly string[]) => HeldReasons {
+  const allowed: EditorAllowedEdits = useAllowedEdits();
+  // A shared style is the site's design, held by its own permission and
+  // locks: the page's switches hold only a block's own styles.
+  const block = React.useContext(StyleTargetContext).kind === "block";
+  return properties => {
+    if (readOnlyReason !== undefined || !block) {
+      return { readOnlyReason, roleReason: undefined };
+    }
+    const roleReason = styleSectionHeldForRole(allowed, properties);
+    return { readOnlyReason: roleReason, roleReason };
+  };
+}
 
 /**
  * Whether a section draws nothing new: closed both times, it draws only its
@@ -330,6 +379,7 @@ const StyleSectionItem: React.NamedExoticComponent<StyleSectionItemProps> =
     open: _open,
     hidden,
     readOnlyReason,
+    roleReason,
     ...surroundings
   }: StyleSectionItemProps): React.JSX.Element {
     return (
@@ -349,6 +399,7 @@ const StyleSectionItem: React.NamedExoticComponent<StyleSectionItemProps> =
             key={surroundings.nodeId}
             section={section}
             readOnlyReason={readOnlyReason}
+            roleReason={roleReason}
             {...surroundings}
           />
         </AccordionContent>
@@ -396,6 +447,7 @@ function shownProperties(
 function SectionBody({
   section,
   readOnlyReason,
+  roleReason,
   orientation,
   nodeId,
   state,
@@ -427,16 +479,22 @@ function SectionBody({
   const { shown, arrange, widthRow } = useSectionRows(section, surroundings);
   const { revealed, reveal } = React.useContext(RevealedRows);
   return (
-    <SectionFields
-      sectionKey={section.key}
-      shown={shown}
-      widthRow={widthRow}
-      readOnly={readOnly}
-      surroundings={surroundings}
-      arrange={arrange}
-      revealed={revealed}
-      onReveal={reveal}
-    />
+    <>
+      {/* Why the person's role holds the section, above its fields. */}
+      {roleReason === undefined ? null : (
+        <p className="nx-inspector__held-reason">{roleReason}</p>
+      )}
+      <SectionFields
+        sectionKey={section.key}
+        shown={shown}
+        widthRow={widthRow}
+        readOnly={readOnly}
+        surroundings={surroundings}
+        arrange={arrange}
+        revealed={revealed}
+        onReveal={reveal}
+      />
+    </>
   );
 }
 
@@ -911,6 +969,8 @@ function ShownRow({
           {...surroundings}
         />
       )}
+      {/* Under Width where Size draws it; "Inside its parent" draws its own. */}
+      {property.property === WIDTH_PROPERTY ? <NamedWidthLine /> : null}
     </>
   );
 }

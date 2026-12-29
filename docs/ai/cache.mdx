@@ -1,0 +1,75 @@
+---
+title: Reused AI answers
+description: How @nextlyhq/plugin-ai keeps a cacheable task's answer and reuses it for the same request at no cost, who an answer is kept for, asking for a new result, the 90-day clean-up, clearing the cache, and its known limits.
+---
+
+> **Alpha (`0.x`) — `@experimental`.** The cache route may change between alpha releases. There is no admin screen for it yet.
+
+When a task declares `cacheable: true`, `@nextlyhq/plugin-ai` keeps the model's answer and reuses it when the same person runs the same task on the same request again. A reused answer costs nothing: the model isn't called, and the run's row in the [usage ledger](/docs/ai/usage) has the result `cached`, no tokens and a cost of zero, so no budget is charged for it. Tasks that don't declare `cacheable` are never cached.
+
+## When an answer is reused
+
+An answer is reused only when everything that could change it is the same. Its key is made of:
+
+- **the task**: its owner and its name together, so two plugins that each declare a task named `alt-text` never share an answer;
+- **the task's version**;
+- **the role, and the provider and model** the role is mapped to;
+- **the whole instruction part** of the request: the task's own instructions, the site's instructions for it, and the shape the answer must have;
+- **the whole data part** of the request: the run's input as the task's input shape read it, and the fields of the entry the task reads, as the person running it can read them, after every field the site never sends is left out;
+- **the person** the run is for.
+
+The key is made from the very request the model would be sent, after Nextly has checked the person may run the task and read the entry, and after the never-send rules are applied. So:
+
+- an answer is **only reused for the person it was made for**. Another person running the same task on the same entry gets an answer of their own, even when they can read exactly the same;
+- a person who can't read the entry is refused before any answer is looked up;
+- a field added to the never-send list changes the request, so an answer that included it is never reused;
+- any change to the entry's fields the task reads, to the task's instructions or version, to the site's instructions, or to the model a role is mapped to, means a new request, and the model is asked again.
+
+An old answer that no longer matches is never read again, and the clean-up removes it.
+
+Each reused answer goes through Nextly's own check of the task's output shape before it is used, as a new answer does. If the check refuses it, the run fails as it would for a new answer that doesn't match, and the kept answer is dropped, so the next run asks the model.
+
+## Asking for a new result
+
+A run can ask for a new answer even when one is kept, by passing `fresh: true`:
+
+```ts
+await nextly.ai.run({
+  user: { id: personId },
+  task: { owner: "@acme/media", name: "alt-text" },
+  input: { hint: "for the gallery" },
+  target: { collection: "posts", id: postId },
+  fresh: true,
+});
+```
+
+The model is asked, and its answer replaces the kept one for later runs. `fresh` is optional and false when left out. It changes nothing for a task that isn't cached.
+
+## The 90-day clean-up
+
+A kept answer stays for 90 days after it was last used; each run that reuses it starts the 90 days again. A nightly job removes answers unused for longer, in batches that fit the time a job is given, carrying on where it stopped.
+
+## Clearing the cache
+
+One route clears kept answers at once. It asks for "Manage AI settings", and answers under `/admin/api/plugins/@nextlyhq/plugin-ai`:
+
+| Route               | Body                                                         | Does                                                                                                        |
+| ------------------- | ------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------- |
+| `POST /cache/clear` | `{ "task": { "owner": "@acme/media", "name": "alt-text" } }` | removes every answer kept for that task, and no other task's, even one of the same name from another plugin |
+| `POST /cache/clear` | `{}`                                                         | removes every answer the site keeps                                                                         |
+
+It answers with the usual mutation envelope, `{ "message": "...", "item": { "entries": n } }`, where `item.entries` is how many answers it removed, and records the clear in the activity log, with who cleared, whether one task or the whole site, and how many answers went; never what any answer said.
+
+Clear the site's cache whenever kept answers should go before their 90 days are up: for example after removing a person, or after changing what someone may read.
+
+## What is kept, and where
+
+The cache holds the model's answer only, never the request or the content it was made from. Answers are kept in the `ai__cache` table. They go into the site's own backups, as the usage ledger does, so a restore brings them back; an export to another site never carries them.
+
+## Known limits
+
+- **A used-up budget also refuses a repeat.** Budgets are checked before anything is read or looked up, so when a budget is used up, a run is refused even if its answer is kept and would cost nothing.
+- **A removed person's answers stay until they age out.** Answers kept for a person are removed 90 days after they were last used, unless the cache is cleared sooner. No one else can be answered with them in the meantime.
+- **A fallback model's answer is never kept.** When a role's own model fails and its fallback answers, the answer is handed back but not kept, so a reused answer always comes from the model its key names.
+- **Large answers aren't kept.** An answer that takes more than 64 KiB as JSON (about 16,000 tokens of text, more than a task's answer usually is) is handed back but not kept, and the next run asks the model again.
+- **Answers are kept per person.** A task can't yet say its answer depends on its input alone; every answer is kept for the person it was made for, and each person's first run of a request calls the model.

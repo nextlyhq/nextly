@@ -107,7 +107,7 @@ function bodyWidths(page: Page): Promise<number[]> {
     .evaluateAll(bodies => bodies.map(body => body.clientWidth));
 }
 
-test("lists Text top to bottom at the panel's narrowest: fonts, text styles, default text, screen sizes, then the values", async ({
+test("lists Text top to bottom at the panel's narrowest: fonts, text styles, default text, word styles, screen sizes, then the values", async ({
   page,
 }) => {
   test.setTimeout(120_000);
@@ -129,15 +129,16 @@ test("lists Text top to bottom at the panel's narrowest: fonts, text styles, def
     .evaluateAll(sections =>
       sections.map(section => section.getAttribute("data-group"))
     );
-  expect(order.slice(0, 5)).toEqual([
+  expect(order.slice(0, 6)).toEqual([
     "font-roles",
     "text-styles",
     "site-text",
+    "word-styles",
     "fluid-range",
     "type",
   ]);
   // The font and weight values, where the site has some, come last.
-  expect(order.slice(5).every(group => group === "fonts")).toBe(true);
+  expect(order.slice(6).every(group => group === "fonts")).toBe(true);
   // Each link on its section's header row.
   const headOf = (name: string) =>
     panel.locator(".nx-vars__group-head").filter({
@@ -203,7 +204,10 @@ test("keeps its title, tabs and search in reach at the end of a long tab, with o
     list.evaluate(
       element => element.scrollHeight - element.clientHeight - element.scrollTop
     );
-  expect(await left(), "the tab is longer than its room").toBeGreaterThan(200);
+  expect(
+    await list.evaluate(element => element.scrollHeight - element.clientHeight),
+    "the tab is longer than its room"
+  ).toBeGreaterThan(200);
   await expect(async () => {
     await page.mouse.wheel(0, 2_000);
     expect(await left()).toBeLessThanOrEqual(1);
@@ -248,10 +252,10 @@ test("names its four tabs in order, each holding its own kind", async ({
   await expect(
     panel.getByRole("button", { name: /^Type scale, \d+$/ })
   ).toBeVisible();
-  // Spacing: spacing, radius, shadows and the content width, each its own
+  // Spacing: spacing, radius, shadows and the widths, each its own
   // group.
   await switchTo(page, "Spacing");
-  for (const heading of ["Spacing", "Radius", "Shadows", "Content width"]) {
+  for (const heading of ["Spacing", "Radius", "Shadows", "Widths"]) {
     await expect(
       panel.getByRole("button", { name: new RegExp(`^${heading}, \\d+$`) })
     ).toBeVisible();

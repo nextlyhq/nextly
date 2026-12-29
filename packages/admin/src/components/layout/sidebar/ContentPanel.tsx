@@ -1,10 +1,11 @@
 /**
  * The Content panel, top to bottom: one box, "Search or jump to…", that opens
  * the command palette and never filters the panel (`PaletteSearchBox`); the
+ * person's Recent items (`RecentItems`), hidden when they have none; the
  * Views' place, which today holds "Waiting for my review" where reviews can
  * wait for the reader; then the Content menu's headings as the server arranges
- * them for the reader (`ContentCollections`). Recent and Pinned take their
- * places between the Views and the headings as they arrive. Each
+ * them for the reader (`ContentCollections`). Pinned takes its place between
+ * the Views and the headings as it arrives. Each
  * of the site's groups holds its collections and Singles together; the types
  * that name none sit under Collections and then Singles; a plugin placed in
  * the menu has a folded group of its own.
@@ -26,6 +27,7 @@ import {
   useKeepLastListOf,
   useMyPreferences,
 } from "@admin/hooks/queries/useMyPreferences";
+import { useRecentItems } from "@admin/hooks/queries/useRecentItems";
 import { useWaitingScope } from "@admin/hooks/queries/useWaitingForMe";
 import {
   useSidebarCollectionList,
@@ -35,6 +37,7 @@ import {
 import { ContentCollections } from "./ContentCollections";
 import { useContentFolds } from "./lib/content-folds";
 import { PanelGhostRows } from "./RailColumn";
+import { RECENT_IN_PANEL, RecentItems } from "./RecentItems";
 import { PaletteSearchBox } from "./SidebarSearch";
 
 /**
@@ -120,6 +123,10 @@ export function ContentPanel({
   const { groups, arranging, leadsWithReviews } = usePanelArrangement();
   const folds = useContentFolds();
   const keepLastList = useKeepLastList();
+  // The person's recent items, waited for with the headings so the list
+  // does not move down when they arrive; a read that failed hides Recent.
+  const recent = useRecentItems();
+  const waiting = arranging || (recent.isPending && !recent.isError);
 
   // How many plugin menu items each heading lists, beside its types.
   const pluginTotals = usePluginMatchCounts("");
@@ -130,14 +137,23 @@ export function ContentPanel({
 
       <ContentReadFailure lists={[collections, singles]} />
 
+      {/* Outside the Content nav: opening a recent item is not choosing the
+          list Content opens next. */}
+      {waiting ? null : (
+        <RecentItems
+          items={(recent.data ?? []).slice(0, RECENT_IN_PANEL)}
+          isActive={isActive}
+        />
+      )}
+
       <nav
         aria-label="Content"
         className="space-y-4"
         onClickCapture={keepLastList}
       >
-        {arranging ? (
-          // Neutral rows where the headings will be, while the arrangement
-          // or the review scope is on its way.
+        {waiting ? (
+          // Neutral rows where the headings will be, while the arrangement,
+          // the review scope or the recent items are on their way.
           <PanelGhostRows />
         ) : (
           <>

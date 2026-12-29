@@ -328,6 +328,8 @@ import {
   setPaletteOpen,
 } from "@admin/components/shared/command-palette/palette-store";
 
+import { useRecentItems } from "@admin/hooks/queries/useRecentItems";
+
 import { ContentPanel } from "../ContentPanel";
 
 /** The panel as the sidebar draws it. */
@@ -366,6 +368,28 @@ async function renderPanel(
  */
 async function preferencesKnown(): Promise<void> {
   const { result, unmount } = renderHook(() => useMyPreferences(), {
+    wrapper: ({ children }: { children: React.ReactNode }) => (
+      <QueryClientProvider client={client}>{children}</QueryClientProvider>
+    ),
+  });
+  await waitFor(() => expect(result.current.isPending).toBe(false));
+  unmount();
+}
+
+/**
+ * Settle the person's recent items read before the panel draws, so it is not
+ * what the panel waits for either: answered with none, as for a person who
+ * has opened nothing yet, so Recent is hidden. The other reads are answered
+ * as before.
+ */
+async function recentKnown(): Promise<void> {
+  const others = api.get.getMockImplementation();
+  api.get.mockImplementation(path =>
+    path.startsWith("/me/recent")
+      ? Promise.resolve({ items: [] })
+      : (others?.(path) ?? Promise.reject(new Error(`unexpected ${path}`)))
+  );
+  const { result, unmount } = renderHook(() => useRecentItems(), {
     wrapper: ({ children }: { children: React.ReactNode }) => (
       <QueryClientProvider client={client}>{children}</QueryClientProvider>
     ),
@@ -461,9 +485,10 @@ describe("ContentPanel — Waiting for my review", () => {
   it("holds its headings back while the review scope is on its way, then draws the link above them in one go", async () => {
     // The headings first and the link a moment later moved every heading down
     // by the link's height: the panel keeps its neutral rows until both are known.
-    // The preferences are known before the panel draws, so its neutral rows
-    // here wait on the review scope alone.
+    // The preferences and the recent items are known before the panel draws,
+    // so its neutral rows here wait on the review scope alone.
     await preferencesKnown();
+    await recentKnown();
     scope.reviews = true;
     scope.pending = true;
     const { rerender } = render(<Panel />);

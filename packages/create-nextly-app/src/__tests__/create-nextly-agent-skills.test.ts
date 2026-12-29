@@ -170,6 +170,31 @@ describe("createNextly and the skills for coding agents", () => {
     expect(said).toContain("Wrote .claude/skills/nextly-install");
   });
 
+  it.each([
+    [["codex"], [".agents/skills/nextly-install"]],
+    [["cursor"], [".agents/skills/nextly-install"]],
+    [["claude-code"], [".claude/skills/nextly-install"]],
+    [
+      ["claude-code", "codex"],
+      [".agents/skills/nextly-install", ".claude/skills/nextly-install"],
+    ],
+  ] as const)(
+    "with --agents %j, writes only the folder those tools read",
+    async (agents, homes) => {
+      await createNextly({
+        cwd: dir,
+        defaults: true,
+        projectNameFromArg: "my-app",
+        skipInstall: true,
+        planAnswers: { agents: [...agents] },
+      });
+
+      expect(Object.keys(await skillsIn(path.join(dir, "my-app")))).toEqual([
+        ...homes,
+      ]);
+    }
+  );
+
   it("asks, and adds nothing when the answer is no", async () => {
     prompts.confirm.mockResolvedValue(false);
 

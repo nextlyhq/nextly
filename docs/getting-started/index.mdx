@@ -49,6 +49,9 @@ export default async function BlogPage() {
   const nextly = await getNextly({ config: nextlyConfig });
   const { items: posts } = await nextly.find({
     collection: "posts",
+    // A trusted read of published posts, for a page anyone may see.
+    overrideAccess: true,
+    status: "published",
     limit: 10,
   });
 

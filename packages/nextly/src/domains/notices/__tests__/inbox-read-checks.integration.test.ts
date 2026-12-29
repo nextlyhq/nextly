@@ -290,7 +290,10 @@ describe.each(getConfiguredTestDialects())(
       expect([...(fixed ?? [])]).toEqual([]);
     });
 
-    it("walks the roles holding an alert's permission once when recording it for everyone", async () => {
+    // The email alert asks two permissions, "Receive system alerts" and the
+    // email settings' read: the roles holding each are walked once, two walks
+    // for three people, never one per person.
+    it("walks the roles holding each of an alert's permissions once when recording it for everyone", async () => {
       const { t, notices } = await site(dialect);
       await superAdminUser(t, "admin-2");
       await superAdminUser(t, "admin-3");
@@ -309,8 +312,8 @@ describe.each(getConfiguredTestDialects())(
           })
       );
 
-      expect(walks).toHaveLength(1);
-      // Everyone holding the permission still received it.
+      expect(walks).toHaveLength(2);
+      // Everyone holding the permissions still received it.
       const rows = await t.adapter.select<{ userId: string }>(NOTICES_TABLE, {
         columns: ["userId"],
         where: {

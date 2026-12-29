@@ -171,8 +171,8 @@ const RESERVED_FIELD_NAMES: readonly string[] = [
   "updated_at",
 ];
 
-export interface CreateCollectionInput {
-  name: string;
+/** How a collection is named and shown in the admin, as a create and an update both take it. */
+interface CollectionDisplayInput {
   label?: string;
   labels?: { singular: string; plural: string };
   description?: string;
@@ -186,6 +186,10 @@ export interface CreateCollectionInput {
    * (`group: "Blog"`).
    */
   sidebarGroup?: string;
+}
+
+export interface CreateCollectionInput extends CollectionDisplayInput {
+  name: string;
   /** Whether the collection has the Draft/Published status feature enabled. */
   status?: boolean;
   /**
@@ -220,20 +224,7 @@ export interface CreateCollectionInput {
   workflow?: string;
 }
 
-export interface UpdateCollectionInput {
-  label?: string;
-  labels?: { singular: string; plural: string };
-  description?: string;
-  icon?: string;
-  group?: string;
-  useAsTitle?: string;
-  hidden?: boolean;
-  order?: number;
-  /**
-   * @deprecated Use `group`, the Content menu group's name as shown
-   * (`group: "Blog"`).
-   */
-  sidebarGroup?: string;
+export interface UpdateCollectionInput extends CollectionDisplayInput {
   /** Toggle Draft/Published. Honoured when defined; undefined leaves it unchanged. */
   status?: boolean;
   /** i18n: toggle Internationalization. Honoured when defined; undefined leaves it unchanged. */
@@ -241,8 +232,8 @@ export interface UpdateCollectionInput {
   /** Toggle version history. Honoured when defined; undefined leaves it unchanged. */
   versions?: boolean;
   /** Retention, honoured with the switch. `false` = unlimited, a number = keep
-   *  that many, undefined = the default (50). */
-  versionsMaxPerDoc?: number | false;
+   *  that many, null = the default (50); undefined leaves it as it is. */
+  versionsMaxPerDoc?: number | false | null;
   /** Toggle cache revalidation. Honoured when defined; undefined leaves it unchanged. */
   revalidate?: boolean;
   /** Toggle webhook recording. Honoured when defined; undefined leaves it unchanged. */

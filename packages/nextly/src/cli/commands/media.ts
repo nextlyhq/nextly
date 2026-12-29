@@ -58,6 +58,9 @@ import { installRegistryResolver } from "../utils/registry-resolver";
 
 export type { MediaReferences };
 
+/** The project's configuration, as `loadConfig` answers it. */
+type LoadedConfig = Awaited<ReturnType<typeof loadConfig>>;
+
 /** What counts as a media item referring to a file. */
 interface ReferenceOptions {
   /**
@@ -631,9 +634,10 @@ export async function mediaMakeThumbnailsAction(
 
 /** The action of `nextly media reindex-usage`, loaded when it runs. */
 export async function mediaReindexUsageAction(
-  cmdOptions: { dryRun?: boolean },
+  cmdOptions: { dryRun?: boolean; acceptRemoved?: boolean },
   cmd: Command
 ): Promise<void> {
+  const accepted = { acceptRemoved: cmdOptions.acceptRemoved === true };
   const context = createContext(cmd.optsWithGlobals());
   let adapter: CLIDatabaseAdapter | null = null;
   try {
@@ -671,7 +675,9 @@ export async function mediaReindexUsageAction(
       installRegistryResolver(readOnly);
       reportDryRun(
         context.logger,
-        await plannedOrRefused(() => reindexUsagePlan(readOnly, context.logger))
+        await plannedOrRefused(() =>
+          reindexUsagePlan(loaded.config, readOnly, context.logger, accepted)
+        )
       );
       await opened.disconnect();
       process.exit(0);
@@ -686,7 +692,8 @@ export async function mediaReindexUsageAction(
     const result = await reindexUsageWithServices(
       loaded,
       drizzle,
-      context.logger
+      context.logger,
+      accepted
     );
     console.log(
       `Read ${result.documents} document(s); the record holds ${result.rows} use(s) of media items.`
@@ -707,18 +714,29 @@ export async function mediaReindexUsageAction(
  * since a rebuild reads each document to find it.
  */
 async function reindexUsagePlan(
+  config: LoadedConfig["config"],
   adapter: DrizzleAdapter,
-  logger: Logger
+  logger: Logger,
+  accepted: { acceptRemoved: boolean }
 ): Promise<DryRunPlan> {
   const [
-    { planMediaUsageReindex },
+    { assertUsageTableExists, planMediaUsageReindex },
     { CollectionRegistryService },
     { SingleRegistryService },
+    { assertCodeDescribesDatabase },
   ] = await Promise.all([
     import("../../domains/media/usage/reindex-usage"),
     import("../../domains/collections/services/collection-registry-service"),
     import("../../domains/singles/services/single-registry-service"),
+    import("./media-reindex-definitions"),
   ]);
+  await assertUsageTableExists(adapter);
+  const notes = await assertCodeDescribesDatabase(
+    config,
+    adapter,
+    logger,
+    accepted
+  );
   const plan = await planMediaUsageReindex({
     adapter,
     collections: {
@@ -751,6 +769,7 @@ async function reindexUsagePlan(
       },
     ],
     notes: [
+      ...notes,
       "The rebuilt record's count is not simulated: a real run reads each document to find its uses.",
     ],
   };
@@ -839,16 +858,19 @@ async function runMediaCommand(
  * record through them: every collection's entries, every Single and every
  * email template, read the way a write reads them.
  *
- * Booted as the plugin lifecycle command boots, with the config as the app
- * wrote it and boot migrations off, and torn down in a `finally`, so a
- * rebuild that fails leaves no running plugins behind, and no readiness read
- * the boot began still running: the connection stays open for the caller to
- * close, which it does at once.
+ * The code and the database are compared first (`assertCodeDescribesDatabase`).
+ * Then booted `plan-only`, with the config as the app wrote it: the stored
+ * definitions are served as they are, and nothing of the schema is written.
+ * No plugin starts, since the rebuild asks nothing of one, so a site's secret
+ * is not needed. Torn down in a `finally`, so a rebuild that fails leaves no
+ * readiness read the boot began still running: the connection stays open for
+ * the caller to close, which it does at once.
  */
 async function reindexUsageWithServices(
-  loaded: Awaited<ReturnType<typeof loadConfig>>,
+  loaded: LoadedConfig,
   adapter: DrizzleAdapter,
-  logger: Logger
+  logger: Logger,
+  accepted: { acceptRemoved: boolean }
 ): Promise<ReindexUsageResult> {
   const { registerServices, clearServices, destroyRegisteredPlugins } =
     await import("../../di/register");
@@ -858,28 +880,43 @@ async function reindexUsageWithServices(
   );
   const { getImageProcessor } = await import("../../storage/image-processor");
   const { getHookRegistry } = await import("../../hooks/hook-registry");
-  const { reindexMediaUsage } = await import(
+  const { assertUsageTableExists, reindexMediaUsage } = await import(
     "../../domains/media/usage/reindex-usage"
+  );
+  const { assertCodeDescribesDatabase } = await import(
+    "./media-reindex-definitions"
   );
   const { stopCompanionReadinessWarmUp } = await import(
     "../../init/warm-companion-readiness"
   );
-  const { appConfig, pluginConsent, projectRoot } = loaded;
+  const { appConfig, config, pluginConsent, projectRoot } = loaded;
+  await assertUsageTableExists(adapter);
+  for (const note of await assertCodeDescribesDatabase(
+    config,
+    adapter,
+    logger,
+    accepted
+  )) {
+    logger.warn(note);
+  }
   try {
-    await registerServices({
-      ...buildServiceConfig({
-        config: {
-          ...appConfig,
-          db: { ...appConfig.db, runMigrationsOnBoot: false },
-        },
-        pluginConsent,
-        adapter,
-        imageProcessor: getImageProcessor(),
-        hookRegistry: getHookRegistry(),
-        logger,
-      }),
-      appRoot: projectRoot,
-    });
+    await registerServices(
+      {
+        ...buildServiceConfig({
+          config: {
+            ...appConfig,
+            db: { ...appConfig.db, runMigrationsOnBoot: false },
+          },
+          pluginConsent,
+          adapter,
+          imageProcessor: getImageProcessor(),
+          hookRegistry: getHookRegistry(),
+          logger,
+        }),
+        appRoot: projectRoot,
+      },
+      { mode: "plan-only", startPlugins: false }
+    );
     return await reindexMediaUsage({
       adapter,
       collections: {

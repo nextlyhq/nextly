@@ -2,7 +2,6 @@ import type { DrizzleAdapter } from "@nextlyhq/adapter-drizzle";
 import { and, eq } from "drizzle-orm";
 
 import type {
-  DatabaseError,
   RBACDatabaseInstance,
   RoleInheritanceInsertData,
 } from "@nextly/types/rbac-operations";
@@ -10,6 +9,7 @@ import type {
 import { NextlyError } from "../../../errors";
 import { BaseService } from "../../../services/base-service";
 import type { Logger } from "../../../services/shared";
+import { isDuplicate } from "../../../shared/lib/unique-violation";
 import { rowLockServer } from "../../audit/audit-log-writer";
 import {
   refuseRemovingLastSuperAdmin,
@@ -152,11 +152,8 @@ export class RoleInheritanceService extends BaseService {
           } else {
             await insert;
           }
-        } catch (e: unknown) {
-          const error = e as DatabaseError;
-          const code = String(error?.code || "");
-          const msg = String(error?.message || "").toLowerCase();
-          if (!(code === "ER_DUP_ENTRY" || msg.includes("duplicate"))) throw e;
+        } catch (error: unknown) {
+          if (!isDuplicate(error)) throw error;
         }
         // Read back rather than assumed: a duplicate another request wrote
         // first leaves nothing this one added, and no row.

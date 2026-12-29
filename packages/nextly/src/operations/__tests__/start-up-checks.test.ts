@@ -10,6 +10,7 @@ import { NextlyError } from "../../errors/nextly-error";
 import type { Door, OperationDefinition, OperationRun } from "../definition";
 import { levelForRun } from "../levels";
 import { assembleOperationList, type OperationListSources } from "../list";
+import { showsWhatTheSiteHolds } from "../start-up-checks";
 
 import { readOperation, settingsSetLike, writeOperation } from "./fixtures";
 
@@ -336,6 +337,46 @@ describe("the doors an operation declares", () => {
     expect(problems).toEqual([
       'Operation "posts.list" from core: it is marked as seen by chat apps but does not run on the chat door',
     ]);
+  });
+
+  it("refuses a read of core's that does not say whether it shows what the site holds, and a mark that is no yes or no", async () => {
+    const { showsSiteData: _mark, ...silent } = readOperation();
+    expect(await refusal({ core: [silent] })).toEqual([
+      'Operation "posts.list" from core: it only reads and does not say whether its answer shows what the site holds (showsSiteData)',
+    ]);
+    expect(
+      await refusal({
+        core: [readOperation({ showsSiteData: "no" as never })],
+      })
+    ).toEqual([
+      'Operation "posts.list" from core: its mark for showing what the site holds is "no", not true or false',
+    ]);
+    // An operation that may write has nothing to say.
+    const { showsSiteData: _none, ...write } = writeOperation();
+    expect(
+      (await assembleOperationList({ core: [write] })).operations
+    ).toHaveLength(1);
+  });
+
+  it("takes a plugin's read that does not say it as one that shows it", async () => {
+    const { showsSiteData: _mark, ...silent } = fromPlugin(
+      readOperation({
+        id: "seo.audit",
+        command: ["seo", "audit"],
+        permission: { kind: "own-data", reason: "Reads only its own data." },
+      })
+    );
+    const { operations } = await assembleOperationList({
+      core: [],
+      plugins: [
+        {
+          name: SEO_PLUGIN,
+          owns: SEO_OWNS,
+          operations: [silent],
+        },
+      ],
+    });
+    expect(operations.map(showsWhatTheSiteHolds)).toEqual([true]);
   });
 });
 
@@ -1297,5 +1338,93 @@ describe("values a declaration carries keep working once listed", () => {
     };
     expect(input.counts.get("a")).toBe(1);
     expect(input.bytes.length).toBe(2);
+  });
+});
+
+describe("the flags an operation keeps for work it no longer does", () => {
+  const refuses = () => Promise.resolve(new Error("that work moved"));
+
+  it("takes a list of flags as a command line declares them, with a refusal", async () => {
+    const list = await assembleOperationList({
+      core: [
+        {
+          ...writeOperation(),
+          retiredFlags: {
+            flags: ["--force-unlock", "-f, --force", "--target <name>"],
+            refusal: refuses,
+          },
+        },
+      ],
+    });
+    expect(list.operations.map(op => op.id)).toEqual(["posts.publish"]);
+  });
+
+  it.each([
+    [[], "[]"],
+    [["force"], '["force"]'],
+    [["--force", ""], '["--force",""]'],
+  ])("refuses the flags %j", async (flags, shown) => {
+    const problems = await refusal({
+      core: [
+        { ...writeOperation(), retiredFlags: { flags, refusal: refuses } },
+      ],
+    });
+    expect(problems).toEqual([
+      `Operation "posts.publish" from core: its retired flags are ${shown}, not a list of flags such as "--force-unlock"`,
+    ]);
+  });
+
+  it("refuses a flag named twice, and flags with no refusal", async () => {
+    const problems = await refusal({
+      core: [
+        {
+          ...writeOperation(),
+          retiredFlags: {
+            flags: ["--force", "--force"],
+            refusal: undefined as unknown as typeof refuses,
+          },
+        },
+      ],
+    });
+    expect(problems).toEqual([
+      'Operation "posts.publish" from core: it names one retired flag twice',
+      'Operation "posts.publish" from core: its retired flags name no refusal to end a run with',
+    ]);
+  });
+});
+
+describe("a secret input on an operation with a dry run", () => {
+  /** A key-saving operation whose key field is `key`, with a dry run. */
+  const saving = (key: z.ZodString) =>
+    writeOperation({
+      id: "widgets.keys-save",
+      command: ["widgets", "keys-save"],
+      input: z.object({ provider: z.string(), key }),
+      examples: [
+        {
+          summary: "Save a key",
+          input: {
+            provider: "openai",
+            key: "EXAMPLE-VALUE-NOT-A-KEY-0000000000",
+          },
+        },
+      ],
+      dryRun: true,
+      secretInputs: [{ field: "key", env: "WIDGETS_KEY" }],
+    });
+
+  it("is refused where its schema refuses what a dry run sends in its place, which would refuse every dry run", async () => {
+    // The example's own key parses; only the dry run's placeholder (23 characters) is too short.
+    const problems = await refusal({ core: [saving(z.string().min(32))] });
+    expect(problems).toEqual([
+      'Operation "widgets.keys-save" from core: its secret inputs ("key") refuse "(not read on a dry run)", what a dry run sends in their place (checked with example "Save a key"), so every dry run of it would be refused',
+    ]);
+  });
+
+  it("is listed where its schema takes the placeholder", async () => {
+    const list = await assembleOperationList({
+      core: [saving(z.string().min(1).max(1_000))],
+    });
+    expect(list.byId("widgets.keys-save")).toBeDefined();
   });
 });

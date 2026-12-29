@@ -14,16 +14,21 @@ import {
   symlink,
   writeFile,
 } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+
+import { NextlyError } from "../../../errors/nextly-error";
+import { CliError } from "../../errors/cli-error";
+import { reportCliError } from "../../errors/report";
 
 import {
   ApplyStopped,
   HealthCheckFailed,
   applyPlan,
   runAccessStep,
+  wasPrintedByStep,
   type ApplyStep,
 } from "./apply";
 import { PLUGIN_ADD_APPLY_STEPS, type PluginAddApplyStep } from "./plan";
@@ -147,6 +152,50 @@ describe("applyPlan", () => {
     expect(exitCode).toBe(2);
     expect(applied.failedStep).toBe("types");
     expect(await files()).toEqual(BEFORE);
+  });
+
+  it("ends with the error a step printed before it ended the process, redacted", async () => {
+    // As a reused command does: it prints its error, then exits. The address and the folder
+    // stand for what a configuration error can quote.
+    const folder = join(homedir(), "sites", "demo");
+    const { applied, exitCode, error } = await apply(
+      steps("types", () => {
+        reportCliError(
+          NextlyError.configuration({
+            logMessage: `the database at postgres://site:hunter2@db.internal:5432/site could not be read from ${folder}`,
+          })
+        );
+        return process.exit(1);
+      })
+    );
+    expect(exitCode).toBe(1);
+    expect(applied.failedStep).toBe("types");
+    // The code, so a reader of the result alone can look the error up.
+    expect(applied.reason).toMatch(/\(UNEXPECTED_ERROR\)$/);
+    expect(applied.reason).toContain("postgres://[redacted]@db.internal");
+    expect(applied.reason).toContain(join("~", "sites", "demo"));
+    expect(applied.reason).not.toContain("hunter2");
+    expect(applied.reason).not.toContain(homedir());
+    // The run ends on that error, its code kept, its words redacted the same way.
+    expect(error).toBeInstanceOf(CliError);
+    expect((error as CliError).code).toBe("UNEXPECTED_ERROR");
+    expect((error as CliError).why).not.toContain("hunter2");
+    expect(wasPrintedByStep(error)).toBe(true);
+    expect(await files()).toEqual(BEFORE);
+  });
+
+  it("does not take an error an earlier step printed for a later step's exit", async () => {
+    const list = steps("types", () => process.exit(1));
+    const config = list.find(each => each.step === "config");
+    if (config === undefined) throw new Error("no config step");
+    const run = config.run;
+    config.run = async () => {
+      reportCliError(new Error("printed by the config step and recovered"));
+      return run();
+    };
+    const { applied, error } = await apply(list);
+    expect(applied.reason).toBe("It ended with exit code 1.");
+    expect(error).not.toBeInstanceOf(CliError);
   });
 
   it("puts every file back when the run is stopped, and ends as interrupted", async () => {

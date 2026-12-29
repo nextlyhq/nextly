@@ -75,6 +75,8 @@ async function call(
     method: "POST",
     headers: {
       cookie: await sessionCookie(userId),
+      // A write made with a session says where it comes from, as the site's own pages do.
+      origin: "http://localhost",
       "content-type": "application/json",
     },
     body: JSON.stringify(body),

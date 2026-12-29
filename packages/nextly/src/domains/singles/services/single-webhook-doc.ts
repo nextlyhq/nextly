@@ -28,7 +28,8 @@ import {
 } from "../../i18n/companion-join";
 import type { CompanionSchema } from "../../i18n/runtime/companion-io";
 import { cachedCompanionReadiness } from "../../i18n/runtime/companion-readiness";
-import { assembleStoredValue, isWholeValue } from "../../i18n/shared-structure";
+import { withComponentShapesOf } from "../../i18n/runtime/component-shapes";
+import { assembleStoredValue } from "../../i18n/shared-structure";
 
 import { applyReadShape } from "./single-read-shape";
 
@@ -176,7 +177,10 @@ export async function buildSingleWebhookDoc(
         .map(f => ("name" in f ? f.name : undefined))
         .filter((n): n is string => !!n)
     );
-    for (const f of companion.localizedFields) {
+    // With the shapes of the field groups held inside its containers, whose text is the
+    // containers' own.
+    const shaped = await withComponentShapesOf(companion, tx.getDrizzle());
+    for (const f of shaped?.localizedFields ?? []) {
       // Every localized field appears in the read shape — its stored/written
       // value or null (untranslated), matching populateCompanionFields — so a
       // partial translation write's payload lists all localized fields, not
@@ -187,12 +191,11 @@ export async function buildSingleWebhookDoc(
       )
         ? companionValues[f.column]
         : null;
-      // A repeater's or group's column holds this language's text alone (as this write put it),
-      // laid on the structure the row holds; a value already put together is read as it is.
-      parentRow[f.name] =
-        f.sharedStructure && !isWholeValue(stored, f.sharedStructure)
-          ? assembleStoredValue(parentRow[f.name], [stored], f.sharedStructure)
-          : stored;
+      // A repeater's or group's column holds this language's text (as this write put it), laid on
+      // the structure the row holds, as a read lays it.
+      parentRow[f.name] = f.sharedStructure
+        ? assembleStoredValue(parentRow[f.name], [stored], f.sharedStructure)
+        : stored;
       // The post-write main row may carry the raw snake_case companion column
       // (merged back after the upsert); the read shape keys a translatable
       // value by field name only, so drop the raw column so `data` and

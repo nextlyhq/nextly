@@ -97,10 +97,14 @@ export type ReleaseProblemsPublicData = {
  *   components are kept per language and hold shared parts a change edited,
  *   which each language's copy would write over the others'. Publishing one
  *   language at a time settles it.
+ * - `restored-text-not-placed`: a version restored before an update left its
+ *   text for these fields without a language, and `locales` wait without a
+ *   text of their own. Restoring it again, or typing the text in, settles it.
  *
  * @experimental
  */
 export type SharedFieldsConflictReason =
+  | "restored-text-not-placed"
   | "shared-fields-out-of-date"
   | "shared-edits-unordered"
   | "shared-edits-unmergeable";
@@ -117,6 +121,8 @@ export type SharedFieldsConflictPublicData = {
   reason: SharedFieldsConflictReason;
   fields: string[];
   hiddenCount?: number;
+  /** The languages it is over, those the caller may read, where the reason names any. */
+  locales?: string[];
 };
 
 /**
@@ -320,6 +326,32 @@ export type ProtocolVersionPublicData = {
 };
 
 /**
+ * Why the approval page can't take an approval now, while the request still
+ * waits and a refusal still goes through: the person no longer holds a
+ * permission the request needs, AI access is Off in Settings, or AI is turned
+ * off where the site is deployed. Carried beside the refusal's words, so the
+ * page can say what changed and what can still be done without reading them.
+ *
+ * @experimental
+ */
+export type ApprovalBlockedPublicData = {
+  approvalBlocked: "permission" | "ai-access-off" | "ai-access-locked";
+};
+
+/**
+ * Which operations of a plan sent to the command door an error is about, by
+ * their place in the plan, counting from 0: the one whose refusal refused the
+ * whole plan, or the two that would change the same entry. Carried beside the
+ * error's own words and data, which stay what that operation alone would
+ * answer, so the message never names a place in the plan.
+ *
+ * @experimental
+ */
+export type PlanItemsPublicData = {
+  planItems: number[];
+};
+
+/**
  * Which failure kept Nextly from starting, carried by a `SERVICE_UNAVAILABLE`
  * outside production only, so the admin can say Nextly could not start rather
  * than that it cannot reach the server, and show the error's message, which
@@ -351,4 +383,6 @@ export type PublicData =
   | WorkflowRefusalPublicData
   | WorkflowSubmitPublicData
   | ProtocolVersionPublicData
+  | ApprovalBlockedPublicData
+  | PlanItemsPublicData
   | undefined;

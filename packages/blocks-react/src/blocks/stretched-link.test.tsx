@@ -29,7 +29,11 @@ import { pageBindingRun } from "../prepare-document";
 import { createBlockResolver } from "../resolver";
 
 import { coreBlocks } from "./index";
-import { headingReadingOf, stretchedLinkName } from "./stretched-link";
+import {
+  headingReadingOf,
+  STRETCHED_LINK_CSS,
+  stretchedLinkName,
+} from "./stretched-link";
 
 const blocks = createBlockResolver(coreBlocks as AnyBlockDefinition[]);
 
@@ -483,13 +487,57 @@ describe("the stretched area", () => {
     ]);
     const sheets = html.match(/<style[^>]*data-href="nx-stretched-link"/g);
     expect(sheets).toHaveLength(1);
-    // The link covers the container out of the flow, the controls inside
-    // sit above it, and its focus ring is its own outline round the whole
-    // container.
+    // The link fills the container out of the flow, beneath its blocks, and
+    // its focus ring is drawn round the whole container, over them.
     expect(html).toContain(
-      "[data-nx-stretched-link]{position:absolute;inset:0;z-index:0;"
+      "[data-nx-stretched-link]{position:absolute;inset:0;z-index:-2147483647;"
     );
     expect(html).toMatch(/\[data-nx-linked\]\{isolation:isolate\}/);
     expect(html).toMatch(/\[data-nx-stretched-link\]:focus-visible\{outline:/);
+    expect(html).toMatch(
+      /:has\(>\[data-nx-stretched-link\]:focus-visible\)::after\{/
+    );
   });
+
+  it("lets a press through the container, and gives it back after to what keeps its own", () => {
+    // Every rule here weighs nothing, so the later one wins: an inner linked
+    // box is inside one container and is one itself, and a button is inside
+    // both. Pressed for real in `e2e/tests/stretched-link-layers.spec.ts`.
+    const at = (rule: string): number => {
+      const found = STRETCHED_LINK_CSS.indexOf(rule);
+      expect(found, rule).toBeGreaterThan(-1);
+      return found;
+    };
+    const container = at(":where([data-nx-linked]){pointer-events:none}");
+    const scrolling = at(
+      ":where([data-nx-linked] .nx-pb-scrolls:not([data-nx-linked])){pointer-events:auto}"
+    );
+    const controls = at(":where([data-nx-linked] :is(a[href],button,");
+    const popovers = at(
+      ":where([data-nx-linked] :is([popover],dialog)){pointer-events:auto}"
+    );
+    expect(scrolling).toBeGreaterThan(container);
+    expect(controls).toBeGreaterThan(container);
+    expect(popovers).toBeGreaterThan(container);
+  });
+
+  it.each([
+    ["the page's styles", "styleContext"],
+    ["the site's styles", "siteStyles"],
+  ] as const)(
+    "marks a block that scrolls by the look a host states in %s",
+    async (_where, prop) => {
+      const stated = {
+        breakpoints: { viewport: [], container: [] },
+        blockBases: { "core/text": { base: { base: { overflow: "auto" } } } },
+      };
+      const doc = await page(
+        [node("c", "core/box", { link: "/go" }, [words("t", "Long terms.")])],
+        undefined,
+        { [prop]: stated }
+      );
+      expect(rootOf(doc, "text").classList).toContain("nx-pb-scrolls");
+      expect(rootOf(doc, "box").classList).not.toContain("nx-pb-scrolls");
+    }
+  );
 });

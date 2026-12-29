@@ -133,6 +133,30 @@ async function liveValues(
   return { title: data.title, articleCount: data.articleCount };
 }
 
+/** The snapshot of the pending change kept for `locale`. */
+async function pendingSnapshot(
+  entryId: string,
+  locale: string
+): Promise<Record<string, unknown>> {
+  const [row] = await handle!.adapter.select<{ snapshot: unknown }>(
+    "nextly_versions",
+    {
+      where: {
+        and: [
+          { column: "entryId", op: "=", value: entryId },
+          { column: "locale", op: "=", value: locale },
+          { column: "versionNo", op: "IS NULL" },
+        ],
+      },
+    }
+  );
+  const snapshot =
+    typeof row?.snapshot === "string"
+      ? (JSON.parse(row.snapshot) as unknown)
+      : row?.snapshot;
+  return (snapshot ?? {}) as Record<string, unknown>;
+}
+
 async function pendingLocales(entryId: string): Promise<string[]> {
   const rows = await handle!.adapter.select<{ locale: string | null }>(
     "nextly_versions",
@@ -461,10 +485,10 @@ describe.each(getConfiguredTestDialects())(
       expect((await liveValues(entries, id, "en")).title).toBe("en edited");
     });
 
-    it("refuses after a language not yet published saves the count in place, until English takes the live values", async () => {
+    it("holds a language not yet published's save of the shared count while English is live, and publishes English without it", async () => {
       const entries = await boot(dialect);
-      // Spanish saved as a draft is not held: the save writes the live row
-      // directly, shared count included, with no publish.
+      // Spanish is not published, but English is, and shows the shared count: Spanish's save of
+      // it waits in Spanish's pending change rather than writing the live row.
       const id = await live(entries, { spanish: false });
       expect(
         (await save(entries, id, "en", { title: "en edited" })).success
@@ -478,33 +502,20 @@ describe.each(getConfiguredTestDialects())(
           })
         ).success
       ).toBe(true);
-      expect((await liveValues(entries, id, "en")).articleCount).toBe(13);
+      expect((await liveValues(entries, id, "en")).articleCount).toBe(10);
+      expect(await pendingLocales(id)).toEqual(["en", "es"]);
+      expect((await pendingSnapshot(id, "es")).articleCount).toBe(13);
 
-      const refused = await publish(entries, id, "en");
-      expect(refused.statusCode).toBe(409);
-      expect(refused.publicData).toEqual({
-        reason: "shared-fields-out-of-date",
-        fields: ["articleCount"],
-      });
-
-      expect(
-        (
-          await entries.takeLiveSharedValues({
-            collectionName: COLLECTION,
-            entryId: id,
-            overrideAccess: true,
-            locale: "en",
-            version: { _overwrite: true },
-          })
-        ).success
-      ).toBe(true);
+      // English's own pending change goes live without the count Spanish holds, which waits.
       const published = await publish(entries, id, "en");
 
       expect(published.success).toBe(true);
       expect(await liveValues(entries, id, "en")).toEqual({
         title: "en edited",
-        articleCount: 13,
+        articleCount: 10,
       });
+      expect(await pendingLocales(id)).toEqual(["es"]);
+      expect((await pendingSnapshot(id, "es")).articleCount).toBe(13);
     });
 
     it("keeps a pending change's base through retention", async () => {

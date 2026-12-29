@@ -78,6 +78,9 @@ export function createMockAdapter(overrides: MockRecord = {}): MockRecord {
     // The update takes the row lock before its prior-state read; the real
     // adapter no-ops where locking is unsupported, so a resolved stub matches.
     lockRow: vi.fn().mockResolvedValue(undefined),
+    // A read's creation of a Single's default document asks whether it joins
+    // a caller's transaction; none is open here, as for a plain request.
+    inTransaction: vi.fn(() => false),
     // No enclosing transaction holds anything here, so an after-commit effect
     // runs at once, as on PostgreSQL and MySQL.
     afterCommit: vi.fn().mockImplementation(async (effect: () => unknown) => {
@@ -199,6 +202,12 @@ export function createMockComponentDataService(): MockRecord {
     // The webhook field tree expands component references to find nested
     // secrets; null = no nested component schema for this slug in the mock.
     getComponentFields: vi.fn().mockResolvedValue(null),
+    // Every save asks whether the Single keeps any content per language, which
+    // a field group storing its values per language makes it do
+    // (`keepsContentPerLanguage`): each field group read from the schemas the
+    // save resolved, and otherwise through its definition. null = no
+    // definition registered for this slug in the mock, so none does.
+    getComponentDefinition: vi.fn().mockResolvedValue(null),
   };
 }
 

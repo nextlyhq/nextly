@@ -196,6 +196,30 @@ describe("core/menu's phone menu on the published page", () => {
     ).toBe(true);
   });
 
+  // Beside the top's own link (its label already on screen), the fold's
+  // summary shows only its caret: "More in <label>" is its name for a screen
+  // reader, never visible words that repeat the label beside it.
+  it("names a linked top's fold for a screen reader, without showing its label twice", async () => {
+    const body = await drawn(documentOf());
+    const panel = panelOf(menuButton(body));
+    const fold = panel.querySelector("details > summary");
+    // The accessible name: the summary's text, hidden words included.
+    expect(fold?.textContent).toBe("More in Services");
+    // What shows: the summary's text outside visually hidden words, none.
+    const shown = Array.from(fold?.childNodes ?? [])
+      .filter(
+        node =>
+          !(
+            node instanceof Element &&
+            node.hasAttribute("data-nx-visually-hidden")
+          )
+      )
+      .map(node => node.textContent ?? "")
+      .join("");
+    expect(shown).not.toContain("Services");
+    // The rule that hides them is the dropdown sheet's (menu-dropdown.test).
+  });
+
   it("shows the panel only where the browser has popover, below the first screen size under Desktop by default", async () => {
     const css = phoneRules(await drawn(documentOf()));
     expect(css).toContain("@supports selector(:popover-open)");
@@ -291,7 +315,7 @@ describe("core/menu's phone menu on the published page", () => {
               prepared: null,
             },
           ],
-          page: { ...shared, document: documentOf({ links: [] }) },
+          content: { page: { ...shared, document: documentOf({ links: [] }) } },
           shared,
           siteStyles: undefined,
           definitions: new Map(),
@@ -375,7 +399,7 @@ describe("core/menu's phone menu on the published page", () => {
               prepared: null,
             },
           ],
-          page: { ...shared, document: documentOf({ links: [] }) },
+          content: { page: { ...shared, document: documentOf({ links: [] }) } },
           shared,
           siteStyles: undefined,
           definitions: new Map(),
@@ -460,7 +484,7 @@ describe("core/menu's phone menu on the published page", () => {
               prepared: null,
             },
           ],
-          page: { ...shared, document: documentOf({ links: [] }) },
+          content: { page: { ...shared, document: documentOf({ links: [] }) } },
           shared,
           siteStyles: undefined,
           definitions: new Map(),
@@ -587,7 +611,7 @@ describe("core/menu's panel on its own background", () => {
               prepared: null,
             },
           ],
-          page: { ...shared, document: documentOf({ links: [] }) },
+          content: { page: { ...shared, document: documentOf({ links: [] }) } },
           shared,
           siteStyles: undefined,
           definitions: new Map(),

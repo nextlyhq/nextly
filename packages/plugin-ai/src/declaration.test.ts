@@ -9,7 +9,7 @@ import { checkPluginPackageDeclaration } from "@nextlyhq/plugin-sdk";
 import { describe, expect, it } from "vitest";
 
 import * as entry from "./index";
-import { ai } from "./index";
+import { ai, AI_PLUGIN_NAME } from "./index";
 import { providerVariables, usualHosts } from "./providers/catalog";
 
 const manifest = JSON.parse(
@@ -51,6 +51,33 @@ describe("the package's declaration", () => {
     expect(checkPluginPackageDeclaration(short, plugin())).toEqual([
       expect.stringContaining('"cache"'),
     ]);
+  });
+
+  it("is held to the definition: an email to the owners it leaves out, or words it changes, is named", () => {
+    // The control for the owners' email: the pass above compares the
+    // declaration's `access.superAdminEmails` with the definition's, event and
+    // words, so what `nextly plugins add` shows is what the code may send.
+    const access = (manifest.nextly?.access ?? {}) as {
+      superAdminEmails?: { event: string; label: string; why: string }[];
+    };
+    const emails = access.superAdminEmails ?? [];
+    expect(emails.map(email => email.event)).toEqual(["providers-changed"]);
+    const withEmails = (superAdminEmails: unknown[]) => ({
+      ...manifest,
+      nextly: {
+        ...manifest.nextly,
+        access: { ...access, superAdminEmails },
+      },
+    });
+    expect(checkPluginPackageDeclaration(withEmails([]), plugin())).toEqual([
+      expect.stringContaining('"providers-changed"'),
+    ]);
+    expect(
+      checkPluginPackageDeclaration(
+        withEmails(emails.map(email => ({ ...email, why: "Other words." }))),
+        plugin()
+      )
+    ).toEqual([expect.stringContaining('"providers-changed"')]);
   });
 
   it("lists every variable a provider reads, none required, each secret but the region", () => {
@@ -104,4 +131,30 @@ describe("the package's declared outbound hosts", () => {
       expect.arrayContaining([expect.stringContaining('"models.example.com"')])
     );
   });
+});
+
+describe("the package's install option", () => {
+  const options = () =>
+    ((manifest.nextly?.plugin ?? {}) as { options?: Record<string, unknown> })
+      .options ?? {};
+
+  it("is one optional provider, so a plain add still writes ai() with nothing to answer", () => {
+    expect(Object.keys(options())).toEqual(["provider"]);
+    expect(options().provider).toMatchObject({ required: false });
+  });
+
+  it.each(["openai", "anthropic", "google", "mistral", "gateway"] as const)(
+    "makes a plugin set up for %s from the call the install makes with it",
+    kind => {
+      // The install calls the export with each given option under its own
+      // name, so `--option provider=<kind>` calls ai({ provider: kind }).
+      const made = ai({ provider: kind });
+      expect(made.name).toBe(AI_PLUGIN_NAME);
+      // The description names every kind it takes, so the prompt and the
+      // catalogue never offer one the plugin would refuse.
+      expect(
+        String((options().provider as { description?: string }).description)
+      ).toContain(kind);
+    }
+  );
 });

@@ -1,5 +1,8 @@
 import { defineConfig } from "vitest/config";
 
+// No module cache between runs: `scripts/vitest-module-cache.mjs` says why.
+import { fsModuleCache } from "../../scripts/vitest-module-cache.mjs";
+
 // Integration tests for the playground's fixture plugins and its upgrade gate: they run the real
 // `nextly` command against a real database on each dialect, so they stay out
 // of `vitest.config.ts`, whose unit run has no database. Each dialect's server
@@ -7,6 +10,7 @@ import { defineConfig } from "vitest/config";
 // integration run.
 export default defineConfig({
   test: {
+    fsModuleCache,
     // What each file loaded on its last run, so `--changed` and `related` pick
     // tests from real dependencies rather than a static import graph.
     experimental: { recordDependencies: true },

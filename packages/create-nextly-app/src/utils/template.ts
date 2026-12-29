@@ -421,7 +421,7 @@ export async function copyTemplate(
   // The placeholder map is built here rather than at step 9 because a merge into a file the
   // developer already had must render the incoming text itself; step 9 then skips what it
   // merged, so their prose is never rewritten.
-  const placeholders = buildPlaceholderMap({ database });
+  const placeholders = buildPlaceholderMap({ database, projectName });
   if (approach) {
     placeholders["{{approach}}"] = approach;
   }

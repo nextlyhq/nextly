@@ -78,6 +78,13 @@ export interface RegistryPlugin {
     adminStyles?: string;
   };
   links?: { homepage?: string; repository?: string; docs?: string };
+  /**
+   * The Settings groups the plugin hosts pages in
+   * (`contributes.admin.settingsGroups`), so an address under one of them can
+   * name this plugin on a site that does not have it installed. Absent for a
+   * plugin that hosts none.
+   */
+  settingsGroups?: readonly string[];
 }
 
 /**

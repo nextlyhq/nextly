@@ -126,19 +126,18 @@ test.describe(
         await gotoAdmin(page, "/singles/site-settings");
         await expect(tagline(page)).toBeEditable({ timeout: 30_000 });
         // A's claim has landed before B arrives, so B finds it held by A.
-        expect(
-          await claimedBy(page.request, {
-            scopeKind: "single",
-            slug: "site-settings",
-            entryId,
-          })
-        ).not.toBe(SECOND_EDITOR);
+        const holder = await claimedBy(page.request, {
+          scopeKind: "single",
+          slug: "site-settings",
+          entryId,
+        });
+        expect(holder).not.toBe(SECOND_EDITOR);
 
         const other = await secondEditor(browser, page, baseURL);
         try {
           await gotoAdmin(other.page, "/singles/site-settings");
           await expect(
-            other.page.getByText(/is editing this document/)
+            other.page.getByText(`${holder} is editing this document.`)
           ).toBeVisible({ timeout: 30_000 });
           await expect(tagline(other.page)).toHaveValue(before);
           await expect(tagline(other.page)).not.toBeEditable();
@@ -156,16 +155,15 @@ test.describe(
           const reads = await holdSingleReads(other.page);
           if (way === "leaves") {
             // Leaving inside the admin, which releases the claim as the
-            // editor unmounts.
+            // editor unmounts. By the rail's Media Library, which always
+            // leads to the same page: a Single's trail has no link to leave
+            // by (its Content is plain text at this width), and the rail's
+            // Content opens the last list or Single the reader was in.
             await page
-              .getByRole("navigation", { name: "Breadcrumb" })
-              .getByRole("link", { name: "Content", exact: true })
+              .locator("aside[data-shell-answers] nav")
+              .getByRole("link", { name: "Media Library", exact: true })
               .click();
-            // Content sends the browser on to a list or another Single,
-            // never the one being left, so what is waited for is leaving it.
-            await page.waitForURL(
-              url => !url.pathname.endsWith("/singles/site-settings")
-            );
+            await page.waitForURL(/\/admin\/media(\?|$)/);
           } else {
             await other.page.getByRole("button", { name: "Take over" }).click();
           }
@@ -195,19 +193,18 @@ test.describe(
       const saved = `Saved by A ${uniqueTag()}`;
       await gotoAdmin(page, "/singles/site-settings");
       await expect(tagline(page)).toBeEditable({ timeout: 30_000 });
-      expect(
-        await claimedBy(page.request, {
-          scopeKind: "single",
-          slug: "site-settings",
-          entryId,
-        })
-      ).not.toBe(SECOND_EDITOR);
+      const holder = await claimedBy(page.request, {
+        scopeKind: "single",
+        slug: "site-settings",
+        entryId,
+      });
+      expect(holder).not.toBe(SECOND_EDITOR);
 
       const other = await secondEditor(browser, page, baseURL);
       try {
         await gotoAdmin(other.page, "/singles/site-settings");
         await expect(
-          other.page.getByText(/is editing this document/)
+          other.page.getByText(`${holder} is editing this document.`)
         ).toBeVisible({ timeout: 30_000 });
         // Saved outside A's form: what B is kept from is the point here.
         const stored = await page.request.patch(SINGLE_API, {

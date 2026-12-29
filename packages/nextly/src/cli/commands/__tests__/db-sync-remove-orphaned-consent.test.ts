@@ -183,6 +183,7 @@ vi.mock("../../../domains/dashboard/dashboard-pins", () => ({
 }));
 vi.mock("../../../domains/versions/entity-teardown", () => ({
   mediaUsageTablePresent: async () => false,
+  recentItemsPresent: async () => false,
   deleteEntityRegistryRow: async (_tx: unknown, kind: string, slug: string) => {
     events.push(`delete registry entry of ${kind} ${slug}`);
     return { deleted: 1, expire: undefined };

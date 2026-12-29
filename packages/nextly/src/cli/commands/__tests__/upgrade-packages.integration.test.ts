@@ -26,12 +26,16 @@ import {
   MANAGERS,
   MIDDLE,
   NEWEST,
+  NEXT_BELOW,
+  NEXT_NEWEST_INSIDE,
+  NEXT_RANGE,
   OLDEST,
   PACKAGES,
   STABLE,
   UNSERVED,
   createProject,
   hasManager,
+  startFrameworkRegistry,
   startNextlyRegistry,
   type Manager,
   type UpgradeProject,
@@ -429,6 +433,186 @@ describe.skipIf(OTHER_LEG)(
         expect(run.status, output(run)).toBe(1);
         expect(app.files()).toEqual(before);
         expectEveryTag(run);
+      },
+      TIMEOUT
+    );
+  }
+);
+
+describe.skipIf(OTHER_LEG)(
+  "nextly upgrade moves Next.js into the range the release it installs supports",
+  () => {
+    // A registry of its own: here `nextly@MIDDLE` declares `next` ^2.0.0, and a `next` is served
+    // below, inside and above that range.
+    let frameworks: LocalRegistry;
+    const made: UpgradeProject[] = [];
+
+    beforeAll(async () => {
+      frameworks = await startFrameworkRegistry();
+    });
+
+    afterAll(async () => {
+      await frameworks.close();
+    });
+
+    afterEach(() => {
+      frameworks.failDownloadOf(undefined);
+      for (const app of made.splice(0)) app.remove();
+    });
+
+    async function frameworkProject(
+      args: Omit<Parameters<typeof createProject>[0], "registry">
+    ): Promise<UpgradeProject> {
+      const app = await createProject({ ...args, registry: frameworks });
+      made.push(app);
+      return app;
+    }
+
+    const next = (of: UpgradeProject) => ({
+      declared: of.declared("next"),
+      installed: of.installed("next"),
+    });
+
+    for (const manager of MANAGERS) {
+      managerCases(manager, () => {
+        it(
+          "moves a next below the range to the newest version inside it, in the same install",
+          async () => {
+            const app = await frameworkProject({
+              manager,
+              versions: OLDEST,
+              others: { next: NEXT_BELOW },
+            });
+            // The fixture's control: next is installed below the range.
+            expect(next(app)).toEqual({
+              declared: NEXT_BELOW,
+              installed: NEXT_BELOW,
+            });
+
+            const run = await app.nextly(["upgrade"]);
+
+            expect(run.status, output(run)).toBe(0);
+            expect(versions(app)).toEqual(allAt(MIDDLE));
+            expect(next(app)).toEqual({
+              declared: NEXT_NEWEST_INSIDE,
+              installed: NEXT_NEWEST_INSIDE,
+            });
+            expect(run.stdout).toContain(
+              `next: ${NEXT_BELOW} → ${NEXT_NEWEST_INSIDE} (supported: ${NEXT_RANGE})`
+            );
+          },
+          TIMEOUT
+        );
+      });
+    }
+
+    it(
+      "keeps the ^ package.json declared next with",
+      async () => {
+        const app = await frameworkProject({
+          manager: "npm",
+          versions: OLDEST,
+          others: { next: `^${NEXT_BELOW}` },
+        });
+
+        const run = await app.nextly(["upgrade"]);
+
+        expect(run.status, output(run)).toBe(0);
+        expect(next(app)).toEqual({
+          declared: `^${NEXT_NEWEST_INSIDE}`,
+          installed: NEXT_NEWEST_INSIDE,
+        });
+      },
+      TIMEOUT
+    );
+
+    it(
+      "moves next alone where the Nextly packages are already at the release",
+      async () => {
+        // As an upgrade by an earlier release left a project: the packages moved, next did not.
+        // With pnpm, as such a project is installed: npm refuses to install one whose next is
+        // outside nextly's peer range at all (ERESOLVE), so it can't be made with npm.
+        const app = await frameworkProject({
+          manager: "pnpm",
+          versions: MIDDLE,
+          others: { next: NEXT_BELOW },
+        });
+
+        const run = await app.nextly(["upgrade"]);
+
+        expect(run.status, output(run)).toBe(0);
+        expect(versions(app)).toEqual(allAt(MIDDLE));
+        expect(next(app).installed).toBe(NEXT_NEWEST_INSIDE);
+      },
+      TIMEOUT
+    );
+
+    it(
+      "lists next's move in a dry run, changes nothing and exits 0",
+      async () => {
+        const app = await frameworkProject({
+          manager: "npm",
+          versions: OLDEST,
+          others: { next: NEXT_BELOW },
+        });
+        const before = app.files();
+
+        const run = await app.nextly(["upgrade", "--dry-run"]);
+
+        expect(run.status, output(run)).toBe(0);
+        expect(run.stdout).toContain(
+          `Would move next from ${NEXT_BELOW} to ${NEXT_NEWEST_INSIDE} (nextly ${MIDDLE} supports ${NEXT_RANGE})`
+        );
+        expect(app.files()).toEqual(before);
+        expect(next(app).installed).toBe(NEXT_BELOW);
+      },
+      TIMEOUT
+    );
+
+    it(
+      "puts next back with the rest when the install fails part-way",
+      async () => {
+        const app = await frameworkProject({
+          manager: "npm",
+          versions: OLDEST,
+          others: { next: NEXT_BELOW },
+        });
+        const before = app.files();
+        const downloadsBefore = frameworks.downloads.length;
+        frameworks.failDownloadOf(`next@${NEXT_NEWEST_INSIDE}`);
+
+        const run = await app.nextly(["upgrade"]);
+
+        expect(run.status, output(run)).toBe(1);
+        // The control: the install did ask for next's new version.
+        expect(frameworks.downloads.slice(downloadsBefore)).toContain(
+          `next@${NEXT_NEWEST_INSIDE}`
+        );
+        expect(app.files()).toEqual(before);
+        expect(versions(app)).toEqual(allAt(OLDEST));
+        expect(next(app)).toEqual({
+          declared: NEXT_BELOW,
+          installed: NEXT_BELOW,
+        });
+        expect(output(run)).toContain("(UPGRADE_INSTALL_FAILED)");
+      },
+      TIMEOUT
+    );
+
+    it(
+      "leaves a next already inside the range as it is",
+      async () => {
+        const app = await frameworkProject({
+          manager: "npm",
+          versions: OLDEST,
+          others: { next: "2.0.0" },
+        });
+
+        const run = await app.nextly(["upgrade"]);
+
+        expect(run.status, output(run)).toBe(0);
+        expect(versions(app)).toEqual(allAt(MIDDLE));
+        expect(next(app)).toEqual({ declared: "2.0.0", installed: "2.0.0" });
       },
       TIMEOUT
     );

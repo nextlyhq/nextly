@@ -22,6 +22,7 @@
 
 /* What the middle shows scrolls on its own, beside a list that stays put. */
 .nx-pb-history-frame__main {
+  position: relative;
   flex: 1;
   min-width: 0;
   overflow: auto;

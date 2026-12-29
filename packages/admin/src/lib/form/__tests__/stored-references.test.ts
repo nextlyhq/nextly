@@ -9,9 +9,11 @@ import { describe, expect, it } from "vitest";
 
 import {
   RESTRICTED_REFERENCE,
+  holdsPlaceholders,
   isRestrictedReference,
   populatedAmongStored,
   withStoredReferences,
+  withoutPasswords,
   withoutPlaceholders,
 } from "../stored-references";
 
@@ -668,5 +670,218 @@ describe("a stored link held as the object it names", () => {
       about: { image: media1 },
       slides: [{ gallery: ["m1", media2] }],
     });
+  });
+});
+
+describe("a stored pair that holds the entry it names", () => {
+  // A link that may name several collections, in a field group: a waiting
+  // change can hold the entry itself as the pair's `value`.
+  const fields = [
+    f({
+      name: "card",
+      type: "fieldGroup",
+      fieldGroup: "card",
+      componentFields: [
+        f({
+          name: "target",
+          type: "relationship",
+          relationTo: ["pages", "notes"],
+        }),
+        f({
+          name: "related",
+          type: "relationship",
+          relationTo: ["pages", "notes"],
+          hasMany: true,
+        }),
+      ],
+    }),
+  ];
+  const card = (values: Record<string, unknown>) => ({ card: values });
+  const pair = (relationTo: string, value: unknown) => ({ relationTo, value });
+  const storedA = { id: "a", title: "An earlier title" };
+  const rowA = pair("pages", pageA);
+
+  it.each([
+    ["the id", "a"],
+    ["the entry", storedA],
+  ])("reads both reads as one version where it holds %s", (_, held) => {
+    expect(
+      populatedAmongStored(
+        fields,
+        card({ target: rowA, related: [rowA, pair("notes", { id: "a" })] }),
+        card({
+          target: pair("pages", held),
+          related: [pair("pages", held), pair("notes", "a")],
+        })
+      )
+    ).toBe(true);
+  });
+
+  it("still tells another entry, and the same id in another collection, for another version", () => {
+    for (const row of [pair("pages", pageC), pair("notes", { id: "a" })]) {
+      expect(
+        populatedAmongStored(
+          fields,
+          card({ target: row }),
+          card({ target: pair("pages", storedA) })
+        )
+      ).toBe(false);
+      expect(
+        populatedAmongStored(
+          fields,
+          card({ related: [row] }),
+          card({ related: [pair("pages", storedA)] })
+        )
+      ).toBe(false);
+    }
+  });
+
+  it("keeps the row the read gave, not the stored entry", () => {
+    expect(
+      withStoredReferences(
+        fields,
+        card({ target: rowA, related: [rowA] }),
+        card({
+          target: pair("pages", storedA),
+          related: [pair("pages", storedA)],
+        })
+      )
+    ).toEqual(card({ target: rowA, related: [rowA] }));
+  });
+
+  it("puts a placeholder where the read gave no row for one link, written back as the pair with its id", () => {
+    const merged = withStoredReferences(
+      fields,
+      card({ target: null }),
+      card({ target: pair("notes", { id: "n" }) })
+    );
+    expect(merged).toEqual(card({ target: pairPlaceholder("notes", "n") }));
+    expect(withoutPlaceholders(fields, merged)).toEqual(
+      card({ target: pair("notes", "n") })
+    );
+  });
+
+  it("keeps a list's entries in stored order where the read gave no row for them", () => {
+    const storedC = pair("notes", { id: "a" });
+    const related = [storedC, pair("pages", storedA), pair("notes", "n")];
+    for (const [given, held] of [
+      [[], pair("pages", storedA)],
+      [[rowA], rowA],
+    ]) {
+      expect(
+        withStoredReferences(
+          fields,
+          card({ related: given }),
+          card({ related })
+        )
+      ).toEqual(
+        card({ related: [storedC, held, pairPlaceholder("notes", "n")] })
+      );
+    }
+  });
+
+  it("shows an entry a list stores more than once each time, whichever way it is stored", () => {
+    const byId = pair("pages", "a");
+    const held = pair("pages", storedA);
+    const merged = (given: unknown[], related: unknown[]) =>
+      withStoredReferences(fields, card({ related: given }), card({ related }));
+    for (const related of [
+      [held, byId],
+      [byId, held],
+      [held, byId, byId],
+      [byId, byId],
+    ]) {
+      expect(merged([rowA], related)).toEqual(
+        card({ related: related.map(() => rowA) })
+      );
+    }
+    expect(merged([], [held, byId])).toEqual(
+      card({ related: [held, pairPlaceholder("pages", "a")] })
+    );
+  });
+
+  it("takes an entry with no id for no link, and leaves it as it is", () => {
+    const unnamed = pair("pages", { title: "No id" });
+    const read = card({ target: unnamed, related: [unnamed] });
+    expect(populatedAmongStored(fields, read, read)).toBe(true);
+    expect(withStoredReferences(fields, read, read)).toEqual(read);
+  });
+});
+
+describe("withoutPasswords", () => {
+  const code = { name: "code", type: "password" };
+  const place = { name: "place", type: "text" };
+  const inside = [place, code];
+  const filled = { place: "North", code: "typed" };
+  const fields = [
+    { name: "title", type: "text" },
+    { name: "door", type: "password" },
+    { name: "gate", type: "group", fields: inside },
+    { name: "rooms", type: "repeater", fields: inside },
+    { name: "shop", type: "fieldGroup", componentFields: inside },
+    // Laid out on the level they sit in.
+    { type: "group", fields: [{ name: "shed", type: "password" }] },
+    {
+      name: "yard",
+      type: "group",
+      fields: [place, { type: "group", fields: [code] }],
+    },
+  ] as unknown as Parameters<typeof withoutPasswords>[0];
+
+  it("leaves out every password, at every depth and in groups with no name", () => {
+    expect(
+      withoutPasswords(fields, {
+        title: "Title",
+        door: "typed",
+        gate: filled,
+        rooms: [{ id: "r1", ...filled }],
+        shop: { id: "s1", ...filled },
+        shed: "typed",
+        yard: filled,
+      })
+    ).toEqual({
+      title: "Title",
+      gate: { place: "North" },
+      rooms: [{ id: "r1", place: "North" }],
+      shop: { id: "s1", place: "North" },
+      yard: { place: "North" },
+    });
+  });
+});
+
+describe("a link in a group with no name", () => {
+  const by = { name: "by", type: "relationship", relationTo: "authors" };
+  const picture = { name: "picture", type: "upload", relationTo: "media" };
+  const fields = [
+    { type: "group", fields: [by] },
+    {
+      name: "box",
+      type: "group",
+      fields: [{ type: "group", fields: [picture] }],
+    },
+  ] as unknown as Parameters<typeof withoutPlaceholders>[0];
+
+  it("is written as the reference its placeholder stands for", () => {
+    const held = { by: placeholder("a1"), box: { picture: placeholder("m1") } };
+    expect(withoutPlaceholders(fields, held)).toEqual({
+      by: "a1",
+      box: { picture: "m1" },
+    });
+    expect(holdsPlaceholders(fields, held)).toBe(true);
+  });
+});
+
+describe("a value that is not there", () => {
+  const fields = [
+    { name: "note", type: "text" },
+    { name: "by", type: "relationship", relationTo: "authors" },
+    { name: "box", type: "group", fields: [{ name: "line", type: "text" }] },
+  ] as unknown as Parameters<typeof withoutPlaceholders>[0];
+
+  it("keeps its key, as the form holds it", () => {
+    const held = { note: undefined, by: undefined, box: { line: undefined } };
+    const written = withoutPlaceholders(fields, held);
+    expect(Object.keys(written)).toEqual(["note", "by", "box"]);
+    expect(Object.keys(written.box)).toEqual(["line"]);
   });
 });

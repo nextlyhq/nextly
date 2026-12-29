@@ -294,7 +294,7 @@ async function sitePage(nodes: object[]): Promise<string> {
             prepared: null,
           },
         ],
-        page: { ...shared, document: page as never },
+        content: { page: { ...shared, document: page as never } },
         shared,
         siteStyles: undefined,
         definitions: new Map(),

@@ -19,15 +19,23 @@
  * @module cli/render/input-flags
  * @experimental
  */
+import { readFileSync } from "node:fs";
+
 import { InvalidArgumentError, Option, type Command } from "commander";
 
 import { NextlyError } from "../../errors/nextly-error";
-import type { OperationDefinition } from "../../operations/definition";
+import {
+  SECRET_NOT_READ,
+  type OperationDefinition,
+  type OperationSecretInput,
+} from "../../operations/definition";
 
 /** The help line of `--data`, and of each field flag, by its field. */
 export const INPUT_FLAG_HELP = Object.freeze({
   data: "The input, as JSON: an object of its fields",
   field: (name: string): string => `Set "${name}" in the input`,
+  secret: (name: string, env: string): string =>
+    `Read "${name}" from standard input (it is secret: never a flag or in --data; ${env} works too)`,
 });
 
 /** The kinds of value a field flag takes. */
@@ -47,6 +55,8 @@ type InputShape =
       readonly open: boolean;
       /** The fields that take a list of text. */
       readonly lists: ReadonlySet<string>;
+      /** The fields the input must be given. */
+      readonly required: ReadonlySet<string>;
     };
 
 /** The shared flags that are input, by the input field each one sets. */
@@ -78,7 +88,30 @@ interface CommandInput {
   readonly fieldFlags: ReadonlyMap<string, string>;
   /** The fields the command takes as words after its own, in order. */
   readonly positional: readonly string[];
+  /** The secret fields, each with its `--<field>-stdin` flag's attribute and its variable. */
+  readonly secrets: readonly (OperationSecretInput & {
+    readonly attribute: string;
+    /** The hidden flag declared under the field's own name, only to refuse it. */
+    readonly refused: { readonly flag: string; readonly attribute: string };
+  })[];
 }
+
+/**
+ * Where a run's secret input is read: standard input and the environment. Replaceable in a
+ * test; a real run reads this process's own.
+ */
+export interface SecretSources {
+  /** The whole of standard input, as text. */
+  stdin(): string;
+  readonly env: Readonly<Record<string, string | undefined>>;
+}
+
+const PROCESS_SECRET_SOURCES: SecretSources = {
+  stdin: () => readFileSync(0, "utf8"),
+  get env() {
+    return process.env;
+  },
+};
 
 const inputOfCommand = new WeakMap<Command, CommandInput>();
 
@@ -160,11 +193,17 @@ function inputShapeOf(input: unknown): InputShape {
     if (isTextList(field)) lists.add(name);
   }
   const extra = json.additionalProperties;
+  const required = new Set(
+    Array.isArray(json.required)
+      ? json.required.filter((name): name is string => typeof name === "string")
+      : []
+  );
   return {
     kind: "object",
     fields,
     open: extra !== undefined && extra !== false,
     lists,
+    required,
   };
 }
 
@@ -172,6 +211,20 @@ function inputShapeOf(input: unknown): InputShape {
  * The flag for the field `name`: its words in lower case with hyphens (`postId` is `--post-id`),
  * or undefined for a name a flag can't spell back to it, given through `--data` instead.
  */
+/**
+ * The flag a secret field's value is read from standard input by: `--<field>-stdin`, or
+ * `--secret-stdin` for a field no flag can carry. The one derivation the command line and the
+ * commands document both use, so the document never names a flag the command lacks.
+ */
+export function secretStdinFlag(field: string): string {
+  return `${secretFlagBase(field)}-stdin`;
+}
+
+/** A secret field's own flag, declared only to be refused, and the base of its `-stdin` flag. */
+function secretFlagBase(field: string): string {
+  return flagFor(field) ?? "--secret";
+}
+
 function flagFor(name: string): string | undefined {
   if (!/^[a-z][a-zA-Z0-9]*$/.test(name)) return undefined;
   const flag = `--${name.replace(/[A-Z]/g, letter => `-${letter.toLowerCase()}`)}`;
@@ -219,13 +272,15 @@ function fieldOption(flag: string, name: string, kind: FieldKind): Option {
 function addFieldFlags(
   command: Command,
   shape: Extract<InputShape, { kind: "object" }>,
-  words: ReadonlySet<string>
+  words: ReadonlySet<string>,
+  secret: ReadonlySet<string>
 ): Map<string, string> {
   const fieldFlags = new Map<string, string>();
   const taken = flagsTaken(command);
   for (const [name, kind] of shape.fields) {
-    // A field the command takes as a word takes no flag besides.
-    if (words.has(name)) continue;
+    // A field the command takes as a word takes no flag besides, and a secret one takes none at
+    // all: a flag's value reaches shell history and the process list.
+    if (words.has(name) || secret.has(name)) continue;
     const flag = flagFor(name);
     if (kind === undefined || flag === undefined || taken.has(flag)) continue;
     const option = fieldOption(flag, name, kind);
@@ -243,7 +298,9 @@ function addFieldFlags(
  */
 export function addInputFlags(
   command: Command,
-  operation: Partial<Pick<OperationDefinition, "input" | "positional">>
+  operation: Partial<
+    Pick<OperationDefinition, "input" | "positional" | "secretInputs">
+  >
 ): void {
   if (operation.input === undefined) return;
   const shape = inputShapeOf(operation.input);
@@ -256,11 +313,31 @@ export function addInputFlags(
   const noFields =
     shape.kind === "object" && shape.fields.size === 0 && !shape.open;
   if (!noFields) command.option("--data <json>", INPUT_FLAG_HELP.data);
+  const secretFields = new Set(
+    (operation.secretInputs ?? []).map(each => each.field)
+  );
   const fieldFlags =
     shape.kind === "object" && !noFields
-      ? addFieldFlags(command, shape, new Set(positional))
+      ? addFieldFlags(command, shape, new Set(positional), secretFields)
       : new Map<string, string>();
-  inputOfCommand.set(command, { shape, fieldFlags, positional });
+  const secrets = (operation.secretInputs ?? []).map(each => {
+    const flag = secretFlagBase(each.field);
+    const option = new Option(
+      secretStdinFlag(each.field),
+      INPUT_FLAG_HELP.secret(each.field, each.env)
+    );
+    command.addOption(option);
+    // Declared, hidden, only so a value given as `--key=<value>` is refused
+    // naming the flag: as an unknown option, the parser would echo it.
+    const refused = new Option(`${flag} <value>`).hideHelp();
+    command.addOption(refused);
+    return {
+      ...each,
+      attribute: option.attributeName(),
+      refused: { flag, attribute: refused.attributeName() },
+    };
+  });
+  inputOfCommand.set(command, { shape, fieldFlags, positional, secrets });
 }
 
 /** Each field's own description, as the input's JSON Schema publishes it, by its name. */
@@ -296,10 +373,38 @@ function takesTheRest(
 }
 
 /**
+ * Whether `field` is the last of `fields` and one the input may be given without: it may then be
+ * left out (`nextly upgrade [version]`).
+ */
+function mayBeLeftOut(
+  fields: readonly string[],
+  field: string,
+  shape: InputShape
+): boolean {
+  return (
+    fields.at(-1) === field &&
+    shape.kind === "object" &&
+    !shape.required.has(field)
+  );
+}
+
+/** How a command's usage shows the word for `field`: required, optional, or every word left. */
+function argumentSpelling(
+  fields: readonly string[],
+  field: string,
+  shape: InputShape
+): string {
+  const name = argumentName(field);
+  if (takesTheRest(fields, field, shape)) return `[${name}...]`;
+  return mayBeLeftOut(fields, field, shape) ? `[${name}]` : `<${name}>`;
+}
+
+/**
  * Declares each of `fields` as a word `command` takes after its own, in order, each required, with
  * the field's own description where its schema gives one; the last, where the input takes it as a
- * list, takes every word left and may be left out. That each is a text field of the input, or a
- * list of text for the last, is the list's start-up check, made where the list is assembled.
+ * list, takes every word left and may be left out, and otherwise may be left out where the input
+ * may be given without it. That each is a text field of the input, or a list of text for the last,
+ * is the list's start-up check, made where the list is assembled.
  */
 function addPositionalArguments(
   command: Command,
@@ -308,9 +413,8 @@ function addPositionalArguments(
   shape: InputShape
 ): readonly string[] {
   for (const field of fields) {
-    const name = argumentName(field);
     command.argument(
-      takesTheRest(fields, field, shape) ? `[${name}...]` : `<${name}>`,
+      argumentSpelling(fields, field, shape),
       descriptions.get(field) ?? INPUT_FLAG_HELP.field(field)
     );
   }
@@ -390,12 +494,19 @@ function sharedInput(command: Command): Record<string, unknown> {
  *
  * @throws NextlyError (`INVALID_INPUT`) naming what to change.
  */
-export function commandInput(command: Command): unknown {
+export function commandInput(
+  command: Command,
+  sources: SecretSources = PROCESS_SECRET_SOURCES
+): unknown {
   const recorded = inputOfCommand.get(command);
   const dataText = typed(command, "data");
   const data =
     typeof dataText === "string" ? dataOf(command, dataText) : undefined;
-  const flagged = flaggedInput(command, recorded);
+  if (isRecord(data)) refuseSecretsInData(command, data, recorded);
+  const flagged = {
+    ...flaggedInput(command, recorded),
+    ...secretInput(command, recorded, sources),
+  };
   // Nothing typed, for an input whose schema publishes no object: no input at all, for a schema
   // that may take none.
   if (
@@ -423,6 +534,67 @@ export function commandInput(command: Command): unknown {
     );
   }
   return { ...data, ...flagged };
+}
+
+/**
+ * Refuses `data` naming a secret field: a command line's words reach shell history and the
+ * process list. Names the field and where to give it, never what was given.
+ */
+function refuseSecretsInData(
+  command: Command,
+  data: Record<string, unknown>,
+  recorded: CommandInput | undefined
+): void {
+  const named = (recorded?.secrets ?? []).filter(secret =>
+    Object.hasOwn(data, secret.field)
+  );
+  if (named.length === 0) return;
+  throw inputRefused(
+    command,
+    named
+      .map(
+        secret =>
+          `"${secret.field}" is secret, so it is never taken in --data. Give it on standard input with ${secretStdinFlag(secret.field)}, or set ${secret.env}. If it reached your shell history, replace it.`
+      )
+      .join(" "),
+    { secret: named.map(secret => secret.field) }
+  );
+}
+
+/**
+ * Each secret field, from standard input where its `--<field>-stdin` flag is typed, else from its
+ * environment variable where that is set. Standard input loses one trailing line ending, as a
+ * piped `echo` adds; nothing else of it is changed, and none of it is ever written anywhere.
+ */
+function secretInput(
+  command: Command,
+  recorded: CommandInput | undefined,
+  sources: SecretSources
+): Record<string, string> {
+  const input: Record<string, string> = {};
+  // A dry run plans and changes nothing, so it reads no secret and sends
+  // none: the field holds a placeholder the plan never needs.
+  const dryRun = command.opts<{ dryRun?: boolean }>().dryRun === true;
+  for (const secret of recorded?.secrets ?? []) {
+    if (typed(command, secret.refused.attribute) !== undefined) {
+      throw inputRefused(
+        command,
+        `"${secret.field}" is secret, so it is never taken as ${secret.refused.flag}. Give it on standard input with ${secret.refused.flag}-stdin, or set ${secret.env}. If it reached your shell history, replace it.`,
+        { secret: [secret.field] }
+      );
+    }
+    if (dryRun) {
+      input[secret.field] = SECRET_NOT_READ;
+      continue;
+    }
+    if (typed(command, secret.attribute) === true) {
+      input[secret.field] = sources.stdin().replace(/\r?\n$/, "");
+      continue;
+    }
+    const fromEnv = sources.env[secret.env];
+    if (fromEnv !== undefined && fromEnv !== "") input[secret.field] = fromEnv;
+  }
+  return input;
 }
 
 /** Each shared input flag and field flag typed, by the input field it sets. */

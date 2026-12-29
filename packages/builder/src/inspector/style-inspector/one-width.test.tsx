@@ -397,18 +397,43 @@ describe("where the Width field is drawn", () => {
   });
 });
 
-describe("a Fixed width and the site's size variables", () => {
-  it("binds the width to a variable picked in its field", () => {
-    mountPage(pageOf(STACK, "core/text"));
-    choose("Width", "Fixed");
-    // A width offers the site's content widths, from its ◇.
+describe("a Fixed width and the site's widths", () => {
+  /** Picks the site's one width from a field's list of them. */
+  function pickCard(field: HTMLElement): void {
     fireEvent.click(
-      within(widthField()!).getByRole("button", {
-        name: /^Saved widths: \d+$/,
-      })
+      within(field).getByRole("button", { name: /^Saved widths: \d+$/ })
     );
     fireEvent.click(screen.getByRole("option", { name: /^Content card/ }));
-    expect(stored().width).toEqual({ $token: "content.card" });
+  }
+  const maxWidthField = () =>
+    section("size").querySelector<HTMLElement>('[data-property="maxWidth"]')!;
+  const CARD = { $token: "content.card" };
+  const CENTERED = { inlineStart: "auto", inlineEnd: "auto" };
+  const line = () =>
+    document.querySelector<HTMLElement>("[data-named-width]")?.textContent;
+
+  it("keeps a width picked in Width in Max width, centers the block, and says so, as one step", () => {
+    mountPage(pageOf(STACK, "core/text", { width: "320px" }));
+    expect(line()).toBeUndefined();
+    pickCard(widthField()!);
+    expect(stored()).toEqual({ maxWidth: CARD, margin: CENTERED });
+    expect(line()).toBe("No wider than Content card, set in Max width.");
+    act(() => editor().undo());
+    expect(stored()).toEqual({ width: "320px" });
+    expect(line()).toBeUndefined();
+  });
+
+  it("centers a block whose width is picked in Max width, by its parent", () => {
+    for (const [parent, place] of [
+      [STACK, { margin: CENTERED }],
+      [GRID, { justifySelf: "center" }],
+      [ROW, {}],
+    ] as const) {
+      mountPage(pageOf(parent, "core/text"));
+      pickCard(maxWidthField());
+      expect(stored()).toEqual({ maxWidth: CARD, ...place });
+      cleanup();
+    }
   });
 
   it("shows a bound width as its variable, under Width", () => {

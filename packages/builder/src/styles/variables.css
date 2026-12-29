@@ -107,6 +107,7 @@
 }
 
 .nx-vars__body {
+  position: relative;
   display: flex;
   flex-direction: column;
   gap: 0.75rem;
@@ -544,6 +545,7 @@
 /* "What wasn't exported": one row per variable, its name and what happened
    on one line, why under them. Scrolls inside the dialog when long. */
 .nx-design-gaps__list {
+  position: relative;
   display: flex;
   flex-direction: column;
   gap: 0.5rem;
@@ -587,6 +589,7 @@
 /* An import's refused values, listed in the message that stays until it is
    dismissed. Scrolls within the message rather than growing past the window. */
 .nx-design-toast__list {
+  position: relative;
   max-height: 12rem;
   margin: 0.25rem 0 0;
   padding-inline-start: 1rem;
@@ -596,6 +599,7 @@
 
 /* The editor beside the panel. Two classes, to outrank the popover's width. */
 [data-slot="popover-content"].nx-vars-editor {
+  position: relative;
   width: 240px;
   padding: 0.75rem;
   /* Inside the window, scrolling within: a shadow of several layers is
@@ -1224,6 +1228,7 @@
 }
 
 .nx-vars-import__body {
+  position: relative;
   display: flex;
   flex-direction: column;
   gap: 0.75rem;

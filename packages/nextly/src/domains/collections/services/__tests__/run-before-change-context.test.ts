@@ -40,6 +40,8 @@ describe("the context runBeforeChange builds", () => {
       operation: "create",
       data: { title: "t" },
       storedHooks: [],
+      locale: null,
+      entryId: null,
       queryDatabase: () => Promise.resolve(false),
       // No request produced these writes, and the seam has to be told so.
       req: {},
@@ -59,6 +61,8 @@ describe("the context runBeforeChange builds", () => {
       operation: "update",
       data: { title: "after" },
       storedHooks: [],
+      locale: null,
+      entryId: null,
       queryDatabase: () => Promise.resolve(false),
       // No request produced these writes, and the seam has to be told so.
       req: {},
@@ -83,6 +87,8 @@ describe("the context runBeforeChange builds", () => {
       operation: "create",
       data,
       storedHooks: [],
+      locale: null,
+      entryId: null,
       queryDatabase: () => Promise.resolve(false),
       // No request produced these writes, and the seam has to be told so.
       req: {},

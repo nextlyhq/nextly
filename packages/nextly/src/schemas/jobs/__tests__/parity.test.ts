@@ -149,6 +149,40 @@ describe("a person's marks on a job", () => {
   });
 });
 
+describe("a stuck recurring job's marks", () => {
+  it("carry the four nullable columns on every dialect", () => {
+    // Named rather than left to the set comparison: the runner keeps a stuck
+    // job's report-once record in exactly these, and three dialects that all
+    // dropped one together would still agree.
+    for (const table of [
+      pg.nextlyJobsPg,
+      my.nextlyJobsMysql,
+      sl.nextlyJobsSqlite,
+    ]) {
+      const names = columnNames(table);
+      expect(names).toContain("errorFingerprint:error_fingerprint");
+      expect(names).toContain("stuckSince:stuck_since");
+      expect(names).toContain("alertedFingerprint:alerted_fingerprint");
+      expect(names).toContain("alertedAt:alerted_at");
+      // Nullable, so an older instance's insert, which names none of them,
+      // still writes a row during a rolling deploy.
+      for (const column of Object.values(table)) {
+        if (!is(column, Column)) continue;
+        if (
+          [
+            "error_fingerprint",
+            "stuck_since",
+            "alerted_fingerprint",
+            "alerted_at",
+          ].includes(column.name)
+        ) {
+          expect(column.notNull, column.name).toBe(false);
+        }
+      }
+    }
+  });
+});
+
 /**
  * Declaring the Drizzle tables does not create them. A core table reaches a
  * real database only if it is ALSO in the core schema snapshot and in

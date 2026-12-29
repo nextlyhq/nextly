@@ -80,6 +80,7 @@ import { resolveCollectionTableName } from "../../schema/utils/resolve-table-nam
 import {
   deleteEntityRegistryRow,
   mediaUsageTablePresent,
+  recentItemsPresent,
 } from "../../versions/entity-teardown";
 import { resolveVersionsConfig } from "../../versions/resolve-config";
 import { storedWebhookRecording } from "../../webhooks/builder-webhooks";
@@ -1084,6 +1085,7 @@ export class CollectionSyncService extends BaseService {
             const tables = {
               dashboardPinsPresent: await dashboardPinsPresent(this.adapter),
               mediaUsagePresent: await mediaUsageTablePresent(this.adapter),
+              recentItemsPresent: await recentItemsPresent(this.adapter),
             };
             const { expire } = await this.adapter.transaction(tx =>
               deleteEntityRegistryRow(

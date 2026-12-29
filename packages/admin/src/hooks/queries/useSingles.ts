@@ -37,8 +37,6 @@ import {
   type UseQueryResult,
 } from "@tanstack/react-query";
 
-import { toast } from "@admin/components/ui/toaster";
-import { schemaFileApi } from "@admin/services/schemaFileApi";
 import { singleApi, type SingleDocument } from "@admin/services/singleApi";
 import type { ApiSingle, UpdateSinglePayload } from "@admin/types/entities";
 import type { UseBulkMutationReturn } from "@admin/types/hooks/bulk-mutation";
@@ -483,19 +481,7 @@ export function useDeleteSingle(): UseMutationResult<
 
   return useMutation<void, Error, string>({
     mutationFn: async (slug: string) => {
-      const result = await singleApi.deleteSingle(slug);
-      // D-series: keep ui-schema.json in sync (best-effort, dev-only API).
-      try {
-        await schemaFileApi.deleteSingle(slug);
-      } catch (mirrorError) {
-        // The DB delete succeeded; a stale manifest entry silently diverges
-        // the committed schema from the database, so the failure must be
-        // visible even though it is non-fatal.
-        toast.warning(
-          `Single deleted from the database, but ui-schema.json could not be updated: ${mirrorError instanceof Error ? mirrorError.message : String(mirrorError)}`
-        );
-      }
-      return result;
+      return singleApi.deleteSingle(slug);
     },
     onSuccess: (_, slug) => {
       clearSingleIdentityCaches(queryClient, [slug]);

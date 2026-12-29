@@ -299,7 +299,11 @@ test("at 390px the Inbox in the menu drawer opens the page, which fits", async (
   // Absent even hidden: no popover was mounted at all. Named exactly, as the
   // popover names its tabs: the page's own "Inbox views" holds the word too.
   await expect(
-    includingHidden(page).getByRole("tablist", { name: "Inbox", exact: true })
+    includingHidden(page).getByRole("tablist", {
+      name: "Inbox",
+      exact: true,
+      includeHidden: true,
+    })
   ).toHaveCount(0);
   // The control: the page's own tabs are the ones drawn.
   await expect(

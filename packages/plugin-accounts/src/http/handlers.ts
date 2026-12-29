@@ -2,6 +2,8 @@ import { DAY, type FlowDeps } from "../flows/deps";
 import type { AccountOutcome, AccountsServer } from "../server/contract";
 import {
   callWithFields,
+  LINK_PAGE_OF,
+  withHeldToken,
   type AccountAction,
   type FieldOutcome,
   type FieldReader,
@@ -34,13 +36,15 @@ async function write(deps: FlowDeps, request: Request) {
 function reply(
   server: AccountsServer,
   outcome: AccountOutcome,
-  result: Record<string, unknown> = {}
+  result: Record<string, unknown> = {},
+  more: readonly string[] = []
 ): Response {
-  return answer(
-    outcome.message,
-    result,
-    outcome.cookies.map(change => serializeCookie(server.cookieWrite(change)))
-  );
+  return answer(outcome.message, result, [
+    ...outcome.cookies.map(change =>
+      serializeCookie(server.cookieWrite(change))
+    ),
+    ...more,
+  ]);
 }
 
 /** Gives a browser the plugin's CSRF token, keeping the one it holds; never cached, and readable by no other site. */
@@ -65,7 +69,10 @@ export const csrf: Endpoint = (deps, request) => {
 /**
  * A write endpoint for one action: its server function called with the
  * body's fields, answered with the function's message and cookies, and with
- * what `extra` adds to the answer.
+ * what `extra` adds to the answer. On a link page of a site that asked for
+ * the cookie, a token the body leaves out is read from that page's cookie,
+ * by the rule the Next.js actions share, and the cookie is cleared once the
+ * action went through.
  */
 function endpoint(
   action: AccountAction,
@@ -77,10 +84,21 @@ function endpoint(
 ): Endpoint {
   return async (deps, request) => {
     const { body, server, visitor } = await write(deps, request);
-    const read: FieldReader = name => field(body, name);
+    const page = LINK_PAGE_OF[action];
+    const held =
+      page === undefined ? undefined : server.linkCookie(page, request.headers);
+    const read: FieldReader = withHeldToken(
+      name => field(body, name),
+      held === undefined ? undefined : readCookie(request, held.name)
+    );
     const outcome = await callWithFields(action, server, visitor, read);
 
-    return reply(server, outcome, extra?.(outcome, read, server));
+    return reply(
+      server,
+      outcome,
+      extra?.(outcome, read, server),
+      held === undefined ? [] : [serializeCookie(held.clear)]
+    );
   };
 }
 

@@ -15,7 +15,7 @@ import {
   type BlockDocument,
 } from "@nextlyhq/blocks-engine";
 import { createPublicReader, type requireNextly } from "nextly/runtime";
-import { createElement, type ReactElement } from "react";
+import { createElement, type ReactElement, type ReactNode } from "react";
 import { renderToReadableStream } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -54,6 +54,17 @@ vi.mock("nextly/runtime", async importOriginal => {
     },
   };
 });
+
+// `next/link` marks the links it draws, so a page can be read for which
+// moved softly. Only a route given `links: "soft"` draws any.
+vi.mock("next/link", () => ({
+  default: ({
+    prefetch: _prefetch,
+    children,
+    ...rest
+  }: Record<string, unknown> & { children?: ReactNode }) =>
+    createElement("a", { ...rest, "data-next-link": "" }, children),
+}));
 
 import { throughBoundary } from "../__tests__/through-boundary";
 import {
@@ -462,6 +473,7 @@ function contentRoute(
       ...(options.maxQueries === undefined
         ? {}
         : { maxQueries: options.maxQueries }),
+      ...(options.links === undefined ? {} : { links: options.links }),
     },
   });
   return { route, storeReads };
@@ -483,6 +495,8 @@ interface ContentRouteOptions {
   readonly paired?: boolean;
   /** The site's own `entryPath`, made over the store's. */
   readonly ownEntryPath?: (store: EntryPath) => EntryPath;
+  /** The route's `links` option, as a new site's route sets it. */
+  readonly links?: "soft";
 }
 
 /** Twelve more pages, each held at its own address. */
@@ -939,4 +953,30 @@ describe("the editor's count of a page's links to entries", () => {
       ).toEqual(comparable(drawn.report));
     }
   );
+});
+
+// The route a new site's scaffolded file makes: `createPublicContentPage`
+// with `links: "soft"` on its pages.
+describe("a published menu on the content route a new site gets", () => {
+  it("moves to the site's own pages without a reload, the current one still marked", async () => {
+    const nextly = instance(
+      site(menuOf([pick("pages", "p1"), pick("pages", "p2")]))
+    );
+    const { route } = contentRoute(
+      nextly,
+      { "pages:p1": "/journal", "pages:p2": "/about-us" },
+      { links: "soft" }
+    );
+    const element = await throughBoundary<PageRendererProps>(
+      route.ContentPage({ params: { slug: ["journal"] } })
+    );
+    const html = await renderToHtml(createElement(PageRenderer, element.props));
+    const anchors = html.match(/<a [^>]*>/g) ?? [];
+    const journal = anchors.find(tag => tag.includes('href="/journal"')) ?? "";
+    const about = anchors.find(tag => tag.includes('href="/about-us"')) ?? "";
+    expect(journal).toContain("data-next-link");
+    expect(journal).toContain('aria-current="page"');
+    expect(about).toContain("data-next-link");
+    expect(about).not.toContain("aria-current");
+  });
 });

@@ -12,6 +12,7 @@
  * @module auth/request-actor
  */
 
+import { agentKeyAttribution } from "../domains/agent-access/caller/agent-key";
 import type { ActorAttribution } from "../domains/audit/attribution";
 import type { PrincipalRef } from "../plugins/principals/types";
 
@@ -65,13 +66,6 @@ export function principalActor(person: PrincipalRef): RequestActor {
 export const SYSTEM_ACTOR: RequestActor = Object.freeze({ type: "system" });
 
 /**
- * Map a resolved authentication context to the acting identity.
- *
- * An API-key request attributes to the key itself when its id was resolved;
- * without one it falls back to the key owner's user id, which is still better
- * attribution than dropping the actor entirely.
- */
-/**
  * The actor to record for a write.
  *
  * Prefers the transport-resolved actor. A Direct API, plugin, or other
@@ -92,9 +86,21 @@ export function actorForWrite(
   return SYSTEM_ACTOR;
 }
 
+/**
+ * Map a resolved authentication context to the acting identity.
+ *
+ * An API-key request attributes to the key itself when its id was resolved;
+ * without one it falls back to the key owner's user id, which is still better
+ * attribution than dropping the actor entirely. A key an admin marked as an
+ * agent's is an agent acting for the key: the key stays the actor, with the
+ * agent, the REST door and the key's id standing behind it.
+ */
 export function actorFromAuthContext(context: AuthContext): RequestActor {
   if (context.authMethod === "api-key") {
-    return { type: "apiKey", id: context.apiKeyId ?? context.userId };
+    const id = context.apiKeyId ?? context.userId;
+    return context.apiKeyForAgent === true && context.apiKeyId !== undefined
+      ? { type: "apiKey", id, attribution: agentKeyAttribution(id) }
+      : { type: "apiKey", id };
   }
   return { type: "user", id: context.userId };
 }

@@ -19,7 +19,7 @@ import { toDbError } from "../../../database/errors";
 // NextlyError API. Public messages follow §13.8 — generic, no identifiers,
 // no constraint hints — and identifying detail moves to logContext.
 import type { PermissionSeedService } from "../../../domains/auth/services/permission-seed-service";
-import { NextlyError, describeError, immediateMessage } from "../../../errors";
+import { NextlyError, describeError } from "../../../errors";
 import type {
   DynamicCollectionInsert,
   DynamicCollectionRecord,
@@ -35,6 +35,7 @@ import type {
 } from "../../../shared/base-registry-service";
 import { canonicalJson } from "../../../shared/lib/canonical-json";
 import { fieldDefaultsSignature } from "../../../shared/lib/field-defaults";
+import { isDuplicate } from "../../../shared/lib/unique-violation";
 import { clearRegistryRowCache } from "../../dynamic-collections/services/collection-row-cache";
 import { flushContentChange } from "../../flush-content-change";
 import { stopReleasesHolding } from "../../releases/early-stop";
@@ -189,21 +190,12 @@ function tableRenameRefused(
 
 /**
  * Whether a code-first sync's failure is a registration an earlier sync already made, which the
- * sync recovers from by reading the row back. Classified on the thrown error's own message: a
- * description concatenates the cause chain, so a genuine failure that merely wraps something
- * saying "already exists" would enter duplicate recovery and mask the real error. The structured
- * `DUPLICATE` code is preferred, with the message read for an error that bubbles up from a deeper
- * layer without one. A refused `dbName` move is never one: it is reported as it is.
+ * sync recovers from by reading the row back. Asked of the thrown error itself (`isDuplicate`),
+ * so a genuine failure that merely wraps a duplicate is reported rather than recovered from. A
+ * refused `dbName` move is never one: it is reported as it is.
  */
 function isDuplicateRegistration(error: unknown): boolean {
-  if (isTableRenameRefusal(error)) return false;
-  if (NextlyError.is(error) && error.code === "DUPLICATE") return true;
-  const immediate = immediateMessage(error).toLowerCase();
-  return (
-    immediate.includes("already exists") ||
-    immediate.includes("duplicate") ||
-    immediate.includes("unique constraint")
-  );
+  return !isTableRenameRefusal(error) && isDuplicate(error);
 }
 
 /** Whether `error` is a refused `dbName` move (`tableRenameRefused`). */

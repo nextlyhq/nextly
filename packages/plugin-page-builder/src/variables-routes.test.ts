@@ -845,7 +845,11 @@ describe("the in-use check every removal makes", () => {
       },
     });
     // Asked by usage key: the identity, and the property it is written under.
-    expect(uses).toHaveBeenCalledWith(["t-accent", "var:--site-t-accent"]);
+    // The walk is handed the removal's signal, to stop by once its time is up.
+    expect(uses).toHaveBeenCalledWith(
+      ["t-accent", "var:--site-t-accent"],
+      expect.any(AbortSignal)
+    );
   });
 
   it("names no document when made for a write whose author it cannot ask", async () => {
@@ -1523,7 +1527,7 @@ describe("the in-use check, bound to the stored documents", () => {
     ],
     singles: async () => [],
     rowsAfter: async () => ({ items: rows, hasNext: false }),
-    rowForms: async () => [],
+    rowsForms: async () => new Map(),
     singleForms: async () => [],
   });
 
@@ -1740,7 +1744,7 @@ describe("a variable named through var(), as a shadow names its colour", () => {
     ],
     singles: async () => [],
     rowsAfter: async () => ({ items: rows, hasNext: false }),
-    rowForms: async () => [],
+    rowsForms: async () => new Map(),
     singleForms: async () => [],
   });
 

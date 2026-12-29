@@ -524,20 +524,29 @@ export function createRestLimits(
  */
 export function restLimitCounts(
   config:
-    | { store?: RateLimitStore; limitStore?: LimitStoreSelection }
+    | {
+        store?: RateLimitStore;
+        limitStore?: LimitStoreSelection;
+        storeTimeoutMs?: number;
+      }
     | undefined,
   startServices: () => Promise<unknown>
 ): RateLimitStore {
   const own = config?.store;
+  // The site's store time, or the default, for the app's store and the wait
+  // for a start alike.
+  const timeoutMs = config?.storeTimeoutMs;
   if (own !== undefined) {
-    return coreCountsOr(guardedAppRateLimitStore(own), {
+    return coreCountsOr(guardedAppRateLimitStore(own, timeoutMs), {
       consume: own.consume !== undefined,
+      timeoutMs,
     });
   }
   const shared =
     config?.limitStore !== undefined && config.limitStore !== "memory";
   return coreCountsOr(new InMemoryRateLimitStore(), {
     consume: true,
+    timeoutMs,
     ...(shared ? { startServices } : {}),
   });
 }
@@ -583,15 +592,21 @@ async function startedWithin(
  * @param options.startServices - Registers the services, for a site whose
  *   limits count in a shared store: a cold worker serving only requests that
  *   never start them would otherwise count in its own memory for good. A
- *   start is waited for no longer than a store call
- *   ({@link LIMIT_STORE_CALL_TIMEOUT_MS}).
+ *   start is waited for no longer than a store call: `options.timeoutMs`,
+ *   or {@link LIMIT_STORE_CALL_TIMEOUT_MS} by default.
  * @param options.consume - Whether the store offers `consume`. An app's store
  *   of the older contract may not, and the REST limit picks its counting path
  *   by whether `consume` exists, so it is offered only where the store has it.
+ * @param options.timeoutMs - How long a store call may take
+ *   (`rateLimit.storeTimeoutMs`); the default when absent.
  */
 export function coreCountsOr(
   fallback: RateLimitStore,
-  options: { startServices?: () => Promise<unknown>; consume: boolean }
+  options: {
+    startServices?: () => Promise<unknown>;
+    consume: boolean;
+    timeoutMs?: number;
+  }
 ): RateLimitStore {
   const registered = (): RateLimitStore | undefined => {
     try {
@@ -615,7 +630,7 @@ export function coreCountsOr(
     // start itself carries on, and a later request finds its store.
     const started = await startedWithin(
       options.startServices,
-      LIMIT_STORE_CALL_TIMEOUT_MS
+      options.timeoutMs ?? LIMIT_STORE_CALL_TIMEOUT_MS
     );
     return started ? (registered() ?? fallback) : fallback;
   };

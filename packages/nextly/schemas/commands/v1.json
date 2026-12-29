@@ -263,6 +263,24 @@
                   "required": ["summary", "input"]
                 }
               },
+              "secretInputs": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "field": {
+                      "type": "string"
+                    },
+                    "stdinFlag": {
+                      "type": "string"
+                    },
+                    "env": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["field", "stdinFlag", "env"]
+                }
+              },
               "exitCodes": {
                 "type": "array",
                 "items": {

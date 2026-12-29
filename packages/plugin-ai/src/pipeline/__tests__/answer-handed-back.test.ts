@@ -20,6 +20,7 @@ import {
   siteWith,
   transport,
 } from "./fixtures";
+import { NOTHING_RECORDED } from "../steps/usage";
 
 const TASK = altTextTask();
 
@@ -45,7 +46,7 @@ describe.each([
       steps: {
         usage: record => {
           records.push(record);
-          return Promise.resolve();
+          return Promise.resolve(NOTHING_RECORDED);
         },
       },
     }).run(requestFor(TASK));

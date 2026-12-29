@@ -1,3 +1,4 @@
+import { accountStatus } from "../flows/account-status";
 import {
   cancelAddressChange,
   confirmAddressChangeByCode,
@@ -35,6 +36,11 @@ import {
   withKnownToken,
 } from "../http/cookies";
 import { assertSameOrigin, safeReturnPath } from "../http/guard";
+import {
+  cameOverHttps,
+  linkCookieClear,
+  linkCookieName,
+} from "../http/link-arrival";
 import { appAccountAction } from "../http/staff";
 
 import type {
@@ -302,6 +308,10 @@ export function accountsService(deps: () => FlowDeps): AccountsServer {
       };
     },
 
+    async accountStatus({ accountId }) {
+      return accountStatus(deps().db, accountId);
+    },
+
     visitorFrom(from) {
       const { settings, core } = deps();
       // Headers alone are read as a request to the site's own origin: only
@@ -350,6 +360,16 @@ export function accountsService(deps: () => FlowDeps): AccountsServer {
             now()
           )
         : cookieClear(settings, change.cookie);
+    },
+
+    linkCookie(page, headers) {
+      const { settings } = deps();
+      if (settings.linkTokens !== "cookie") return undefined;
+
+      return {
+        name: linkCookieName(settings, page),
+        clear: linkCookieClear(settings, page, cameOverHttps(headers)),
+      };
     },
   };
 }

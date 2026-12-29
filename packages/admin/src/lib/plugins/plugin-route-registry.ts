@@ -2,7 +2,8 @@
  * Client-side registry of plugin-contributed admin pages.
  *
  * Plugin pages are namespaced under `/admin/plugins/<slug>/<path>` to avoid
- * collisions with core routes (mirrors the P4 API namespacing, `/plugins/
+ * collisions with core routes, and the pages plugins host in Settings sit at
+ * `/admin/settings/<group>/<path>` under a group no core page's address uses (mirrors the P4 API namespacing, `/plugins/
  * <name>` beneath the handler's mount). The registry is consulted by
  * `resolveRoute` (after exact matches,
  * before dynamic matches). Components are resolved client-side via the string-
@@ -18,6 +19,8 @@ import { pluginPageAddress } from "nextly/config";
 
 import type { ActiveNavSection } from "@admin/constants/nav-sections";
 
+import type { HostedSettings } from "./hosted-settings";
+
 export interface RegisteredPluginPage {
   /** Full namespaced admin path: `/admin/plugins/<slug>/<path>`. */
   fullPath: string;
@@ -31,9 +34,27 @@ export interface RegisteredPluginPage {
    * nowhere, which lights no rail entry; absent is read the same way.
    */
   section?: ActiveNavSection;
+  /**
+   * For a page a plugin hosts in Settings, what its trail names after
+   * Settings: its group's heading and its own label, as the menu draws them.
+   */
+  settings?: { group: string; label: string };
 }
 
 const registry = new Map<string, RegisteredPluginPage>();
+
+/**
+ * Where a Settings group stands for this reader: a plugin hosts pages in it,
+ * some of them withheld from the reader, core's own menu has it, or only a
+ * disabled plugin declares it. An address under it that matches no page is
+ * answered by its standing; a group with none is one no installed plugin
+ * hosts.
+ */
+export type SettingsGroupStanding =
+  | { readonly kind: "hosted" | "withheld" | "core" }
+  | { readonly kind: "disabled"; readonly plugin: string };
+
+const groupStanding = new Map<string, SettingsGroupStanding>();
 
 /** Where every plugin page's address starts, ahead of its slug. */
 const PLUGIN_PAGE_PREFIX = "/admin/plugins/";
@@ -90,6 +111,43 @@ export function registerPluginPages(
   }
 }
 
+/**
+ * Register the pages plugins host in Settings, each at its own address
+ * (`/admin/settings/<group>/<path>`), lighting the Settings entry, and note
+ * the groups they are hosted in. Read from `hostedSettings`, the reduction
+ * the Settings menu draws, so the router opens exactly the pages it lists.
+ */
+export function registerPluginSettingsPages(
+  hosted: HostedSettings,
+  coreGroups: readonly string[]
+): void {
+  // Weakest first, so a stronger standing replaces it: a group withheld
+  // from the reader is answered so whoever else declares it.
+  for (const { group, plugin } of hosted.disabled) {
+    groupStanding.set(group, { kind: "disabled", plugin });
+  }
+  for (const id of coreGroups) groupStanding.set(id, { kind: "core" });
+  for (const group of hosted.groups)
+    groupStanding.set(group.id, { kind: "hosted" });
+  for (const id of hosted.withheld) groupStanding.set(id, { kind: "withheld" });
+  for (const page of hosted.pages) {
+    registry.set(page.href, {
+      fullPath: page.href,
+      component: page.component,
+      requiredPermission: page.requiredPermission,
+      section: "settings",
+      settings: { group: page.groupLabel, label: page.label },
+    });
+  }
+}
+
+/** Where the Settings group `id` stands, or undefined for one no installed plugin hosts. */
+export function settingsGroupStanding(
+  id: string
+): SettingsGroupStanding | undefined {
+  return groupStanding.get(id);
+}
+
 /** Look up a registered plugin page by full pathname (exact match). */
 export function matchPluginPage(
   pathname: string
@@ -120,6 +178,7 @@ export function arePluginPagesKnown(): boolean {
 /** Clear all registered plugin pages (rebuild on admin-meta change / tests). */
 export function clearPluginPages(): void {
   registry.clear();
+  groupStanding.clear();
 }
 
 /** All registered plugin pages (debugging/introspection). */

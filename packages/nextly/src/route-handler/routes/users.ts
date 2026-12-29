@@ -70,6 +70,12 @@ export function parseMeRoutes(
         };
   }
 
+  // Its answer is the route's: any other verb or a longer path is not found,
+  // as every sub-resource below that matches nothing is.
+  if (subresource === "recent") {
+    return parseMeRecentRoute(httpMethod, hasMoreSegments, routeParams);
+  }
+
   // Sub-resource routes that don't match above → not found
   if (subresource) {
     return null;
@@ -378,5 +384,36 @@ export function parseUserFieldRoutes(
     };
   }
 
+  return null;
+}
+
+/**
+ * GET or POST /api/me/recent → the entries and Singles the signed-in person
+ * opened last, and the record of an open. Its handler signs the person in,
+ * refuses an API key and reads its own body. Nothing may follow; another verb
+ * is not this route.
+ */
+function parseMeRecentRoute(
+  httpMethod: string,
+  hasMoreSegments: boolean,
+  routeParams: Record<string, string>
+): ParsedRoute | null {
+  if (hasMoreSegments) return null;
+  if (httpMethod === "GET") {
+    return {
+      service: "meRecent",
+      operation: "list",
+      method: "getMyRecentItems",
+      routeParams,
+    };
+  }
+  if (httpMethod === "POST") {
+    return {
+      service: "meRecent",
+      operation: "create",
+      method: "postMyRecentItem",
+      routeParams,
+    };
+  }
   return null;
 }

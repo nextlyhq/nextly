@@ -29,6 +29,7 @@ import {
 } from "./canvas/editor-driver";
 import { gotoAdmin } from "./support/admin";
 import { canvasLayer } from "./support/canvas-frame";
+import { entryWrite, publishFromBar } from "./support/entry-writes";
 import { LOCK } from "./support/locks";
 import { test } from "./support/test";
 
@@ -110,25 +111,12 @@ async function chooseDevice(page: Page, name: RegExp): Promise<void> {
   ).toHaveAccessibleName(name);
 }
 
-function entryWrite(page: Page, id: string) {
-  return page.waitForResponse(
-    response =>
-      new URL(response.url()).pathname.endsWith(`/entries/${id}`) &&
-      ["PATCH", "PUT"].includes(response.request().method()) &&
-      response.ok()
-  );
-}
-
 /** Save the edits as a draft and publish them, from the top bar. */
 async function saveAndPublish(page: Page, id: string): Promise<void> {
   const saved = entryWrite(page, id);
   await page.getByRole("button", { name: "Save", exact: true }).click();
   await saved;
-  const published = entryWrite(page, id);
-  await page
-    .getByRole("button", { name: "Publish changes", exact: true })
-    .click();
-  await published;
+  await publishFromBar(page, id);
 }
 
 /** A row's eye or padlock, shown once the pointer is over the row. */

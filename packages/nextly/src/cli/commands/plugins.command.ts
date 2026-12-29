@@ -1,7 +1,8 @@
 /**
- * The declaration of `nextly plugins` and its subcommands: their arguments,
- * options and help, with each action loaded from `./plugins` only when it
- * runs.
+ * The declaration of `nextly plugins` and the subcommands still registered by
+ * hand: their arguments, options and help, with each action loaded only when
+ * it runs. `plugins list`, `info` and `search` are built from the operation
+ * list (`operations/core/plugins`) under the same group.
  */
 import type { Command } from "commander";
 
@@ -13,7 +14,7 @@ import { lazyAction } from "../lazy-action";
 
 import { defineAddCommand } from "./add.command";
 
-/** Register the `nextly plugins` command group (D48). */
+/** Register the `nextly plugins` command group. */
 export function registerPluginsCommand(program: Command): void {
   const plugins = program
     .command("plugins")
@@ -56,16 +57,6 @@ export function registerPluginsCommand(program: Command): void {
       untimed:
         "reads the package registry and installs a package before it connects, and a plan or a dry run does neither",
     })
-  );
-
-  declareFirstLine(
-    plugins
-      .command("list")
-      .description("List installed plugins and their contributions")
-      .action(
-        lazyAction(async () => (await import("./plugins")).pluginsListAction)
-      ),
-    startLine("Listing plugins...", "no database")
   );
 
   // `--dry-run` and the busy-table bounds carry the one meaning and help they have everywhere.
@@ -120,17 +111,5 @@ export function registerPluginsCommand(program: Command): void {
         )
       ),
     DATABASE_LINE
-  );
-
-  declareFirstLine(
-    plugins
-      .command("info <name>")
-      .description(
-        "Show one plugin's details (collections, permissions, routes, admin)"
-      )
-      .action(
-        lazyAction(async () => (await import("./plugins")).pluginsInfoAction)
-      ),
-    startLine("Reading the plugin...", "no database")
   );
 }

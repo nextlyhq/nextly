@@ -20,6 +20,7 @@ import type {
 import { getCoreVersion } from "../../../plugins/core-version";
 import type { PluginDefinition } from "../../../plugins/plugin-context";
 import { findConfigFile } from "../../../shared/lib/config-file";
+import { onCommandLine } from "../../doors";
 import type { ListedOperation } from "../../list";
 
 import {
@@ -73,11 +74,6 @@ export interface CatalogueSources {
   readonly operations: readonly ListedOperation[];
   /** The commands still registered by hand. */
   readonly hand: readonly HandCommand[];
-}
-
-/** Whether the command line reaches `op`: through any door but a chat app's. */
-function onCommandLine(op: ListedOperation): boolean {
-  return op.doors.some(door => door !== "chat");
 }
 
 /**
@@ -176,18 +172,22 @@ export interface ProjectConfigFacts {
 /**
  * The configuration of the project in `folder`, where it has one: loaded as every command loads
  * it, which opens no database and writes nothing, with its plugins' declarations. Undefined
- * outside a project.
+ * outside a project. `configPath` is the file the run named (`--config`), read against `folder`,
+ * in place of the one the folder's search finds; a named file that isn't there is refused.
  *
  * @experimental
  */
-export async function loadProjectConfig(folder: string): Promise<
+export async function loadProjectConfig(
+  folder: string,
+  configPath?: string
+): Promise<
   | {
       readonly facts: ProjectConfigFacts;
       readonly plugins: readonly PluginDefinition[];
     }
   | undefined
 > {
-  const found = findConfigFile(folder);
+  const found = configPath ?? findConfigFile(folder);
   if (found === undefined) return undefined;
   const { loadConfig } = await import("../../../cli/utils/config-loader");
   const loaded = await loadConfig({ cwd: folder, configPath: found });
@@ -228,7 +228,8 @@ export interface ProjectCatalogue {
  * @experimental
  */
 export async function projectCatalogue(
-  folder: string
+  folder: string,
+  configPath?: string
 ): Promise<ProjectCatalogue> {
   // Loaded when asked: core's operations hold this module, and the list's checks are heavy.
   const [
@@ -240,7 +241,7 @@ export async function projectCatalogue(
     import("../index"),
     import("../../list"),
     import("../../../cli/render/program-commands"),
-    loadProjectConfig(folder),
+    loadProjectConfig(folder, configPath),
   ]);
   const program = programModule.programCommands();
   const hand = program?.hand ?? [];

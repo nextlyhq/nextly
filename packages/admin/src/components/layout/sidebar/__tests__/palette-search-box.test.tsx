@@ -32,10 +32,30 @@ vi.mock("@admin/components/shared/command-palette/use-palette-results", () => ({
     lists: { complete: true, failed: false, retry: () => {} },
   }),
 }));
+// The entries found by title, which the palette asks the server for once text
+// is typed, and where one opens (read from the collections list); this box's
+// cases are about the text reaching the palette, not those reads.
+vi.mock("@admin/hooks/queries/useAdminSearch", () => ({
+  useAdminSearch: () => ({ rows: [], searching: false }),
+}));
+vi.mock("@admin/lib/navigation/useDocumentAddress", () => ({
+  useDocumentAddress: () => () => "/admin",
+}));
 vi.mock("@admin/hooks/useCurrentUserPermissions", () => ({
   useCurrentUserPermissions: () => ({ hasPermission: () => false }),
 }));
 vi.mock("@admin/lib/navigation", () => ({ navigateTo: vi.fn() }));
+
+// The person's recently visited items are read through the page's query
+// client, which this test does not mount: none are listed here.
+vi.mock("@admin/hooks/queries/useRecentItems", async importOriginal => ({
+  ...(await importOriginal<object>()),
+  useRecentItems: () => ({ data: [] }),
+  useRecordPick: () => () => {},
+}));
+vi.mock("@admin/lib/navigation/useDocumentAddress", () => ({
+  useDocumentAddress: () => () => "",
+}));
 
 import { AdminCommandPalette } from "@admin/components/shared/command-palette";
 import {

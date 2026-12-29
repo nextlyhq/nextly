@@ -193,6 +193,37 @@ describe("core/rich-text", () => {
         is: ["flow"],
       });
     });
+
+    /** A passage holding one video, inside a paragraph as the editor saves it. */
+    const withVideo = (
+      fields: Record<string, unknown>
+    ): RichTextBlockProps => ({
+      content: {
+        root: {
+          type: "root",
+          children: [
+            {
+              type: "paragraph",
+              children: [{ type: "video", version: 1, ...fields }],
+            },
+          ],
+        },
+      },
+    });
+
+    it("is interactive while it draws a video's player, and not for a video that draws nothing", () => {
+      // The player is an `<iframe>`, interactive content as the Embed block's is.
+      expect(
+        richText.contentModel?.(
+          withVideo({ provider: "youtube", videoId: "dQw4w9WgXcQ" })
+        )
+      ).toEqual({ is: ["flow", "interactive"] });
+      expect(
+        richText.contentModel?.(
+          withVideo({ provider: "unknown", url: "javascript:alert(1)" })
+        )
+      ).toEqual({ is: ["flow"] });
+    });
   });
 
   describe("what an editor is told the prop IS", () => {

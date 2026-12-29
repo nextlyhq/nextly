@@ -141,6 +141,8 @@ const ALLOWED: Record<string, string> = {
     "the Single entry service hands the service its engines",
   "domains/collections/services/publish-parts.ts#publishParts -> unpublishParts":
     "the service's own takedown of chosen parts",
+  "domains/collections/services/publish-parts.ts#publishParts -> publishParts":
+    "the service asked again for every language, where a document whose languages share one status has a choice that includes the shared part: nothing has moved yet, and the request asked again reads and judges every refusal before it moves anything",
   "domains/singles/services/single-entry-service.ts#publishParts -> unpublishParts":
     "the Singles engine's takedown of chosen parts, which the service moves them through",
   // The service's own doors.

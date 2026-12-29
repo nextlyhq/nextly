@@ -63,7 +63,11 @@ import type {
 
 import type { StoredDocumentForm } from "./class-usage-runtime";
 import { UNLOCKED_READ } from "./composition-graph-lock";
-import { RESCAN_PAGE_SIZE, type StoredDocuments } from "./shared-style-rescan";
+import {
+  formsOfRows,
+  RESCAN_PAGE_SIZE,
+  type StoredDocuments,
+} from "./shared-style-rescan";
 import {
   isListedForm,
   rescanSelect,
@@ -76,8 +80,6 @@ export type TransactionReads = Pick<
   PluginContext["services"]["ownCollections"],
   | "listEntriesInTransaction"
   | "listHostEntriesInTransaction"
-  | "findEntryByIdInTransaction"
-  | "findHostEntryByIdInTransaction"
   | "getSingleInTransaction"
   | "getHostSingleInTransaction"
 >;
@@ -193,29 +195,43 @@ export function storedDocumentsOnTransaction(
         hasNext: page.data.length >= RESCAN_PAGE_SIZE,
       };
     },
-    rowForms: async (type, id) => {
+    rowsForms: (type, ids) => {
       const own = source.ownCollections.has(type.slug);
-      const found: unknown[] = [];
-      // The listed form is the row already in hand, so it is not read again.
-      for (const form of forms().filter(entry => !isListedForm(entry))) {
-        if (form.variant === "draft") {
-          const draft = await fieldsAt(
-            // A working draft is read a field at a time, and core reads none
-            // inside a repeater's rows (see the module).
-            type.fixedPaths,
-            draftOf(form, { collection: type.slug, id })
-          );
-          if (draft !== undefined) found.push(draft);
-          continue;
+      const list = own
+        ? reads.listEntriesInTransaction
+        : reads.listHostEntriesInTransaction;
+      return formsOfRows(
+        ids,
+        // The listed form is the row already in hand, so it is not read again.
+        forms().filter(entry => !isListedForm(entry)),
+        {
+          // The published form of every row at once, as the by-id read answers each: on this
+          // transaction, in the form's language with its fallback off, with no lifecycle filter.
+          published: async form =>
+            (
+              await list(
+                tx,
+                type.slug,
+                {
+                  where: { id: { in: [...ids] } },
+                  select: rescanSelect(type.paths),
+                  sort: { field: "id", direction: "asc" },
+                  pagination: { limit: ids.length, page: 1 },
+                  depth: 0,
+                },
+                // The language goes with the read's context, as the by-id read's does.
+                { ...localeOf(form), ...UNLOCKED_READ }
+              )
+            ).data,
+          draft: (id, form) =>
+            fieldsAt(
+              // A working draft is read a field at a time, and core reads none
+              // inside a repeater's rows (see the module).
+              type.fixedPaths,
+              draftOf(form, { collection: type.slug, id })
+            ),
         }
-        const read = own
-          ? reads.findEntryByIdInTransaction
-          : reads.findHostEntryByIdInTransaction;
-        found.push(
-          await read(tx, type.slug, id, { ...localeOf(form), ...UNLOCKED_READ })
-        );
-      }
-      return found;
+      );
     },
     singleForms: async type => {
       const own = source.ownSingles.has(type.slug);

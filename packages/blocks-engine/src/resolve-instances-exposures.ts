@@ -142,6 +142,9 @@ export function planEdits(
   const plans = new Map<string, NodePlan>();
   const values = effectiveOverrides(definition, instance);
   if (values.size > 0) planExposed(definition.exposed, values, plans);
+  // Under every choice: a block hidden by default stays hidden only where
+  // nothing above decided it.
+  planHiddenByDefault(definition.exposed, plans);
   planBoundSettings(definition.exposed, instance.bindings, plans);
   // After both: a block following a setting shows what the setting's own
   // block ends up with.
@@ -350,13 +353,15 @@ export function instanceExposure(
   const byNode = writesByNode(applied);
 
   const bound = boundWinnersOf(definition, instance);
+  const hidden = hiddenByDefault(definition.exposed);
   const properties = declared.map(property =>
     withBoundWinner(
       exposedState(
         property,
         lastWriteOver(property, byNode.get(property.nodeId) ?? []),
         props,
-        nodes
+        nodes,
+        hidden
       ),
       bound
     )
@@ -610,9 +615,10 @@ function exposedState(
   property: ExposedProperty,
   winner: AppliedWrite | undefined,
   props: ReadonlyMap<string, Record<string, unknown>>,
-  nodes: ReadonlyMap<string, BlockNode>
+  nodes: ReadonlyMap<string, BlockNode>,
+  hidden: ReadonlySet<string>
 ): ExposedPropertyState {
-  const value = valueAt(property, winner, props, nodes);
+  const value = valueAt(property, winner, props, nodes, hidden);
   if (winner === undefined) {
     return { property, source: "definition", value, cleared: false };
   }
@@ -666,12 +672,15 @@ function valueAt(
   property: ExposedProperty,
   winner: AppliedWrite | undefined,
   props: ReadonlyMap<string, Record<string, unknown>>,
-  nodes: ReadonlyMap<string, BlockNode>
+  nodes: ReadonlyMap<string, BlockNode>,
+  /** The blocks the component hides by default ({@link hiddenByDefault}). */
+  hidden: ReadonlySet<string>
 ): OverrideValue {
   if (property.type === "visibility") {
-    return winner === undefined
-      ? inheritedVisibility(nodes.get(property.nodeId))
-      : winner.override.value;
+    if (winner !== undefined) return winner.override.value;
+    return hidden.has(property.nodeId)
+      ? false
+      : inheritedVisibility(nodes.get(property.nodeId));
   }
   // A style the component gives the block is read from the site's block
   // styles, which this view doesn't have: the editor reads it there.
@@ -915,6 +924,42 @@ function planExposed(
     if (typeof id !== "string" || !values.has(id)) continue;
     if (typeof nodeId !== "string" || nodeId === "") continue;
     applyExposure(planFor(plans, nodeId), entry, values.get(id)?.value);
+  }
+}
+
+/**
+ * The blocks a component hides where a placement and its variant choose
+ * nothing: each a visibility property says is not shown by default. One
+ * such property on a block is enough, as one placement's `false` is.
+ */
+export function hiddenByDefault(exposed: unknown): ReadonlySet<string> {
+  const hidden = new Set<string>();
+  if (!Array.isArray(exposed)) return hidden;
+  const count = Math.min(exposed.length, MAX_ENVELOPE_ENTRIES);
+  for (let i = 0; i < count; i += 1) {
+    const entry: unknown = exposed[i];
+    if (!isPlainRecord(entry)) continue;
+    if (entry.type !== "visibility" || entry.shown !== false) continue;
+    if (typeof entry.id !== "string") continue;
+    if (typeof entry.nodeId !== "string" || entry.nodeId === "") continue;
+    hidden.add(entry.nodeId);
+  }
+  return hidden;
+}
+
+/**
+ * Hide each block hidden by default that no choice in force decided: a
+ * variant's or the placement's own `true` shows it, and their `false` hides
+ * it anyway. A value the resolver ignores (a string left by an exposure
+ * that changed type) decides nothing, so the default holds.
+ */
+function planHiddenByDefault(
+  exposed: unknown,
+  plans: Map<string, NodePlan>
+): void {
+  for (const nodeId of hiddenByDefault(exposed)) {
+    if (plans.get(nodeId)?.visible !== undefined) continue;
+    planFor(plans, nodeId).visible = false;
   }
 }
 

@@ -33,6 +33,7 @@ export type PluginDeclarationDifferenceKind =
   | "core"
   | "requires"
   | "works-with"
+  | "provides"
   | "tables"
   | "collections"
   | "singles"
@@ -344,7 +345,53 @@ function compareAccess(
       "decides who is signed in",
       "capabilities.auth.login or a determineUser auth hook"
     ),
+    ...compareFlag(
+      access.aiAppPasses === true,
+      reach.issuesAiAppPasses,
+      "lets AI apps act for the people who connect them",
+      "capabilities.auth.aiAppPasses"
+    ),
+    ...compareSuperAdminEmails(
+      access.superAdminEmails ?? [],
+      definition.contributes?.superAdminEmails ?? []
+    ),
   ];
+}
+
+/**
+ * The emails to the site's owners each side names, by event, and for an
+ * event both name, whether they give it the same words: what the person
+ * adding the plugin was shown is what its code may send.
+ */
+function compareSuperAdminEmails(
+  declared: ReadonlyArray<{ event: string; label: string; why: string }>,
+  defined: ReadonlyArray<{ event: unknown; label?: unknown; why?: unknown }>
+): PluginDeclarationDifference[] {
+  const differences = compareNames(
+    "access",
+    "email to the site's owners",
+    declared.map(email => email.event),
+    defined.flatMap(email =>
+      typeof email.event === "string" ? [email.event] : []
+    )
+  );
+  for (const email of declared) {
+    const match = defined.find(other => other.event === email.event);
+    if (match === undefined) continue;
+    const words = (value: unknown) =>
+      typeof value === "string" ? value.trim() : undefined;
+    if (
+      words(match.label) !== email.label.trim() ||
+      words(match.why) !== email.why.trim()
+    ) {
+      differences.push({
+        kind: "access",
+        direction: "other",
+        message: `The declaration describes the email to the site's owners "${email.event}" in other words than the plugin's definition does (contributes.superAdminEmails).`,
+      });
+    }
+  }
+  return differences;
 }
 
 /** The differences in whether the plugin has install and uninstall steps. */
@@ -599,11 +646,12 @@ function compareAdmin(
 /**
  * @experimental Every way `declaration` disagrees with `definition`, the
  * plugin's own definition: its Nextly range, the plugins it requires or works
- * with, what it may access, its tables, collections and Singles, the content
- * types it extends, its install and uninstall steps, the commands and agent
- * tools it registers, whether it sends email, and where it shows in the
- * admin (its pages and their places, its main, settings and setup pages, its
- * icon and its tint). Empty when they agree.
+ * with, the capabilities it provides, what it may access, its tables,
+ * collections and Singles, the content types it extends, its install and
+ * uninstall steps, the commands and agent tools it registers, whether it
+ * sends email, and where it shows in the admin (its pages and their places,
+ * its main, settings and setup pages, its icon and its tint). Empty when they
+ * agree.
  *
  * Names are compared as the plugin declares them, before a site renames
  * anything.
@@ -638,6 +686,17 @@ export function comparePluginPackageDeclaration(
       "optionalDependsOn",
       declaration.plugins?.worksWith ?? {},
       definition.optionalDependsOn ?? {}
+    ),
+    // The capabilities the plugin provides (core's "ai", "page-metadata"),
+    // which core finds the providing plugin by. A declaration that leaves
+    // `provides` out is read as providing nothing, so a plugin's own test
+    // holds the two lists to each other; the install is what lets an older
+    // manifest without the field through.
+    ...compareNames(
+      "provides",
+      "capability it provides",
+      declaration.provides ?? [],
+      definition.provides ?? []
     ),
     ...compareAccess(declaration, definition),
     ...compareNames(

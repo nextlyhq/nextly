@@ -114,7 +114,8 @@ function valueHere(name: string, value: string, ids: Ids): string {
     const record = decodeStarterRecord(value);
     if (record === null) return value;
     return encodeStarterRecord({
-      set: ids.id("layouts", record.set),
+      // A fresh site's starter names no set (`fresh-start`): nothing to remap.
+      set: record.set === null ? null : ids.id("layouts", record.set),
       header: { ...record.header, id: ids.id("components", record.header.id) },
       footer: { ...record.footer, id: ids.id("components", record.footer.id) },
     });

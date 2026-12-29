@@ -107,11 +107,11 @@ describe("the element tier a site's text becomes", () => {
     const css = sheetOf(undefined);
     for (const level of [1, 2, 3, 4, 5, 6]) {
       expect(css).toContain(
-        `.nx-pb-page :where(h${level}) { font-size: var(--site-font-size-h${level}); font-weight: 700; line-height: var(--site-line-height-h${level}); margin-block-end: 0; margin-block-start: 0 }`
+        `:where(.nx-pb-page) h${level} { font-size: var(--site-font-size-h${level}); font-weight: 700; line-height: var(--site-line-height-h${level}); margin-block-end: 0; margin-block-start: 0 }`
       );
     }
-    expect(css).not.toMatch(/:where\(a\)/);
-    expect(css).not.toMatch(/:where\(figcaption\)/);
+    expect(css).not.toMatch(/:where\(\.nx-pb-page\) a \{/);
+    expect(css).not.toMatch(/:where\(\.nx-pb-page\) figcaption \{/);
     // No rule on the page root itself: nothing for body text.
     expect(css).not.toMatch(/^\.nx-pb-page \{/m);
   });
@@ -126,10 +126,10 @@ describe("the element tier a site's text becomes", () => {
       /^\.nx-pb-page \{ font-size: 18px; line-height: 1\.6 \}$/m
     );
     expect(css).toContain(
-      ".nx-pb-page :where(a) { color: #0000ff; text-decoration: underline }"
+      ":where(.nx-pb-page) a { color: #0000ff; text-decoration: underline }"
     );
     expect(css).toContain(
-      ".nx-pb-page :where(figcaption) { font-size: 0.8rem }"
+      ":where(.nx-pb-page) figcaption { font-size: 0.8rem }"
     );
   });
 
@@ -178,7 +178,7 @@ describe("lists and quotes on every page", () => {
     const css = sheetOf();
     const found = [
       ...css.matchAll(
-        new RegExp(`\\.nx-pb-page :where\\(${tag}\\) \\{([^}]*)\\}`, "g")
+        new RegExp(`:where\\(\\.nx-pb-page\\) ${tag} \\{([^}]*)\\}`, "g")
       ),
     ];
     return found.map(match => match[1] ?? "").join(";");
@@ -260,6 +260,70 @@ describe("reading a stated map", () => {
   it("refuses a map that is not one", () => {
     expect(siteTextIssues([])).toHaveLength(1);
   });
+
+  it("names a few of a row's unknown parts and counts the rest, however many", () => {
+    const body: Record<string, unknown> = { fontSize: "16px" };
+    for (let index = 0; index < 150_000; index++) body[`extra${index}`] = 1;
+    const issues = siteTextIssues({ body, h1: { fontSize: "a lot" } });
+    const unknown = issues.filter(issue =>
+      issue.path.startsWith("siteText/body/extra")
+    );
+    expect(unknown.map(issue => issue.path)).toEqual([
+      "siteText/body/extra0",
+      "siteText/body/extra1",
+      "siteText/body/extra2",
+      "siteText/body/extra3",
+      "siteText/body/extra4",
+    ]);
+    expect(issues.find(issue => issue.path === "siteText/body")?.message).toBe(
+      "Body has 149995 more parts it has no use for."
+    );
+    // The other rows are still judged.
+    expect(issues.some(issue => issue.path === "siteText/h1/fontSize")).toBe(
+      true
+    );
+  });
+
+  it("stops at a bounded number of issues, and still names every row it refuses", () => {
+    const value: Record<string, unknown> = {};
+    for (let index = 0; index < 150_000; index++) value[`row${index}`] = {};
+    for (const role of ["body", "h1", "h2", "h3", "h4", "h5", "h6"]) {
+      const row: Record<string, unknown> = {
+        fontSize: "a lot",
+        lineHeight: "a lot",
+      };
+      for (let index = 0; index < 20; index++) row[`extra${index}`] = 1;
+      value[role] = row;
+    }
+    value.caption = { fontSize: "a lot" };
+    const issues = siteTextIssues(value);
+    // Fifty, each refused row's first past them, and the two counts.
+    expect(issues.length).toBeLessThanOrEqual(50 + SITE_TEXT_ROLES.length + 2);
+    const unknownRows = issues.filter(issue =>
+      issue.path.startsWith("siteText/row")
+    );
+    expect(unknownRows).toHaveLength(5);
+    expect(issues.map(issue => issue.message)).toContain(
+      "And 149995 more names that are not rows of Site text."
+    );
+    expect(issues.at(-1)?.message).toMatch(
+      /^And \d+ more issues with Site text\.$/
+    );
+    // Each refused row is still named, so a reader takes every one of them off.
+    const rows = new Set(issues.map(issue => issue.path.split("/")[1]));
+    for (const role of [
+      "body",
+      "h1",
+      "h2",
+      "h3",
+      "h4",
+      "h5",
+      "h6",
+      "caption",
+    ]) {
+      expect(rows.has(role), role).toBe(true);
+    }
+  });
 });
 
 describe("what uses a variable", () => {
@@ -309,12 +373,12 @@ describe("the Body and Headings fonts", () => {
     );
     for (const level of [1, 2, 3, 4, 5, 6]) {
       expect(css).toContain(
-        `.nx-pb-page :where(h${level}) { font-family: var(--site-font-heading); font-size: var(--site-font-size-h${level});`
+        `:where(.nx-pb-page) h${level} { font-family: var(--site-font-heading); font-size: var(--site-font-size-h${level});`
       );
     }
     // Nothing on paragraphs: they take the root's font by inheritance, so a
     // block that sets its own font still passes it to the text inside it.
-    expect(css).not.toMatch(/:where\(p\) \{[^}]*font-family/);
+    expect(css).not.toMatch(/:where\(\.nx-pb-page\) p \{[^}]*font-family/);
   });
 
   it("writes no font at all for a site that never picked one", () => {
@@ -439,11 +503,11 @@ describe("a row that follows a text style", () => {
     ).css;
     // An H1 following "Display" takes its size, not the row's own 40px.
     expect(css).toMatch(
-      /:where\(h1\) \{[^}]*font-size: var\(--site-font-size-h1\)[^}]*font-weight: 800/
+      /:where\(\.nx-pb-page\) h1 \{[^}]*font-size: var\(--site-font-size-h1\)[^}]*font-weight: 800/
     );
     expect(css).not.toContain("font-size: 40px");
     expect(css).toMatch(
-      /@media[^{]*max-width: 640px[^{]*\{[^@]*:where\(h1\) \{ font-size: 32px \}/
+      /@media[^{]*max-width: 640px[^{]*\{[^@]*:where\(\.nx-pb-page\) h1 \{ font-size: 32px \}/
     );
   });
 

@@ -39,6 +39,7 @@ import type { SqlParam } from "@nextlyhq/adapter-drizzle/types";
 import { sql as rawSql } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
+import { perLanguageStorageSuite } from "../../../__tests__/storage-layout";
 import { createMediaHandlers } from "../../../api/media-handlers";
 import { sqliteCoreStatementsFor } from "../../../database/sqlite-core-tables";
 import {
@@ -49,6 +50,9 @@ import {
 } from "../../../plugins/test-nextly";
 import { pdfDocument } from "../../../services/upload-validation/__tests__/format-fixtures";
 import { PendingMediaDeletes, pendingDeleteKey } from "../pending-delete";
+
+// Written for per-language storage, as every installation now runs it.
+perLanguageStorageSuite();
 
 type Doc = Record<string, unknown>;
 

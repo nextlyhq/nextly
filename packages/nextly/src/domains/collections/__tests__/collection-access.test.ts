@@ -43,6 +43,7 @@ import {
   resetCallerAccess,
 } from "./collection-test-helpers";
 import { loadDialectTables } from "../../../database/dialect-tables";
+import { grantsNamed } from "../../../auth/__tests__/helpers/grants-named";
 
 // The postgresql tables this file reads; the unit setup loads only
 // the run's own dialect, as an app's adapter would.
@@ -1178,6 +1179,7 @@ describe("publish-transition access control", () => {
         authenticatedScope: {
           actorType: "apiKey",
           permissions: ["update-posts"],
+          grants: grantsNamed(["update-posts"]),
         },
       },
       { title: "no status change", _overwrite: true }

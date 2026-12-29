@@ -70,11 +70,14 @@ import {
 } from "./declarations";
 import type { SiteTextMap } from "./site-text";
 import { checkTokenKind, tokenKindExample } from "./site-token-kind";
+import { identityProblem, tokenNamingProblem } from "./token-naming";
 import type { TokenPurpose } from "./token-purpose";
 import { typeSizeDefaultTokens } from "./type-size-defaults";
+import type { WordStyle } from "./word-styles";
 
 /** The marker a host sets to choose a mode, written with the dark sheet. */
 export { DARK_MODE_ATTRIBUTE } from "./dark-mode-sheet";
+export { tokenNamingProblem, type TokenNamingProblem } from "./token-naming";
 
 /** The modes a token may carry a value for. */
 export type TokenMode = "light" | "dark";
@@ -153,7 +156,8 @@ export interface SiteToken {
   group?: string;
   /**
    * What a spacing value is for, which the editor's padding, margin and gap
-   * lists offer it by. Display-only, as `group` is. Absent, its name says.
+   * lists offer it by, or that the value is a width, which its width lists
+   * offer. Display-only, as `group` is. Absent, its name says.
    */
   purpose?: TokenPurpose;
   /**
@@ -211,6 +215,8 @@ export interface SiteTokenSet {
    * @experimental
    */
   siteText?: SiteTextMap;
+  /** The site's word styles (`style/word-styles`), beside its text. @experimental */
+  wordStyles?: readonly WordStyle[];
   /**
    * The site's colours in the order its authors put them, by identity.
    * Colours it does not name follow in the set's own order, so a site that
@@ -750,6 +756,8 @@ export function resolveSiteTokens(override?: SiteTokenSet): SiteTokenSet {
     ...(override?.siteText === undefined
       ? {}
       : { siteText: override.siteText }),
+    // And its word styles, which the site sheet writes as classes.
+    ...(override?.wordStyles && { wordStyles: override.wordStyles }),
     // Site-wide as well: the order the site's colours are listed in.
     ...(override?.order === undefined ? {} : { order: override.order }),
     // And whether the built-in colours it does not use are listed.
@@ -1014,12 +1022,15 @@ const SPACING_DEFAULTS: readonly SpacingDefault[] = [
 
 /**
  * The plain names of the built-in variables that have one, by identity:
- * the spacing table's, and the content width. Read by
+ * the spacing table's, the two fonts and the content width. Read by
  * {@link tokenDisplayLabel}, so every surface that names a variable says
  * the same words, and a stored override, which carries no label, keeps them.
  */
 const BUILT_IN_LABELS: ReadonlyMap<string, string> = new Map([
   ["content.width", "Content width"],
+  // As the Type tab names them: "Body" alone is a type size's name too.
+  ["font.body", "Body font"],
+  ["font.heading", "Headings font"],
   ...SPACING_DEFAULTS.map(row => [row.name, row.label] as const),
 ]);
 
@@ -1187,100 +1198,6 @@ export function emitFontFaces(faces: readonly FontFaceDef[]): {
   });
 
   return { css: blocks.join(""), issues };
-}
-
-/**
- * What is wrong with the name a token carries, or nothing.
- *
- * Answered once, for every gate that decides whether a token can be written —
- * the emitter, the DTCG exporter and the DTCG importer all ask it, and each
- * phrases its own message from the result. Returning the PROBLEM rather than a
- * sentence is what lets them share the rule without sharing wording that would
- * be wrong in two of the three.
- *
- * The split between grammar and length is the rule itself. A token's identity is
- * `id ?? name`, so a renamed token is written under its id and its display name
- * reaches no stylesheet and no exported file. Both fields meet the grammar,
- * because either can BE the identity and either would reach a selector; only the
- * identity meets the emission cap. Capping the display name instead drops a
- * working token the moment an author gives it a long label.
- */
-export type TokenNamingProblem =
-  | { field: "name" | "id"; reason: "grammar" }
-  | { field: "name" | "id"; reason: "length" }
-  | { field: "name"; reason: "depth" };
-
-/**
- * Why a LABEL cannot be used, or nothing.
- *
- * A label is what an author reads. It never becomes a custom property, so the
- * emission cap does not reach it — that belongs to the identity.
- *
- * It does reach an exported file, though, and that is why it carries rules at
- * all: the DTCG exporter splits it on dots and makes each part a key, so its
- * grammar decides what those keys may contain and its DEPTH decides how far the
- * reader has to descend to find the token underneath them.
- */
-function labelProblem(name: unknown): TokenNamingProblem | undefined {
-  // Persisted settings reach here unvalidated, and `RegExp.test` COERCES: a
-  // stored `123` becomes "123" and satisfies the grammar, after which the value
-  // travels on as a number and throws where a string was assumed.
-  if (typeof name !== "string") return { field: "name", reason: "grammar" };
-  if (!isAuthorableTokenName(name)) return { field: "name", reason: "grammar" };
-  // Counted in place: a label carries no length cap, so splitting it
-  // materialises every part of an oversized one only to refuse it.
-  let parts = 1;
-  for (let at = 0; at < name.length && parts <= MAX_TOKEN_NAME_SEGMENTS; at++) {
-    if (name[at] === ".") parts++;
-  }
-  if (parts > MAX_TOKEN_NAME_SEGMENTS)
-    return { field: "name", reason: "depth" };
-  return undefined;
-}
-
-/**
- * Why an IDENTITY cannot be used, or nothing.
- *
- * An identity is what a token is WRITTEN under — it becomes the custom property
- * and every stored reference reads it — so the emission cap applies. Depth does
- * not: an identity never becomes DTCG groups, and refusing one for its depth is
- * what clears a working id and breaks every reference to it.
- *
- * Separate from {@link labelProblem} rather than a flag on it, because the two
- * subjects take different rules and a caller holding a bare string cannot be
- * relied on to say which it has.
- */
-function identityProblem(
-  identity: unknown,
-  field: "name" | "id"
-): TokenNamingProblem | undefined {
-  if (typeof identity !== "string") return { field, reason: "grammar" };
-  if (!isAuthorableTokenName(identity)) return { field, reason: "grammar" };
-  if (identity.length > MAX_TOKEN_NAME_LENGTH)
-    return { field, reason: "length" };
-  return undefined;
-}
-
-/**
- * Why a token cannot be written, or nothing.
- *
- * Composed from the two rules above so each applies to its own subject: the
- * label is checked as a label, the identity as an identity. A token with an id
- * is checked as both, because the id is the identity and the name is the label.
- */
-export function tokenNamingProblem(token: {
-  name: unknown;
-  id?: unknown;
-}): TokenNamingProblem | undefined {
-  const label = labelProblem(token.name);
-  if (label !== undefined) return label;
-  if (token.id !== undefined) {
-    const stated = identityProblem(token.id, "id");
-    if (stated !== undefined) return stated;
-    return undefined;
-  }
-  // With no id the label IS the identity, so it meets the emission cap too.
-  return identityProblem(token.name, "name");
 }
 
 /** `0`, `-0`, `0.0`, `.0` and the like: a zero with no unit. */

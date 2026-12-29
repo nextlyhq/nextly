@@ -11,12 +11,15 @@
  * each job's filters select, as `check-test-lanes.mjs` asks it for the Linux
  * lanes, so a filter is never read here for what it means.
  *
- * A gate is read as a line that runs `pnpm`, after any environment assignments
- * or a leading `if !`, and is named by what it runs: the script for
- * `pnpm <script>` and `pnpm run <script>`, the task for `pnpm turbo <task>`.
- * Its options are not compared, since the hook narrows `turbo test` to what a
- * push affects and the job runs every workspace. A gate written another way,
+ * A gate is read as `hook-gates.mjs` reads one: a line that runs `pnpm`,
+ * named by what it runs, its options not compared. A gate written another way,
  * such as `node scripts/…`, is not read, so give a new gate a `pnpm` script.
+ *
+ * The one exception is deliberate: the checks the hook runs through
+ * `scripts/prepush-checks.mjs` are CI's own quick offline checks, which run in
+ * CI's Linux `ci` and `comments` jobs, not in these. Which of those the hook
+ * runs is held by `prepush-ci-checks.test.mjs`, against the same list the
+ * runner reads, so they are not compared with the Windows jobs here.
  */
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
@@ -27,31 +30,13 @@ import { load } from "js-yaml";
 import { describe, expect, it } from "vitest";
 
 import { packagesInPlan } from "./check-test-lanes.mjs";
+import { gatesIn } from "./hook-gates.mjs";
 import { parseTurboPlan } from "./turbo-plan.mjs";
 
 const root = join(fileURLToPath(new URL(".", import.meta.url)), "..");
 
 /** Each plan is a turbo start, which takes seconds, and Vitest allows a case five. */
 const PLAN_TIMEOUT_MS = 180_000;
-
-/** Installing dependencies prepares the job; it is not a gate. */
-const NOT_GATES = new Set(["install"]);
-
-const PNPM_LINE = /^\s*(?:if\s+!\s+)?(?:[A-Z_]+=\S+\s+)*pnpm\s+(.+)$/;
-
-/** The gates the lines of a script run, by name. */
-export function gatesIn(text) {
-  const gates = new Set();
-  for (const line of text.split("\n")) {
-    const match = PNPM_LINE.exec(line);
-    if (!match) continue;
-    const [first, second] = match[1].trim().split(/\s+/);
-    const name =
-      first === "turbo" ? `turbo ${second}` : first === "run" ? second : first;
-    if (!NOT_GATES.has(name)) gates.add(name);
-  }
-  return gates;
-}
 
 const TURBO_TEST_LINE = /^\s*pnpm\s+turbo\s+test\b(.*)$/m;
 

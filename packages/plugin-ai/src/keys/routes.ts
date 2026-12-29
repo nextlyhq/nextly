@@ -8,9 +8,10 @@ import { z } from "zod";
 
 import type { ResolvedOptions } from "../options";
 import { AI_PERMISSION_REFS } from "../permissions";
+import type { SettingsChangeBy } from "../settings/activity";
 
 import { sealedValuesOf } from "./sealing";
-import { createKeyStore, type KeyChange, type KeyStore } from "./store";
+import { createKeyStore, type KeyStore } from "./store";
 
 /**
  * The permission every AI settings route asks for, spelled as core stores
@@ -41,7 +42,7 @@ export function requestKeyStore(
 export function changeBy(
   ctx: PluginRouteContext,
   req: Request
-): Pick<KeyChange, "actorUserId" | "via" | "request"> {
+): SettingsChangeBy {
   return {
     actorUserId: ctx.user?.id ?? null,
     via: ctx.caller?.authMethod === "api-key" ? "api" : "settings",

@@ -39,6 +39,13 @@ export { healthCheck, type HealthCheckResult } from "./health";
 // public message and rich logContext.
 export { withDbErrors } from "./with-db-errors";
 
+// The bounds a site's own long transaction opts out with (or tightens), per
+// call or around a whole job, hook or script.
+export {
+  withTransactionBounds,
+  type TransactionBoundsConfig,
+} from "./transaction-bounds";
+
 // Note: initDatabase, quickInitDatabase, seedAll, seedPermissions are NOT exported here
 // as they contain Node.js-only code (fileURLToPath, fs, path).
 // Use CLI commands (nextly db:sync, nextly migrate) or import directly from

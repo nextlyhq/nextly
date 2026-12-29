@@ -31,6 +31,22 @@ export {
  * A plugin's own test asserts it is empty.
  */
 export { undeclaredPluginRoutes } from "./plugins/routes/undeclared-routes";
+
+/**
+ * Whether a plugin named `name` counts as a package of Nextly's own, as a
+ * plugin's email to the site's owners is judged: for a build test that asks
+ * it inside a deployed app, where only the installed packages are on disk.
+ * @internal Not a runtime API: only the test entries export it.
+ */
+export { isVerifiedNextlyPackage } from "./plugins/plugin-label";
+
+/**
+ * Whether a preset role grants an action on an ordinary content collection,
+ * as core seeds it: for a test that checks what a preset holds, so it asks
+ * the presets' own rule rather than keeping a copy. @internal Not a runtime
+ * API: only the test entries export it.
+ */
+export { presetGrantsContentAction } from "./auth/role-presets";
 // The answer's states, declared beside the card helpers that draw them.
 export type { WidgetLoadResult } from "./plugins/test-widget-card";
 

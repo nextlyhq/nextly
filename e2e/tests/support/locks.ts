@@ -59,6 +59,12 @@ export const LOCK = {
    * files into the playground, and readers of the whole collection set.
    */
   schema: "schema",
+  /**
+   * The site's languages, on the playground that keeps them in Settings
+   * (`E2E_LANGUAGES_UNLOCKED_ONLY`): how many there are decides what a save
+   * of a live document does, so every spec of that run takes it.
+   */
+  languages: "languages",
   /** Users, roles and the user schema, and readers of the roles list. */
   usersRoles: "users-roles",
   /** Email templates, including core's Welcome email, and counts of them. */

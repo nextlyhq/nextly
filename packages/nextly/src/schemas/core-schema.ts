@@ -25,6 +25,7 @@ import { approvalRequestsTables } from "./approval-requests";
 import { auditTables } from "./audit";
 import { authTokenTables } from "./auth-tokens";
 import { cacheTagExpiriesTables } from "./cache-tag-expiries";
+import { cacheTagStaleMarksTables } from "./cache-tag-stale-marks";
 import { cliCredentialsTables } from "./cli-credentials";
 import { cliSignInRequestsTables } from "./cli-sign-in-requests";
 import { contentEventsTables } from "./content-events";
@@ -54,6 +55,7 @@ import { previewLinksTables } from "./preview-links";
 import { rbacTables } from "./rbac";
 import { rbacEpochTables } from "./rbac-epoch";
 import { receivedWebhooksTables } from "./received-webhooks";
+import { recentItemsTables } from "./recent-items";
 import { releasesTables } from "./releases";
 import { reviewStatesTables } from "./review-states";
 import { scheduleWindowsTables } from "./schedule-windows";
@@ -219,6 +221,11 @@ export function getCoreSchema(
     // handlers. Declared here for the same reason as its neighbours: a table
     // outside this set is never created on a real installation.
     ...Object.values(cacheTagExpiriesTables(dialect)),
+    // `nextly_cache_tag_stale_marks` — the cache tags a revalidate profile such
+    // as "max" marked stale, read beside the expiry ledger by every instance's
+    // cache handlers. Declared here for the same reason as its neighbours: a
+    // table outside this set is never created on a real installation.
+    ...Object.values(cacheTagStaleMarksTables(dialect)),
     // `nextly_cli_credentials` — the sign-ins and passes the command line and
     // agents hold. Declared here for the same reason as its neighbours: a table
     // outside this set is never created on a real installation.
@@ -340,6 +347,10 @@ export function getCoreSchema(
     // `nextly_media_usage` — which media items each document uses. In the
     // snapshot for the reason every table above is.
     ...Object.values(mediaUsageTables(dialect)),
+    // `nextly_recent_items` — the entries and Singles each person opened in
+    // their editor, their last 20. In the snapshot for the reason every table
+    // above is.
+    ...Object.values(recentItemsTables(dialect)),
     // `email_brand` — the site's email brand settings, one row. In the
     // snapshot for the reason every table above is.
     ...Object.values(emailBrandTables(dialect)),

@@ -1196,11 +1196,16 @@ describe("a throw while the answer is built", () => {
 describe("the adapter's table", () => {
   it("is the only one a door's tools are checked against", () => {
     // A door handing over options with a table of its own, as plain
-    // JavaScript can: the fixture tools have no row in the adapter's table,
-    // so building them refuses whatever the options carry.
+    // JavaScript can: the fixture tools have no row naming them in the
+    // adapter's table, so none is served whatever the options carry, and
+    // each is passed over.
     const options = { door: "chat" as const, table: FIXTURE_TABLE };
-    expect(() => buildToolSet(fixtureSource(), options)).toThrow(
-      /The tool "list_tags" \(operation "tags\.list"\) has no row in the adapter's tool table/
+    const toolSet = buildToolSet(fixtureSource(), options);
+    expect(toolSet.tools).toEqual([]);
+    expect(toolSet.passedOver).toContain("tags.list");
+    // The control: the same source with the fixture table serves them.
+    expect(fixtureToolSet().tools.map(tool => tool.name)).toContain(
+      "list_tags"
     );
   });
 });

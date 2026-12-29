@@ -52,7 +52,11 @@ function setup(
   const versionFor = vi.fn(() => Promise.resolve("rev-after-save"));
   restoreMock.mockImplementation(() => {
     calls.push("restore");
-    return Promise.resolve({ message: "", restoredFrom: 3 });
+    return Promise.resolve({
+      message: "",
+      restoredFrom: 3,
+      droppedFields: ["offer"],
+    });
   });
   const hook = renderHook(() => {
     const form = useForm<Record<string, unknown>>({
@@ -110,7 +114,8 @@ describe("restoring a version as the draft from a document view", () => {
       choice: "save",
     });
 
-    expect(outcome).toEqual({ ok: true });
+    // With the fields the server left out, which the notice names.
+    expect(outcome).toEqual({ ok: true, left: ["offer"] });
     expect(calls).toEqual(["save", "restore", "read-back"]);
     expect(versionFor).toHaveBeenCalledWith(null);
     expect(restoreMock).toHaveBeenCalledWith(scope, 3, "rev-after-save");
@@ -196,6 +201,7 @@ describe("restoring a version as the draft from a document view", () => {
       restoredFrom: 3,
       _rev: "rev-restored",
     });
+    const takenIn = vi.fn();
     const hook = renderHook(
       ({ readVersion }: { readVersion: string }) => {
         const form = useForm<Record<string, unknown>>({
@@ -206,7 +212,8 @@ describe("restoring a version as the draft from a document view", () => {
           saveDraft: undefined,
           versionFor: () => Promise.resolve("rev-saved"),
           // A save's own read lands first: the form starts again from it.
-          takeOwnChange: () => {
+          takeOwnChange: made => {
+            takenIn(made);
             form.reset({ title: "Saved" });
             return Promise.resolve();
           },
@@ -224,6 +231,9 @@ describe("restoring a version as the draft from a document view", () => {
       choice: null,
     });
 
+    // Read back as the version the restore made, so the form can tell it from
+    // anyone else's.
+    expect(takenIn).toHaveBeenCalledWith("rev-restored");
     // Still away: the read that reached the form is not the restore's.
     expect(hook.result.current.restore.withdrawn).toBe(true);
     expect(hook.result.current.restore.generation).toBe(before);

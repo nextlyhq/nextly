@@ -305,6 +305,7 @@
  * popover's own width and padding.
  */
 [data-slot="popover-content"].nx-style-inspector__picker {
+  position: relative;
   display: flex;
   flex-direction: column;
   width: 18rem;
@@ -1003,6 +1004,7 @@
 
 .nx-css-picker__list,
 .nx-css-picker__list {
+  position: relative;
   max-block-size: 16rem;
   overflow-y: auto;
 }

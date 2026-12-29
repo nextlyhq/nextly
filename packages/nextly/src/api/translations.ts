@@ -16,11 +16,14 @@
  * @since 1.0.0
  */
 
+import { callerMayPerform } from "../auth/access/route-gate-adapters";
 import {
   readLanguagesFor,
   withRuleLanguage,
+  type RuleLanguage,
 } from "../auth/access/rule-language";
 import { canReadEntity, readAccessCaller } from "../auth/entity-read-access";
+import { capabilityLanguageOf } from "../auth/middleware";
 import { container, getService } from "../di";
 import { getAdapterFromDI } from "../dispatcher/helpers/di";
 import type { CollectionRegistryService } from "../domains/collections/services/collection-registry-service";
@@ -60,6 +63,7 @@ import { NextlyError } from "../errors/nextly-error";
 import { getCachedNextly } from "../init";
 import type { CollectionsHandler } from "../services/collections-handler";
 import type { ReadCaller } from "../services/dashboard/readable-resources";
+import { consoleLogger } from "../shared/types";
 
 import {
   authenticatedRead,
@@ -264,6 +268,19 @@ export async function localizedCollections(): Promise<
 }
 
 /**
+ * Every Single that can answer a translation question: localized, with at least one translatable
+ * field, by the same test as {@link localizedCollections}. Read from the registry's row cache, as
+ * a read that decides no write.
+ */
+export async function localizedSingles() {
+  const registry = getService("singleRegistryService");
+  return (await registry.getAllSinglesForRead()).filter(
+    single =>
+      single.localized === true && hasTranslatableFields(single.fields ?? [])
+  );
+}
+
+/**
  * How many capability probes run at once.
  *
  * Each probe is a live-schema introspection — several catalogue queries per table — and this runs
@@ -396,22 +413,171 @@ export async function readableLocalizedSources<
     probeFailed: string[];
   } | null;
 }> {
-  const titleLanguages = readLanguagesFor(
-    configuredLocalization(),
-    undefined
-  ).locales;
-  const readable = await withRuleLanguage(
-    { locale, locales: [...new Set([...titleLanguages, locale])] },
-    () =>
-      readableCollections(
-        caller,
-        localized.map(c => c.slug)
-      )
+  const readable = await readableInLanguage(
+    caller,
+    locale,
+    localized.map(c => c.slug)
   );
   const staleCapability = probeStaleness
     ? await resolveStalenessCapability(localized, readable)
     : null;
   return { readable, staleCapability };
+}
+
+/**
+ * What the worklist asks of a Single's read besides its language: each language's translation
+ * state, which tells the rule every language (`readLanguagesFor`). `singleWork` reads with it,
+ * and the menu's read of a Single is framed by it, so the two are told the same languages.
+ */
+const SINGLE_WORKLIST_READ = { translationStatus: true } as const;
+
+/**
+ * The languages a read rule is told when the worklist reads an entity of `kind` in `locale`: for
+ * a collection, the language worked on and those its titles are read in; for a Single, what its
+ * read with `SINGLE_WORKLIST_READ` is told.
+ */
+function worklistReadLanguage(
+  kind: "collection" | "single",
+  locale: string
+): RuleLanguage {
+  const localization = configuredLocalization();
+  if (kind === "single") {
+    return readLanguagesFor(
+      localization,
+      locale,
+      undefined,
+      SINGLE_WORKLIST_READ
+    );
+  }
+  const titleLanguages = readLanguagesFor(localization, undefined).locales;
+  return { locale, locales: [...new Set([...titleLanguages, locale])] };
+}
+
+/**
+ * The localized entities of `slugs`, all of one `kind`, that `caller` may read when working in
+ * `locale`: the read decision the worklist makes, told the languages its read of that kind is
+ * (`worklistReadLanguage`). One decision for every reader of it, so the worklist and the menu
+ * that offers it cannot judge a rule that answers by language differently.
+ */
+function readableInLanguage(
+  caller: ReadCaller,
+  locale: string,
+  slugs: readonly string[],
+  kind: "collection" | "single" = "collection"
+): Promise<Set<string>> {
+  return withRuleLanguage(worklistReadLanguage(kind, locale), () =>
+    readableCollections(caller, slugs)
+  );
+}
+
+/**
+ * `readableInLanguage` for menus: a read that cannot be decided counts as refused. One rule
+ * failing fails a batch, so a failed batch is asked again one entity at a time, and only the
+ * entity whose rule fails is left out.
+ */
+async function readableOrRefused(
+  caller: ReadCaller,
+  target: string,
+  slugs: readonly string[],
+  kind: "collection" | "single"
+): Promise<Set<string>> {
+  try {
+    return await readableInLanguage(caller, target, slugs, kind);
+  } catch {
+    const readable = new Set<string>();
+    for (const slug of slugs) {
+      try {
+        if (
+          (await readableInLanguage(caller, target, [slug], kind)).has(slug)
+        ) {
+          readable.add(slug);
+        }
+      } catch (cause) {
+        consoleLogger.warn(
+          "[translations] Could not tell whether the reader may read an entity; counted as no",
+          { slug, target, cause }
+        );
+      }
+    }
+    return readable;
+  }
+}
+
+/**
+ * The REST operation a translation's save is, by kind: the update of an entry, or of a Single's
+ * document, sent with the language it writes (`?locale=`). An update is asked as that request.
+ */
+const TRANSLATION_SAVE = {
+  collection: "updateEntry",
+  single: "updateSingleDocument",
+} as const;
+
+/**
+ * Of `kinds`, the collections and Singles `caller` may translate into `target`: those the
+ * worklist would let them read when working in `target` ({@link readableInLanguage}) and that
+ * they may update in `target`, asked as that language's save is (`?locale=<target>`, through the
+ * route gate, framed by `capabilityLanguageOf`). Both are asked of the same language, so an
+ * entity readable only in one language and editable only in another is not one they translate.
+ *
+ * A read or an update that cannot be decided (a rule that throws, a read that fails) counts as
+ * refused for that entity in `target`, and never fails the answer: the menu it feeds is part of
+ * the admin's shell. The worklist itself lists what may be read, the update not asked, so a
+ * reader may see the work they cannot do; this adds the update for the menu alone.
+ */
+export async function translatableIn(
+  caller: ReadCaller,
+  target: string,
+  kinds: ReadonlyMap<string, "collection" | "single">
+): Promise<Set<string>> {
+  // Each kind is read as the worklist reads it, so a Single is told every language here too.
+  const readable = new Set<string>();
+  for (const kind of ["collection", "single"] as const) {
+    const slugs = [...kinds]
+      .filter(([, of]) => of === kind)
+      .map(([slug]) => slug);
+    if (slugs.length === 0) continue;
+    for (const slug of await readableOrRefused(caller, target, slugs, kind)) {
+      readable.add(slug);
+    }
+  }
+  const translatable = new Set<string>();
+  for (const slug of readable) {
+    const kind = kinds.get(slug);
+    if (kind !== undefined && (await mayUpdateIn(caller, kind, slug, target))) {
+      translatable.add(slug);
+    }
+  }
+  return translatable;
+}
+
+/** Whether `caller` may save `slug` in `target`, as that save is judged; a failure is a no. */
+async function mayUpdateIn(
+  caller: ReadCaller,
+  kind: "collection" | "single",
+  slug: string,
+  target: string
+): Promise<boolean> {
+  try {
+    return await withRuleLanguage(
+      capabilityLanguageOf(target)(TRANSLATION_SAVE[kind], "as-asked"),
+      () =>
+        callerMayPerform(
+          caller.authenticatedScope,
+          "update",
+          slug,
+          caller.user,
+          {
+            anyEntry: true,
+          }
+        )
+    );
+  } catch (cause) {
+    consoleLogger.warn(
+      "[translations] Could not tell whether the reader may update an entity; counted as no",
+      { slug, target, cause }
+    );
+    return false;
+  }
 }
 
 /**
@@ -669,12 +835,8 @@ async function singleWork(
   failed: string[];
   unanswerable: string[];
 }> {
-  const registry = getService("singleRegistryService");
   const singleEntries = getService("singleEntryService");
-  const localized = (await registry.getAllSinglesForRead()).filter(
-    single =>
-      single.localized === true && hasTranslatableFields(single.fields ?? [])
-  );
+  const localized = await localizedSingles();
   const isDefault = configuredLocalization()?.defaultLocale === locale;
   const failed: string[] = [];
   const unanswerable: string[] = [];
@@ -723,7 +885,7 @@ async function singleWork(
         overrideAccess: false,
         routeAuthorized: false,
         locale,
-        translationStatus: true,
+        ...SINGLE_WORKLIST_READ,
         depth: 0,
         status: "all",
       });

@@ -564,7 +564,8 @@ administrators must not read through the admin, such as health or pay records, c
 to super-admin: its entries are then refused to every super-admin person and to every
 full-access API key carrying its maker's super-admin authority, at every way in (the REST API
 and the admin, the Direct API as that person, related rows, counts and search), whatever other
-permissions they hold. Other roles keep the collection's own grants and rules, and trusted
+permissions they hold. An entry deleted together with entries of a closed collection is
+refused to them as a whole, whether they delete it, restore it or empty it from the trash. Other roles keep the collection's own grants and rules, and trusted
 server code (`overrideAccess: true`) is not a caller, so your app's own code still reads it.
 
 Close one in code:

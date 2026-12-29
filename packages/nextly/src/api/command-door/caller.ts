@@ -5,7 +5,7 @@
  *
  * It answers the person the credential acts for, by the same lookup a run's
  * refusal names them with (`./site-actor`), the kind of credential, and for
- * an agent pass the agent's name; then the site's environment, whether it is
+ * an agent pass or a key marked as an agent's the agent's name; then the site's environment, whether it is
  * held and its schema version (`./site-state`), which the command line names
  * on the run's target line. Those three are what the site shows, never what
  * it decides with: one that can't be read is left out of the answer and
@@ -16,6 +16,8 @@
  * @module api/command-door/caller
  * @experimental
  */
+import { AGENT_KEY_AGENT } from "../../domains/agent-access/caller/agent-key";
+import type { CommandDoorCredentialKind } from "../../domains/command-door/door-level";
 import { respondData } from "../response-shapes";
 
 import type { CommandDoorCaller } from "./authenticate";
@@ -50,8 +52,20 @@ export function isCallerPath(params: readonly string[]): boolean {
   );
 }
 
-/** The agent an agent pass is for, by its name; null for any other caller. */
-function agentOf(caller: CommandDoorCaller): string | null {
+/**
+ * The agent a call is made by, by its name; null for a person's own call.
+ *
+ * Read from `credential`, the kind the site's actor lookup (`./site-actor`)
+ * gave the call, so this answer and the policy that holds the run name the
+ * same callers as agents: an agent pass by the agent it was made for, and a
+ * key an admin marked as an agent's by the name its runs are recorded under.
+ * The command line asks no question of a run the site names an agent for.
+ */
+function agentOf(
+  caller: CommandDoorCaller,
+  credential: CommandDoorCredentialKind
+): string | null {
+  if (credential === "agent-key") return AGENT_KEY_AGENT.name;
   if (caller.kind !== "cli" || caller.credential.purpose !== "agent-pass") {
     return null;
   }
@@ -107,7 +121,7 @@ export async function callerAnswer(
   return respondData({
     person,
     credential: actor.credential,
-    agent: agentOf(caller),
+    agent: agentOf(caller, actor.credential),
     ...environment,
     ...held,
     ...schemaVersion,

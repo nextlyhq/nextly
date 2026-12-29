@@ -6,7 +6,9 @@
  *
  * A file is only ever added new. Where a file is already at the path, it is
  * the person's, and it is left as it is: the plan says what to add to it by
- * hand, and the rest of the run goes on. Nothing is written outside the
+ * hand, and the rest of the run goes on. While a conflicting file of the
+ * person's is there, no file is copied, since the two would clash: the plan
+ * says to copy them once it is moved or removed. Nothing is written outside the
  * project folder: a path whose real location, links followed, leads out of
  * it is left to the person too, and so is a path inside `.git` or
  * `node_modules`, which are not the project's own files.
@@ -223,13 +225,34 @@ function keptCopy(
   };
 }
 
-/** A copied file's plan: added, or left to the person where a file is there or it can't be written. */
+/**
+ * A copied file's plan: added, or left to the person where a file is there,
+ * it can't be written, or a conflicting file of theirs is there.
+ *
+ * A conflicting file stops the plugin working beside its own files: a page of
+ * the person's for `/` beside a plugin's catch-all route for `/`, or a
+ * `middleware.ts` beside a `proxy.ts`, stops `next build` outright. So while
+ * one is there nothing is copied, and the plan says to copy the file once the
+ * person has moved or removed theirs.
+ */
 async function plannedCopy(
   cwd: string,
   packageName: string,
-  file: Extract<DeclaredFile, { from: string }>
+  file: Extract<DeclaredFile, { from: string }>,
+  conflicts: readonly { path: string }[]
 ): Promise<PlannedFile> {
   const planned = { path: file.to, from: file.from, wrapper: null };
+  if (conflicts.length > 0) {
+    const theirs = conflicts.map(conflict => conflict.path).join(" and ");
+    return {
+      ...planned,
+      change: "by-hand",
+      byHand: [
+        `Copy ${packageName}/${file.from} to ${file.to} once ${theirs} is moved or removed.`,
+      ],
+      reason: `${theirs} is there, and ${file.to} would clash with it`,
+    };
+  }
   const blocked = await whyNotWritten(cwd, file.to);
   if (blocked !== null) {
     return {
@@ -251,10 +274,11 @@ export async function plannedFiles(
   parser: ConfigParser
 ): Promise<PlannedFile[]> {
   const planned: PlannedFile[] = [];
+  const conflicts = await presentConflicts(cwd, declaration);
   for (const file of declaration.files ?? []) {
     planned.push(
       "from" in file
-        ? await plannedCopy(cwd, packageName, file)
+        ? await plannedCopy(cwd, packageName, file, conflicts)
         : (await plannedWrap(cwd, file, parser)).planned
     );
   }
@@ -436,9 +460,15 @@ async function wrapOne(
 /** Copies one file from the package, never over a file that is there. */
 async function copyOne(
   input: AddProjectFilesInput,
-  file: Extract<DeclaredFile, { from: string }>
+  file: Extract<DeclaredFile, { from: string }>,
+  conflicts: readonly { path: string }[]
 ): Promise<OneFile> {
-  const planned = await plannedCopy(input.cwd, input.packageName, file);
+  const planned = await plannedCopy(
+    input.cwd,
+    input.packageName,
+    file,
+    conflicts
+  );
   if (planned.change !== "add") return { kind: "left", planned };
   const bytes = await packageFile(input.packageDir, file.from);
   const target = join(input.cwd, file.to);
@@ -464,9 +494,12 @@ export async function addProjectFiles(
   await checkRecordWritable(input.cwd, input.recordFile);
   const result: ProjectFilesAdded = { added: [], wrapped: [], left: [] };
   const recorded: { path: string; sha256: string }[] = [];
+  const conflicts = await presentConflicts(input.cwd, input.declaration);
   for (const file of input.declaration.files ?? []) {
     const done =
-      "edit" in file ? await wrapOne(input, file) : await copyOne(input, file);
+      "edit" in file
+        ? await wrapOne(input, file)
+        : await copyOne(input, file, conflicts);
     if (done.kind === "added") {
       result.added.push(done.path);
       recorded.push({ path: done.path, sha256: done.sha256 });

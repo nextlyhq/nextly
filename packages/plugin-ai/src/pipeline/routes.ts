@@ -7,6 +7,7 @@ import {
 import { z } from "zod";
 
 import { changeBy, jsonBody, MANAGE_AI_SETTINGS } from "../keys/routes";
+import { recordSettingsChange } from "../settings/activity";
 
 import { createNeverSendStore } from "./never-send-store";
 import { siteOf } from "./site";
@@ -58,11 +59,8 @@ export function neverSendRoutes(): PluginRoute[] {
           by.actorUserId,
           collection => site.collectionFacts(collection)
         );
-        await ctx.audit?.write({
-          kind: NEVER_SEND_AUDIT_KIND.kind,
-          actorUserId: by.actorUserId,
-          ...(by.request === undefined ? {} : { request: by.request }),
-          metadata: { fields: fields.length, via: by.via },
+        await recordSettingsChange(ctx.audit, NEVER_SEND_AUDIT_KIND.kind, by, {
+          fields: fields.length,
         });
         return respondMutation("The never-send list is saved.", { fields });
       },

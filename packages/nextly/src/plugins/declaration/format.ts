@@ -117,11 +117,20 @@ const relativePath = z
  * refuses `secret: true`, the site's lenient reader included, which would
  * otherwise read past it as an unknown key. A secret is declared under `env`
  * with `secret: true` instead.
+ *
+ * `required: false` makes the option one the plugin can do without: left
+ * out, the install neither asks for it nor refuses, and writes nothing for
+ * it. Left out, `required` means true, as every option was before the key
+ * existed, so a declaration without it is read as it always was. It keeps
+ * format 1: a reader that ignores the key treats the option as required,
+ * which asks for more than the plugin needs and never writes anything the
+ * plugin did not ask for.
  */
 const OPTION = z
   .object({
     description: text,
     format: z.enum(["text", "url"]).optional(),
+    required: z.boolean().optional(),
     secret: z
       .literal(false, {
         error:
@@ -212,9 +221,28 @@ const CONFLICTING_FILE = z
   .strict();
 
 /**
+ * One email the plugin may send the site's owners, as its definition declares
+ * it in `contributes.superAdminEmails`: the event, what happened and why the
+ * owners must know, shown before anything is installed.
+ */
+const SUPER_ADMIN_EMAIL = z
+  .object({
+    event: z
+      .string()
+      .regex(
+        /^[a-z0-9](?:[a-z0-9-]{0,46}[a-z0-9])?$/,
+        "must be lowercase letters, digits and hyphens, 1 to 48 characters"
+      ),
+    label: text,
+    why: text,
+  })
+  .strict();
+
+/**
  * What the plugin may access, in the words of `capabilities` (`outbound`,
- * `timeoutSeconds`, `secrets`, `rawSql`, `login`) plus the content it reads
- * and writes and the public addresses it adds to the site.
+ * `timeoutSeconds`, `secrets`, `rawSql`, `login`, `aiAppPasses`) plus the
+ * content it reads and writes, the public addresses it adds to the site, and
+ * the emails it may send the site's owners.
  */
 const ACCESS = z
   .object({
@@ -234,6 +262,19 @@ const ACCESS = z
     secrets: uniqueList(text).optional(),
     rawSql: z.boolean().optional(),
     login: z.boolean().optional(),
+    // Optional, so it keeps format 1: left out, the plugin issues no
+    // AI-app passes.
+    aiAppPasses: z.boolean().optional(),
+    // Optional, so it keeps format 1: left out, the plugin emails no owner.
+    superAdminEmails: z
+      .array(SUPER_ADMIN_EMAIL)
+      .max(5, "must name at most 5 emails")
+      .refine(
+        emails =>
+          new Set(emails.map(email => email.event)).size === emails.length,
+        "names an event more than once"
+      )
+      .optional(),
   })
   .strict();
 
@@ -386,6 +427,11 @@ export const PLUGIN_PACKAGE_DECLARATION_SCHEMA = z
     sendsEmail: SENDS_EMAIL.optional(),
     // Optional, so it keeps format 1: a declaration without it is read as before.
     admin: ADMIN.optional(),
+    // The capabilities the plugin provides (`provides` on its definition),
+    // read from the package before anything of it runs: `nextly ai setup`
+    // finds the installed plugin that provides "ai" by it, with no site
+    // started. Optional, so it keeps format 1.
+    provides: uniqueList(z.string().regex(NAME)).optional(),
   })
   .strict();
 

@@ -60,15 +60,28 @@ describe("railEntryDecided", () => {
     );
   });
 
-  it("waits on the workspace answer for Builders", () => {
+  // Builders shows by the workspace answer's builder switch and schema-change
+  // answer, or by the user-field screens' grants in the permission list.
+  it("waits on the workspace and permission answers for Builders", () => {
     expect(
       railEntryDecided(entry("builders"), { ...ANSWERED, workspace: true })
     ).toBe(false);
+    expect(
+      railEntryDecided(entry("builders"), { ...ANSWERED, permissions: true })
+    ).toBe(false);
+    expect(
+      railEntryDecided(entry("builders"), {
+        workspace: false,
+        permissions: false,
+        content: true,
+      })
+    ).toBe(true);
   });
 
   /*
-   * Translations shows only on a site with two or more locales, and the locales arrive with the
-   * workspace answer: drawn before it, the entry could be taken back on a one-language site.
+   * Translations shows only on a site with two or more locales, to a reader the server names
+   * something to translate for: both arrive with the workspace answer. Drawn before it, the entry
+   * could be taken back.
    */
   it("waits on the workspace answer for Translations, and on nothing else", () => {
     expect(

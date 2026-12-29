@@ -36,8 +36,10 @@ import type {
   PendingRecovery,
 } from "../useDocumentActionBindings";
 
-const { can, fetchReleases, identity } = vi.hoisted(() => ({
+const { can, knows, fetchReleases, identity } = vi.hoisted(() => ({
   can: vi.fn((_permission: string) => true),
+  // Whether the answer deciding a permission is in hand.
+  knows: vi.fn((_permission: string) => true),
   fetchReleases: vi.fn(),
   identity: {
     current: null as null | {
@@ -69,6 +71,7 @@ vi.mock("@admin/hooks/useCurrentUserPermissions", async importOriginal => {
         false,
         undefined
       ),
+      knows: (permission: string) => knows(permission),
     }),
   };
 });
@@ -155,10 +158,19 @@ const saveButton = () =>
 const publishButton = () =>
   document.querySelector<HTMLButtonElement>('[data-action="publish"]');
 const politely = () => screen.getByTestId("document-save-publish-status");
+/**
+ * Waits until Save and Publish have stood still long enough for a pointer
+ * press to count: Publish takes none just after it appears or moves.
+ */
+const settled = () =>
+  waitFor(() => expect(document.querySelector("[data-settling]")).toBeNull(), {
+    timeout: 2_000,
+  });
 const assertively = () => screen.getByTestId("document-save-publish-failure");
 
 beforeEach(() => {
   can.mockImplementation(() => true);
+  knows.mockImplementation(() => true);
   fetchReleases.mockResolvedValue({ items: [], meta: {} });
   identity.current = null;
   stage = null;
@@ -216,6 +228,8 @@ describe("Save and Publish say the page's state themselves", () => {
   it("publishes the page's unsaved edits from Publish changes, where the header saves them first", async () => {
     const onPublish = vi.fn(async () => ok);
     drawn({ isDirty: true, onPublish });
+    // Publish takes a pointer press once it has stood still.
+    await settled();
     await userEvent.click(publishButton() as HTMLButtonElement);
     await waitFor(() => expect(onPublish).toHaveBeenCalledTimes(1));
   });
@@ -224,6 +238,8 @@ describe("Save and Publish say the page's state themselves", () => {
     const onPublish = vi.fn(async () => ok);
     const onSaveWorkingDraft = vi.fn(async () => ok);
     drawn({ onPublish, onSaveWorkingDraft });
+    // Publish takes a pointer press once it has stood still.
+    await settled();
     await userEvent.click(publishButton() as HTMLButtonElement);
     await userEvent.click(saveButton() as HTMLButtonElement);
     expect(onPublish).not.toHaveBeenCalled();
@@ -270,6 +286,8 @@ describe("what holds them", () => {
     );
     expect(publishButton()?.getAttribute("aria-disabled")).toBe("true");
     await userEvent.click(saveButton() as HTMLButtonElement);
+    // Publish takes a pointer press once it has stood still.
+    await settled();
     await userEvent.click(publishButton() as HTMLButtonElement);
     expect(onSaveWorkingDraft).not.toHaveBeenCalled();
     expect(onPublish).not.toHaveBeenCalled();
@@ -292,6 +310,8 @@ describe("what holds them", () => {
       })
       .mockResolvedValue(ok);
     drawn({ isDirty: true, onPublish });
+    // Publish takes a pointer press once it has stood still.
+    await settled();
     await userEvent.click(publishButton() as HTMLButtonElement);
     const notice = await screen.findByTestId("document-save-publish-notice");
     expect(within(notice).getByText("Not published")).toBeTruthy();
@@ -331,6 +351,8 @@ describe("what the model says along the way", () => {
       </Providers>
     );
     await waitFor(() => expect(saveButton()?.textContent).toBe("Saving…"));
+    // Publish takes a pointer press once it has stood still.
+    await settled();
     await userEvent.click(publishButton() as HTMLButtonElement);
     await waitFor(() =>
       expect(publishButton()?.textContent).toBe("Publishing…")
@@ -349,6 +371,8 @@ describe("what the model says along the way", () => {
       entry: { ...livePage, _isWorkingDraft: true },
       onPublish,
     });
+    // Publish takes a pointer press once it has stood still.
+    await settled();
     await userEvent.click(publishButton() as HTMLButtonElement);
     await waitFor(() => expect(onPublish).toHaveBeenCalledTimes(1));
     // The editor reads the published row back.
@@ -508,6 +532,8 @@ describe("what is spoken", () => {
       })
       .mockResolvedValue(ok);
     drawn({ entry: { ...livePage, _isWorkingDraft: true }, onPublish });
+    // Publish takes a pointer press once it has stood still.
+    await settled();
     await userEvent.click(publishButton() as HTMLButtonElement);
     await waitFor(() =>
       expect(assertively().textContent).toBe("Not published. Offline.")
@@ -534,11 +560,16 @@ describe("what is spoken", () => {
       onPublish,
       onSaveWorkingDraft,
     });
+    // Publish takes a pointer press once it has stood still.
+    await settled();
     await userEvent.click(publishButton() as HTMLButtonElement);
     await waitFor(() =>
       expect(assertively().textContent).toBe("Not published. Offline.")
     );
     expect(saveButton()?.textContent).toBe("Save");
+    // Publish's words changed beside it ("Publishing…" and back), which
+    // moved Save: it takes a pointer press once it has stood still.
+    await settled();
     await userEvent.click(saveButton() as HTMLButtonElement);
     await waitFor(() => expect(onSaveWorkingDraft).toHaveBeenCalledTimes(1));
     expect(onPublish).toHaveBeenCalledTimes(1);
@@ -574,6 +605,8 @@ describe("what is spoken", () => {
         })
     );
     drawn({ entry: { ...livePage, _isWorkingDraft: true }, onPublish });
+    // Publish takes a pointer press once it has stood still.
+    await settled();
     await userEvent.click(publishButton() as HTMLButtonElement);
     await waitFor(() =>
       expect(publishButton()?.textContent).toBe("Publishing…")
@@ -606,7 +639,6 @@ describe("changes from the last visit", () => {
     const discard = vi.fn();
     const pending: PendingRecovery = {
       restoreChecked: vi.fn(async () => "restored" as const),
-      dismiss: vi.fn(),
     };
     const hosted: HostedRecoveryOffer = {
       savedAt: new Date(Date.now() - 60 * 60 * 1000),
@@ -645,7 +677,6 @@ describe("changes from the last visit", () => {
   it("are shown open as the page opens, leaving the focus where it was", async () => {
     const pending: PendingRecovery = {
       restoreChecked: vi.fn(async () => "restored" as const),
-      dismiss: vi.fn(),
     };
     const hosted: HostedRecoveryOffer = {
       savedAt: new Date(Date.now() - 60 * 60 * 1000),
@@ -773,5 +804,121 @@ describe("Scheduled", () => {
         release({ scheduledAt: "2026-12-03T09:00:00Z" }),
       ])?.at.toISOString()
     ).toBe("2026-12-03T09:00:00.000Z");
+  });
+});
+
+describe("Save and Publish keep their places", () => {
+  /*
+   * The bar ends with Save, then Publish. A Publish removed for a moment
+   * (while the person's access is asked again) put Save, filled as the
+   * leading action, exactly where Publish stands; when the answer came back,
+   * Publish took that spot again and a press meant for Save published the
+   * page.
+   */
+  /** Publish denied, and whether the answer saying so is in hand. */
+  function publishDenied(known: boolean): void {
+    can.mockImplementation(slug => slug !== "publish-pages");
+    knows.mockImplementation(slug => known || slug !== "publish-pages");
+  }
+
+  it("takes a press on a Publish that held its place while access was asked, once it may act", async () => {
+    const onPublish = vi.fn(async () => ok);
+    publishDenied(false);
+    const { redraw } = drawn({ isDirty: true, onPublish });
+    await settled();
+    can.mockImplementation(() => true);
+    knows.mockImplementation(() => true);
+    redraw({});
+
+    // It never moved, and neither did Save.
+    expect(document.querySelector("[data-settling]")).toBeNull();
+    await userEvent.click(publishButton() as HTMLButtonElement);
+    await waitFor(() => expect(onPublish).toHaveBeenCalledTimes(1));
+  });
+
+  it("holds Publish's place, saying why, while the person's access is not known yet", async () => {
+    const onPublish = vi.fn(async () => ok);
+    publishDenied(false);
+    drawn({ isDirty: true, onPublish });
+    await settled();
+
+    const publish = publishButton();
+    expect(publish?.textContent).toBe("Publish changes");
+    expect(publish?.getAttribute("aria-disabled")).toBe("true");
+    expect(publish?.getAttribute("aria-description")).toBe(
+      "Checking your access…"
+    );
+    // Save stays beside it, not filled as the leading action.
+    expect(saveButton()?.getAttribute("data-slot")).toBe("button.outline");
+    await userEvent.click(publish as HTMLButtonElement);
+    expect(onPublish).not.toHaveBeenCalled();
+  });
+
+  it("removes Publish once the answer says the person may not publish", () => {
+    publishDenied(true);
+    drawn({ isDirty: true });
+    expect(publishButton()).toBeNull();
+    expect(saveButton()?.getAttribute("data-slot")).toBe("button.default");
+  });
+
+  it("refuses a pointer press on Publish just after it appears, inert meanwhile, and takes one once it has stood still", async () => {
+    const onPublish = vi.fn(async () => ok);
+    // Publish not offered: Save stands at the bar's end.
+    publishDenied(true);
+    const { redraw } = drawn({ isDirty: true, onPublish });
+    await settled();
+    // Publishing is granted: Publish appears in the spot Save stood in.
+    can.mockImplementation(() => true);
+    redraw({});
+
+    expect(publishButton()?.getAttribute("aria-disabled")).toBe("true");
+    await userEvent.click(publishButton() as HTMLButtonElement);
+    expect(onPublish).not.toHaveBeenCalled();
+
+    await settled();
+    expect(publishButton()?.hasAttribute("aria-disabled")).toBe(false);
+    await userEvent.click(publishButton() as HTMLButtonElement);
+    await waitFor(() => expect(onPublish).toHaveBeenCalledTimes(1));
+  });
+
+  it("refuses a pointer press on Publish appearing as the page opens", async () => {
+    const onPublish = vi.fn(async () => ok);
+    drawn({ isDirty: true, onPublish });
+    await userEvent.click(publishButton() as HTMLButtonElement);
+    expect(onPublish).not.toHaveBeenCalled();
+  });
+
+  it("takes a keyboard press on Publish at once: the keys were aimed at it", async () => {
+    const onPublish = vi.fn(async () => ok);
+    drawn({ isDirty: true, onPublish });
+    (publishButton() as HTMLButtonElement).focus();
+    await userEvent.keyboard("{Enter}");
+    await waitFor(() => expect(onPublish).toHaveBeenCalledTimes(1));
+  });
+
+  it("refuses a pointer press on Save moving into Publish's place, for someone who may not publish", async () => {
+    const onSaveWorkingDraft = vi.fn(async () => ok);
+    publishDenied(false);
+    const { redraw } = drawn({ isDirty: true, onSaveWorkingDraft });
+    await settled();
+    // The answer: this person may not publish. Publish goes, Save moves.
+    publishDenied(true);
+    redraw({});
+    expect(publishButton()).toBeNull();
+
+    expect(saveButton()?.getAttribute("aria-disabled")).toBe("true");
+    await userEvent.click(saveButton() as HTMLButtonElement);
+    expect(onSaveWorkingDraft).not.toHaveBeenCalled();
+
+    await settled();
+    await userEvent.click(saveButton() as HTMLButtonElement);
+    await waitFor(() => expect(onSaveWorkingDraft).toHaveBeenCalledTimes(1));
+  });
+
+  it("takes a pointer press on Save that has not moved", async () => {
+    const onSaveWorkingDraft = vi.fn(async () => ok);
+    drawn({ isDirty: true, onSaveWorkingDraft });
+    await userEvent.click(saveButton() as HTMLButtonElement);
+    await waitFor(() => expect(onSaveWorkingDraft).toHaveBeenCalledTimes(1));
   });
 });

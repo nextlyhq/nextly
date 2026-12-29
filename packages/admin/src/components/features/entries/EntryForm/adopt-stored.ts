@@ -12,6 +12,8 @@
  */
 import type { UseFormReturn } from "react-hook-form";
 
+import { unansweredFieldsOf } from "@admin/components/features/entries/unanswered-fields";
+
 /**
  * Whether two form values are the same value, by structure: a field's value
  * may be an object or an array (a group, a repeater, a blocks document), and
@@ -55,6 +57,10 @@ function sameRecord(
  * Compared field by field at the top level: a group or repeater edited while
  * the save was in flight is kept whole, which keeps the edit at the cost of
  * whatever the server normalised inside that one field.
+ *
+ * `stored` shows a field the answer left out blank. One the author changed
+ * since starts from what the save was made from instead, so emptying it is a
+ * change too, which the next read of the document keeps and the next save sends.
  */
 export function adoptStoredValues(
   form: UseFormReturn<Record<string, unknown>>,
@@ -65,8 +71,15 @@ export function adoptStoredValues(
   const changedSince = Object.keys(current).filter(
     name => !sameValue(current[name], submitted[name])
   );
-  form.reset(stored);
-  for (const name of changedSince) {
-    form.setValue(name, current[name], { shouldDirty: true });
-  }
+  const unanswered = unansweredFieldsOf(form);
+  const unnamed = changedSince.filter(name => unanswered.leavesOut(name));
+  unanswered.adopting(() => {
+    form.reset({
+      ...stored,
+      ...Object.fromEntries(unnamed.map(name => [name, submitted[name]])),
+    });
+    for (const name of changedSince) {
+      form.setValue(name, current[name], { shouldDirty: true });
+    }
+  });
 }

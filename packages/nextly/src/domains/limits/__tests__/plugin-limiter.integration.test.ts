@@ -18,7 +18,10 @@ import {
   type TestNextly,
 } from "../../../plugins/test-nextly";
 import { LIMIT_STORE_TABLE } from "../../../schemas/limit-store";
-import { withCallDeadline } from "../call-deadline";
+import {
+  LIMIT_STORE_CALL_TIMEOUT_MS,
+  withCallDeadline,
+} from "../call-deadline";
 import {
   createDatabaseLimitStore,
   type DatabaseLimitStore,
@@ -514,6 +517,8 @@ describeEachDialect("the plugin limiter on the database store", dialect => {
       { status: "unavailable" },
       { status: "unavailable" },
     ]);
-    expect(performance.now() - started).toBeLessThan(3000);
+    expect(performance.now() - started).toBeLessThan(
+      LIMIT_STORE_CALL_TIMEOUT_MS + 1000
+    );
   });
 });

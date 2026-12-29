@@ -135,6 +135,14 @@ export function isCarriedRecord(value: string | null): boolean {
   return value !== null && value.startsWith(SETS_CARRIED_PREFIX);
 }
 
+/**
+ * The record's value once done at `at`: what a finished carry-over writes,
+ * and what a fresh site that never had a set starts with (`fresh-start`).
+ */
+export function carriedRecord(at: Date): string {
+  return `${SETS_CARRIED_PREFIX}${at.toISOString()}`;
+}
+
 /** Where the carry-over's record is kept. */
 export interface CarryOverMark {
   /** The record's value, or null where the carry-over never started. */
@@ -259,9 +267,12 @@ export interface CarryOverDeps {
  * names a set since. `carried`: done on this pass, `pages` moved and `sets`
  * removed. `unfinished`: `waiting` pages or sets were left for the next pass
  * (saved while it ran, or being removed by someone else); the sets and the
- * settings stay until none is left.
+ * settings stay until none is left. `fresh`: nothing named a set, so the site
+ * started with its own header and footer and nothing was carried
+ * (`fresh-start`).
  */
 export type CarryOverOutcome =
+  | { readonly kind: "fresh" }
   | { readonly kind: "carried-before" }
   | { readonly kind: "carried"; readonly pages: number; readonly sets: number }
   | {
@@ -354,7 +365,7 @@ async function carryOnce(deps: CarryOverDeps): Promise<CarryOverOutcome> {
     return { kind: "unfinished", pages: pages.moved, waiting: removed.waiting };
   }
   const now = deps.now ?? (() => new Date());
-  await deps.mark.write(`${SETS_CARRIED_PREFIX}${now().toISOString()}`);
+  await deps.mark.write(carriedRecord(now()));
   deps.retirement.carried = true;
   return { kind: "carried", pages: pages.moved, sets: removed.removed };
 }
@@ -365,7 +376,9 @@ async function carryOnce(deps: CarryOverDeps): Promise<CarryOverOutcome> {
  * retirement, and an archive brings its pages back through the rebuild,
  * which starts the carry-over again; so no page is read here, on every pass.
  */
-async function namesASetAgain(deps: CarryOverDeps): Promise<boolean> {
+async function namesASetAgain(
+  deps: Pick<CarryOverDeps, "nextly" | "slugs">
+): Promise<boolean> {
   const anySet = await deps.nextly.find({
     collection: deps.slugs.layouts,
     status: "all",
@@ -380,8 +393,21 @@ async function namesASetAgain(deps: CarryOverDeps): Promise<boolean> {
   return defaultLayout !== null;
 }
 
+/**
+ * Whether anything names a set at all: a set's row, the settings' default
+ * set, or a page's live row. Nothing does on a site that never had the sets,
+ * which starts with its own header and footer instead (`fresh-start`).
+ */
+export async function namesAnySet(
+  deps: Pick<CarryOverDeps, "nextly" | "slugs" | "pagesSlug">
+): Promise<boolean> {
+  return (await namesASetAgain(deps)) || (await anyPageNamesASet(deps));
+}
+
 /** Whether a page's live row names a set or has the switch on. */
-async function anyPageNamesASet(deps: CarryOverDeps): Promise<boolean> {
+async function anyPageNamesASet(
+  deps: Pick<CarryOverDeps, "nextly" | "pagesSlug">
+): Promise<boolean> {
   const found = await deps.nextly.find({
     collection: deps.pagesSlug,
     where: {

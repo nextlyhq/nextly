@@ -12,12 +12,16 @@ import { UserBreadcrumbs } from "..";
 /** What the server says of the schema builder, as the branding answer carries it. */
 const branding = vi.hoisted(() => ({
   showBuilder: undefined as boolean | undefined,
+  mayChangeSchema: undefined as boolean | undefined,
 }));
 vi.mock("@admin/context/providers/BrandingProvider", async importOriginal => ({
   ...(await importOriginal<
     typeof import("@admin/context/providers/BrandingProvider")
   >()),
-  useBranding: () => ({ showBuilder: branding.showBuilder }),
+  useBranding: () => ({
+    showBuilder: branding.showBuilder,
+    mayChangeSchema: branding.mayChangeSchema,
+  }),
 }));
 vi.mock("@admin/hooks/useSettingsLanding", () => ({
   useSettingsLanding: () => "/admin/settings",
@@ -25,6 +29,7 @@ vi.mock("@admin/hooks/useSettingsLanding", () => ({
 
 beforeEach(() => {
   branding.showBuilder = true;
+  branding.mayChangeSchema = true;
 });
 
 const crumbs = () =>
@@ -41,6 +46,20 @@ describe("the user fields screens' trail", () => {
     expect(screen.queryByText("Settings")).toBeNull();
     expect(screen.queryByText("Users")).toBeNull();
   });
+
+  // The schema builder's screens refuse a reader who may not change the
+  // schema, so their Builders crumb leads where the rail's entry does: the
+  // user fields, the one builder screen open to them.
+  it.each(["fields", "fields-create", "fields-edit"] as const)(
+    "leads Builders to the user fields on %s for a reader who may not change the schema",
+    page => {
+      branding.mayChangeSchema = false;
+      render(<UserBreadcrumbs currentPage={page} />);
+      expect(
+        screen.getByRole("link", { name: "Builders" }).getAttribute("href")
+      ).toBe("/admin/builder/user-fields");
+    }
+  );
 
   it.each(["fields-create", "fields-edit"] as const)(
     "links User fields on %s where the builder is on",

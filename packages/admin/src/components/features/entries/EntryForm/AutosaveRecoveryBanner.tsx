@@ -46,7 +46,21 @@ export interface AutosaveRecoveryBannerProps {
   changedSince?: StaleVersion;
   /** The point was saved without its starting version, before versions. */
   startingVersionUnknown?: boolean;
+  /** How many fields that are filled in now the changes would empty. */
+  emptiedFields?: number;
   className?: string;
+}
+
+/**
+ * What an offer that would empty fields adds: how many, and how long it
+ * stands, since a save deletes the author's recovery point.
+ */
+function emptiedFieldsWarning(count: number): string {
+  const fields =
+    count === 1
+      ? "1 field that is filled in now"
+      : `${count} fields that are filled in now`;
+  return `Restoring them would empty ${fields}. Your next save drops them unless you restore them.`;
 }
 
 /** What an offer from an older version adds, in one place for every surface. */
@@ -75,6 +89,7 @@ export function AutosaveRecoveryBanner({
   olderVersion = false,
   changedSince,
   startingVersionUnknown = false,
+  emptiedFields = 0,
   className,
 }: AutosaveRecoveryBannerProps): JSX.Element {
   return (
@@ -104,22 +119,36 @@ export function AutosaveRecoveryBanner({
         {startingVersionUnknown ? (
           <p className="text-muted-foreground">{STARTING_VERSION_UNKNOWN}</p>
         ) : null}
+        {emptiedFields > 0 ? (
+          <p className="text-muted-foreground">
+            {emptiedFieldsWarning(emptiedFields)}
+          </p>
+        ) : null}
       </div>
-      <div className="flex items-center gap-2">
+      <div className="flex flex-wrap items-center gap-2">
+        {/* Where restoring would empty fields, keeping them leads, in words:
+            the choice that loses nothing, and the same one as dismissing. */}
+        {emptiedFields > 0 ? (
+          <Button type="button" size="sm" onClick={onDismiss}>
+            Keep current content
+          </Button>
+        ) : null}
         <Button type="button" size="sm" variant="outline" onClick={onRestore}>
           Restore
         </Button>
         {/* Named for assistive technology: an unlabelled X in a region that
             already says "unsaved changes" reads as "button" alone. */}
-        <Button
-          type="button"
-          size="sm"
-          variant="ghost"
-          onClick={onDismiss}
-          aria-label="Dismiss recovery offer"
-        >
-          <X className="h-4 w-4" />
-        </Button>
+        {emptiedFields > 0 ? null : (
+          <Button
+            type="button"
+            size="sm"
+            variant="ghost"
+            onClick={onDismiss}
+            aria-label="Dismiss recovery offer"
+          >
+            <X className="h-4 w-4" />
+          </Button>
+        )}
       </div>
     </div>
   );
@@ -159,6 +188,7 @@ export function LiveDocumentRecoveryOffer({
       olderVersion={offer.olderVersion}
       {...(offer.changedSince ? { changedSince: offer.changedSince } : {})}
       startingVersionUnknown={offer.startingVersionUnknown}
+      emptiedFields={offer.emptiedFields}
       className={className}
     />
   );

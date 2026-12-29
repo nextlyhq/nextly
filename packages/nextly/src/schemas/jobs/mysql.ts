@@ -70,6 +70,12 @@ export function nextlyJobsMysqlColumns() {
     cancelRequestedAt: datetime("cancel_requested_at", { fsp: 3 }),
     // See `./postgres.ts`. The width of `dedupe_key`, whose value it holds.
     releasedDedupeKey: varchar("released_dedupe_key", { length: 191 }),
+    // See `./postgres.ts`: a Stuck job's marks. A fingerprint is 16 hex
+    // characters, so its columns are that wide.
+    errorFingerprint: varchar("error_fingerprint", { length: 16 }),
+    stuckSince: datetime("stuck_since", { fsp: 3 }),
+    alertedFingerprint: varchar("alerted_fingerprint", { length: 16 }),
+    alertedAt: datetime("alerted_at", { fsp: 3 }),
     personActions: text("person_actions"),
 
     createdAt: datetime("created_at", { fsp: 3 })

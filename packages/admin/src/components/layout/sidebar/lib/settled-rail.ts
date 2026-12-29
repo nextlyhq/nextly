@@ -52,9 +52,13 @@ export function railEntryDecided(
     case "media":
     case "settings":
       return !pending.permissions;
-    // The builders, and the translations shown by the site's locales: both
-    // arrive with the workspace answer.
+    // The builders, shown by the workspace answer's builder switch and the
+    // reader's `mayChangeSchema`, both in that answer, or by the user-field
+    // screens' grants, which the permission list holds.
     case "builders":
+      return !pending.workspace && !pending.permissions;
+    // Translations, shown by the site's locales and the reader's translatable
+    // entities, both in the workspace answer.
     case "translations":
       return !pending.workspace;
     default:

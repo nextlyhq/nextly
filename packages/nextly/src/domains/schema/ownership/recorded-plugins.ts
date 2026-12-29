@@ -211,6 +211,23 @@ export async function readDepartedPlugins(args: {
     : departedPlugins(sources, args.configured);
 }
 
+/**
+ * The plugins whose lifecycle record says a full uninstall finished (`uninstalled`), by name, read
+ * from the database. `undefined` where the records cannot be read.
+ */
+export async function readUninstalledPlugins(args: {
+  adapter: RecordedPluginsAdapter;
+  dialect: SupportedDialect;
+}): Promise<Set<string> | undefined> {
+  const sources = await readRecordedPluginSources(args.adapter, args.dialect);
+  if (sources === undefined) return undefined;
+  const out = new Set<string>();
+  for (const [name, record] of sources.lifecycle) {
+    if (record.state === "uninstalled") out.add(name);
+  }
+  return out;
+}
+
 /** An element an owner row records on another owner's table, for a plugin no longer listed. */
 export interface KeptPluginElement {
   table: string;

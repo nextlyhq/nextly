@@ -31,6 +31,7 @@ import {
 import { templateVariablesSchema } from "../domains/email/template-variables";
 import type { WrittenDocument } from "../domains/email/written/document";
 import { getCachedNextly } from "../init";
+import { claimedWrite } from "../route-handler/request/session-write-checks";
 import type { EmailTemplateService } from "../services/email/email-template-service";
 
 import { readJsonBody } from "./read-json-body";
@@ -136,7 +137,7 @@ export const GET = withErrorHandler(
  *
  * Response: `{ "data": EmailTemplate }`; the created template. Status 201.
  */
-export const POST = withErrorHandler(
+const handlePost = withErrorHandler(
   async (request: Request): Promise<Response> => {
     const auth = await requireRouteAnyPermission(request, [
       ...SYSTEM_WRITE_POLICY.emailTemplates.create.anyOf,
@@ -165,3 +166,6 @@ export const POST = withErrorHandler(
     });
   }
 );
+
+/** `handlePost`, asked the session-write checks first (`claimedWrite`). */
+export const POST = claimedWrite(handlePost);

@@ -616,3 +616,43 @@ describe("a site colour on words", () => {
     });
   });
 });
+
+describe("a quoted value a browser would end early", () => {
+  // A browser ends a CSS string at a raw line break, and reads what follows as
+  // declarations of its own. A quoted value carrying one would publish whatever
+  // it held past the break, around the property allowlist.
+  const carrying = (lineBreak: string): string =>
+    `color: red; font-family: "A${lineBreak}; position: fixed; inset: 0; x: "; font-size: 16px`;
+
+  for (const [name, lineBreak] of [
+    ["line feed", "\n"],
+    ["carriage return", "\r"],
+    ["form feed", "\f"],
+  ] as const) {
+    it(`drops a quoted value holding a ${name}, keeping the declarations around it`, () => {
+      expect(read(carrying(lineBreak))).toEqual({
+        color: "red",
+        "font-size": "16px",
+      });
+    });
+  }
+
+  it("drops a value whose quote never closes, keeping the one before it", () => {
+    expect(read('color: red; font-family: "Georgia')).toEqual({
+      color: "red",
+    });
+  });
+
+  it("drops a value carrying a backslash, which could escape its quote", () => {
+    expect(read('font-family: "A\\"; color: red')).toEqual({ color: "red" });
+  });
+
+  it("keeps a quoted family name, and the same text as the serializer joins it", () => {
+    expect(read('font-family: "Times New Roman", serif')).toEqual({
+      "font-family": '"Times New Roman", serif',
+    });
+    expect(sanitizeInlineStyle(carrying("\n"))).toBe(
+      "color:red;font-size:16px"
+    );
+  });
+});

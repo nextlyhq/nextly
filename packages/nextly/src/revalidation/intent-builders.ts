@@ -37,6 +37,8 @@ export function buildEntryRevalidationIntent(
     locale?: string;
     /** Every locale's slug for a localized collection, so all URLs bust. */
     localizedSlugs?: string[];
+    /** Whether no visitor could read the entry before the write or after it. */
+    unpublished?: boolean;
   }
 ): RevalidationIntent | undefined {
   if (revalidateConfig?.disable) return undefined;
@@ -47,6 +49,7 @@ export function buildEntryRevalidationIntent(
     previousSlug: fields.previousSlug,
     locale: fields.locale,
     localizedSlugs: fields.localizedSlugs,
+    unpublished: fields.unpublished,
     extraTags: revalidateConfig?.tags,
   });
 }

@@ -13,7 +13,7 @@
 
 import { Button, Tooltip, TooltipContent, TooltipTrigger } from "@nextlyhq/ui";
 import type { RelationshipFieldConfig } from "nextly/config";
-import { useState, useCallback } from "react";
+import { useState, useCallback, useEffect, useRef } from "react";
 import type { JSX } from "react";
 import {
   useController,
@@ -309,6 +309,10 @@ export function RelationshipInput<
   className,
 }: RelationshipInputProps<TFieldValues>): JSX.Element {
   const [isSearchOpen, setIsSearchOpen] = useState(false);
+  // The button that opens the picker, and whether closing the picker hands
+  // it the focus back.
+  const openerRef = useRef<HTMLButtonElement>(null);
+  const focusOpener = useRef(false);
   const [isCreateModalOpen, setIsCreateModalOpen] = useState(false);
   // Track which item is being edited (null when no edit modal is open)
   const [editingItem, setEditingItem] = useState<RelatedItem | null>(null);
@@ -346,6 +350,23 @@ export function RelationshipInput<
     ? !maxRows || selectedItems.length < maxRows
     : selectedItems.length === 0;
 
+  /*
+   * The picker replaces the button that opened it, so the button is drawn
+   * anew when the picker closes, and the focus that was in the picker would
+   * fall to the page. Closed by the author (Escape, or its close button), it
+   * goes back to that button, as a closed popup's focus returns to what
+   * opened it.
+   */
+  const closeSearch = useCallback(() => {
+    focusOpener.current = true;
+    setIsSearchOpen(false);
+  }, []);
+  useEffect(() => {
+    if (isSearchOpen || !focusOpener.current) return;
+    focusOpener.current = false;
+    openerRef.current?.focus();
+  }, [isSearchOpen]);
+
   /**
    * Handles selection of a related document.
    */
@@ -367,10 +388,10 @@ export function RelationshipInput<
           if (isPolymorphicField) {
             // Polymorphic: store as { relationTo, value }
             currentValues.push({
+              // Include full item for display, the pair over any field of its own
+              ...item,
               relationTo: collectionSlug,
               value: item.id,
-              // Include full item for display
-              ...item,
             });
           } else {
             // Non-polymorphic: store full item for display
@@ -382,9 +403,9 @@ export function RelationshipInput<
         // Single selection
         if (isPolymorphicField) {
           onChange({
+            ...item,
             relationTo: collectionSlug,
             value: item.id,
-            ...item,
           });
         } else {
           onChange(item);
@@ -599,13 +620,14 @@ export function RelationshipInput<
             <RelationshipSearch
               collections={collections}
               onSelect={handleSelect}
-              onClose={() => setIsSearchOpen(false)}
+              onClose={closeSearch}
               excludeIds={selectedIds}
             />
           ) : (
             <div className="flex items-center gap-2">
               {/* Search existing button */}
               <Button
+                ref={openerRef}
                 type="button"
                 variant="outline"
                 onClick={() => setIsSearchOpen(true)}

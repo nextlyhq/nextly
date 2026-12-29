@@ -30,6 +30,7 @@ import type {
 } from "@nextlyhq/plugin-sdk/blocks";
 import { formAvailability, trustedClientIp, type PluginContext } from "nextly";
 
+import { cutPrefillValue, hiddenPrefillOf } from "../config/hidden-prefill";
 import { publicBotCheck } from "../handlers/bot-check";
 import { publicOneResponse } from "../handlers/one-response";
 import { submitForm } from "../handlers/submit-form";
@@ -55,6 +56,7 @@ import {
 import { transformFormData } from "../utils/generate-schema";
 import { foldOtherAnswer } from "../utils/other-choice";
 import { visitorWordsCacheTags } from "../utils/saved-visitor-words";
+import { tooLargeMessage } from "../utils/upload-rules";
 import {
   visitorWordsFor,
   type SiteVisitorWords,
@@ -142,6 +144,24 @@ async function defaultLanguageOf(
   } catch {
     return undefined;
   }
+}
+
+/**
+ * The words its author did not write, in the language a form is read in: a
+ * page in the site's default language names none, so that is asked. The
+ * words authors saved come first; a reader that fails costs only them.
+ */
+async function visitorWordsIn(
+  parts: FormsProviderParts,
+  locale: string | undefined
+): Promise<VisitorWords> {
+  return visitorWordsFor(
+    locale ?? (await defaultLanguageOf(parts)),
+    parts.config.words,
+    parts.savedWords === undefined
+      ? {}
+      : await parts.savedWords().catch((): SiteVisitorWords => ({}))
+  );
 }
 
 /**
@@ -251,6 +271,17 @@ function afterSendingOf(
 }
 
 /**
+ * The upload route's address told the page's language (`?locale=`, as the
+ * submit route is), so it refuses a file in it; as it is for a page in the
+ * site's default language, which names none.
+ */
+function addressIn(address: string, locale: string | undefined): string {
+  return locale === undefined
+    ? address
+    : `${address}?locale=${encodeURIComponent(locale)}`;
+}
+
+/**
  * Where a file field's files go as they are picked: the form's own upload
  * route, which keeps each as a private file a submission then claims. None
  * where the site takes no files, or cannot keep them private: the field is
@@ -277,7 +308,8 @@ function uploadAddressOf(
 function describedFields(
   parts: FormsProviderParts,
   row: FormRow,
-  words: VisitorWords
+  words: VisitorWords,
+  locale: string | undefined
 ): { fields: FormFieldDescription[]; script: boolean } {
   const stored = Array.isArray(row.fields)
     ? (row.fields as AnyFormField[])
@@ -286,6 +318,22 @@ function describedFields(
   const fields = stored.flatMap(field => {
     const described = describeField(field, parts.config.uploads, words);
     if (described === undefined) return [];
+    // Read by the script alone, which fills the field from the page.
+    const prefill = hiddenPrefillOf(field);
+    if (prefill !== undefined) {
+      return [
+        {
+          ...described,
+          provider: {
+            ...described.provider,
+            "forms-prefill": prefill.source,
+            ...(prefill.source === "query"
+              ? { "forms-prefill-param": prefill.param }
+              : {}),
+          },
+        },
+      ];
+    }
     // Read by the script alone: without it the file is posted with the form.
     // The field's limits too, so a file larger than it takes, or one too
     // many, is refused before it is sent.
@@ -295,10 +343,18 @@ function describedFields(
             ...described,
             provider: {
               ...described.provider,
-              "forms-upload": upload,
+              "forms-upload": addressIn(upload, locale),
               ...(described.maxSize === undefined
                 ? {}
-                : { "forms-max-size": String(described.maxSize) }),
+                : {
+                    "forms-max-size": String(described.maxSize),
+                    // The server's own words for a larger file, so the
+                    // script refuses one before sending it in the same.
+                    "forms-size-message": tooLargeMessage(
+                      described.maxSize,
+                      words
+                    ),
+                  }),
               ...(described.maxFiles === undefined
                 ? {}
                 : { "forms-max-files": String(described.maxFiles) }),
@@ -309,6 +365,10 @@ function describedFields(
   });
   const uploads = fields.some(
     field => field.provider?.["forms-upload"] !== undefined
+  );
+  // Hidden fields it fills from the page need it too.
+  const prefills = fields.some(
+    field => field.provider?.["forms-prefill"] !== undefined
   );
   // Choices the script orders or holds to a number of picks need it too.
   const choices = fields.some(
@@ -329,7 +389,7 @@ function describedFields(
   if (check === undefined || check === null) {
     return {
       fields,
-      script: oneResponse !== undefined || uploads || choices,
+      script: oneResponse !== undefined || uploads || choices || prefills,
     };
   }
   // The answer the bot check's widget fills in, posted with the form. The
@@ -338,9 +398,17 @@ function describedFields(
     name: check.field,
     label: "Bot check",
     kind: "hidden",
+    // The script draws the widget and its notice in the empty element the
+    // page leaves after this field, never beside it: a node added anywhere
+    // else in the form, before the page hydrates, makes hydration fail.
+    scriptRoom: true,
     provider: {
       "forms-bot-check": String(check.provider),
       "forms-site-key": String(check.siteKey),
+      // What the script tells the visitor when the check can't finish, in
+      // the page's language: nothing is held without a word.
+      "forms-bot-check-failed": words.botCheckFailed,
+      "forms-bot-check-retry": words.botCheckRetry,
     },
   });
   return { fields, script: true };
@@ -390,23 +458,34 @@ async function everyForm(
 }
 
 /**
- * The values of the stored form's hidden fields, by name: what the form
- * itself sends there, read from the stored form, never from the post.
+ * The stored form's hidden fields: the value each sends where the post gives
+ * none, read from the stored form; those whose value is fixed, which a post
+ * never changes; and those filled from the page (`hiddenPrefillOf`), which
+ * take what the page sent for them.
  */
-function hiddenValuesOf(row: FormRow | undefined): Map<string, string> {
+interface StoredHidden {
+  readonly values: ReadonlyMap<string, string>;
+  readonly fixed: ReadonlySet<string>;
+  readonly filled: ReadonlySet<string>;
+}
+
+/** {@link StoredHidden} for `row`. */
+function storedHiddenOf(row: FormRow | undefined): StoredHidden {
   const stored = Array.isArray(row?.fields) ? row.fields : [];
   const values = new Map<string, string>();
+  const fixed = new Set<string>();
+  const filled = new Set<string>();
   for (const field of stored as Record<string, unknown>[]) {
+    if (field?.type !== "hidden" || typeof field.name !== "string") continue;
+    (hiddenPrefillOf(field) === undefined ? fixed : filled).add(field.name);
     if (
-      field?.type === "hidden" &&
-      typeof field.name === "string" &&
-      (typeof field.defaultValue === "string" ||
-        typeof field.defaultValue === "number")
+      typeof field.defaultValue === "string" ||
+      typeof field.defaultValue === "number"
     ) {
       values.set(field.name, String(field.defaultValue));
     }
   }
-  return values;
+  return { values, fixed, filled };
 }
 
 /**
@@ -428,12 +507,19 @@ function postedValues(
 function submittedData(
   fields: readonly FormFieldDescription[],
   answers: FormPost["answers"],
-  hidden: ReadonlyMap<string, string>
+  hidden: StoredHidden
 ): Record<string, unknown> {
-  const data: Record<string, unknown> = Object.fromEntries(hidden);
+  const data: Record<string, unknown> = Object.fromEntries(hidden.values);
   for (const field of fields) {
+    // A fixed hidden field sends the stored form's value, never the post's.
+    if (hidden.fixed.has(field.name)) continue;
     const values = postedValues(field, answers);
     if (values.length === 0) continue;
+    if (hidden.filled.has(field.name)) {
+      // Filled from the page: kept to the most a filled value holds.
+      data[field.name] = cutPrefillValue(values[values.length - 1] ?? "");
+      continue;
+    }
     if (field.kind === "checkbox" && field.options === undefined) {
       // A ticked box, as the plugin reads one.
       data[field.name] = "on";
@@ -466,7 +552,8 @@ interface PostToSubmit {
 /**
  * A post's files, kept for its form's file fields. A form with a bot check
  * sent without its token is kept as spam, and a spam submission keeps no
- * visitor's files: none is stored for it.
+ * visitor's files: none is stored for it. A file too large for its field is
+ * refused in the post's language, as the page said it.
  */
 async function keepPostFiles(
   parts: FormsProviderParts,
@@ -476,13 +563,18 @@ async function keepPostFiles(
   const tokenless =
     check !== undefined &&
     !(post.answers.get(check.field) ?? []).some(value => value !== "");
+  const files = tokenless ? undefined : post.files;
   return keepSentFiles({
     ctx: parts.context(),
     config: parts.config,
     formId: ref,
     fields: fieldsShown(row, described, post),
-    files: tokenless ? undefined : post.files,
+    files,
     request: post.request,
+    // Read only for a post with files, the one a file may be refused for.
+    ...(files === undefined || files.size === 0
+      ? {}
+      : { words: await visitorWordsIn(parts, post.locale) }),
   });
 }
 
@@ -503,7 +595,7 @@ function fieldsShown(
   const answers = submittedData(
     described.fields,
     post.answers,
-    hiddenValuesOf(row)
+    storedHiddenOf(row)
   );
   for (const [name, files] of post.files ?? []) {
     if (files.length > 0) answers[name] = files.map(file => file.name);
@@ -533,7 +625,7 @@ async function submitPost(
     {
       formSlug: slug,
       data: {
-        ...submittedData(described.fields, post.answers, hiddenValuesOf(row)),
+        ...submittedData(described.fields, post.answers, storedHiddenOf(row)),
         ...files.answers,
       },
       request,
@@ -594,16 +686,7 @@ export function formsProvider(parts: FormsProviderParts): FormProvider {
     options: { readonly access: FormAccess; readonly locale?: string }
   ): Promise<FormDescription | FormUnavailable> => {
     const row = await formById(parts, ref, options.access, options.locale);
-    // The words its author did not write, in the language it is read in: a
-    // page in the site's default language names none, so that is asked. The
-    // words authors saved come first; a reader that fails costs only them.
-    const words = visitorWordsFor(
-      options.locale ?? (await defaultLanguageOf(parts)),
-      parts.config.words,
-      parts.savedWords === undefined
-        ? {}
-        : await parts.savedWords().catch((): SiteVisitorWords => ({}))
-    );
+    const words = await visitorWordsIn(parts, options.locale);
     // A draft reaches the public as no form at all, as at the JSON address.
     const byStatus = formAvailability(row);
     if (row === undefined) return { unavailable: "missing" };
@@ -621,7 +704,12 @@ export function formsProvider(parts: FormsProviderParts): FormProvider {
       }
     }
     const settings = normalizeFormSettings(row.settings);
-    const { fields, script } = describedFields(parts, row, words);
+    const { fields, script } = describedFields(
+      parts,
+      row,
+      words,
+      options.locale
+    );
     return {
       ref,
       title: textOf(row.name) ?? textOf(row.slug) ?? ref,
@@ -639,7 +727,7 @@ export function formsProvider(parts: FormsProviderParts): FormProvider {
             script: {
               module: `${API_MOUNT}/plugins/${PLUGIN_NAME}${BOT_CHECK_SCRIPT_PATH}`,
               reason:
-                "Draws the form's bot check and its browser token, uploads its files as they are picked, and orders and counts its choices.",
+                "Draws the form's bot check and its browser token, uploads its files as they are picked, orders and counts its choices, and fills hidden fields from the page.",
             },
           }
         : {}),

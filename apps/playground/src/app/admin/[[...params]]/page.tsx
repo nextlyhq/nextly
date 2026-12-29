@@ -15,6 +15,10 @@ import "@nextlyhq/plugin-form-builder/admin";
 // where a contributor or the browser suite names it, so the committed map,
 // written without it, does not import the tab.
 import "@nextlyhq/plugin-seo/admin";
+// The AI settings pages, registered by the AI plugin's admin module: the
+// plugin runs only on the browser suite's server, and the committed map,
+// written without it, does not import them.
+import "@nextlyhq/plugin-ai/admin";
 // Load the style-fixture plugin's admin component + its admin.styles
 // (side-effect: registerComponents + CSS import) for the plugin-styling e2e.
 import "../../../plugins/style-fixture/admin";
