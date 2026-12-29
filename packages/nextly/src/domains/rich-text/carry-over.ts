@@ -17,42 +17,32 @@
  */
 
 import type { RichTextNode } from "@nextlyhq/blocks-engine";
-import { isFollowedLink, isPlainRecord } from "@nextlyhq/blocks-engine/format";
 
-import { isUrlSafe } from "../../shared/lib/rich-text-address";
 import {
   isLineContent,
   writeRichTextMarkdown,
 } from "../../shared/lib/rich-text-markdown";
-import { TEXT_FORMAT } from "../../shared/lib/rich-text-markdown-inline";
 import { paragraphNode } from "../../shared/lib/rich-text-nodes";
-import { alignUnits, type UnitPair } from "../versions/diff/align-units";
 
 import {
-  blockLooks,
-  LETTER_CASE,
-  type LossCount,
-  nodeLooks,
-  textLooks,
-} from "./looks";
-import { imageKey, imagesIn, placeImages } from "./place-images";
-
-/** What one change keeps between its blocks. */
-interface Carrying {
-  /** The nodes placeholders stand for, which are never opened. */
-  readonly kept: ReadonlySet<unknown>;
-  readonly losses: LossCount;
-  /** A number for each kept node, so that a block's key can name it. */
-  readonly names: Map<unknown, number>;
-  /**
-   * New blocks whose Markdown is that of a stored one, sign for sign, each
-   * with a stored block it is compared as. They say the same whatever else a
-   * reader could have written for them.
-   */
-  readonly unchanged: ReadonlyMap<RichTextNode, RichTextNode>;
-  /** Stored images whose settings a new one has. */
-  readonly placed: Set<unknown>;
-}
+  AlignWork,
+  alignWithin,
+  type ChangedRun,
+  type Pin,
+  readPairs,
+} from "./align-within";
+import { carryLine } from "./carry-line";
+import {
+  carryImage,
+  type Carrying,
+  childrenOf,
+  loseAll,
+  withWritten,
+  WRITTEN,
+} from "./carrying";
+import { blockLooks, type LossCount } from "./looks";
+import { imagesIn, placeImages } from "./place-images";
+import { wordSet } from "./words";
 
 /** A block, or the line of loose content between two blocks. */
 type Segment =
@@ -66,10 +56,6 @@ interface Holder {
 }
 
 const ROOT: Holder = { type: "root" };
-
-function childrenOf(node: RichTextNode): readonly RichTextNode[] {
-  return Array.isArray(node.children) ? node.children : [];
-}
 
 function segmentsOf(
   nodes: readonly RichTextNode[],
@@ -127,7 +113,11 @@ function segmentsAround(
     };
     for (const { from, to } of blocks) {
       between(from);
-      const segment: Segment = { isLine: true, nodes: nodes.slice(from, to) };
+      const [first, ...others] = nodes.slice(from, to) as [RichTextNode];
+      const segment: Segment =
+        others.length > 0 || isLineContent(first, true)
+          ? { isLine: true, nodes: [first, ...others] }
+          : { isLine: false, nodes: [first] };
       segments.push({ segment, isPinned: true });
       start = to;
     }
@@ -147,35 +137,28 @@ function segmentsAround(
 // Blocks
 // ============================================================
 
-/** What stands around a node for the converter to write it by itself. */
-function wrapped(nodes: readonly RichTextNode[], holder: Holder): unknown {
-  const inside = (type: string, children: unknown): unknown => ({
-    type,
-    children: [children],
-  });
-  const [node] = nodes;
+/** What stands around a segment for the converter to write it by itself. */
+function wrapped({ isLine, nodes }: Segment, holder: Holder): unknown[] {
   switch (holder.type) {
+    case ROOT.type:
+      return [...nodes];
     case "list":
-      return { type: "list", listType: holder.listType, children: [node] };
+      return [{ type: "list", listType: holder.listType, children: nodes }];
     case "table":
-      return inside("table", node);
-    case "tablerow":
-      return inside("table", inside("tablerow", node));
+      return [{ type: "table", children: nodes }];
+    case "tablerow": {
+      const row = { type: "tablerow", children: nodes };
+      return [{ type: "table", children: [row] }];
+    }
     default:
-      return holder.type === ROOT.type || !isLineContent(node, false)
-        ? node
-        : { type: "paragraph", children: nodes };
+      return isLine ? [{ type: "paragraph", children: nodes }] : [...nodes];
   }
 }
 
 /** A segment's Markdown and the nodes it keeps: equal for equal segments. */
-function keyOf(
-  { nodes }: Segment,
-  holder: Holder,
-  { names }: Carrying
-): string {
+function keyOf(segment: Segment, holder: Holder, { names }: Carrying): string {
   const written = writeRichTextMarkdown({
-    root: { type: "root", children: [wrapped(nodes, holder)] },
+    root: { type: "root", children: wrapped(segment, holder) },
   });
   if (!written?.markdown) return "";
   const kept = written.placeholders.map(({ node }) => {
@@ -205,36 +188,6 @@ interface Origin {
   /** Whether the stored segment says the same, so that it stays as it is. */
   readonly isSame: boolean;
 }
-
-/** Consecutive pairs that are not the same on both sides. */
-interface ChangedRun {
-  readonly before: number[];
-  readonly after: number[];
-}
-
-/** Splits an alignment into the pairs that are the same and the runs between. */
-function readPairs(pairs: readonly UnitPair[]): {
-  same: { fromIndex: number; toIndex: number }[];
-  runs: ChangedRun[];
-} {
-  const same: { fromIndex: number; toIndex: number }[] = [];
-  const runs: ChangedRun[] = [];
-  let run: ChangedRun | undefined;
-  for (const pair of pairs) {
-    if (pair.status === "unchanged") {
-      same.push(pair);
-      run = undefined;
-      continue;
-    }
-    if (!run) runs.push((run = { before: [], after: [] }));
-    if (pair.status !== "added") run.before.push(pair.fromIndex);
-    if (pair.status !== "removed") run.after.push(pair.toIndex);
-  }
-  return { same, runs };
-}
-
-const wordsIn = (text: string): Set<string> =>
-  new Set(text.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []);
 
 /** How much of two texts is the same words, from 0 to 1. */
 function likeness(a: ReadonlySet<string>, b: ReadonlySet<string>): number {
@@ -268,10 +221,10 @@ function pairRun(
     });
     return partners;
   }
-  const afterWords = after.map(to => wordsIn(afterKeys[to] ?? ""));
+  const afterWords = after.map(to => wordSet(afterKeys[to] ?? ""));
   let next = 0;
   for (const from of before) {
-    const words = wordsIn(beforeKeys[from] ?? "");
+    const words = wordSet(beforeKeys[from] ?? "");
     let best = -1;
     let score = 0;
     for (let i = next; i < after.length; i++) {
@@ -289,96 +242,26 @@ function pairRun(
   return partners;
 }
 
-/** An untouched segment: the stored one, by its place, and where it is in the new text. */
-interface Pin {
-  readonly from: number;
-  readonly to: number;
-}
-
-/** A pair of two parts of the lists, by its places in the whole ones. */
-function movedBy(pair: UnitPair, from: number, to: number): UnitPair {
-  switch (pair.status) {
-    case "added":
-      return { ...pair, toIndex: pair.toIndex + to };
-    case "removed":
-      return { ...pair, fromIndex: pair.fromIndex + from };
-    default:
-      return {
-        ...pair,
-        fromIndex: pair.fromIndex + from,
-        toIndex: pair.toIndex + to,
-      };
-  }
-}
-
-/** The pairs of two lists in which the pinned ones, given in their order, stay with each other. */
-function pairsAround(
-  pins: readonly Pin[],
-  beforeKeys: readonly string[],
-  afterKeys: readonly string[]
-): UnitPair[] {
-  const pairs: UnitPair[] = [];
-  let from = 0;
-  let to = 0;
-  const align = (end: Pin): void => {
-    const between = alignUnits(
-      beforeKeys.slice(from, end.from),
-      afterKeys.slice(to, end.to)
-    );
-    for (const pair of between.pairs) pairs.push(movedBy(pair, from, to));
-  };
-  for (const pin of pins) {
-    align(pin);
-    pairs.push({
-      status: "unchanged",
-      before: beforeKeys[pin.from] ?? "",
-      after: afterKeys[pin.to] ?? "",
-      fromIndex: pin.from,
-      toIndex: pin.to,
-    });
-    from = pin.from + 1;
-    to = pin.to + 1;
-  }
-  align({ from: beforeKeys.length, to: afterKeys.length });
-  return pairs;
-}
-
 /** Aligns new segments with the stored ones, and counts what is lost. */
 function originsOf(
   before: readonly Segment[],
-  pairs: readonly UnitPair[],
+  pairs: ReturnType<typeof readPairs>,
   beforeKeys: readonly string[],
   afterKeys: readonly string[],
   carrying: Carrying
 ): Map<number, Origin> {
+  const { same, runs } = pairs;
   const origins = new Map<number, Origin>();
-  const { same, runs } = readPairs(pairs);
-  for (const { fromIndex, toIndex } of same) {
-    origins.set(toIndex, { index: fromIndex, isSame: true });
+  for (const { from, to } of same) {
+    origins.set(to, { index: from, isSame: true });
   }
-  // A block that says the same somewhere else was moved.
-  const moved = new Map<string, number[]>();
-  for (const run of runs) {
-    for (const from of run.before) {
-      const key = beforeKeys[from] ?? "";
-      const found = moved.get(key);
-      if (found) found.push(from);
-      else moved.set(key, [from]);
-    }
-  }
-  const taken = new Set<number>();
-  for (const run of runs) {
-    for (const to of run.after) {
-      const from = moved.get(afterKeys[to] ?? "")?.shift();
-      if (from === undefined) continue;
-      origins.set(to, { index: from, isSame: true });
-      taken.add(from);
-    }
-  }
+  const moved = movedIn(runs, beforeKeys, afterKeys);
+  for (const [to, index] of moved) origins.set(to, { index, isSame: true });
+  const taken = new Set(moved.values());
   for (const run of runs) {
     const left: ChangedRun = {
       before: run.before.filter(from => !taken.has(from)),
-      after: run.after.filter(to => !origins.has(to)),
+      after: run.after.filter(to => !moved.has(to)),
     };
     const partners = pairRun(left, beforeKeys, afterKeys);
     for (const [to, index] of partners) {
@@ -388,21 +271,97 @@ function originsOf(
     // and take their looks with them.
     if (left.after.length === 0) continue;
     const paired = new Set(partners.values());
-    for (const from of left.before) {
-      if (!paired.has(from)) loseAll(before[from]?.nodes ?? [], carrying);
-    }
+    const gone = left.before.filter(from => !paired.has(from));
+    for (const from of gone) loseAll(before[from]?.nodes ?? [], carrying);
   }
   return origins;
 }
 
-/** Counts every look of nodes that are gone. */
-function loseAll(nodes: readonly RichTextNode[], carrying: Carrying): void {
-  const stack = [...nodes];
-  for (let node = stack.pop(); node; node = stack.pop()) {
-    if (!isPlainRecord(node) || carrying.kept.has(node)) continue;
-    carrying.losses.add(node, nodeLooks(node));
-    for (const child of childrenOf(node)) stack.push(child);
+/** The blocks that say the same somewhere else, each with the stored one that was moved there. */
+function movedIn(
+  runs: readonly ChangedRun[],
+  beforeKeys: readonly string[],
+  afterKeys: readonly string[]
+): Map<number, number> {
+  // The last first, so that the first is taken off the end.
+  const open = new Map<string, number[]>();
+  for (const from of runs.flatMap(run => run.before).reverse()) {
+    const key = beforeKeys[from] ?? "";
+    const same = open.get(key);
+    if (same) same.push(from);
+    else open.set(key, [from]);
   }
+  const moved = new Map<number, number>();
+  for (const to of runs.flatMap(run => run.after)) {
+    const from = open.get(afterKeys[to] ?? "")?.pop();
+    if (from !== undefined) moved.set(to, from);
+  }
+  return moved;
+}
+
+/** The stored segments of a container that write something, and what stands between them. */
+interface Filled {
+  readonly segments: Segment[];
+  readonly keys: string[];
+  /** Which of them are untouched blocks, by their place. */
+  readonly pinned: number[];
+  /** `empties[i]` stand before the segment `i`: empty paragraphs, which write nothing. */
+  readonly empties: (readonly RichTextNode[])[];
+}
+
+/** The key of an untouched block: it is paired already, so nothing asks what it says. */
+const PINNED = "pinned";
+
+function filledOf(
+  stored: readonly PlacedSegment[],
+  holder: Holder,
+  carrying: Carrying
+): Filled {
+  const filled: Filled = { segments: [], keys: [], pinned: [], empties: [] };
+  let empty: RichTextNode[] = [];
+  for (const { segment, isPinned } of stored) {
+    const key = isPinned ? PINNED : keyOf(segment, holder, carrying);
+    if (key === "") {
+      for (const node of segment.nodes) empty.push(node);
+      continue;
+    }
+    if (isPinned) filled.pinned.push(filled.segments.length);
+    filled.segments.push(segment);
+    filled.keys.push(key);
+    filled.empties.push(empty);
+    empty = [];
+  }
+  filled.empties.push(empty);
+  return filled;
+}
+
+/** The keys of the new segments, those that are a stored one's sign for sign with its key. */
+function keysOfRead(
+  read: readonly PlacedSegment[],
+  { segments, keys }: Filled,
+  holder: Holder,
+  carrying: Carrying
+): string[] {
+  const byNode = new Map(segments.map((segment, i) => [segment.nodes[0], i]));
+  const known = new Map<number, string>();
+  // An untouched block has no key yet, and a new one may say the same as it does.
+  const keyAt = (place: number): string => {
+    const own = keys[place] ?? PINNED;
+    const segment = segments[place];
+    if (own !== PINNED || !segment) return own;
+    const key = known.get(place) ?? keyOf(segment, holder, carrying);
+    known.set(place, key);
+    return key;
+  };
+  return read.map(({ segment, isPinned }) => {
+    if (isPinned) return PINNED;
+    const [node] = segment.nodes;
+    const as = node && carrying.unchanged.get(node);
+    const place = as && byNode.get(as);
+    if (place !== undefined) return keyAt(place);
+    const key = keyOf(segment, holder, carrying);
+    return saysAlignment(segment.nodes) ? `${key}\naligned` : key;
+  });
 }
 
 /**
@@ -419,101 +378,87 @@ function carryChildren(
   untouched: readonly UntouchedBlock[] = []
 ): RichTextNode[] {
   const { stored, read } = segmentsAround(untouched, before, after, holder);
-  const pinned = new Set<Segment>();
-  const filled: Segment[] = [];
-  const beforeKeys: string[] = [];
-  // `empties[i]` stand before the filled segment `i`.
-  const empties: RichTextNode[][] = [[]];
-  for (const { segment, isPinned } of stored) {
-    // It is paired already, so nothing asks what it says.
-    const key = isPinned ? "pinned" : keyOf(segment, holder, carrying);
-    if (isPinned) pinned.add(segment);
-    if (key === "") empties.at(-1)?.push(...segment.nodes);
-    else {
-      filled.push(segment);
-      beforeKeys.push(key);
-      empties.push([]);
-    }
-  }
+  const filled = filledOf(stored, holder, carrying);
   if (read.length === 0) {
-    return filled.length === 0 ? [...before] : [];
+    return filled.segments.length === 0 ? [...before] : [];
   }
-  const keyBy = new Map(
-    filled.map(({ nodes }, i) => [nodes[0], beforeKeys[i]])
+  const afterKeys = keysOfRead(read, filled, holder, carrying);
+  const to = read.flatMap(({ isPinned }, i) => (isPinned ? [i] : []));
+  const pins = filled.pinned.map((from, i): Pin => ({ from, to: to[i] ?? 0 }));
+  const pairs = readPairs(
+    alignWithin(filled.keys, afterKeys, carrying.work, pins)
   );
-  const afterKeys = read.map(({ segment, isPinned }) => {
-    if (isPinned) return "pinned";
-    const [node] = segment.nodes;
-    const as = node && carrying.unchanged.get(node);
-    const known = as && keyBy.get(as);
-    if (known !== undefined) return known;
-    const key = keyOf(segment, holder, carrying);
-    return saysAlignment(segment.nodes) ? `${key}\naligned` : key;
-  });
-  const indexesOf = (flags: readonly boolean[]): number[] =>
-    flags.flatMap((isPinned, i) => (isPinned ? [i] : []));
-  const to = indexesOf(read.map(({ isPinned }) => isPinned));
-  const pins = indexesOf(filled.map(segment => pinned.has(segment))).map(
-    (from, i): Pin => ({ from, to: to[i] ?? 0 })
-  );
-  const pairs = pairsAround(pins, beforeKeys, afterKeys);
-  const origins = originsOf(filled, pairs, beforeKeys, afterKeys, carrying);
+  const { segments, keys } = filled;
+  const origins = originsOf(segments, pairs, keys, afterKeys, carrying);
+  return placeSegments(read, filled, origins, holder, carrying);
+}
+
+/** Puts each new segment in its place, as what it comes from, with the empty paragraphs beside it. */
+function placeSegments(
+  read: readonly PlacedSegment[],
+  { segments, pinned, empties }: Filled,
+  origins: ReadonlyMap<number, Origin>,
+  { type }: Holder,
+  carrying: Carrying
+): RichTextNode[] {
+  const isPinned = new Set(pinned);
   const survivors = new Set([...origins.values()].map(({ index }) => index));
-  const out: RichTextNode[] = [];
+  const out: (readonly RichTextNode[])[] = [];
+  let last: RichTextNode | undefined;
+  const put = (nodes: readonly RichTextNode[]): void => {
+    out.push(nodes);
+    last = nodes.at(-1) ?? last;
+  };
+  const placed = new Set<number>();
   const takeEmpties = (index: number): void => {
-    out.push(...(empties[index] ?? []));
-    empties[index] = [];
+    if (!placed.has(index)) put(empties[index] ?? []);
+    placed.add(index);
+  };
+  const isAsStored = (origin: Origin, source: Segment, segment: Segment) => {
+    if (!origin.isSame && !isPinned.has(origin.index)) return false;
+    if (segment.isLine || !source.isLine) return true;
+    // A line reads as a paragraph, which is another node. At the top of a
+    // document it stays the line it is, unless it would run on from another.
+    return type === ROOT.type && !(last && isLineContent(last, true));
   };
   read.forEach(({ segment }, i) => {
     const origin = origins.get(i);
-    const source = origin && filled[origin.index];
+    const source = origin && segments[origin.index];
     if (!source) {
-      out.push(...segment.nodes);
+      put(segment.nodes);
       return;
     }
+    const { index } = origin;
     // Before the block, unless the block they follow is there to have them.
-    if (origin.index === 0 || !survivors.has(origin.index - 1)) {
-      takeEmpties(origin.index);
-    }
-    // A line that is a paragraph now says the same and is another node.
-    const isAsStored =
-      pinned.has(source) ||
-      (origin.isSame && (segment.isLine || !source.isLine));
-    out.push(
-      ...(isAsStored
+    if (index === 0 || !survivors.has(index - 1)) takeEmpties(index);
+    put(
+      isAsStored(origin, source, segment)
         ? placedAs(source.nodes, segment.nodes)
-        : carrySegment(source, segment, carrying))
+        : carrySegment(source, segment, carrying)
     );
-    takeEmpties(origin.index + 1);
+    takeEmpties(index + 1);
   });
-  const dropped = empties.reduce((count, nodes) => count + nodes.length, 0);
+  const dropped = empties.reduce(
+    (count, nodes, i) => count + (placed.has(i) ? 0 : nodes.length),
+    0
+  );
   if (dropped > 0) carrying.losses.addPlaces("empty paragraphs", dropped);
-  return out;
+  return out.flat();
 }
 
 /** The stored nodes, with what a list item has from the list it is in now. */
 function placedAs(
   stored: readonly RichTextNode[],
   read: readonly RichTextNode[]
-): readonly RichTextNode[] {
+): RichTextNode[] {
   const [item] = stored;
   const [now] = read;
-  if (item?.type !== "listitem" || now?.type !== "listitem") return stored;
+  if (item?.type !== "listitem" || now?.type !== "listitem") return [...stored];
   const placed = withWritten(item, now);
   const isAsStored = WRITTEN.listitem?.every(
     field => placed[field] === item[field]
   );
-  return isAsStored ? stored : [placed];
-}
-
-/** A stored node with the fields the Markdown says as the new text has them. */
-function withWritten(before: RichTextNode, after: RichTextNode): RichTextNode {
-  const node: RichTextNode = { ...before };
-  for (const field of WRITTEN[after.type] ?? []) {
-    if (after[field] === undefined) delete node[field];
-    else node[field] = after[field];
-  }
-  return node;
+  return isAsStored ? [...stored] : [placed];
 }
 
 function carrySegment(
@@ -521,44 +466,47 @@ function carrySegment(
   read: Segment,
   carrying: Carrying
 ): RichTextNode[] {
-  if (stored.isLine && read.isLine) {
-    return carryLine(stored.nodes, read.nodes, carrying);
-  }
+  if (stored.isLine) return carryFromLine(stored.nodes, read, carrying);
   const [before] = stored.nodes;
-  const [after] = read.nodes;
-  if (!before || !after) return [...read.nodes];
-  if (read.isLine && before.type === "paragraph") {
-    // A paragraph alone in a quote reads as the quote's own line.
-    return [carryNode(before, paragraphNode([...read.nodes]), carrying)];
-  }
-  if (stored.isLine && holdsLine(after)) {
-    const children = carryLine(stored.nodes, childrenOf(after), carrying);
-    return [{ ...after, children }];
-  }
-  if (stored.isLine || read.isLine) {
+  if (read.isLine) {
+    if (before.type === "paragraph") {
+      // A paragraph alone in a quote reads as the quote's own line.
+      return [carryNode(before, paragraphNode([...read.nodes]), carrying)];
+    }
     loseAll(stored.nodes, carrying);
     return [...read.nodes];
   }
+  const [after] = read.nodes;
   // An image at the top of a document reads as a line that holds only it.
-  const [only, ...others] = childrenOf(after);
-  if (before.type === "image" && only?.type === "image" && !others.length) {
-    return [carryNode(before, only, carrying)];
+  const only = before.type === "image" ? onlyChildOf(after) : undefined;
+  const isImage = only?.type === "image";
+  return [carryNode(before, isImage ? only : after, carrying)];
+}
+
+/** What stands in the place of a line of loose content. */
+function carryFromLine(
+  stored: readonly RichTextNode[],
+  read: Segment,
+  carrying: Carrying
+): RichTextNode[] {
+  if (read.isLine) return carryLine(stored, read.nodes, carrying);
+  const [after] = read.nodes;
+  if (holdsLine(after)) {
+    const children = carryLine(stored, childrenOf(after), carrying);
+    return [{ ...after, children }];
   }
-  return [carryNode(before, after, carrying)];
+  loseAll(stored, carrying);
+  return [after];
+}
+
+function onlyChildOf(node: RichTextNode): RichTextNode | undefined {
+  const [only, ...others] = childrenOf(node);
+  return others.length === 0 ? only : undefined;
 }
 
 // ============================================================
 // One node
 // ============================================================
-
-/** The fields the Markdown of each kind says, which the new text decides. */
-const WRITTEN: Readonly<Record<string, readonly string[]>> = {
-  heading: ["tag"],
-  list: ["listType", "start", "tag"],
-  listitem: ["checked", "value", "indent"],
-  code: ["language"],
-  image: ["src", "altText", "title", "caption"],
-};
 
 /** The kinds that hold a line of content and nothing else. */
 const LINES: ReadonlySet<string> = new Set(["paragraph", "heading", "code"]);
@@ -574,441 +522,72 @@ function carryNode(
   after: RichTextNode,
   carrying: Carrying
 ): RichTextNode {
-  if (before === after) return after;
-  if (carrying.kept.has(before) || carrying.kept.has(after)) return after;
-  if (before.type !== after.type) {
-    if (holdsLine(before) && holdsLine(after)) {
-      carrying.losses.add(before, blockLooks(before));
-      const children = carryLine(
-        childrenOf(before),
-        childrenOf(after),
-        carrying
-      );
-      return { ...after, children };
-    }
+  const { kept } = carrying;
+  if (before === after || kept.has(before) || kept.has(after)) return after;
+  if (before.type !== after.type) return carryAsOther(before, after, carrying);
+  if (before.type === "image") return carryImage(before, after, carrying);
+  const node = withWritten(before, after);
+  if (!Array.isArray(after.children)) return node;
+  const old = childrenOf(before);
+  const holder = { type: after.type, listType: after.listType };
+  node.children =
+    holdsLine(before) && holdsLine(after)
+      ? carryLine(old, after.children, carrying)
+      : carryChildren(old, after.children, holder, carrying);
+  SETTLED[node.type]?.(node, before, after, carrying);
+  return node;
+}
+
+/** A node of another kind than the one it replaces, with the looks of the words in it. */
+function carryAsOther(
+  before: RichTextNode,
+  after: RichTextNode,
+  carrying: Carrying
+): RichTextNode {
+  if (!holdsLine(before) || !holdsLine(after)) {
     loseAll([before], carrying);
     return after;
   }
-  if (before.type === "image" && before.src !== after.src) {
-    // A size belongs to the picture that was there.
-    carrying.losses.add(before, blockLooks(before));
-    return after;
-  }
-  if (before.type === "image") carrying.placed.add(before);
-  const node = withWritten(before, after);
-  if (!Array.isArray(after.children)) return node;
-  node.children =
-    holdsLine(before) && holdsLine(after)
-      ? carryLine(childrenOf(before), childrenOf(after), carrying)
-      : carryChildren(
-          childrenOf(before),
-          childrenOf(after),
-          { type: after.type, listType: after.listType },
-          carrying
-        );
-  return settled(node, before, after, carrying);
+  carrying.losses.add(before, blockLooks(before));
+  const children = carryLine(childrenOf(before), childrenOf(after), carrying);
+  return { ...after, children };
 }
 
-/** The settings of a kind that both sides have a part in. */
-function settled(
-  node: RichTextNode,
-  before: RichTextNode,
-  after: RichTextNode,
-  { losses }: Carrying
-): RichTextNode {
-  switch (node.type) {
-    case "paragraph": {
-      // A table's column can say how it is aligned.
-      if (after.format) {
-        node.format = after.format;
-        losses.saidAlignment.add(node);
-      }
-      const first = childrenOf(node).find(
-        ({ type }) => type === "text" || type === "tab"
-      );
-      node.textFormat = first?.format ?? 0;
-      node.textStyle = first?.style ?? "";
-      return node;
+/** Sets in `node`, which is made new, what both sides of its kind have a part in. */
+const SETTLED: Readonly<
+  Record<
+    string,
+    (
+      node: RichTextNode,
+      before: RichTextNode,
+      after: RichTextNode,
+      carrying: Carrying
+    ) => void
+  >
+> = {
+  paragraph: (node, _before, after, { losses }) => {
+    // A table's column can say how it is aligned.
+    if (after.format) {
+      node.format = after.format;
+      losses.saidAlignment.add(node);
     }
-    case "quote":
-      // Kept as it was stored, unless it only now holds blocks.
-      if (holdsLine(node)) delete node.shadowRoot;
-      else if (holdsLine(before)) node.shadowRoot = after.shadowRoot;
-      return node;
-    case "tablecell": {
-      // The Markdown says which row is the header, and not which column.
-      const row = Number(after.headerState) & 1;
-      node.headerState = row | (Number(before.headerState ?? 0) & ~1);
-      return node;
-    }
-    default:
-      return node;
-  }
-}
-
-// ============================================================
-// A line of content
-// ============================================================
-
-/** The formats Markdown can't put on a space. */
-const DELIMITED =
-  TEXT_FORMAT.BOLD | TEXT_FORMAT.ITALIC | TEXT_FORMAT.STRIKETHROUGH;
-/** The formats Markdown says: all that are more than how letters show. */
-const SAID = ~LETTER_CASE;
-
-/** One character of a line, or one node in it that is not text. */
-interface Unit {
-  readonly text: string;
-  /** What it is to a reader of the Markdown: equal for equal units. */
-  readonly key: string;
-  /** The text or other node it is part of. */
-  readonly leaf: RichTextNode;
-  readonly format: number;
-  /** The link around it, whether or not the Markdown says it. */
-  readonly link: RichTextNode | undefined;
-  readonly isText: boolean;
-}
-
-const TEXTS: ReadonlySet<string> = new Set(["text", "tab", "code-highlight"]);
-
-const isSaid = (link: RichTextNode): boolean =>
-  isFollowedLink(link) && isUrlSafe(link.url);
-
-/** Names one link apart from others: where it goes, and its title. */
-const linkKey = (link: RichTextNode | undefined): string =>
-  link && isSaid(link) ? JSON.stringify([link.url, link.title || ""]) : "";
-
-function unitsOf(
-  nodes: readonly RichTextNode[],
-  carrying: Carrying,
-  link?: RichTextNode
-): Unit[] {
-  return nodes.flatMap((node): Unit[] => {
-    const around = linkKey(link);
-    const single = (key: string): Unit[] => [
-      {
-        text: "",
-        key: `${key}|${around}`,
-        leaf: node,
-        format: 0,
-        link,
-        isText: false,
-      },
-    ];
-    if (carrying.kept.has(node)) {
-      return single(`kept ${carrying.names.get(node) ?? "new"}`);
-    }
-    if (TEXTS.has(node.type) && typeof node.text === "string") {
-      const format = Number(node.format ?? 0);
-      return Array.from(node.text, text => {
-        const isSpace = !(format & TEXT_FORMAT.CODE) && text.trim() === "";
-        const said = format & SAID & (isSpace ? ~DELIMITED : ~0);
-        const key = `${text}|${said}|${around}`;
-        return { text, key, leaf: node, format, link, isText: true };
-      });
-    }
-    if (node.type === "link" || node.type === "autolink") {
-      return unitsOf(
-        childrenOf(node),
-        carrying,
-        link && isSaid(link) ? link : node
-      );
-    }
-    if (node.type === "linebreak") return single("break");
-    return single(`${node.type} ${imageKey(node)}`);
-  });
-}
-
-/** Groups the letters of each word, so that words are aligned and not letters. */
-function wordsOf(units: readonly Unit[]): { key: string; units: Unit[] }[] {
-  const words: { key: string; look: string | undefined; units: Unit[] }[] = [];
-  for (const unit of units) {
-    const isLetter = unit.isText && /[\p{L}\p{N}_]/u.test(unit.text);
-    const look = isLetter ? unit.key.slice(unit.text.length) : undefined;
-    const last = words.at(-1);
-    if (last && look !== undefined && last.look === look) {
-      last.key += unit.text;
-      last.units.push(unit);
-    } else {
-      words.push({
-        key: look === undefined ? unit.key : `${look}|${unit.text}`,
-        look,
-        units: [unit],
-      });
-    }
-  }
-  return words;
-}
-
-/** The stored unit a new one is the same as, or takes its look from. */
-type Source =
-  | { readonly kind: "same"; readonly unit: Unit }
-  | { readonly kind: "look"; readonly leaf: RichTextNode }
-  | undefined;
-
-/** A line read from Markdown, with the looks of the stored one. */
-function carryLine(
-  before: readonly RichTextNode[],
-  after: readonly RichTextNode[],
-  carrying: Carrying
-): RichTextNode[] {
-  const oldWords = wordsOf(unitsOf(before, carrying));
-  const newWords = wordsOf(unitsOf(after, carrying));
-  const alignment = alignUnits(
-    oldWords.map(({ key }) => key),
-    newWords.map(({ key }) => key)
-  );
-  const { same, runs } = readPairs(alignment.pairs);
-  const sources = new Map<Unit, Source>();
-  for (const { fromIndex, toIndex } of same) {
-    const old = oldWords[fromIndex]?.units ?? [];
-    newWords[toIndex]?.units.forEach((unit, i) => {
-      const from = old[i];
-      if (from) sources.set(unit, { kind: "same", unit: from });
-    });
-  }
-  const newUnits = newWords.flatMap(({ units }) => units);
-  // Where each new word starts among the units.
-  const starts: number[] = [];
-  let start = 0;
-  for (const { units } of newWords) {
-    starts.push(start);
-    start += units.length;
-  }
-  for (const run of runs) {
-    const [first] = run.after;
-    if (first === undefined) continue;
-    const gone = run.before.flatMap(i => oldWords[i]?.units ?? []);
-    const come = run.after.flatMap(i => newWords[i]?.units ?? []);
-    const at = starts[first] ?? 0;
-    const beside = [newUnits[at - 1], newUnits[at + come.length]].map(unit => {
-      const source = unit && sources.get(unit);
-      return source?.kind === "same" ? source.unit.leaf : undefined;
-    });
-    carryRun(gone, come, beside, sources, carrying);
-  }
-  const oldUnits = oldWords.flatMap(({ units }) => units);
-  const links = carryLinks(oldUnits, newUnits, sources, carrying);
-  return assemble(newUnits, sources, links);
-}
-
-/**
- * New words where others stood. As when typing over a selection, they take the
- * look the old ones had, if those had one look; words put between two others
- * take the look both have. Any other look of the old words is lost.
- */
-function carryRun(
-  gone: readonly Unit[],
-  come: readonly Unit[],
-  beside: readonly (RichTextNode | undefined)[],
-  sources: Map<Unit, Source>,
-  carrying: Carrying
-): void {
-  const left = carryImages(gone, come, sources, carrying);
-  const leaves = left.filter(({ isText }) => isText).map(({ leaf }) => leaf);
-  const looks = new Set((leaves.length > 0 ? leaves : beside).map(lookOf));
-  const [look] = looks;
-  const [leaf] = leaves.length > 0 ? leaves : beside;
-  // An image or a line break has no use for a text's look.
-  if (looks.size === 1 && look && leaf && come.some(({ isText }) => isText)) {
-    for (const unit of come) {
-      if (unit.isText) sources.set(unit, { kind: "look", leaf });
-    }
-    return;
-  }
-  for (const lost of new Set(leaves)) {
-    carrying.losses.add(lost, textLooks(lost));
-  }
-}
-
-/** Pairs images of one address whose words changed; answers what is left. */
-function carryImages(
-  gone: readonly Unit[],
-  come: readonly Unit[],
-  sources: Map<Unit, Source>,
-  carrying: Carrying
-): Unit[] {
-  const isImage = ({ leaf }: Unit): boolean =>
-    leaf.type === "image" && !carrying.kept.has(leaf);
-  const left = [...gone];
-  for (const unit of come.filter(isImage)) {
-    const at = left.findIndex(
-      old => isImage(old) && old.leaf.src === unit.leaf.src
+    const first = childrenOf(node).find(
+      ({ type }) => type === "text" || type === "tab"
     );
-    const [old] = at === -1 ? [] : left.splice(at, 1);
-    if (!old) continue;
-    const leaf = carryNode(old.leaf, unit.leaf, carrying);
-    sources.set(unit, { kind: "same", unit: { ...old, leaf } });
-  }
-  for (const unit of left.filter(isImage)) {
-    carrying.losses.add(unit.leaf, blockLooks(unit.leaf));
-  }
-  return left;
-}
-
-/** The fields of a text that are its look and not said in Markdown. */
-const NOT_LOOK: ReadonlySet<string> = new Set([
-  "type",
-  "version",
-  "text",
-  "format",
-  "detail",
-  "mode",
-  "highlightType",
-]);
-
-function lookFields(leaf: RichTextNode): Record<string, unknown> {
-  return Object.fromEntries(
-    Object.entries(leaf).filter(([field]) => !NOT_LOOK.has(field))
-  );
-}
-
-/** A text's look, as a string to compare; `""` when it has none. */
-function lookOf(leaf: RichTextNode | undefined): string {
-  if (!leaf || textLooks(leaf).length === 0) return "";
-  const letterCase = Number(leaf.format ?? 0) & LETTER_CASE;
-  return JSON.stringify([letterCase, lookFields(leaf)]);
-}
-
-/** The stored node of one new unit, all of it but its text. */
-function leafFor(unit: Unit, source: Source): RichTextNode {
-  if (!source) return unit.leaf;
-  if (source.kind === "look") {
-    const letterCase = Number(source.leaf.format ?? 0) & LETTER_CASE;
-    return {
-      ...unit.leaf,
-      ...lookFields(source.leaf),
-      format: unit.format | letterCase,
-    };
-  }
-  // The same character in the same formats, a space's own ones included.
-  return source.unit.leaf;
-}
-
-/**
- * For each new link, the stored one it continues: the one around the same
- * words, else one with the same address or the same words. A stored link that
- * the Markdown shows as plain words continues itself, if all its words do.
- */
-function carryLinks(
-  oldUnits: readonly Unit[],
-  newUnits: readonly Unit[],
-  sources: ReadonlyMap<Unit, Source>,
-  carrying: Carrying
-): ReadonlyMap<RichTextNode, RichTextNode> {
-  const links = new Map<RichTextNode, RichTextNode>();
-  // How much of each stored link is not in the new line.
-  const left = new Map<RichTextNode, number>();
-  for (const { link } of oldUnits) {
-    if (link) left.set(link, (left.get(link) ?? 0) + 1);
-  }
-  for (const unit of newUnits) {
-    const source = sources.get(unit);
-    const old = source?.kind === "same" ? source.unit.link : undefined;
-    if (!old) continue;
-    left.set(old, (left.get(old) ?? 0) - 1);
-    if (unit.link && !links.has(unit.link)) links.set(unit.link, old);
-  }
-  for (const [old, missing] of left) {
-    if (!isSaid(old) && missing === 0) links.set(old, old);
-  }
-  const continued = new Set(links.values());
-  for (const link of new Set(newUnits.flatMap(unit => unit.link ?? []))) {
-    if (links.has(link)) continue;
-    const old = [...left.keys()].find(
-      candidate =>
-        isSaid(candidate) &&
-        !continued.has(candidate) &&
-        (candidate.url === link.url || labelOf(candidate) === labelOf(link))
-    );
-    if (!old) continue;
-    continued.add(old);
-    links.set(link, old);
-  }
-  // Links that only went away took their settings with them.
-  if (newUnits.every(unit => sources.get(unit)?.kind === "same")) return links;
-  for (const link of left.keys()) {
-    if (!continued.has(link)) carrying.losses.add(link, blockLooks(link));
-  }
-  return links;
-}
-
-const labelOf = (link: RichTextNode): string =>
-  childrenOf(link)
-    .map(({ text }) => text ?? "")
-    .join("");
-
-/** A link as it reads now, with what the stored one has besides. */
-function carryLink(
-  link: RichTextNode,
-  old: RichTextNode | undefined
-): RichTextNode {
-  if (!old || old === link) return { ...link };
-  if (linkKey(old) === linkKey(link)) return { ...old };
-  const { url, title, type } = link;
-  return { ...old, type, url, title };
-}
-
-/** Puts units together again: characters into texts, content into links. */
-function assemble(
-  units: readonly Unit[],
-  sources: ReadonlyMap<Unit, Source>,
-  links: ReadonlyMap<RichTextNode, RichTextNode>
-): RichTextNode[] {
-  const signatures = new Map<RichTextNode, string>();
-  const signatureOf = (leaf: RichTextNode): string => {
-    const known = signatures.get(leaf);
-    if (known !== undefined) return known;
-    // A field that is left out is the same as one with what it starts from.
-    const { format, style, mode, detail, text: _, version: __, ...rest } = leaf;
-    const signature = JSON.stringify([
-      format || 0,
-      style || "",
-      mode ?? "normal",
-      detail ?? 0,
-      rest,
-    ]);
-    signatures.set(leaf, signature);
-    return signature;
-  };
-  const looked = new Map<string, RichTextNode>();
-  const out: RichTextNode[] = [];
-  let around: RichTextNode | undefined;
-  let into = out;
-  let last: string | undefined;
-  for (const unit of units) {
-    const source = sources.get(unit);
-    const old = source?.kind === "same" ? source.unit.link : undefined;
-    const link = unit.link ?? (old && links.get(old));
-    if (link !== around) {
-      around = link;
-      into = out;
-      last = undefined;
-      if (link) {
-        into = [];
-        out.push({ ...carryLink(link, links.get(link)), children: into });
-      }
-    }
-    if (!unit.isText) {
-      into.push(source?.kind === "same" ? source.unit.leaf : unit.leaf);
-      last = undefined;
-      continue;
-    }
-    let leaf = leafFor(unit, source);
-    if (source?.kind === "look") {
-      // One node for every character that takes this look.
-      const signature = signatureOf(leaf);
-      leaf = looked.get(signature) ?? leaf;
-      looked.set(signature, leaf);
-    }
-    const signature = signatureOf(leaf);
-    const text = into.at(-1);
-    if (text && signature === last) text.text = (text.text ?? "") + unit.text;
-    else into.push({ ...leaf, text: unit.text });
-    last = signature;
-  }
-  return out;
-}
+    node.textFormat = first?.format ?? 0;
+    node.textStyle = first?.style ?? "";
+  },
+  quote: (node, before, after) => {
+    // Kept as it was stored, unless it only now holds blocks.
+    if (holdsLine(node)) delete node.shadowRoot;
+    else if (holdsLine(before)) node.shadowRoot = after.shadowRoot;
+  },
+  tablecell: (node, before, after) => {
+    // The Markdown says which row is the header, and not which column.
+    const row = Number(after.headerState) & 1;
+    node.headerState = row | (Number(before.headerState ?? 0) & ~1);
+  },
+};
 
 // ============================================================
 // Entry
@@ -1045,7 +624,8 @@ export function carryOver(
     placed,
   };
   const { kept, unchanged, untouched } = known;
-  const carrying = { kept, unchanged, losses, names, placed };
+  const work = new AlignWork();
+  const carrying = { kept, unchanged, losses, names, placed, work };
   const children = carryChildren(before, after, ROOT, carrying, untouched);
   placeImages(children, images, known.kept, withWritten, losses);
   return children;

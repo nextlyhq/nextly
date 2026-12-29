@@ -116,7 +116,6 @@ describe("a look whose words are still in the text", () => {
         "x\n\n今日は\n\ny\n\n- p untold\n- q !!\n- r 晴れ\n- s ![a](/a.png)"
       )
     ).toEqual([
-      loss("text colour", "今日は", 3),
       loss("text colour", "untold", 7),
       loss("text colour", "!!", 8),
       loss("text colour", "晴れ", 9),
@@ -262,12 +261,26 @@ function random(seed: number) {
   };
 }
 
-/** Documents of every kind of block, with looks here and there. */
+/** One word: `w` and a number, or one character of a script without spaces. */
+const WORD =
+  /(?<![a-z\d_])w\d+(?![a-z\d_])|[\p{sc=Han}\p{sc=Hiragana}\p{sc=Thai}]\p{M}*/u;
+const EVERY_WORD = new RegExp(WORD, "gu");
+
+/**
+ * Documents of every kind of block, with looks here and there. No word of them is written twice,
+ * those of a script without spaces for as long as it has characters.
+ */
 function documents({ below, one }: ReturnType<typeof random>) {
   let count = 0;
   const word = () => `w${count++}`;
-  const styled = () =>
-    text(Array.from({ length: 1 + below(4) }, word).join(" "), {
+  let character = 0;
+  const unspaced = () =>
+    Array.from({ length: 1 + below(5) }, () =>
+      String.fromCodePoint(0x4e00 + (character++ % 0x5000))
+    ).join("");
+  const spaced = () => Array.from({ length: 1 + below(4) }, word).join(" ");
+  const styled = (words = below(4) === 0 ? unspaced() : spaced()) =>
+    text(words, {
       format: one([0, 0, 0, 1, 2]),
       style: one(["", "", "color: red", "color: blue"]),
     });
@@ -285,6 +298,8 @@ function documents({ below, one }: ReturnType<typeof random>) {
   const line = () =>
     Array.from({ length: 1 + below(4) }, (_, i) => [
       ...(i > 0 ? [text(" ")] : []),
+      // Side by side without a space, each with its own look.
+      ...(below(5) === 0 ? [styled(unspaced()), styled(unspaced())] : []),
       below(8) === 0
         ? image()
         : below(6) > 0
@@ -301,7 +316,8 @@ function documents({ below, one }: ReturnType<typeof random>) {
     });
   const block = () => {
     const settings = { format: one(["", "", "center"]), indent: 0 };
-    const kind = below(9);
+    const kind = below(10);
+    if (kind === 9) return line();
     if (kind === 8) return image();
     if (kind === 4) return node("heading", line(), { tag: "h2", ...settings });
     if (kind === 5) return node("quote", line(), settings);
@@ -326,7 +342,7 @@ function documents({ below, one }: ReturnType<typeof random>) {
   };
   return {
     word,
-    next: () => document(...Array.from({ length: 1 + below(4) }, block)),
+    next: () => document(...Array.from({ length: 1 + below(4) }, block).flat()),
   };
 }
 
@@ -344,10 +360,18 @@ function edited(
   const block = blocks[at] ?? "";
   const parts = block.split(" ");
   const kinds = ["split", "join", "swap", "word", "move", "remove"];
+  const inside = /(?<=\p{sc=Han})(?=\p{sc=Han})/u.exec(block)?.index;
+  if (inside !== undefined) kinds.push("cut", "between");
   const [image] = IMAGE.exec(block) ?? [];
   switch (one(image ? [...kinds, "beside", "alone"] : kinds)) {
     case "beside":
       blocks[at] = block.replace("![", `${word()} ![`);
+      break;
+    case "cut":
+      blocks[at] = `${block.slice(0, inside)}\n\n${block.slice(inside)}`;
+      break;
+    case "between":
+      blocks[at] = block.slice(0, inside) + word() + block.slice(inside);
       break;
     case "alone":
       blocks.splice(at, 1, block.replace(IMAGE, "").trim(), image ?? "");
@@ -368,7 +392,7 @@ function edited(
       blocks.splice(below(blocks.length + 1), 0, block);
       break;
     case "word":
-      blocks[at] = block.replace(/w\d+/, word());
+      blocks[at] = block.replace(WORD, word());
       break;
     case "move": {
       const [moved = ""] = parts.splice(below(parts.length), 1);
@@ -394,7 +418,9 @@ function looksByWord(root: unknown): Map<string, Map<string, string>> {
     }
     if (item.format === "center") looks.set("alignment", "center");
     if (typeof item.text === "string") {
-      for (const word of item.text.match(/w\d+/g) ?? []) found.set(word, looks);
+      for (const word of item.text.match(EVERY_WORD) ?? []) {
+        found.set(word, looks);
+      }
     }
     for (const child of (item.children ?? []) as Fields[]) read(child, looks);
   };
@@ -430,7 +456,9 @@ const tells = (
   if (formatting !== look || words === undefined || line === undefined) {
     return false;
   }
-  const isWhole = new RegExp(`\\b${word}\\b`);
+  const isWhole = new RegExp(
+    word.startsWith("w") ? `(?<![a-z\\d])${word}(?!\\d)` : word
+  );
   return (
     isWhole.test(lines[line - 1] ?? "") &&
     (isWhole.test(words) || words.endsWith("..."))
@@ -449,7 +477,7 @@ describe("random edits", () => {
     let lost = 0;
     const shrunk: unknown[] = [];
     const moved = { intoLine: 0, outOfLine: 0 };
-    for (let i = 0; i < 4000; i += 1) {
+    for (let i = 0; i < 5000; i += 1) {
       const stored = next();
       const written = writeRichTextMarkdown(stored);
       const markdown = edited(written?.markdown ?? "", dice, word);
@@ -460,10 +488,16 @@ describe("random edits", () => {
       expect(wordsOf(result.markdown)).toEqual(
         wordsOf(plain.ok ? (convertRichTextToMarkdown(plain.value) ?? "") : "")
       );
-      const lines = result.markdown.split("\n");
+      // As it reads: a letter beside emphasis can be written by its number.
+      const lines = result.markdown.replaceAll("&#119;", "w").split("\n");
+      // Two words that were joined are another word now.
+      const standing = new Set(
+        lines.join("\n").replace(/[*_]/g, "").match(EVERY_WORD)
+      );
       const before = looksByWord(stored.root);
       const after = looksByWord(result.value.root);
       for (const [name, looks] of after) {
+        if (!standing.has(name)) continue;
         for (const [look, setting] of before.get(name) ?? []) {
           if (looks.get(look) === setting) continue;
           lost += 1;
@@ -480,7 +514,8 @@ describe("random edits", () => {
         if (was && was.beside > 0 && now.beside === 0) moved.outOfLine += 1;
       }
       for (const told of result.lost) {
-        for (const name of told.words?.match(/w\d+\b(?!\.\.\.)/g) ?? []) {
+        const whole = told.words?.replace(/w?\d*\.\.\.$/, "");
+        for (const name of whole?.match(EVERY_WORD) ?? []) {
           const had = before.get(name)?.get(told.formatting);
           const has = after.get(name)?.get(told.formatting);
           if (had === undefined || had === has) {
@@ -493,7 +528,7 @@ describe("random edits", () => {
     expect(wrong.slice(0, 3)).toEqual([]);
     expect(shrunk.slice(0, 3)).toEqual([]);
     // The edits do what they are here for.
-    expect(made).toBeGreaterThan(3900);
+    expect(made).toBeGreaterThan(4800);
     expect(lost).toBeGreaterThan(1000);
     expect(moved.intoLine).toBeGreaterThan(100);
     expect(moved.outOfLine).toBeGreaterThan(100);

@@ -111,44 +111,40 @@ function stateLooks(node: RichTextNode): Look[] {
 const isSet = (value: unknown): boolean =>
   value !== undefined && value !== null && value !== "" && value !== 0;
 
+/** The look `formatting` where any of the settings that make it is set. */
+const lookIfSet = (formatting: string, ...settings: unknown[]): Look[] =>
+  settings.some(isSet) ? [look(formatting, ...settings)] : [];
+
+function linkLooks(node: RichTextNode): Look[] {
+  return isFollowedLink(node) && !isUrlSafe(node.url)
+    ? [look("link address", node.url)]
+    : lookIfSet("link target", node.target, node.rel);
+}
+
+/** The looks each kind has of its own; any other has those of a block of words. */
+const OWN_LOOKS: Readonly<Record<string, (node: RichTextNode) => Look[]>> = {
+  image: ({ width, height }) => lookIfSet("image size", width, height),
+  link: linkLooks,
+  autolink: linkLooks,
+  table: ({ colWidths }) => lookIfSet("column widths", colWidths),
+  tablerow: ({ height }) => lookIfSet("row height", height),
+  tablecell: ({ backgroundColor, headerState }) => [
+    ...lookIfSet("cell colour", backgroundColor),
+    ...(Number(headerState ?? 0) & 2 ? [look("header column")] : []),
+  ],
+};
+
+const wordBlockLooks = ({ type, format, indent }: RichTextNode): Look[] => [
+  ...lookIfSet("alignment", format),
+  ...(type === "listitem" ? [] : lookIfSet("indent", indent)),
+];
+
 /** The looks of a block, an image or a link itself, without its content. */
 export function blockLooks(node: RichTextNode): Look[] {
-  const looks = stateLooks(node);
-  switch (node.type) {
-    case "image":
-      if (isSet(node.width) || isSet(node.height)) {
-        looks.push(look("image size", node.width, node.height));
-      }
-      break;
-    case "link":
-    case "autolink":
-      if (isFollowedLink(node) && !isUrlSafe(node.url)) {
-        looks.push(look("link address", node.url));
-      } else if (isSet(node.target) || isSet(node.rel)) {
-        looks.push(look("link target", node.target, node.rel));
-      }
-      break;
-    case "table":
-      if (isSet(node.colWidths)) {
-        looks.push(look("column widths", node.colWidths));
-      }
-      break;
-    case "tablerow":
-      if (isSet(node.height)) looks.push(look("row height", node.height));
-      break;
-    case "tablecell":
-      if (isSet(node.backgroundColor)) {
-        looks.push(look("cell colour", node.backgroundColor));
-      }
-      if (Number(node.headerState ?? 0) & 2) looks.push(look("header column"));
-      break;
-    default:
-      if (isSet(node.format)) looks.push(look("alignment", node.format));
-      if (node.type !== "listitem" && isSet(node.indent)) {
-        looks.push(look("indent", node.indent));
-      }
-  }
-  return looks;
+  const own = Object.hasOwn(OWN_LOOKS, node.type)
+    ? OWN_LOOKS[node.type]
+    : undefined;
+  return [...stateLooks(node), ...(own ?? wordBlockLooks)(node)];
 }
 
 /** The looks of any node, without its content. */

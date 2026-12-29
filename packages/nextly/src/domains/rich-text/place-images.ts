@@ -84,23 +84,31 @@ export function placeImages(
   const isOpen = ({ image, siblings, at }: ImagePlace): boolean =>
     read.has(image) && siblings[at] === image;
   for (const keyOf of [imageKey, ({ src }: RichTextNode) => String(src)]) {
-    const free = new Map<string, RichTextNode[]>();
-    for (const { image } of images.stored) {
-      if (taken.has(image)) continue;
-      const key = keyOf(image);
-      const same = free.get(key);
-      if (same) same.push(image);
-      else free.set(key, [image]);
-    }
+    const free = freeImages(images.stored, taken, keyOf);
     for (const place of now.filter(isOpen)) {
-      const stored = free.get(keyOf(place.image))?.shift();
+      const stored = free.get(keyOf(place.image))?.pop();
       if (!stored) continue;
       taken.add(stored);
       losses.takeBack(stored);
-      (place.siblings as RichTextNode[])[place.at] = continued(
-        stored,
-        place.image
-      );
+      const image = continued(stored, place.image);
+      (place.siblings as RichTextNode[])[place.at] = image;
     }
   }
+}
+
+/** The stored images that have no place yet, by their key, the last first. */
+function freeImages(
+  stored: readonly ImagePlace[],
+  taken: ReadonlySet<unknown>,
+  keyOf: (image: RichTextNode) => string
+): Map<string, RichTextNode[]> {
+  const free = new Map<string, RichTextNode[]>();
+  for (const { image } of [...stored].reverse()) {
+    if (taken.has(image)) continue;
+    const key = keyOf(image);
+    const same = free.get(key);
+    if (same) same.push(image);
+    else free.set(key, [image]);
+  }
+  return free;
 }
