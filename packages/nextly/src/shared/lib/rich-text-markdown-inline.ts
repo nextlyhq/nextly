@@ -93,8 +93,8 @@ type Piece =
       isSpace?: boolean;
     }
   /** Finished Markdown: a link, an image, a placeholder. */
-  | { kind: "atom"; text: string; marks: 0 }
-  | { kind: "break"; text: ""; marks: 0 };
+  | { kind: "atom"; text: string; marks: 0; isSpace?: false }
+  | { kind: "break"; text: ""; marks: 0; isSpace?: false };
 
 interface Mark {
   readonly bit: number;
