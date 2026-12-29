@@ -6,14 +6,16 @@
  * answers it: a level (`off`, `read-only`, `drafts` or `full`) and whether
  * agents are paused, while which the level is `off`. So the level says what
  * is allowed, and `paused` only which words a person is given. It is read on
- * every request, so a change applies to the next one. What can't be read
- * counts as off: an answer that never came, one in another shape, and a level
- * this version doesn't know.
+ * every request, so a change applies to the next one. Nothing gets in by an
+ * answer that never came, one in another shape, or a level this version doesn't
+ * know. The first is kept apart from off, so that a person is told to try again
+ * and not that somebody turned AI access off.
  *
  * An app is allowed drafts at most, so `full` allows what `drafts` does.
  *
  * Who may connect one is a setting of the site's too, which core reads and
- * answers for the person asking; what can't be read counts as nobody.
+ * answers for the person asking; what can't be read lets nobody connect, and
+ * is kept apart from a no in the same way.
  *
  * @module oauth/sign-in/access
  */
@@ -39,8 +41,8 @@ export type AiAccessReader = (ctx: PluginContext) => Promise<AiAccess>;
 /** Whether AI apps may connect to the site now, and to do how much at most. */
 export type ConnectState =
   | { readonly open: true; readonly highestLevel: AccessLevel }
-  /** AI access is off, or agents are paused. */
-  | { readonly open: false; readonly reason: "off" | "paused" };
+  /** AI access is off, agents are paused, or the site can't say. */
+  | { readonly open: false; readonly reason: "off" | "paused" | "unread" };
 
 /** What a person may allow an app at most, by the site's level. */
 const HIGHEST_LEVEL: ReadonlyMap<string, AccessLevel> = new Map([
@@ -65,7 +67,7 @@ export function connectStateOf(answer: unknown): ConnectState {
     : { open: true, highestLevel };
 }
 
-/** The site's state now. A read that fails is logged, and counts as off. */
+/** The site's state now. A read that fails is logged, and opens nothing. */
 export async function connectState(
   ctx: PluginContext,
   read: AiAccessReader
@@ -73,10 +75,10 @@ export async function connectState(
   try {
     return connectStateOf(await read(ctx));
   } catch (error) {
-    ctx.logger.warn("The site's AI access can't be read, so it counts as off", {
+    ctx.logger.warn("The site's AI access can't be read, so no app connects", {
       error: error instanceof Error ? error.message : String(error),
     });
-    return { open: false, reason: "off" };
+    return { open: false, reason: "unread" };
   }
 }
 
@@ -91,13 +93,14 @@ export type MayConnectReader = (
 
 /**
  * Whether the person asking may connect an AI app now. An answer that can't
- * be had is logged, and counts as no.
+ * be had is logged, and is `null`: they may not for now, and nobody has said
+ * so of them.
  */
 export async function mayConnect(
   ctx: PluginRouteContext,
   request: Request,
   ask: MayConnectReader
-): Promise<boolean> {
+): Promise<boolean | null> {
   try {
     return (await ask(ctx, request)) === true;
   } catch (error) {
@@ -105,7 +108,7 @@ export async function mayConnect(
       "Who may connect AI apps can't be read, so nobody may for now",
       { error: error instanceof Error ? error.message : String(error) }
     );
-    return false;
+    return null;
   }
 }
 

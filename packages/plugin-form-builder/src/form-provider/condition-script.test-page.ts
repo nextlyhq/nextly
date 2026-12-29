@@ -413,7 +413,7 @@ export async function page(
           .map(field => field.name)
           .filter(name =>
             adopted.includes(
-              `:has(> [id="${slotOf(name)}"]){display:none!important}`
+              `:has(> [id="${slotOf(name)}"]){display:none!important}` // design-lint-ok: the script's own rule, read back
             )
           )
       ),

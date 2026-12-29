@@ -151,7 +151,7 @@ describe("a single's failure result carries provenance on every branch", () => {
     // one case where the error itself is all the boundary has to chain.
     const raw = new Error("driver: could not serialize access");
 
-    const result = buildSingleErrorResult(raw, "Failed.");
+    const result = buildSingleErrorResult(raw, "Failed.", "postgresql");
 
     expect(originalErrorOf(result)).toBe(raw);
     expect(result.statusCode).toBe(500);
@@ -164,13 +164,17 @@ describe("a single's failure result carries provenance on every branch", () => {
   it("keeps a typed failure too, so neither branch is the special one", () => {
     const typed = NextlyError.internal({ logContext: { single: "site" } });
 
-    expect(originalErrorOf(buildSingleErrorResult(typed, "Failed."))).toBe(
-      typed
-    );
+    expect(
+      originalErrorOf(buildSingleErrorResult(typed, "Failed.", "postgresql"))
+    ).toBe(typed);
   });
 
   it("carries nothing for a thrown non-Error, without throwing itself", () => {
-    const result = buildSingleErrorResult("not an error", "Failed.");
+    const result = buildSingleErrorResult(
+      "not an error",
+      "Failed.",
+      "postgresql"
+    );
 
     expect(originalErrorOf(result)).toBeUndefined();
     expect(result.success).toBe(false);

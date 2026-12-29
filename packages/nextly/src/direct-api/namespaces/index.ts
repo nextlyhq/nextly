@@ -48,6 +48,7 @@ export {
 } from "./rbac";
 export { createJobsNamespace, type JobsNamespace } from "./jobs";
 export { createNoticesNamespace, type NoticesNamespace } from "./notices";
+export { createFieldsNamespace, type FieldsNamespace } from "./fields";
 export { createFilesNamespace, type FilesNamespace } from "./files";
 export {
   createTranslationsNamespace,

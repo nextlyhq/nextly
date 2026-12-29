@@ -85,7 +85,7 @@ export interface ComponentLevel {
 }
 
 /**
- * Whether the visitor may read the field at this path of names from the
+ * Whether the reader may read the field at this path of names from the
  * source's top level; `within` says where it sits in a component, when it
  * does.
  */
@@ -137,7 +137,17 @@ const STORED_FIELD = z.object({
   fields: z.array(z.unknown()).optional(),
 });
 
-type StoredField = z.infer<typeof STORED_FIELD>;
+/** The parts of a stored field definition that say what it is, as parsed. */
+export type StoredField = z.infer<typeof STORED_FIELD>;
+
+/**
+ * A stored field read for all but its options, which hold a choice's values or
+ * a relation's kind and target: for a reader that reads those itself, so a
+ * field is no less there for the shape they are in.
+ */
+export const FIELD_BUT_ITS_OPTIONS: z.ZodType<StoredField> = STORED_FIELD.omit({
+  options: true,
+});
 
 /** Types a read never returns a value for, so nothing may bind to them. */
 const NEVER_READ: ReadonlySet<string> = new Set(["password"]);
@@ -268,25 +278,37 @@ async function shapeOf(
   });
 }
 
+/** One field of a level that the reader may read. */
+export interface ReadableField {
+  readonly field: StoredField;
+  /** The definition as it is stored, for what `field` doesn't hold. */
+  readonly stored: unknown;
+  /** Its path of names from the source's top level. */
+  readonly path: readonly string[];
+  /** Where it sits in a component, when it does. */
+  readonly within: ComponentLevel | undefined;
+}
+
 /**
- * The shapes of stored field definitions, each kept only when `readable`
- * allows its path. Pure apart from `readable`, which decides who sees what.
+ * The fields of one level that `readable` allows, one at a time, in the order
+ * they are declared. A password and a definition that `parsedAs` does not
+ * parse are never among them, whatever `readable` says.
  *
  * The fields of a level are core's addressable fields, so an unnamed group's
- * children are shapes of the level it sits in, named by where their values
+ * children are fields of the level it sits in, named by where their values
  * are stored.
  */
-export async function fieldShapesOf(
+export async function* readableFieldsOf(
   fields: readonly unknown[],
   readable: FieldReadable,
   parent: readonly string[] = [],
-  within?: ComponentLevel
-): Promise<BindingFieldShape[]> {
-  const shapes: BindingFieldShape[] = [];
+  within?: ComponentLevel,
+  parsedAs: z.ZodType<StoredField> = STORED_FIELD
+): AsyncGenerator<ReadableField> {
   for (const stored of addressableFields(fields, {
     descendInto: storedAtThisLevel,
   })) {
-    const parsed = STORED_FIELD.safeParse(stored);
+    const parsed = parsedAs.safeParse(stored);
     if (!parsed.success || NEVER_READ.has(parsed.data.type)) continue;
     const path = [...parent, parsed.data.name];
     const own =
@@ -297,7 +319,24 @@ export async function fieldShapesOf(
             path: [...within.path, parsed.data.name],
           };
     if (!(await readable(path, own))) continue;
-    shapes.push(await shapeOf(parsed.data, stored, path, readable, own));
+    yield { field: parsed.data, stored, path, within: own };
+  }
+}
+
+/**
+ * The shapes of stored field definitions, each kept only when `readable`
+ * allows its path. Pure apart from `readable`, which decides who sees what.
+ */
+export async function fieldShapesOf(
+  fields: readonly unknown[],
+  readable: FieldReadable,
+  parent: readonly string[] = [],
+  within?: ComponentLevel
+): Promise<BindingFieldShape[]> {
+  const shapes: BindingFieldShape[] = [];
+  for await (const each of readableFieldsOf(fields, readable, parent, within)) {
+    const { field, stored, path } = each;
+    shapes.push(await shapeOf(field, stored, path, readable, each.within));
   }
   return shapes;
 }

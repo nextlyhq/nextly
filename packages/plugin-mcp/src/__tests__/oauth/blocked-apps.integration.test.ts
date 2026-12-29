@@ -84,18 +84,13 @@ async function listed(
   return json.items as Record<string, unknown>[];
 }
 
-/** Have core fail to end a pass while `failing` says so of its connection. */
-function endingFails(
-  install: SignInInstall,
-  failing: (connectionId: string) => boolean
-): () => void {
+/** Have core fail to end any pass, until undone. */
+function endingFails(install: SignInInstall): () => void {
   const { auth } = install.ctx;
   auth.aiAppPasses = {
     ...install.passes,
-    end: async input => {
-      if (failing(input.connectionId))
-        throw new Error("the database went away");
-      await install.passes.end(input);
+    end: async () => {
+      throw new Error("the database went away");
     },
   };
   return () => {
@@ -201,7 +196,7 @@ describe.each(getConfiguredTestDialects())("a blocked app (%s)", dialect => {
 
     expect(await block(install)).toMatchObject({
       status: 201,
-      item: { peopleDisconnected: 2, connectionsLeft: 0 },
+      item: { peopleDisconnected: 2 },
     });
     for (const { accessToken, refreshToken } of [own, theirs]) {
       expect(await standing(install, accessToken)).toBe("revoked");
@@ -279,108 +274,119 @@ describe.each(getConfiguredTestDialects())("a blocked app (%s)", dialect => {
     }
   });
 
-  it("whose connections can't all be ended is blocked all the same, and blocking it again ends the rest", async () => {
+  it("loses everyone's connection though core ends no pass, and gets no token once it is unblocked", async () => {
     const install = await bootSignIn(dialect);
     const second = await anotherPerson(install);
     const own = await connected(install);
     const theirs = await connected(install, undefined, second.credential);
-    const [first] = install.recorder.connections.keys();
-    const endsAgain = endingFails(install, id => id === first);
-
-    const halfway = await block(install);
-    expect(halfway).toMatchObject({
+    const endsAgain = endingFails(install);
+    const made = await block(install);
+    expect(made).toMatchObject({
       status: 201,
-      item: { peopleDisconnected: 1, connectionsLeft: 1 },
+      item: { peopleDisconnected: 2 },
     });
-    expect(await standing(install, own.accessToken)).toBe("stands");
-    expect(await standing(install, theirs.accessToken)).toBe("revoked");
-    // It would work again without the block, so the block stays.
-    const id = String(halfway.item.id);
-    expect((await blocks(install, "DELETE", { id })).status).toBe(409);
-    expect(await listed(install)).toHaveLength(1);
-
+    for (const { accessToken } of [own, theirs]) {
+      expect(await standing(install, accessToken)).toBe("ended");
+    }
+    const id = String(made.item.id);
+    expect((await blocks(install, "DELETE", { id })).status).toBe(200);
     endsAgain();
+    for (const { accessToken, refreshToken } of [own, theirs]) {
+      expect(await refresh(install, refreshToken)).toMatchObject({
+        status: 400,
+        json: { error: "invalid_grant" },
+      });
+      expect(await standing(install, accessToken)).toBe("revoked");
+    }
+  });
+
+  it("whose connections couldn't be marked ended stays blocked, and blocking it again ends them", async () => {
+    const install = await bootSignIn(dialect);
+    const { accessToken, refreshToken } = await connected(install);
+    const away = () =>
+      vi
+        .spyOn(install.recorder, "endAll")
+        .mockRejectedValueOnce(new Error("the database went away"));
+    away();
+    expect((await block(install)).status).toBe(500);
+    const [held] = await listed(install);
+    expect(held).toMatchObject({ peopleDisconnected: 0 });
+    // Blocked all the same: its app gets nothing.
+    expect((await refresh(install, refreshToken)).status).toBe(400);
+    // It would work again without the block, so the block stays.
+    away();
+    const id = String(held?.id);
+    expect((await blocks(install, "DELETE", { id })).status).toBe(500);
+    expect(await listed(install)).toHaveLength(1);
     expect(await block(install)).toMatchObject({
       status: 200,
-      item: { id, peopleDisconnected: 2, connectionsLeft: 0 },
+      item: { id, peopleDisconnected: 1 },
     });
-    expect(await standing(install, own.accessToken)).toBe("revoked");
-    expect(await listed(install)).toMatchObject([{ peopleDisconnected: 2 }]);
+    expect(await standing(install, accessToken)).toBe("revoked");
     expect(await auditRows(install, BLOCKED)).toHaveLength(1);
   });
 
-  it("ends what blocking couldn't, everyone's, once its app asks for new tokens, and counts each person once", async () => {
+  it("loses what people connected at another address of the site too", async () => {
     const install = await bootSignIn(dialect);
     const second = await anotherPerson(install);
-    const own = await connected(install);
-    const theirs = await connected(install, undefined, second.credential);
-    const endsAgain = endingFails(install, () => true);
-    expect(await block(install)).toMatchObject({
-      status: 201,
-      item: { peopleDisconnected: 0, connectionsLeft: 2 },
+    await connected(install);
+    const [held] = install.recorder.connections.values();
+    if (held === undefined) throw new Error("nothing was recorded");
+    const ctx = install.ctx as PluginRouteContext;
+    await connectionRecorder.record(ctx, {
+      ...held,
+      connectionId: "at a preview site",
+      userId: second.id,
+      resource: "https://preview.example.com/admin/api/mcp",
     });
-    endsAgain();
-    expect(await standing(install, own.accessToken)).toBe("stands");
-    expect(await refresh(install, own.refreshToken)).toMatchObject({
-      status: 400,
-      json: { error: "invalid_grant" },
+    expect((await block(install)).item).toMatchObject({
+      peopleDisconnected: 2,
     });
-    for (const { accessToken } of [own, theirs]) {
-      expect(await standing(install, accessToken)).toBe("revoked");
-    }
-    const [held] = await listed(install);
-    expect(held).toMatchObject({ peopleDisconnected: 2 });
-    const rows = await install.ctx.db.select(connections).all();
-    expect(rows.map(row => row.endedByBlock)).toEqual([held?.id, held?.id]);
-    // Asked again, by the app or by a person, it ends and counts nobody more.
-    expect((await refresh(install, theirs.refreshToken)).status).toBe(400);
-    expect(await block(install)).toMatchObject({
-      status: 200,
-      item: { peopleDisconnected: 2, connectionsLeft: 0 },
-    });
+    expect(await connectionRecorder.stands(ctx, "at a preview site")).toBe(
+      false
+    );
   });
 
-  it("answers its app the same while nothing can be ended or read, and still ends the token's own pass", async () => {
+  it("counts nobody who allowed it and whose app never came for its code", async () => {
     const install = await bootSignIn(dialect);
-    const first = await connected(install);
-    const endsAgain = endingFails(install, () => true);
-    await block(install);
-    const refused = { status: 400, json: { error: "invalid_grant" } };
-    expect(await refresh(install, first.refreshToken)).toMatchObject(refused);
-    expect(await standing(install, first.accessToken)).toBe("revoked");
-    endsAgain();
-    vi.spyOn(install.recorder, "connectionsUnder").mockRejectedValueOnce(
-      new Error("the database went away")
-    );
-    expect(await refresh(install, first.refreshToken)).toMatchObject(refused);
+    await allow(install, await begin(install));
+    const table = install.ctx.db.table(connections);
+    const [held] = install.recorder.connections.keys();
+    await install.ctx.db
+      .update(connections, { createdAt: new Date(Date.now() - 11 * 60_000) })
+      .where(eq(table.connectionId, held ?? ""));
+    expect((await block(install)).item).toMatchObject({
+      peopleDisconnected: 0,
+    });
+    // Ended all the same.
+    expect(await install.ctx.db.select(connections).all()).toMatchObject([
+      { endedBecause: "blocked", endedByBlock: null },
+    ]);
   });
 
   it.each([
     ["a second block of it", 200],
-    ["its app's request for tokens", 400],
     ["a second unblocking", 404],
   ])(
     "unblocked and connected again while %s is under way keeps the new connection",
     async (under, status) => {
       const install = await bootSignIn(dialect);
-      const old = await connected(install);
+      await connected(install);
       const id = String((await block(install)).item.id);
       // Whoever is under way has read the block, and then waits.
       let fresh = "";
       const { recorder } = install;
-      const read = recorder.connectionsUnder;
-      vi.spyOn(recorder, "connectionsUnder").mockImplementationOnce(
-        async (ctx, blockId) => {
+      const endAll = recorder.endAll;
+      vi.spyOn(recorder, "endAll").mockImplementationOnce(
+        async (ctx, which) => {
           expect((await blocks(install, "DELETE", { id })).status).toBe(200);
           fresh = (await connected(install)).accessToken;
-          return read(ctx, blockId);
+          return endAll(ctx, which);
         }
       );
       const answer = await (under.startsWith("a second block")
         ? block(install)
-        : under.startsWith("its app")
-          ? refresh(install, old.refreshToken)
-          : blocks(install, "DELETE", { id }));
+        : blocks(install, "DELETE", { id }));
       expect(answer.status).toBe(status);
       expect(await standing(install, fresh)).toBe("stands");
       const rows = await install.ctx.db.select(connections).all();
@@ -388,27 +394,6 @@ describe.each(getConfiguredTestDialects())("a blocked app (%s)", dialect => {
       expect(rows.map(row => row.endedByBlock)).toEqual([id, null]);
     }
   );
-
-  it("has nothing ended for it by another app's request for tokens", async () => {
-    const install = await bootSignIn(dialect);
-    const blocked = await connected(install);
-    const desk = await addedByHand(install);
-    const app = { client_id: desk.clientId, redirect_uri: LOOPBACK };
-    const { code } = appAnswer(await allow(install, await begin(install, app)));
-    const other = await exchange(install, code ?? "", app);
-    const endsAgain = endingFails(install, () => true);
-    await block(install);
-    endsAgain();
-    const renewed = await refresh(install, String(other.json.refresh_token), {
-      client_id: desk.clientId,
-    });
-    expect(renewed.status).toBe(200);
-    expect(await standing(install, String(renewed.json.access_token))).toBe(
-      "stands"
-    );
-    expect(await standing(install, blocked.accessToken)).toBe("stands");
-    expect(await listed(install)).toMatchObject([{ peopleDisconnected: 0 }]);
-  });
 
   it("stays blocked, by its name, when its own row is deleted", async () => {
     const install = await bootSignIn(dialect);
@@ -609,73 +594,30 @@ describe.each(getConfiguredTestDialects())("a blocked app (%s)", dialect => {
     expect(await auditRows(install, BLOCKED)).toHaveLength(1);
   });
 
-  it("blocked twice at the same moment counts a person who lost a connection once", async () => {
-    const install = await bootSignIn(dialect);
-    const { accessToken } = await connected(install);
-    // Neither ends a connection before both have read which ones stand.
-    let bothRead = () => {};
-    const both = new Promise<void>(resolve => (bothRead = resolve));
-    let reading = 0;
-    const { recorder } = install;
-    const read = recorder.connectionsUnder;
-    vi.spyOn(recorder, "connectionsUnder").mockImplementation(
-      async (ctx, blockId) => {
-        const held = await read(ctx, blockId);
-        reading += 1;
-        if (reading === 2) bothRead();
-        await both;
-        expect(held).toHaveLength(1);
-        return held;
-      }
-    );
-    const made = await Promise.all([block(install), block(install)]);
-    for (const { item } of made) {
-      expect(item).toMatchObject({ peopleDisconnected: 1, connectionsLeft: 0 });
-    }
-    expect(await listed(install)).toMatchObject([{ peopleDisconnected: 1 }]);
-    expect(await standing(install, accessToken)).toBe("revoked");
-  });
-
   it("counts a person with two connections once", async () => {
     const install = await bootSignIn(dialect);
     await connected(install);
-    const [held] = install.recorder.connections.values();
-    if (held === undefined) throw new Error("nothing was recorded");
-    // As one that couldn't be ended when the person connected the app again.
-    await connectionRecorder.record(install.ctx as PluginRouteContext, {
-      ...held,
-      connectionId: "left over",
-    });
+    await connected(install);
     expect((await block(install)).item).toMatchObject({
       peopleDisconnected: 1,
-      connectionsLeft: 0,
     });
   });
 
-  it("counts nobody whose connection something else ended, also at the same moment", async () => {
+  it("counts nobody whose connection something else ended", async () => {
     const install = await bootSignIn(dialect);
     const second = await anotherPerson(install);
-    await connected(install);
-    // Connecting again ends the first one.
     await connected(install);
     await connected(install, undefined, second.credential);
     const theirs = [...install.recorder.connections.values()].find(
       held => held.userId === second.id
     );
-    const { recorder } = install;
-    const read = recorder.connectionsUnder;
-    vi.spyOn(recorder, "connectionsUnder").mockImplementationOnce(
-      async (ctx, blockId) => {
-        const held = await read(ctx, blockId);
-        expect(held).toHaveLength(2);
-        // Ended by its person, once the block has read that it stands.
-        await connectionRecorder.ended(ctx, theirs?.connectionId ?? "");
-        return held;
-      }
+    await connectionRecorder.ended(
+      install.ctx as PluginRouteContext,
+      theirs?.connectionId ?? "",
+      "token-reused"
     );
     expect((await block(install)).item).toMatchObject({
       peopleDisconnected: 1,
-      connectionsLeft: 0,
     });
   });
 

@@ -1,7 +1,7 @@
 /**
- * `--version`, `--help`, every command's `--help` and an unknown command
- * answer from the CLI alone: neither the project's configuration nor its
- * environment files are read, so the answer is the same in any folder.
+ * `--version`, `--help` and every command's `--help` answer from the CLI
+ * alone: neither the project's configuration nor its environment files are
+ * read, so the answer is the same in any folder.
  *
  * Each invocation runs as a shell runs it, in a process of its own, with a
  * probe that records every file-system call naming a `.env*` or
@@ -15,6 +15,13 @@
  *
  * The invocations come from the program's own command list, so a new command
  * is covered by being defined.
+ *
+ * An unknown first word is held apart. A project's collections and Singles
+ * have commands of their own (`nextly posts list`), which its configuration
+ * alone declares, so inside a project such a word reads it, and the
+ * environment files it may read before it, to tell a collection from a typo.
+ * In a folder with no configuration it only looks whether there is one, and
+ * loads nothing. The refusal stays the same words everywhere.
  */
 import {
   mkdirSync,
@@ -25,7 +32,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -33,6 +40,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createProgram } from "../program";
 
 import {
+  UNKNOWN_COMMAND,
   answerOnlyInvocations,
   wrongAnswer,
 } from "./helpers/answer-only-invocations";
@@ -42,7 +50,10 @@ const PROBE = pathToFileURL(
   fileURLToPath(new URL("./helpers/file-read-probe.mjs", import.meta.url))
 ).href;
 
-const INVOCATIONS = answerOnlyInvocations(createProgram());
+const ALL = answerOnlyInvocations(createProgram());
+/** Those that begin with a word no command has, which a project's collection may be. */
+const UNKNOWN = ALL.filter(([first]) => first === UNKNOWN_COMMAND);
+const INVOCATIONS = ALL.filter(each => !UNKNOWN.includes(each));
 
 let scratch: string;
 let empty: string;
@@ -158,5 +169,56 @@ describe("an answer-only invocation reads neither the configuration nor the envi
       }
     },
     3 * NEXTLY_RUN_TIMEOUT
+  );
+});
+
+describe("a word no command has", () => {
+  const cases = UNKNOWN.map(args => [args.join(" "), args] as const);
+
+  it("is typed alone and asked for its help", () => {
+    expect(UNKNOWN).toEqual([[UNKNOWN_COMMAND], [UNKNOWN_COMMAND, "--help"]]);
+  });
+
+  it.each(cases)(
+    "nextly %s: looks for a configuration outside a project, and reads nothing",
+    async (_name, args) => {
+      const { run, touched } = await answer([...args], empty);
+      expect(wrongAnswer(args, run)).toBeUndefined();
+      // Whether the folder is a project is the one question asked there, of names it doesn't have.
+      expect(touched.length).toBeGreaterThan(0);
+      expect(
+        touched.filter(path => !basename(path).startsWith("nextly.config."))
+      ).toEqual([]);
+    },
+    NEXTLY_RUN_TIMEOUT
+  );
+
+  it.each(cases)(
+    "nextly %s: is refused inside a project as outside, once its configuration is read",
+    async (_name, args) => {
+      const reference = await answer([...args], empty);
+      const inside = await answer([...args], readable);
+      expect(inside.touched).toEqual(
+        expect.arrayContaining([
+          join(readable, ".env"),
+          join(readable, "nextly.config.ts"),
+        ])
+      );
+      expect(inside.shown).toEqual(reference.shown);
+    },
+    2 * NEXTLY_RUN_TIMEOUT
+  );
+
+  it.each(cases)(
+    "nextly %s: is still refused as unknown where the configuration can't be loaded, after why",
+    async (_name, args) => {
+      const reference = await answer([...args], empty);
+      const { shown } = await answer([...args], broken);
+      expect(shown.status).toBe(reference.shown.status);
+      expect(shown.stdout).toBe(reference.shown.stdout);
+      expect(shown.stderr).toContain("(CONFIG_SYNTAX_ERROR)");
+      expect(shown.stderr.endsWith(reference.shown.stderr)).toBe(true);
+    },
+    2 * NEXTLY_RUN_TIMEOUT
   );
 });
