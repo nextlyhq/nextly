@@ -803,10 +803,11 @@ const LEDGER: Record<string, Entry> = {
       });
     },
   },
-  // The site's AI access level, changed by a person through its own route.
+  // The site's AI access level and who may connect AI apps, each changed by a
+  // person through its own route.
   "aiAccess.*": exempt(
     "own-suite",
-    "A change of the AI access level writes its `ai-access` activity row through `recordAIAccessChange`.",
+    "A change of the AI access level, or of who may connect AI apps, writes its `ai-access` activity row in its own transaction.",
     "src/api/__tests__/ai-access.integration.test.ts"
   ),
   // An owner turning a plugin's email to the owners off or on.
@@ -847,6 +848,12 @@ const LEDGER: Record<string, Entry> = {
   "sites.remove": exempt(
     "machine-only",
     "Removes a site from the project's `nextly.sites.json` on this machine; the site's database is never opened."
+  ),
+  // The upgrade moves the project's packages; `nextly migrate` is what brings
+  // the database after it.
+  upgrade: exempt(
+    "machine-only",
+    "Changes the project's package.json, lockfile and installed packages on this machine; the site's database is never opened."
   ),
   // A background data run steered from the operation list, not a job of the
   // queue the Direct API's `jobs.*` reaches.

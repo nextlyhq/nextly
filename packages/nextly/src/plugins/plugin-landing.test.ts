@@ -61,6 +61,39 @@ describe("resolvePluginLanding", () => {
     });
   });
 
+  it("resolves a page nobody may frame at its own address, and not at the plugins' one", () => {
+    const plugin = reportsPlugin();
+    const pages = plugin.contributes?.admin?.pages ?? [];
+    pages.push({
+      path: "/hand-over",
+      component: "@acme/reports/admin#HandOver",
+      forbidsFraming: true,
+    });
+    const at = (landing: string) =>
+      ({ ...plugin, admin: { landing } }) as PluginDefinition;
+    const own = "/admin/alone/acme-reports/hand-over?x=1";
+    expect(resolvePluginLanding(at(own), undefined)).toEqual({
+      kind: "resolved",
+      href: own,
+    });
+    expect(
+      resolvePluginSettingsPage({
+        ...plugin,
+        admin: { settingsPage: own },
+      } as PluginDefinition)
+    ).toEqual({ kind: "resolved", href: own });
+    // Neither address answers for the other's pages.
+    for (const wrong of [
+      "/admin/plugins/acme-reports/hand-over",
+      "/admin/alone/acme-reports/overview",
+      "/admin/alone/other/hand-over",
+    ]) {
+      expect(resolvePluginLanding(at(wrong), undefined).kind).not.toBe(
+        "resolved"
+      );
+    }
+  });
+
   it("resolves one of its own collections through the host's rename", () => {
     const declared = reportsPlugin({ landing: "/admin/collections/exports" });
     // The control: unrenamed, the declared slug is the address.

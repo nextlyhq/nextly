@@ -14,6 +14,12 @@
  * always has, so the person reads what is moving while the package manager installs; under
  * `--json` those lines go to standard error and the document carries what moved.
  *
+ * Once the packages have moved, the coding tools' entries Nextly wrote are brought up to date by
+ * the release now installed (`nextly agents setup --refresh`), and then the closing line names what
+ * to run next, last; the refresh's outcome is the document's `codingTools`. A run that moved
+ * nothing refreshes nothing. A dry run plans the refresh as a step of its own, where a coding tool
+ * was set up by Nextly.
+ *
  * The flags of the database work the command once did are still accepted, hidden, so a run given
  * one ends naming what does that work now (`UPGRADE_WORK_MOVED`), having changed nothing.
  *
@@ -26,6 +32,12 @@ import type { upgradePackages } from "../../../cli/commands/upgrade-packages/upg
 import type { DryRunPlan } from "../../../cli/dry-run";
 import { NextlyError } from "../../../errors/nextly-error";
 import { defineOperation, type OperationDefinition } from "../../definition";
+
+import {
+  CODING_TOOLS_REFRESH,
+  type CodingToolsRefresh,
+} from "./coding-tools-refresh";
+import { UPGRADE_NEXT_STEP } from "./next-step";
 
 /** Why the upgrade needs no permission: it changes only the project's own files. */
 const PROJECT = {
@@ -60,6 +72,11 @@ const OUTPUT = z.object({
   notes: z.array(z.string()),
   /** Where the release's notes are published, for a run that moved the packages. */
   releaseNotes: z.string().nullable(),
+  /**
+   * How the coding tools' Nextly entries were brought up to date once the packages moved; null
+   * where no package moved, so no refresh ran.
+   */
+  codingTools: CODING_TOOLS_REFRESH.nullable(),
 });
 
 /** The release the run moves to, as `upgradePackages` takes it: the one given, or none. */
@@ -82,6 +99,15 @@ export interface UpgradeCommandLine {
   announceStart: (line: string) => void;
   planSteps: (report: DryRunPlan) => string[];
   logger: () => { info: (line: string) => void };
+  /**
+   * Brings the coding tools' Nextly entries in the project up to date with the release installed,
+   * where any were set up, saying what it changed through the run's logger; a dry run only answers
+   * whether it would. Never throws.
+   */
+  refreshCodingTools: (input: {
+    projectDir: string;
+    dryRun: boolean;
+  }) => Promise<CodingToolsRefresh>;
 }
 
 /**
@@ -114,6 +140,39 @@ async function commandLine(): Promise<UpgradeCommandLine> {
 
 /** What a run that found the project's report empty answers: nothing could be read to move. */
 const NOTHING_READ: DryRunPlan = { changes: [] };
+
+/**
+ * What a run that moved the packages says last: what to run next, in the words a stopped refresh of
+ * the coding tools says too (`next-step.ts`).
+ */
+const NEXT_LINE = `Next: ${UPGRADE_NEXT_STEP}.`;
+
+/**
+ * The plan's step for the coding tools' refresh, after the packages' moves, as the dry run words
+ * each change ("Would bring …").
+ */
+const CODING_TOOLS_STEP = {
+  action: "bring",
+  target:
+    "the coding tools' Nextly entries up to date with the new release (`npx --no nextly agents setup --refresh`)",
+} as const;
+
+/**
+ * The plan with the coding tools' refresh added after the moves: only where a package would move
+ * and nothing would be refused, and the refresh answers that it would run (a coding tool here was
+ * set up by Nextly).
+ */
+async function withCodingToolsStep(
+  report: DryRunPlan,
+  refresh: UpgradeCommandLine["refreshCodingTools"]
+): Promise<DryRunPlan> {
+  if (report.changes.length === 0 || (report.refusals ?? []).length > 0) {
+    return report;
+  }
+  const planned = await refresh({ projectDir: projectDir(), dryRun: true });
+  if (planned.kind !== "would-refresh") return report;
+  return { ...report, changes: [...report.changes, CODING_TOOLS_STEP] };
+}
 
 const upgradeOperation = defineOperation({
   id: "upgrade",
@@ -170,7 +229,8 @@ const upgradeOperation = defineOperation({
   // The dry run's own reading of the project and the registry, which changes nothing; a refusal a
   // real run would make is a step here, and the real run ends with it.
   plan: async (_context, input: UpgradeInput) => {
-    const { upgradePackages, announceStart, planSteps } = await commandLine();
+    const { upgradePackages, announceStart, planSteps, refreshCodingTools } =
+      await commandLine();
     announceStart("Starting the upgrade...");
     let report: DryRunPlan = NOTHING_READ;
     await upgradePackages({
@@ -182,28 +242,42 @@ const upgradeOperation = defineOperation({
         report = made;
       },
     });
-    return { steps: planSteps(report), triggers: [], target: {} };
+    return {
+      steps: planSteps(await withCodingToolsStep(report, refreshCodingTools)),
+      triggers: [],
+      target: {},
+    };
   },
   run: async (_context, input: UpgradeInput) => {
-    const { upgradePackages, logger: runLogger } = await commandLine();
+    const {
+      upgradePackages,
+      logger: runLogger,
+      refreshCodingTools,
+    } = await commandLine();
     const logger = runLogger();
-    const result = await upgradePackages({
+    const result = (await upgradePackages({
       projectDir: projectDir(),
       version: input.version,
       dryRun: false,
       log: line => logger.info(line),
       report: () => {},
+    })) ?? {
+      // A run that is not a dry run always answers what it did.
+      moved: false,
+      version: null,
+      packages: [],
+      notes: [],
+      releaseNotes: null,
+    };
+    if (!result.moved) return { ...result, codingTools: null };
+    // The packages moved: the coding tools' entries are brought up to date by the release just
+    // installed, and only then is the next step named, so it stays the last line.
+    const codingTools = await refreshCodingTools({
+      projectDir: projectDir(),
+      dryRun: false,
     });
-    // A run that is not a dry run always answers what it did.
-    return (
-      result ?? {
-        moved: false,
-        version: null,
-        packages: [],
-        notes: [],
-        releaseNotes: null,
-      }
-    );
+    logger.info(NEXT_LINE);
+    return { ...result, codingTools };
   },
   // Every line was said as the run went, while the package manager installed: nothing is left to
   // print once it is done.

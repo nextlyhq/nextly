@@ -4,7 +4,12 @@
  * document locks, AI, notices, translations and the schema.
  */
 
-import { getAIAccess, updateAIAccess } from "../../api/ai-access";
+import {
+  getAIAccess,
+  getWhoMayConnect,
+  updateAIAccess,
+  updateWhoMayConnect,
+} from "../../api/ai-access";
 import { getAIStatus } from "../../api/ai-status";
 import {
   listApiKeys,
@@ -250,18 +255,20 @@ export async function handleUsageDataRequest(
 
 /**
  * Delegate an AI access request to its handler, which manages its own auth
- * and body (`/api/ai-access`, @experimental): GET reads the setting and
- * PATCH changes it.
+ * and body (`/api/ai-access` and `/api/ai-access/who-may-connect`,
+ * @experimental): GET reads the setting and PATCH changes it.
  */
 export async function handleAIAccessRequest(
   req: Request,
-  httpMethod: string
+  httpMethod: string,
+  method: string
 ): Promise<Response> {
+  const who = method === "getWhoMayConnect" || method === "updateWhoMayConnect";
   switch (httpMethod) {
     case "GET":
-      return getAIAccess(req);
+      return who ? getWhoMayConnect(req) : getAIAccess(req);
     case "PATCH":
-      return updateAIAccess(req);
+      return who ? updateWhoMayConnect(req) : updateAIAccess(req);
     default:
       return methodNotAllowed(req, ["GET", "PATCH"]);
   }

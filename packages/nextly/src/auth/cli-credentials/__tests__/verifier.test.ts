@@ -13,7 +13,7 @@ import { verifyAccessToken } from "../../jwt/verify";
 import { createCliCredentialService } from "../service";
 import type { CliCredentialRow } from "../store";
 
-import { CLIENT, EXCHANGE } from "./ai-app-client";
+import { askedBy, CLIENT, EXCHANGE, PLUGIN } from "./ai-app-client";
 import {
   credentialOf,
   memoryCliCredentialStore,
@@ -42,12 +42,15 @@ async function setup() {
     appName: "An AI app",
     audience: AUDIENCE,
     ...CLIENT,
+    issuedBy: PLUGIN,
     sessionEpoch: 0,
   });
   if (!consent.ok) throw new Error("consent refused");
-  const aiApp = await service.issueAiAppPass(consent.grantCode, EXCHANGE, [
-    AUDIENCE,
-  ]);
+  const aiApp = await service.issueAiAppPass(
+    consent.grantCode,
+    EXCHANGE,
+    askedBy(AUDIENCE)
+  );
   if (!aiApp.ok) throw new Error("AI-app pass refused");
   const aiAppRow = store.rows.get(aiApp.credentialId);
   if (!aiAppRow) throw new Error("AI-app pass not stored");
@@ -91,6 +94,7 @@ describe("the command door", () => {
         audience: null,
         clientId: null,
         scope: null,
+        ceiling: null,
       },
     });
     expect(await service.verify(pass.accessToken, "command")).toMatchObject({
@@ -124,7 +128,12 @@ describe("the command door", () => {
 describe("the AI-app door", () => {
   it("accepts an AI-app pass", async () => {
     const { service, aiAppToken, aiAppRow } = await setup();
-    expect(await service.verifyAiAppPass(aiAppToken, AUDIENCE)).toMatchObject({
+    expect(
+      await service.verifyAiAppPass(aiAppToken, {
+        audience: AUDIENCE,
+        plugin: PLUGIN,
+      })
+    ).toMatchObject({
       ok: true,
       credential: {
         credentialId: aiAppRow.id,

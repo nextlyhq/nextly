@@ -362,6 +362,29 @@ describe("buildPluginAdminMeta", () => {
     expect(meta[0].settings?.component).toBe("@acme/p/admin#Settings");
   });
 
+  it("serves a page drawn on its own as such, and says nothing of a frame for any other", () => {
+    const meta = buildPluginAdminMeta(
+      asPlugins([
+        {
+          ...base,
+          contributes: {
+            admin: {
+              pages: [
+                { path: "ask", component: "@acme/p/admin#Ask", frame: "solo" },
+                { path: "list", component: "@acme/p/admin#List" },
+              ],
+            },
+          },
+        },
+      ]),
+      undefined
+    );
+    const [ask, list] = meta[0].pages ?? [];
+    expect(ask).toMatchObject({ path: "ask", frame: "solo" });
+    expect(list).toMatchObject({ path: "list" });
+    expect(list).not.toHaveProperty("frame");
+  });
+
   it("serves an item's, a child's and a page's list of permissions as declared", () => {
     const either = ["manage-site", "update-style"];
     const meta = buildPluginAdminMeta(
