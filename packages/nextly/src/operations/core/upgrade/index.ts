@@ -176,11 +176,18 @@ async function withCodingToolsStep(
   return { ...report, changes: [...report.changes, CODING_TOOLS_STEP] };
 }
 
-/** What a finished upgrade says: where the packages are now, and what to run next. */
+/**
+ * What a finished upgrade says: where the packages are now, and what to run next. A package at
+ * another version than the release is Next.js or React, moved into the release's range: named by
+ * its move, as part of what the upgrade did to the project.
+ */
 function upgradedLines(result: z.output<typeof OUTPUT>): string[] {
   if (!result.moved) return [...result.notes];
   return [
     `Every Nextly package is at ${result.version ?? ""}.`,
+    ...result.packages
+      .filter(({ to }) => to !== result.version)
+      .map(({ name, from, to }) => `${name}: ${from} → ${to}`),
     ...result.notes,
     ...(result.releaseNotes === null
       ? []
