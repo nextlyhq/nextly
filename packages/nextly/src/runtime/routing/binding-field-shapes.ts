@@ -140,6 +140,15 @@ const STORED_FIELD = z.object({
 /** The parts of a stored field definition that say what it is, as parsed. */
 export type StoredField = z.infer<typeof STORED_FIELD>;
 
+/**
+ * A stored field read for all but its options, which hold a choice's values or
+ * a relation's kind and target: for a reader that reads those itself, so a
+ * field is no less there for the shape they are in.
+ */
+export const FIELD_BUT_ITS_OPTIONS: z.ZodType<StoredField> = STORED_FIELD.omit({
+  options: true,
+});
+
 /** Types a read never returns a value for, so nothing may bind to them. */
 const NEVER_READ: ReadonlySet<string> = new Set(["password"]);
 
@@ -282,8 +291,8 @@ export interface ReadableField {
 
 /**
  * The fields of one level that `readable` allows, one at a time, in the order
- * they are declared. A password and a definition that does not parse are
- * never among them, whatever `readable` says.
+ * they are declared. A password and a definition that `parsedAs` does not
+ * parse are never among them, whatever `readable` says.
  *
  * The fields of a level are core's addressable fields, so an unnamed group's
  * children are fields of the level it sits in, named by where their values
@@ -293,12 +302,13 @@ export async function* readableFieldsOf(
   fields: readonly unknown[],
   readable: FieldReadable,
   parent: readonly string[] = [],
-  within?: ComponentLevel
+  within?: ComponentLevel,
+  parsedAs: z.ZodType<StoredField> = STORED_FIELD
 ): AsyncGenerator<ReadableField> {
   for (const stored of addressableFields(fields, {
     descendInto: storedAtThisLevel,
   })) {
-    const parsed = STORED_FIELD.safeParse(stored);
+    const parsed = parsedAs.safeParse(stored);
     if (!parsed.success || NEVER_READ.has(parsed.data.type)) continue;
     const path = [...parent, parsed.data.name];
     const own =
