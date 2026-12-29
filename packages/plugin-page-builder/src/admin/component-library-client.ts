@@ -44,7 +44,7 @@
  *
  * @module admin/component-library-client
  */
-import type { BlockDocument, DefinitionsById } from "@nextlyhq/blocks-engine";
+import type { DefinitionsById } from "@nextlyhq/blocks-engine";
 import {
   componentTitles,
   type ComponentTitleOf,
@@ -63,6 +63,7 @@ import {
   type LibraryComponent,
 } from "../library-contract";
 
+import { definitionsById } from "./component-definitions";
 import {
   libraryReadState,
   type LibraryReadState,
@@ -160,21 +161,11 @@ export function useComponentLibrary({
   // that too runs on every render, and rebuilt the map on each one.
   const shapes = useMemo(() => {
     if (data === undefined) return NOTHING_YET;
-    // Built mutable, published read-only: the map's type is what the renderer
-    // takes, and a consumer must not be able to add a definition the read did
-    // not return.
-    const definitions = new Map<string, BlockDocument>();
-    for (const item of data.items) {
-      // A row saved without content is offered nowhere and resolves nothing:
-      // the panel skips a null document, and the renderer draws its
-      // placeholder for an id the map does not hold.
-      if (item.document !== null) definitions.set(item.id, item.document);
-    }
     // The rows travel to the panel AS RECEIVED. The wire shape extends the
     // panel's own, so there is nothing to translate — and a translation here
     // was where a field the wire carried went missing on its way to a tile.
     return {
-      definitions,
+      definitions: definitionsById(data.items),
       components: data.items,
       titleOf: componentTitles(data.items),
       areaOf: componentAreas(data.items),

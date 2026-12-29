@@ -110,6 +110,48 @@ const styled = (classes: readonly NamedClass[]): DesignSections => ({
   classes,
 });
 
+describe("a text style the site's text follows", () => {
+  const text = (values: StyleValues): NamedClass => ({
+    ...style("display", values),
+    role: "text",
+  });
+  const withRow = (
+    row: Record<string, unknown> | undefined,
+    values: StyleValues
+  ): DesignSections => ({
+    tokens: {
+      tokens: [],
+      ...(row === undefined ? {} : { siteText: { h1: row } }),
+    },
+    fonts: null,
+    classes: [text(values)],
+  });
+  const small = { fontSize: "2rem" };
+  const large = { fontSize: "3rem" };
+
+  it("is named though no block wears it, since every page's text takes the row", () => {
+    const follows = { textStyle: "display" };
+    expect(
+      named(
+        site(withRow(follows, small), withRow(follows, large)),
+        pageWearing()
+      )
+    ).toEqual({ items: ["style:display"], needs: [] });
+  });
+
+  it("is left to the site-wide question where the live row follows none, though the edited one does", () => {
+    expect(
+      named(
+        site(
+          withRow({ fontSize: "1rem" }, small),
+          withRow({ textStyle: "display" }, large)
+        ),
+        pageWearing()
+      )
+    ).toEqual({ items: [], needs: [] });
+  });
+});
+
 describe("the default ★ a page's changed style takes over", () => {
   // Lead held the text block's ★ live; Large, made since, holds it now.
   const moved = () =>

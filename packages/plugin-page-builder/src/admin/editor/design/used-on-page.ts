@@ -26,10 +26,12 @@ import {
   ownLooksRead,
   selectNodes,
   resolveComponentInstances,
+  resolveSiteText,
   starredLookReach,
   siteTextUses,
   styleEnvelopeProperties,
   styleEnvelopeTokens,
+  textStylesOf,
   tokenIdentity,
   usableNamedClasses,
   type BlockDocument,
@@ -89,12 +91,14 @@ function readPage(
  * site's own look of each block type it draws, and each type's ★ look on its
  * blocks wearing none of the type's looks, which no block names either: the
  * blocks the compiler's ★ rule reaches, by the engine's one selection of
- * them (`starredLookReach`), over the classes a compile writes. A worn id
- * the site holds no style for draws nothing, so it is not one.
+ * them (`starredLookReach`), over the classes a compile writes; and the text
+ * styles the site's text follows (`siteText`). A worn id the site holds no
+ * style for draws nothing, so it is not one.
  */
 function stylesDrawn(
   reading: PageReading,
-  classes: readonly NamedClass[]
+  classes: readonly NamedClass[],
+  siteText: SiteTokenSet["siteText"]
 ): NamedClass[] {
   const written = usableNamedClasses(namedClassesRead(classes));
   return [
@@ -105,22 +109,40 @@ function stylesDrawn(
     ...starredLookReach(written, reading.blocks)
       .filter(reach => reach.reached.length > 0)
       .map(reach => reach.look),
+    ...textStylesFollowed(siteText, classes),
   ];
+}
+
+/**
+ * The text styles the rows of the site's text follow: drawn wherever a page
+ * has such text, with no block naming them, so every page counts as drawing
+ * them, as it counts as using the variables of the rows. Those the compiler
+ * writes only (`textStylesOf`), and never for Links, which follow none.
+ */
+function textStylesFollowed(
+  siteText: SiteTokenSet["siteText"],
+  classes: readonly NamedClass[]
+): NamedClass[] {
+  const { link: _link, ...rows } = resolveSiteText(siteText);
+  const followed = new Set(Object.values(rows).map(row => row.textStyle));
+  return textStylesOf(classes).filter(style => followed.has(style.id));
 }
 
 /**
  * The shared styles the page draws with, by id: what the page's Publish
  * compares with the design changes waiting, so a page publishes knowing
  * which of its styles are not live yet. `classes` is the site's styles as
- * the builder draws them, so a style made since the last publish counts.
+ * the builder draws them, so a style made since the last publish counts;
+ * `siteText` is the site's text rows the page goes live under.
  */
 export function sharedStylesOnPage(
   parts: readonly PageDocument[],
   limits: DocumentLimits,
-  classes: readonly NamedClass[]
+  classes: readonly NamedClass[],
+  siteText?: SiteTokenSet["siteText"]
 ): ReadonlySet<string> {
   return new Set(
-    stylesDrawn(readPage(parts, limits, classes), classes).map(
+    stylesDrawn(readPage(parts, limits, classes), classes, siteText).map(
       style => style.id
     )
   );
@@ -136,7 +158,11 @@ export function usedOnPage(
   const reading = readPage(parts, limits, classes);
   const { ids, properties } = reading;
   // The variables the shared styles it draws with name.
-  addStyleReferences(stylesDrawn(reading, classes), ids, properties);
+  addStyleReferences(
+    stylesDrawn(reading, classes, tokens?.siteText),
+    ids,
+    properties
+  );
   // The site's text, which every page's body, headings, links, buttons and
   // captions take: a row's reference by identity, or its `var()` by property.
   for (const key of siteTextUses(tokens?.siteText).keys()) {

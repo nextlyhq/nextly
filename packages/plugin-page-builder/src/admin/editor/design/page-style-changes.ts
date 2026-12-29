@@ -51,6 +51,14 @@ export type PageStyleSelection = Pick<PageStyleChanges, "items" | "needs">;
 /** Nothing waits on the styles a page draws with. */
 const NONE: PageStyleSelection = { items: [], needs: [] };
 
+/** The site's shared styles with a design change waiting. */
+export function changedStyles(
+  settled: SettledDesignChanges
+): readonly NamedClass[] {
+  const waiting = new Set(settled.items.map(item => item.key));
+  return settled.classes.filter(style => waiting.has(sharedStyleKey(style.id)));
+}
+
 /**
  * The waiting changes to the shared styles `documents` draw with, with every
  * component they place inlined from `components`, in the list's order, and
@@ -64,17 +72,16 @@ export function pageStyleChanges(
   components: ComponentLookup,
   limits: DocumentLimits
 ): PageStyleSelection {
-  const waiting = new Set(settled.items.map(item => item.key));
-  const changed = settled.classes.filter(style =>
-    waiting.has(sharedStyleKey(style.id))
-  );
+  const changed = changedStyles(settled);
   if (changed.length === 0) return NONE;
   const used = sharedStylesOnPage(
     // Read as the editor reads a stored value: one that is not a document
     // draws nothing.
     documents.map(value => ({ document: documentFrom(value), components })),
     limits,
-    settled.classes
+    settled.classes,
+    // The rows live now: a row's own waiting change is the site-wide question's.
+    settled.liveSiteText
   );
   const drawn = changed.filter(style => used.has(style.id));
   const keys = new Set(drawn.map(style => sharedStyleKey(style.id)));

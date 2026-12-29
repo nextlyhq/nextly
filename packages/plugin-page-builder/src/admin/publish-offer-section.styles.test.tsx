@@ -22,7 +22,10 @@
  * fakes over one stored site style (`page-style.fixture`) and one stored
  * page, whose blocks the readiness fake reads by field and language.
  */
-import type { BlockDocument } from "@nextlyhq/blocks-engine";
+import {
+  COMPONENT_INSTANCE_TYPE,
+  type BlockDocument,
+} from "@nextlyhq/blocks-engine";
 import { act, cleanup, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { Control, FieldValues } from "react-hook-form";
@@ -71,6 +74,9 @@ const site = vi.hoisted(() => ({
   styleHold: null as Promise<void> | null,
   /** Each readiness request, as sent. */
   readinessAsked: [] as unknown[],
+  /** The site's components, as their list answers, and each path it was read by. */
+  components: [] as { id: string; document: unknown }[],
+  componentReads: [] as string[],
   step: null as
     | ((chosen: Chosen, signal: AbortSignal) => Promise<void> | void)
     | null,
@@ -120,6 +126,10 @@ vi.mock("@nextlyhq/plugin-sdk/admin", async importOriginal => ({
     given: (chosen: Chosen, signal: AbortSignal) => Promise<void> | void
   ) => {
     site.step = given;
+  },
+  readPluginRoute: async ({ path }: { path: string }) => {
+    site.componentReads.push(path);
+    return { items: site.components, meta: { truncated: false } };
   },
   // The companion's own offer runs before the editor's Publish, not here.
   useBeforeDocumentAction: () => undefined,
@@ -242,6 +252,8 @@ beforeEach(() => {
   site.styleReads = 0;
   site.styleHold = null;
   site.readinessAsked = [];
+  site.components = [];
+  site.componentReads = [];
   site.step = null;
 });
 
@@ -282,6 +294,40 @@ describe("the choice of what to publish, with a style the blocks wear waiting", 
     await act(() => confirm());
     expect(site.designPublishes).toEqual([]);
     expect(visitorCss()).not.toContain(CARD_SIZE);
+  });
+});
+
+describe("the choice of what to publish, with every blocks field in a closed tab", () => {
+  // No field is drawn, so nothing lends the components the editor read.
+  it("names a style worn inside a component the blocks place, read for the question", async () => {
+    site.components = [
+      { id: "c1", document: { ...pageWearing(CARD.id), kind: "component" } },
+    ];
+    site.page = page({
+      en: {
+        ...pageWearing(),
+        nodes: [
+          {
+            id: "i1",
+            type: COMPONENT_INSTANCE_TYPE,
+            version: 1,
+            props: { componentId: "c1" },
+          },
+        ],
+      },
+      footer: pageWearing(NOTE.id),
+    });
+    openSection();
+    expect(await screen.findByText("Feature card")).toBeTruthy();
+
+    await act(() => confirm());
+    expect(site.designPublishes).toEqual([["style:s-card"]]);
+  });
+
+  it("reads no component for blocks that place none", async () => {
+    openSection();
+    expect(await screen.findByText("Feature card")).toBeTruthy();
+    expect(site.componentReads).toEqual([]);
   });
 });
 

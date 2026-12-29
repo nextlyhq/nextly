@@ -124,6 +124,11 @@ export interface SettledDesignChanges {
    * moves it. A style made since it last published is not among them.
    */
   readonly liveClasses: readonly NamedClass[];
+  /**
+   * The live site's text rows, read from the same live sections: which text
+   * style each of a visitor's headings and paragraphs follows.
+   */
+  readonly liveSiteText: SiteTokenSet["siteText"];
 }
 
 /**
@@ -140,14 +145,14 @@ export function settledOf(
   const drawn = resolveSiteStyle(defaults, readSiteStyleRecord(read));
   // One live reading gives both the variables and the styles live.
   const live = liveSiteOf(read, defaults);
+  const liveTokens = resolveSiteTokens(live.tokens);
   return {
     items: designChangeItems(read, defaults),
     classes: drawn.classes ?? [],
     tokens: resolveSiteTokens(drawn.tokens),
-    liveVariables: new Set(
-      resolveSiteTokens(live.tokens).tokens.map(tokenIdentity)
-    ),
+    liveVariables: new Set(liveTokens.tokens.map(tokenIdentity)),
     liveClasses: live.classes ?? [],
+    liveSiteText: liveTokens.siteText,
   };
 }
 

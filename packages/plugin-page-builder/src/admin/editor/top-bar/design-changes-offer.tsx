@@ -37,6 +37,7 @@
  */
 import {
   useBeforeDocumentAction,
+  useDocumentLocale,
   usePluginClientConfig,
   type FieldTypeCompanionProps,
 } from "@nextlyhq/plugin-sdk/admin";
@@ -54,6 +55,7 @@ import * as React from "react";
 
 import { PAGE_BUILDER_PLUGIN_NAME } from "../../../library-contract";
 import { readSiteStyleRecord } from "../../../site-style-record";
+import { definitionsFor } from "../../component-definitions";
 import { readDocumentLimits } from "../../page-render-inputs";
 import {
   lendOtherDesignChanges,
@@ -67,8 +69,9 @@ import {
   type DesignChangeItem,
   type DesignChanges,
 } from "../design/design-changes";
-import { pageStyleChanges } from "../design/page-style-changes";
+import { changedStyles, pageStyleChanges } from "../design/page-style-changes";
 import { DesignChangeText } from "../design/publish-design-changes";
+import { documentFrom } from "../mount/stored-document";
 
 /** The words the offer says, in one place for its tests. */
 export const DESIGN_CHANGES_OFFER_WORDS = {
@@ -236,9 +239,10 @@ export function DesignChangesOffer({
   // Read only as a page is published (`settle`): opening an entry reads
   // nothing of the site's design.
   const changes = useDesignChanges(defaults, { readOnMount: false });
-  const latest = React.useRef({ changes, limits });
+  const locale = useDocumentLocale()?.code ?? undefined;
+  const latest = React.useRef({ changes, limits, locale });
   React.useEffect(() => {
-    latest.current = { changes, limits };
+    latest.current = { changes, limits, locale };
   });
   // The page's publish question reads the changes to the styles its
   // documents draw with through this, as they are when it asks.
@@ -248,8 +252,17 @@ export function DesignChangesOffer({
       read: async (documents, components) => {
         const now = latest.current;
         const settled = await now.changes.settleWithClasses();
+        // The components are read only where a style waits, and only those a
+        // field on screen has not read already.
+        const drawnWith =
+          changedStyles(settled).length === 0
+            ? components
+            : await definitionsFor(documents.map(documentFrom), components, {
+                maxNodes: now.limits.maxNodes,
+                locale: now.locale,
+              });
         return {
-          ...pageStyleChanges(settled, documents, components, now.limits),
+          ...pageStyleChanges(settled, documents, drawnWith, now.limits),
           mayPublish: now.changes.mayChange,
           publish: items => latest.current.changes.publish(items),
         };

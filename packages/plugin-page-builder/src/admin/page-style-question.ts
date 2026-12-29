@@ -65,8 +65,8 @@ export interface PageStyleChanges {
 export interface PageStyleReader {
   /**
    * The waiting changes to the shared styles `documents` draw with, read
-   * fresh once every Design save still held is written; rejects when they
-   * cannot be read.
+   * fresh once every Design save still held is written, the components they
+   * place that `components` lacks included; rejects when they cannot be read.
    */
   readonly read: (
     documents: readonly unknown[],
@@ -106,7 +106,7 @@ const readers = new WeakMap<object, PageStyleReader>();
 const sources = new WeakMap<object, PageSource>();
 const others = new WeakMap<object, OtherDesignChangesQuestion>();
 
-/** No components, for a page whose editor has read none. */
+/** No components, for a page whose editor has read none: the reader reads them. */
 const NO_COMPONENTS: ComponentLookup = new Map();
 
 /** Lends `value` under `form` in `map`; the returned function takes it back. */
