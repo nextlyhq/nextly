@@ -381,6 +381,8 @@ export async function readLayoutChoices(
   // published, read as the caller, rather than a read by id per set.
   // Only for a caller who may update sets: a working draft is overlaid for
   // one who may change it, so one who may not learns nothing of a draft.
+  // A refusal marks no set, as the shared read has it; any other failure
+  // fails the answer.
   const listedDrafts =
     request.drafts === true && canUpdateLayouts
       ? await idsKeptByWorkflowKey(
