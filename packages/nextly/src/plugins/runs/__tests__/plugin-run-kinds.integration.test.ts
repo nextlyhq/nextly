@@ -528,16 +528,13 @@ describe.each(getConfiguredTestDialects())(
               Record<string, unknown>
             >("nextly_content_events", {
               where: {
-                and: [{ column: "subject_id", op: "=", value: entry }],
+                and: [{ column: "subjectId", op: "=", value: entry }],
               },
             });
             return {
               row: [row?._changed_by_kind, row?._changed_by_id],
-              event: [
-                event?.actor_kind ?? event?.actorKind,
-                event?.actor_id ?? event?.actorId,
-              ],
-              agent: event?.actor_agent_name ?? event?.actorAgentName ?? null,
+              event: [event?.actorKind, event?.actorId],
+              agent: event?.actorAgentName ?? null,
             };
           };
 
