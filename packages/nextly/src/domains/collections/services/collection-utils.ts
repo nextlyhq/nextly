@@ -16,6 +16,10 @@ import { isFieldLocalized } from "../../i18n/classify-fields";
 import { EVERY_TRANSLATION } from "../../i18n/locale-selector";
 import { decodeEachLanguage } from "../../i18n/read-in-language";
 
+import { getTableName } from "./collection-table-name";
+
+export { getTableName };
+
 /**
  * Field types that are always stored as JSON in the database.
  */
@@ -251,14 +255,6 @@ export function normalizeNestedRelationships(
   }
 
   return normalized;
-}
-
-/**
- * Get the table name for a collection (convention: dc_collectionName).
- * Converts hyphens to underscores for database compatibility.
- */
-export function getTableName(collectionName: string): string {
-  return `dc_${collectionName.replace(/-/g, "_")}`;
 }
 
 /**
