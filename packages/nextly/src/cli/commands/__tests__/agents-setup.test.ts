@@ -408,6 +408,36 @@ describe("nextly agents setup", () => {
     ]);
   });
 
+  it("names --cwd in the command its refusal says applies the plan, quoted for the shell, so the retry sets up the same project", async () => {
+    useTools(".claude");
+    const refused = await setup(
+      { tools: "codex", json: true },
+      deps({ canAsk: false, cwd: "apps/cms", config: "nextly.config.ts" })
+        .world,
+      "json"
+    );
+    expect(refused.errors).toMatchObject([
+      {
+        next: "Read the plan, then run `nextly agents setup --tools codex --cwd apps/cms --config nextly.config.ts --json --yes` to apply it.",
+      },
+    ]);
+    // A refresh's refusal names it too, as one word where a shell would split or expand it.
+    await setup({ yes: true, rules: false }, deps().world);
+    const refresh = await setup(
+      { refresh: true },
+      deps({
+        canAsk: false,
+        cwd: "../my $sites/cms",
+        config: "other/nextly.config.ts",
+      }).world
+    );
+    expect(refresh.errors).toMatchObject([
+      {
+        next: "Read the plan, then run `nextly agents setup --refresh --cwd '../my $sites/cms' --config other/nextly.config.ts --yes` to apply it.",
+      },
+    ]);
+  });
+
   it("shows the plan with --dry-run, Grok Build's warning in text and JSON, and changes nothing", async () => {
     useTools(".cursor");
     const before = tree(project);

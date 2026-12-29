@@ -159,6 +159,8 @@ export interface AgentsSetupDeps extends ApplyDeps {
   show(lines: readonly string[]): void;
   /** The configuration file named with `--config`, as given; undefined where none was. */
   readonly config?: string;
+  /** The folder named with `--cwd`, as given; undefined where none was, or it is the shell's own. */
+  readonly cwd?: string;
   /** The project's package manager, whose spelling of Nextly's commands the run names. */
   readonly packageManager: PackageManager;
   /** The project's assembled operation list, core's then its plugins', from `config` (from the project folder). */
@@ -419,7 +421,7 @@ async function approved(
   deps: AgentsSetupDeps
 ): Promise<boolean | CliError> {
   if (options.yes === true) return true;
-  const words = retypedWithYes(options, flags.refresh, deps.config);
+  const words = retypedWithYes(options, flags.refresh, deps);
   if (mode === "json") return agentsSetupNeedsApproval("json", words);
   if (!deps.canAsk) return agentsSetupNeedsApproval("terminal", words);
   return deps.ask(flags.refresh ? REFRESH_QUESTION : SETUP_QUESTION);
@@ -478,34 +480,35 @@ export async function runAgentsSetup(
 }
 
 /**
- * The command as typed, with `--yes`, for the refusal's next step: the configuration file named
- * with `--config` included, so the run it names reads the same configuration as the plan shown.
+ * The command as typed, with `--yes`, for the refusal's next step: the folder named with `--cwd`
+ * and the configuration file named with `--config` included, so the run it names, from the same
+ * shell, sets up the same project from the same configuration as the plan shown.
  */
 function retypedWithYes(
   options: AgentsSetupOptions,
   refresh: boolean,
-  config: string | undefined
+  { cwd, config }: Pick<AgentsSetupDeps, "cwd" | "config">
 ): string {
+  const project = [
+    ...flagWords("--cwd", cwd),
+    ...flagWords("--config", config),
+  ];
   if (refresh) {
-    return [
-      "nextly agents setup --refresh",
-      ...configWords(config),
-      "--yes",
-    ].join(" ");
+    return ["nextly agents setup --refresh", ...project, "--yes"].join(" ");
   }
   return [
     "nextly agents setup",
     ...(options.tools === undefined ? [] : [`--tools ${options.tools}`]),
     ...(options.rules === false ? ["--no-rules"] : []),
-    ...configWords(config),
+    ...project,
     ...(options.json === true ? ["--json"] : []),
     "--yes",
   ].join(" ");
 }
 
-/** `--config` and its file as one shell word, which a shell reads back exactly. */
-function configWords(config: string | undefined): string[] {
-  return config === undefined ? [] : ["--config", shellWord(config)];
+/** `flag` and its value as one shell word, which a shell reads back exactly; none without a value. */
+function flagWords(flag: string, value: string | undefined): string[] {
+  return value === undefined ? [] : [flag, shellWord(value)];
 }
 
 /** A dry run's closing lines: each file it would write, and the package it would add first. */
@@ -605,7 +608,7 @@ export async function askAtTerminal(question: string): Promise<boolean> {
 /** The real outside world: the terminal, the project's configuration, the package manager. */
 async function realDeps(
   projectRoot: string,
-  configPath: string | undefined,
+  given: { readonly cwd?: string; readonly config?: string },
   mode: OutputMode,
   logger: { info(line: string): void }
 ): Promise<AgentsSetupDeps> {
@@ -619,7 +622,10 @@ async function realDeps(
   );
   return {
     projectRoot,
-    ...(configPath === undefined ? {} : { config: configPath }),
+    ...(given.config === undefined ? {} : { config: given.config }),
+    ...(given.cwd === undefined || projectRoot === process.cwd()
+      ? {}
+      : { cwd: given.cwd }),
     packageManager: detectPackageManager(projectRoot).manager,
     runningAgent,
     canAsk: mode === "text" && canPrompt() && runningAgent === null,
@@ -676,7 +682,7 @@ export async function agentsSetupAction(
   options: AgentsSetupOptions,
   command: Command
 ): Promise<void> {
-  const globals = command.optsWithGlobals<{ config?: string }>();
+  const globals = command.optsWithGlobals<{ cwd?: string; config?: string }>();
   const context = createContext(globals);
   const mode = outputModeOf(options, process.env);
   const exitCode = await runRendered<AgentsSetupReport>({
@@ -685,12 +691,7 @@ export async function agentsSetupAction(
     mode,
     run: async () => {
       try {
-        const deps = await realDeps(
-          context.cwd,
-          globals.config,
-          mode,
-          context.logger
-        );
+        const deps = await realDeps(context.cwd, globals, mode, context.logger);
         return await runAgentsSetup(options, mode, deps);
       } catch (error) {
         return { exitCode: exitStatusOf(error), result: null, errors: [error] };
