@@ -18,6 +18,7 @@ import {
   protectedResourceRoute,
 } from "../../next/index";
 import { mcpPlugin } from "../../plugin";
+import { bearer, initialize, keyGranting, params } from "../helpers";
 
 import {
   allow,
@@ -36,6 +37,7 @@ import {
   ISSUER,
   look,
   LOOPBACK,
+  READ_POSTS,
   REDIRECT,
   refresh,
   RESOURCE,
@@ -199,8 +201,30 @@ describe.each(getConfiguredTestDialects())(
           audience: RESOURCE,
           clientId: CLIENT_ID,
           scope: "read drafts",
+          // Core's own order: the level and the two collections, no third.
+          ceiling: { level: "draft", collections: ["pages", "posts"] },
         },
       });
+    });
+
+    it("is let in at the door by no token, while nothing holds a call to what the person allowed", async () => {
+      // Once the door takes a pass this row fails. It has to say then that an
+      // app allowed the posts can't read the pages, and that one allowed to
+      // read can't write.
+      const install = await bootSignIn(dialect);
+      const atTheDoor = (credential: Record<string, string>) =>
+        install.handlers.POST(initialize(credential), params("mcp"));
+      for (const ceiling of [READ_POSTS, { ...READ_POSTS, level: "draft" }]) {
+        const { accessToken } = await connected(install, ceiling);
+        // The token is good: core takes it, with exactly that ceiling.
+        expect(
+          await install.passes.check(accessToken, { audience: RESOURCE })
+        ).toMatchObject({ ok: true, pass: { ceiling } });
+        expect((await atTheDoor(bearer(accessToken))).status).toBe(401);
+      }
+      // The control: the same request with a key is served.
+      const { key } = await keyGranting(install.handle, "door", ["read-posts"]);
+      expect((await atTheDoor(bearer(key))).status).toBe(200);
     });
 
     it("renews its tokens, and the one replaced ends the connection if it comes back", async () => {

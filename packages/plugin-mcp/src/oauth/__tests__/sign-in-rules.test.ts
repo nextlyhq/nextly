@@ -65,7 +65,9 @@ const everyPart: SignInParts = {
   fetchDocument: async () => ({ outcome: "unreachable" }),
   storageHosts: () => [],
   doorTakesPasses: true,
-  passKeepsCeiling: true,
+  holdToCeiling: async () => {
+    throw new Error("no door here takes a pass");
+  },
 };
 
 describe("the addresses of sign-in", () => {
@@ -412,14 +414,14 @@ describe("who may connect an app", () => {
 });
 
 describe("a refusal of core's", () => {
-  it.each(["ai-access-off", "person-not-allowed"])(
+  it.each(["ai-access-off", "person-not-allowed"] as const)(
     "passes, as %s: the connection stands",
     reason => {
       expect(isPassingRefusal(reason)).toBe(true);
     }
   );
 
-  it.each(["invalid", "expired", "revoked", "reused", "account", ""])(
+  it.each(["invalid", "expired", "revoked", "reused", "account"] as const)(
     "is for good, as %j",
     reason => {
       expect(isPassingRefusal(reason)).toBe(false);
