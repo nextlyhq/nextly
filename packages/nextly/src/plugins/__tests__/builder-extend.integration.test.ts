@@ -465,3 +465,65 @@ describe("plugin extend → untranslated UI-Builder collection under per-languag
     expect((got as { meta_title?: string } | null)?.meta_title).toBe("My Meta");
   });
 });
+
+// A translated Builder collection an earlier release left with a field inside a group with no name
+// stored on its main row, and no column for it in its per-language table. The start that lands a
+// plugin's field brings that table up to the collection's fields, the nameless group's child
+// among them, before the rest of the start runs: it copies the main row's value into the default
+// language's row as it adds the column, as every other start's reconcile does. Added empty, the
+// column is taken as in step by every later start, and reads serve nothing for the saved text.
+describe("plugin extend → translated UI-Builder collection with a field in a group with no name", () => {
+  it("copies the stored value into the default language's row as the plugin field lands", async () => {
+    const adapter = await seededAdapter();
+    const localization = { locales: ["en", "de"], defaultLocale: "en" };
+    await seedBuilderCollection(adapter, {
+      slug: "articles",
+      localized: true,
+      fields: [
+        { name: "heading", type: "text", source: "ui" },
+        {
+          type: "group",
+          source: "ui",
+          fields: [{ name: "subtitle", type: "text" }],
+        } as unknown as { name: string; type: string },
+      ],
+    });
+    handle = await createTestNextly({ adapter, localization });
+    const created = await handle.nextly.create({
+      collection: "articles",
+      locale: "en",
+      data: { title: "T", heading: "H" },
+    } as never);
+    const id = (created.item as { id: string }).id;
+    // As the earlier release stored it: the value on the main row, no per-language column.
+    await adapter.executeQuery(
+      `ALTER TABLE dc_articles ADD COLUMN subtitle TEXT`
+    );
+    await adapter.executeQuery(
+      `UPDATE dc_articles SET subtitle = 'Kept' WHERE id = '${id}'`
+    );
+    await adapter.executeQuery(
+      `ALTER TABLE dc_articles_locales DROP COLUMN subtitle`
+    );
+    clearServices();
+
+    handle = await createTestNextly({
+      adapter,
+      localization,
+      plugins: [seoPlugin(["articles"])],
+    });
+
+    expect(await columnsOf(adapter, "dc_articles_locales")).toContain(
+      "subtitle"
+    );
+    const rows = await adapter.executeQuery<{ subtitle: unknown }>(
+      `SELECT subtitle FROM dc_articles_locales WHERE _parent = '${id}' AND _locale = 'en'`
+    );
+    expect(rows.map(r => r.subtitle)).toEqual(["Kept"]);
+    // The start drops nothing: the main column still holds the value it copied.
+    const main = await adapter.executeQuery<{ subtitle: unknown }>(
+      `SELECT subtitle FROM dc_articles WHERE id = '${id}'`
+    );
+    expect(main.map(r => r.subtitle)).toEqual(["Kept"]);
+  });
+});

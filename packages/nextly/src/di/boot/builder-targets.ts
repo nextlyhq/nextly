@@ -12,6 +12,7 @@ import type { FieldConfig } from "../../collections/fields/types";
 import type { SchemaRegistry } from "../../database/schema-registry";
 import { judgeFieldGroupCyclesAtStart } from "../../domains/field-groups/field-group-cycles";
 import { resolveTableColumns } from "../../domains/field-groups/storage/resolve-storage-names";
+import type { I18nTransitionKind } from "../../domains/i18n/migration/transition-state";
 import {
   mainTableFields,
   publishesPerLanguage,
@@ -291,6 +292,7 @@ export async function reconcileBuilderTargets<T>(
       builderEntities,
       changed,
       materialized,
+      defaultLocale: transformedConfig.localization?.defaultLocale,
     });
   }
   // Which Builder types each plugin's fields are on, for `typesExtendedBy`
@@ -351,6 +353,8 @@ interface MaterializeBuilderArgs {
   changed: ChangedBuilderEntities;
   /** Told each `kind:slug` whose change was installed. */
   materialized: Set<string>;
+  /** The site's default language, which a translations column added here is seeded in. */
+  defaultLocale: string | undefined;
 }
 
 /** The context every kind's materialization shares. */
@@ -361,6 +365,8 @@ interface MaterializeContext {
   dialect: SupportedDialect;
   /** Told each `kind:slug` whose change was installed. */
   materialized: Set<string>;
+  /** The site's default language, which a translations column added here is seeded in. */
+  defaultLocale: string | undefined;
   addMissingColumnsForFields: (
     adapter: DrizzleAdapter,
     logger: Logger,
@@ -424,6 +430,10 @@ async function materializeBuilderKind(
       if (perLanguage) {
         await addMissingCompanionColumns(ctx, {
           builtBy: args.builtBy,
+          // The kind its seed records are kept under: a component's are a field group's.
+          kind: (args.kind === "component"
+            ? "fieldGroup"
+            : args.kind) as I18nTransitionKind,
           slug: ent.slug,
           tableName: before.tableName,
           fields,
@@ -485,15 +495,21 @@ async function addMissingCompanionColumns(
   ctx: MaterializeContext,
   entity: {
     builtBy: ColumnOrigin;
+    /** The entity's kind, which names its seed records. */
+    kind: I18nTransitionKind;
     slug: string;
     tableName: string;
     fields: FieldConfig[];
     status: boolean;
   }
 ): Promise<void> {
-  const { ensureCompanionTable, reconcileCompanionColumns } = await import(
-    "../../domains/i18n/runtime/companion-io"
-  );
+  const [
+    { ensureCompanionTable, reconcileCompanionColumns },
+    { resolveTransitionStore },
+  ] = await Promise.all([
+    import("../../domains/i18n/runtime/companion-io"),
+    import("../../domains/i18n/migration/transition-recorder"),
+  ]);
   let failure: unknown;
   // An entity whose every field was shared has no companion yet, and the reconcile below only
   // brings an existing one up: the first translatable field a plugin adds creates it here.
@@ -532,6 +548,12 @@ async function addMissingCompanionColumns(
       fields: entity.fields as { name: string; type: string }[],
       dialect: ctx.dialect,
       status: entity.status,
+      // Seeded as every start's reconcile seeds it: a translations column added here for a value
+      // already on the main row (a field inside a group with no name, stored there by an earlier
+      // release) takes it as the default language's, its seed recorded owed until it lands.
+      defaultLocale: ctx.defaultLocale,
+      kind: entity.kind,
+      transitionStore: await resolveTransitionStore(ctx.adapter),
     },
     error => {
       reconcileFailure = error;
@@ -581,6 +603,7 @@ async function materializeBuilderChanges(
     schemaRegistry: args.schemaRegistry,
     dialect: args.dialect,
     materialized: args.materialized,
+    defaultLocale: args.defaultLocale,
     addMissingColumnsForFields,
   };
 
