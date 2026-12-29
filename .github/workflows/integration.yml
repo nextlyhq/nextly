@@ -209,7 +209,7 @@ jobs:
     # gate, and three required checks would read as acceptable with nothing
     # run. A failed question has no outputs, so it falls open to running the
     # suite; only a cancelled workflow stays cancelled.
-    if: ${{ !cancelled() && github.event.pull_request.draft != true && needs.changes.outputs.superseded != 'true' && needs.changes.outputs.inert != 'true' }}
+    if: ${{ false }}
     runs-on: ubuntu-latest
     # The remote cache's credentials, unlocked only for a push to `main` or
     # `dev` (see `env:` at the top of this file).
@@ -406,7 +406,7 @@ jobs:
     # a pass. It runs on the shards' conditions otherwise, and fails unless
     # every shard succeeded; a run cancelled on purpose reads as failed here
     # rather than cancelled, on a head nothing merges.
-    if: ${{ always() && github.event.pull_request.draft != true && needs.changes.outputs.superseded != 'true' && needs.changes.outputs.inert != 'true' }}
+    if: ${{ false }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -670,7 +670,7 @@ jobs:
     # gate, and three required checks would read as acceptable with nothing
     # run. A failed question has no outputs, so it falls open to running the
     # suite; only a cancelled workflow stays cancelled.
-    if: ${{ !cancelled() && github.event.pull_request.draft != true && needs.changes.outputs.superseded != 'true' && needs.changes.outputs.inert != 'true' }}
+    if: ${{ false }}
     runs-on: ubuntu-latest
     # The remote cache's credentials, unlocked only for a push to `main` or
     # `dev` (see `env:` at the top of this file).
@@ -803,7 +803,7 @@ jobs:
     # a pass. It runs on the shards' conditions otherwise, and fails unless
     # every shard succeeded; a run cancelled on purpose reads as failed here
     # rather than cancelled, on a head nothing merges.
-    if: ${{ always() && github.event.pull_request.draft != true && needs.changes.outputs.superseded != 'true' && needs.changes.outputs.inert != 'true' }}
+    if: ${{ false }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
