@@ -231,7 +231,7 @@ describe.each(getConfiguredTestDialects())(
         // document fetched again, and waits there until the other has come as
         // far: both have read the request before either spends it.
         await install.ctx.db
-          .update(apps, { metadataExpiresAt: new Date(0) })
+          .update(apps, { metadataExpiresAt: new Date(Date.now() - 60 * 60_000) })
           .where(
             eq(install.ctx.db.table(apps).clientKey, clientKeyOf(CLIENT_ID))
           );

@@ -79,19 +79,14 @@ import { useTranslationReview } from "../workflow/useTranslationReview";
 import { languagesGoingLiveToo, languageStanding } from "./language-standing";
 import {
   heldValue,
-  textLevel,
-  textPerLanguage,
   textsIn,
   type NestedText,
   type TextLevel,
 } from "./nested-text";
 import { NestedTextLevel } from "./NestedTextLevel";
 import { emptyFields } from "./reader-preview";
-import {
-  eligibleSources,
-  shownSource,
-  type SourceFacts,
-} from "./source-eligibility";
+import { shownSource, type SourceFacts } from "./source-eligibility";
+import { pageSources, textLevels } from "./text-sources";
 import {
   translationFields,
   translationFieldsInOneLanguage,
@@ -407,41 +402,6 @@ interface SourcesRead {
 }
 
 /**
- * The page's own answer, for a text the server says no sources of: from the
- * languages' standing, and for a text inside a container, from the same row of
- * the other language; what is recorded of where it came from is the container's.
- */
-function pageSources({
-  facts,
-  nested,
-  readRows,
-}: SourcesRead): Pick<Sources, "valuesAt" | "eligibleFor"> {
-  const containerAt = (path: string) =>
-    nested.find(({ name }) => path.startsWith(`${name}.`));
-  const valuesAt: Sources["valuesAt"] = path => {
-    const container = containerAt(path);
-    return container === undefined
-      ? (facts.values[path] ?? {})
-      : textPerLanguage(
-          container,
-          path,
-          facts.values[container.name] ?? {},
-          readRows()
-        );
-  };
-  const eligibleFor: Sources["eligibleFor"] = path => {
-    const container = containerAt(path);
-    return container === undefined
-      ? eligibleSources(path, facts)
-      : eligibleSources(container.name, {
-          ...facts,
-          values: { [container.name]: valuesAt(path) },
-        });
-  };
-  return { valuesAt, eligibleFor };
-}
-
-/**
  * Each field's sources and the one shown, from the server's list of the texts,
  * the page's source and the translator's own choice for the field. A text
  * inside a container is a field of its own.
@@ -510,26 +470,6 @@ function useFieldSources(
       };
     },
   };
-}
-
-/** The containers that hold something, with the text inside each. */
-function textLevels(
-  nested: readonly TranslationField[],
-  written: DocumentRow,
-  form: TranslationFormState["form"]
-): ReadonlyMap<string, TextLevel> {
-  // The rows as the form has them, which only a read of the document changes.
-  const shown = form.getValues();
-  return new Map(
-    nested.flatMap(container => {
-      // Nothing in every language, and no row or instance to write it in.
-      if (heldValue(container.field, written[container.name]) === null) {
-        return [];
-      }
-      const level = textLevel(container, shown[container.name]);
-      return level === undefined ? [] : [[container.name, level] as const];
-    })
-  );
 }
 
 /** What publishing says of the fields, and the texts inside, left empty. */

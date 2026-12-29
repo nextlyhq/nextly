@@ -110,6 +110,8 @@ import { createCliAdapter } from "../../utils/adapter";
 import { runDbSync } from "../db-sync";
 import { mediaReindexUsageAction } from "../media";
 
+import { changedTables, wholeDatabase } from "./helpers/whole-database";
+
 const POSTS = "reindex_posts";
 const NOTES = "reindex_plugin_notes";
 const SITE = "reindex_site";
@@ -283,53 +285,6 @@ describeEachDialect(
       }
     }, 60_000);
 
-    /** Every table's columns and rows, over a connection of the test's own. */
-    async function whole(): Promise<Map<string, string>> {
-      const adapter = (await createCliAdapter({
-        dialect,
-        databaseUrl: process.env.DATABASE_URL as string,
-      } as never)) as unknown as DrizzleAdapter & {
-        disconnect(): Promise<void>;
-      };
-      const q = (name: string) =>
-        dialect === "mysql" ? `\`${name}\`` : `"${name}"`;
-      const schema = dialect === "mysql" ? "DATABASE()" : "current_schema()";
-      try {
-        const tables = await adapter.executeQuery<{ name: string }>(
-          dialect === "sqlite"
-            ? "SELECT name FROM sqlite_master WHERE type = 'table'"
-            : `SELECT table_name AS name FROM information_schema.tables WHERE table_schema = ${schema}`
-        );
-        const all = new Map<string, string>();
-        for (const { name } of tables) {
-          const rows = await adapter.executeQuery<Record<string, unknown>>(
-            `SELECT * FROM ${q(name)}`
-          );
-          const columns = await adapter.executeQuery(
-            dialect === "sqlite"
-              ? `SELECT name FROM pragma_table_info('${name}')`
-              : `SELECT column_name AS name FROM information_schema.columns WHERE table_schema = ${schema} AND table_name = '${name}' ORDER BY 1`
-          );
-          all.set(
-            name,
-            JSON.stringify([
-              columns,
-              rows.map(row => JSON.stringify(row)).sort(),
-            ])
-          );
-        }
-        return all;
-      } finally {
-        await adapter.disconnect();
-      }
-    }
-
-    /** The tables that differ between two readings of the database. */
-    const changed = (before: Map<string, string>, after: Map<string, string>) =>
-      [...new Set([...before.keys(), ...after.keys()])]
-        .filter(name => before.get(name) !== after.get(name))
-        .sort();
-
     /** Runs the command from `code`, and answers how it ended and which tables changed. */
     async function reindex(
       code: ReturnType<typeof defineConfig>,
@@ -341,7 +296,7 @@ describeEachDialect(
     ) {
       // Started once more on the site's own code, so a first start's writes are not counted.
       await onTheSite(async () => {});
-      const before = await whole();
+      const before = await wholeDatabase(dialect);
       loaded.appConfig = code;
       loaded.config = {
         ...code,
@@ -372,7 +327,7 @@ describeEachDialect(
       return {
         code: codes[0],
         printed: printed.join("\n"),
-        changed: changed(before, await whole()),
+        changed: changedTables(before, await wholeDatabase(dialect)),
       };
     }
 
