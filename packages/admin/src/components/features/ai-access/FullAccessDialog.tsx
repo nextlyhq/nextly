@@ -2,9 +2,11 @@
 
 /**
  * Asked before AI access is set to Full, the one level that lets agents
- * change what is live. Focus opens on Cancel, and the confirm answers nothing
- * for a moment after the dialog opens, so neither a key held down nor the
- * second click of a double click on Full can confirm what was not read.
+ * change what is live. Focus opens on Cancel, and for a moment after the
+ * dialog opens the confirm answers nothing and no press of the mouse moves
+ * the focus. So neither a key held down nor the second click of a double click
+ * on Full can confirm what was not read, or leave the next key press to the
+ * confirm.
  *
  * @module components/features/ai-access/FullAccessDialog
  */
@@ -39,10 +41,19 @@ export function FullAccessDialog({
 }: FullAccessDialogProps): JSX.Element {
   const answers = useRef(false);
   useEffect(() => {
+    // Wherever the second click lands, on the dialog or beside it.
+    const keepFocus = (event: MouseEvent): void => event.preventDefault();
+    const letFocusMove = (): void =>
+      document.removeEventListener("mousedown", keepFocus, true);
+    document.addEventListener("mousedown", keepFocus, true);
     const timer = setTimeout(() => {
       answers.current = true;
+      letFocusMove();
     }, CONFIRM_ANSWERS_AFTER_MS);
-    return () => clearTimeout(timer);
+    return () => {
+      clearTimeout(timer);
+      letFocusMove();
+    };
   }, []);
 
   return (

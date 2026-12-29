@@ -227,6 +227,25 @@ describe("choosing Full", () => {
     expect(change).not.toHaveBeenCalled();
   });
 
+  it.each([
+    ["the confirm", () => confirm()],
+    ["beside the dialog", () => document.body],
+  ])(
+    "keeps the focus on Cancel while the second click of a double click lands on %s",
+    async (_where, under) => {
+      await manageAt("off");
+      vi.useFakeTimers({ shouldAdvanceTime: true });
+      fireEvent.click(radio("Full"));
+      const cancel = within(question()).getByRole("button", { name: "Cancel" });
+      await waitFor(() => expect(document.activeElement).toBe(cancel));
+      // A press moves the focus unless it is prevented, which `mouseDown` answers.
+      expect(fireEvent.mouseDown(under())).toBe(false);
+
+      await wait();
+      expect(fireEvent.mouseDown(under())).toBe(true);
+    }
+  );
+
   it("is saved from the level it was asked about, though another is read meanwhile", async () => {
     read.mockResolvedValueOnce(at("off")).mockResolvedValue(at("read-only"));
     change.mockRejectedValue(
