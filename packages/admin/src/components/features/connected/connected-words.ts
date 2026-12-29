@@ -41,7 +41,8 @@ export const CONNECTED_WORDS = {
   loadingMore: "Loading more…",
   through: "Working through this sign-in",
   unused: "Not used yet",
-  byHand: "Added by hand",
+  noAddress: "No address given",
+  noCollections: "No collections",
   cancel: "Cancel",
   revoking: "Revoking…",
   counting: "Counting what is connected…",
@@ -64,14 +65,23 @@ export function nameOf({ name, kind }: Pick<Connection, "name" | "kind">) {
 const personOf = ({ person }: Pick<Connection, "person">): string =>
   person.you ? "You" : (person.name ?? "Unnamed person");
 
-/** What it may do: in one line, and in what. */
-export function mayOf(connection: Pick<Connection, "may" | "person">): {
+/**
+ * What it may do: in one line, and in what. `nameOf` gives a collection's or
+ * a Single's name as the reader's own Content menu has it, or its address.
+ */
+export function mayOf(
+  connection: Pick<Connection, "may" | "person">,
+  nameOf: (slug: string) => string
+): {
   what: string;
   where: string | null;
 } {
   const { may, person } = connection;
+  const named = may.collections?.map(nameOf).join(", ");
   const where =
-    may.collections === null ? "All collections" : may.collections.join(", ");
+    named === undefined
+      ? "All collections"
+      : named || CONNECTED_WORDS.noCollections;
   switch (may.level) {
     case "person":
       return person.you
@@ -103,10 +113,10 @@ export function madeLine(
       : kind === "agent-key"
         ? `API key, made ${day}`
         : `connected ${day}`;
-  // An app's name is its own claim: it stands with the host that was checked,
-  // or with the word that there is none.
+  // What a plugin connects names itself: it stands with the address that was
+  // given for it, or with the word that there is none.
   const core = ["sign-in", "agent-pass", "agent-key"].includes(kind);
-  const from = address ?? (core ? null : CONNECTED_WORDS.byHand);
+  const from = address ?? (core ? null : CONNECTED_WORDS.noAddress);
   const parts = [
     ...(from === null ? [] : [from]),
     ...(everybody ? [personOf(connection)] : []),

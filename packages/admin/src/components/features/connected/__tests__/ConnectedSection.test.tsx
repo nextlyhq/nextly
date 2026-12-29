@@ -21,14 +21,17 @@ import type {
   ConnectionsEnding,
 } from "@admin/services/connectedApi";
 
-const { sources, list, ending, end, endAll, toastSuccess } = vi.hoisted(() => ({
-  sources: vi.fn(),
-  list: vi.fn(),
-  ending: vi.fn(),
-  end: vi.fn(),
-  endAll: vi.fn(),
-  toastSuccess: vi.fn(),
-}));
+const { menu, sources, list, ending, end, endAll, toastSuccess } = vi.hoisted(
+  () => ({
+    menu: vi.fn(),
+    sources: vi.fn(),
+    list: vi.fn(),
+    ending: vi.fn(),
+    end: vi.fn(),
+    endAll: vi.fn(),
+    toastSuccess: vi.fn(),
+  })
+);
 
 vi.mock("@admin/services/connectedApi", () => ({
   getConnectionSources: sources,
@@ -36,6 +39,10 @@ vi.mock("@admin/services/connectedApi", () => ({
   getConnectionsEnding: ending,
   endConnection: end,
   endAllConnections: endAll,
+}));
+vi.mock("@admin/services/collectionApi", async importOriginal => ({
+  ...(await importOriginal<object>()),
+  fetchContentMenu: menu,
 }));
 vi.mock("@admin/hooks/queries/useAuthSession", () => ({
   useAuthSession: () => ({ data: { isAuthenticated: true } }),
@@ -161,6 +168,7 @@ beforeEach(() => {
   sources.mockResolvedValue({ everybody: true, sources: [SIGN_INS, KEYS] });
   list.mockImplementation(async (source: string) => all(rows[source] ?? []));
   ending.mockResolvedValue(counted());
+  menu.mockResolvedValue({ collections: [], singles: [], groups: [] });
 });
 afterEach(() => {
   vi.useRealTimers();
@@ -251,7 +259,7 @@ describe("the list", () => {
     ).toBeNull();
   });
 
-  it("shows an app's name with the host that was checked, or says it was added by hand", async () => {
+  it("shows a name with the address it was given, or says that there is none", async () => {
     sources.mockResolvedValue({ everybody: true, sources: [APPS] });
     const app = { kind: "app", source: APPS.source };
     const may = { level: "draft" as const, collections: ["posts", "pages"] };
@@ -267,7 +275,80 @@ describe("the list", () => {
     expect(claude).toHaveTextContent("Read, and write drafts");
     expect(claude).toHaveTextContent("posts, pages");
     const bot = screen.getByText("Menu bot").closest("li");
-    expect(bot).toHaveTextContent("Added by hand · Sara Malik · connected");
+    expect(bot).toHaveTextContent("No address given · Sara Malik · connected");
+  });
+
+  it("names collections and Singles as the reader's own menu does, and one it lacks by its address", async () => {
+    menu.mockResolvedValue({
+      collections: [
+        { name: "posts", label: "Blog post", labels: { plural: "Blog posts" } },
+      ],
+      singles: [{ slug: "hours", label: "Opening hours" }],
+      groups: [],
+    });
+    sources.mockResolvedValue({ everybody: true, sources: [APPS] });
+    rows = {
+      [APPS.source]: [
+        row({
+          id: "a",
+          kind: "app",
+          source: APPS.source,
+          name: "Menu bot",
+          may: { level: "read", collections: ["posts", "hours", "secret-one"] },
+        }),
+      ],
+    };
+    show();
+    const bot = (await screen.findByText("Menu bot")).closest("li");
+    await waitFor(() =>
+      expect(bot).toHaveTextContent("Blog posts, Opening hours, secret-one")
+    );
+  });
+
+  it("says so when it may work in no collection", async () => {
+    sources.mockResolvedValue({ everybody: true, sources: [APPS] });
+    rows = {
+      [APPS.source]: [
+        row({
+          id: "a",
+          kind: "app",
+          source: APPS.source,
+          name: "Menu bot",
+          may: { level: "read", collections: [] },
+        }),
+      ],
+    };
+    show();
+    const bot = (await screen.findByText("Menu bot")).closest("li");
+    expect(bot).toHaveTextContent("Read onlyNo collections");
+  });
+
+  it("keeps two parts of one title apart, whatever the title", async () => {
+    const wrong = vi.spyOn(console, "error").mockImplementation(() => {});
+    const twin = (source: string) => ({
+      ...APPS,
+      source,
+      title: CONNECTED_WORDS.computers,
+      about: null,
+    });
+    sources.mockResolvedValue({
+      everybody: true,
+      sources: [twin("@acme/one:apps"), twin("@acme/two:apps")],
+    });
+    rows = {
+      "@acme/one:apps": [
+        row({ id: "a", kind: "app", source: "@acme/one:apps", name: "First" }),
+      ],
+    };
+    show();
+    expect(await screen.findByText("First")).toBeVisible();
+    expect(
+      screen.getAllByRole("heading", { name: CONNECTED_WORDS.computers })
+    ).toHaveLength(2);
+    // The empty one is a plugin's, so it doesn't speak of signing in.
+    expect(await screen.findByText(CONNECTED_WORDS.none)).toBeVisible();
+    expect(wrong).not.toHaveBeenCalled();
+    wrong.mockRestore();
   });
 
   it("shows a plugin's own line under its heading, and none where it gives none", async () => {

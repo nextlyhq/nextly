@@ -39,8 +39,13 @@ import { RevokeAllDialog, RevokeOneDialog } from "./RevokeDialogs";
 /** The command that signs a computer in. */
 const Login = (): JSX.Element => <code>nextly login</code>;
 
+/** The part of core's own sources; a source's name holds a colon. */
+const COMPUTERS = "computers";
+
 /** One heading of the list, and the sources that stand under it. */
 interface Part {
+  /** One name for each part: its source's, or `computers` for core's own. */
+  name: string;
   title: string;
   about: ReactNode;
   sources: ConnectionSource[];
@@ -55,6 +60,7 @@ function partsOf(sources: readonly ConnectionSource[]): Part[] {
       ? []
       : [
           {
+            name: COMPUTERS,
             title: CONNECTED_WORDS.computers,
             about: (
               <>
@@ -68,6 +74,7 @@ function partsOf(sources: readonly ConnectionSource[]): Part[] {
     ...sources
       .filter(each => !core.includes(each.source))
       .map(each => ({
+        name: each.source,
         title: each.title,
         about: each.about,
         sources: [each],
@@ -150,7 +157,7 @@ export function ConnectedSection({
         <div className="overflow-hidden rounded-lg border border-border bg-card">
           {partsOf(parts.data.sources).map((part, at) => (
             <PartOfList
-              key={part.title}
+              key={part.name}
               part={part}
               first={at === 0}
               everybody={everybody}
@@ -246,7 +253,7 @@ function PartOfList({
       ))}
       {none ? (
         <p className="px-4 pb-3 text-sm text-muted-foreground">
-          {part.title === CONNECTED_WORDS.computers ? (
+          {part.name === COMPUTERS ? (
             <>
               {sentence[0]} <Login />
               {everybody ? " " : ""}

@@ -11,6 +11,7 @@ import { Button } from "@nextlyhq/ui";
 import type { JSX } from "react";
 
 import { useAdminDateFormatter } from "@admin/hooks/useAdminDateFormatter";
+import { useContentNames } from "@admin/hooks/useContentNames";
 import { displayCalendarDay } from "@admin/lib/dates/format";
 import type { Connection } from "@admin/services/connectedApi";
 
@@ -84,8 +85,12 @@ function Line({
 }: ConnectionRowProps & { through: boolean }): JSX.Element {
   const { formatDate } = useAdminDateFormatter();
   const used = useUsedLine();
+  const contentName = useContentNames();
   const name = nameOf(connection);
-  const may = mayOf(connection);
+  const may = mayOf(connection, slug => {
+    const collection = contentName("collection", slug);
+    return collection === slug ? contentName("single", slug) : collection;
+  });
   const day = formatDate(connection.madeAt, {
     year: "numeric",
     month: "short",
