@@ -176,8 +176,6 @@ export interface RecordNoticeInput<TData> {
    * The person whose act this reports, if a person's: they are not told of
    * their own act, whatever the kind. `null` or absent for the site's own
    * work, such as a scheduled run.
-   *
-   * @experimental
    */
   actor?: string | null;
   /**
@@ -209,28 +207,24 @@ export interface RecordNoticeInput<TData> {
   keepStanding?: (standing: TData) => boolean;
 }
 
-/** One alert for everyone its kind's audience reaches. @experimental */
+/** One alert for everyone its kind's audience reaches. */
 export type RecordForAudienceInput<TData> = Omit<
   RecordNoticeInput<TData>,
   "userId" | "kind"
 > & { kind: OperationalNoticeKind<TData> };
 
-/** One person's write of an alert recorded for an audience. @experimental */
+/** One person's write of an alert recorded for an audience. */
 export type AudienceRecordResult = RecordNoticeResult & { userId: string };
 
 /**
  * What fixing an alert writes through: a read of its open items and a
  * counted update. The adapter and its transactions both have it.
- *
- * @experimental
  */
 export type NoticesCloser = Pick<NoticesWriter, "select" | "updateCount">;
 
 /**
  * An open alert as it was read, by its last write time: what a close that
  * must not outrun a newer report of the same problem asks for again.
- *
- * @experimental
  */
 export interface OpenAlertAsRead {
   id: string;
@@ -246,8 +240,6 @@ export interface RecordNoticeResult {
   id: string | null;
   /**
    * True when an existing notice was replaced by a changed repeat.
-   *
-   * @experimental
    */
   replaced?: boolean;
 }
@@ -280,31 +272,25 @@ export interface NoticeView {
   /**
    * When it was last written: a changed repeat moves it here. The list is in
    * this order.
-   *
-   * @experimental
    */
   updatedAt: Date;
   readAt: Date | null;
-  /** Its tab: `activity` is For you, `operational` Alerts. @experimental */
+  /** Its tab: `activity` is For you, `operational` Alerts. */
   intent: NoticeIntent;
-  /** An alert of a critical kind. @experimental */
+  /** An alert of a critical kind. */
   critical: boolean;
-  /** When an alert was fixed; `null` while open, and on activity. @experimental */
+  /** When an alert was fixed; `null` while open, and on activity. */
   resolvedAt: Date | null;
-  /** When the person marked it Done. @experimental */
+  /** When the person marked it Done. */
   doneAt: Date | null;
   /**
    * The group this row stands for, with how many live items it holds, or
    * `null` for an item alone.
-   *
-   * @experimental
    */
   group: { key: string; count: number } | null;
   /**
    * The plugin its kind comes from, as the admin names it, or `null` for one
    * of core's.
-   *
-   * @experimental
    */
   source: NoticeSource | null;
 }
@@ -319,8 +305,6 @@ export interface NoticePage {
 
 /**
  * The Inbox's counts in one answer.
- *
- * @experimental
  */
 export interface InboxCounts {
   /**
@@ -339,8 +323,6 @@ export interface InboxCounts {
 /**
  * What a person's read may narrow to beyond the filter: one kind (the Inbox
  * page's kind filter). A group (the filter's `group`) is read with it.
- *
- * @experimental
  */
 export interface NoticeKindScope {
   /** Only this kind's items; a kind the person may not see reads as empty. */
@@ -350,8 +332,6 @@ export interface NoticeKindScope {
 /**
  * A kind a person may receive, as the Inbox page's kind filter offers it: its
  * key, its label, and the view its items are listed in.
- *
- * @experimental
  */
 export interface ReceivableNoticeKind {
   key: string;
@@ -408,8 +388,6 @@ function identityOf(
  * Whether this person may see a kind's items now: its audience's permission,
  * where it names one, and its own `visible`. Each narrows; neither widens. The
  * list, the counts, the marks and the email all ask this one question.
- *
- * @experimental
  */
 export async function kindVisibleTo(
   kind: NoticeKind<unknown>,
@@ -499,8 +477,6 @@ export class NoticesService {
    * `nextly migrate` adds, can't be read; on PostgreSQL that fails `tx`, so
    * run it where the failure is contained (a savepoint) and read a throw as
    * "not ready".
-   *
-   * @experimental
    */
   async readyWithin(tx: NoticesWriter): Promise<true> {
     if (this.tableKnownPresent) return true;
@@ -628,7 +604,6 @@ export class NoticesService {
    *
    * @returns each person's write, with whom it was for, in no particular
    *   order
-   * @experimental
    */
   // Public API for a kind that declares an audience, such as the email check's.
   async recordForAudience<TData>(
@@ -669,7 +644,6 @@ export class NoticesService {
    * transaction where it has one.
    *
    * @returns how many alerts this call fixed
-   * @experimental
    */
   async resolve<TData>(
     input: {
@@ -679,8 +653,6 @@ export class NoticesService {
       /**
        * Every occurrence but this one: for an area whose problem is one
        * standing item at a time, closing the ones a newer report replaced.
-       *
-       * @experimental
        */
       exceptOccurrence?: string;
     },
@@ -856,8 +828,6 @@ export class NoticesService {
    * while the table does not exist yet. Subjects are matched exactly, so two
    * that differ only in case, which MySQL's usual collation compares as
    * equal, are never taken for each other.
-   *
-   * @experimental
    */
   async openAlerts<TData>(
     kind: OperationalNoticeKind<TData>,
@@ -888,7 +858,6 @@ export class NoticesService {
    * after it) stays open.
    *
    * @returns how many alerts this call fixed
-   * @experimental
    */
   async resolveIfUnchanged(
     alerts: readonly OpenAlertAsRead[]
@@ -1134,8 +1103,6 @@ export class NoticesService {
    * what the Inbox page's kind filter offers. Decided by the same rule as
    * every read and mark ({@link kindVisibleTo}), so the filter never offers a
    * kind whose items the person would not be shown.
-   *
-   * @experimental
    */
   async kinds(userId: string): Promise<ReceivableNoticeKind[]> {
     // Only kinds shown in their Inbox: one turned off in the app would only
@@ -1156,8 +1123,6 @@ export class NoticesService {
    * This person's notification settings: one row per kind they may receive,
    * in the order kinds were registered, with their two switches, the kind's
    * defaults, how its email goes, what is locked, and the site's own switch.
-   *
-   * @experimental
    */
   async settingsOf(
     userId: string,
@@ -1173,7 +1138,6 @@ export class NoticesService {
    * forbid (Email on a kind never emailed, both off on a critical one).
    *
    * @returns the kind's row as it now stands
-   * @experimental
    */
   async updateSetting(
     userId: string,
@@ -1196,7 +1160,6 @@ export class NoticesService {
    * Every one of this person's kinds back at its defaults.
    *
    * @returns how many stored choices were removed
-   * @experimental
    */
   async resetSettings(userId: string): Promise<number> {
     return this.settings.reset(userId);
@@ -1207,8 +1170,6 @@ export class NoticesService {
    * the kind's site switch over its email, where it has one, is not off
    * (such as "Email system alerts"). What a notice's email asks as it is
    * sent, so turning either off stops one already queued.
-   *
-   * @experimental
    */
   async emailWanted(
     userId: string,
@@ -1227,8 +1188,6 @@ export class NoticesService {
    * the button would point at nothing. It keeps its read state all the same.
    * `total` is For you's unread plus the unread open alerts; a group never
    * spans the two tabs, so each is counted once.
-   *
-   * @experimental
    */
   async counts(userId: string): Promise<InboxCounts> {
     // Settled first, so a person who turned every kind off still closes
@@ -1312,7 +1271,6 @@ export class NoticesService {
    * see now; an id that is someone else's, or already unread, changes nothing.
    *
    * @returns how many notices this call made unread.
-   * @experimental
    */
   async markUnread(input: { userId: string; ids: string[] }): Promise<number> {
     if (input.ids.length === 0) return 0;
@@ -1329,7 +1287,6 @@ export class NoticesService {
    * The same reach as `markRead` otherwise.
    *
    * @returns how many notices this call marked Done.
-   * @experimental
    */
   async markDone(input: { userId: string; ids: string[] }): Promise<number> {
     if (input.ids.length === 0) return 0;
@@ -1369,7 +1326,6 @@ export class NoticesService {
    * Bring this person's named Done notices back to their tab.
    *
    * @returns how many notices this call brought back.
-   * @experimental
    */
   async markUndone(input: { userId: string; ids: string[] }): Promise<number> {
     if (input.ids.length === 0) return 0;
@@ -1479,8 +1435,6 @@ export class NoticesService {
    * Settle this person's open alerts as a read of their Inbox does
    * ({@link settleOpenAlerts}): for an email about to tell them of an alert,
    * so it tells only of what their Inbox would still show open.
-   *
-   * @experimental
    */
   async settleAlertsOf(userId: string): Promise<void> {
     await this.settleOpenAlerts(userId);

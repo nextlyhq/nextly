@@ -700,6 +700,7 @@ exports[`plugin-sdk public export surface > \`.\` (index) surface is unchanged 1
   "AiAppPassResult (type)",
   "AiAppPassTokens (type)",
   "AiAppPasses (type)",
+  "AnyNoticeKind (type)",
   "AnyWidget (type)",
   "AttentionCount (type)",
   "AttentionItem (type)",
