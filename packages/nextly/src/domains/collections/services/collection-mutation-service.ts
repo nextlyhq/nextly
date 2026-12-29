@@ -896,7 +896,6 @@ import {
   refuseOnEarlierSnapshot,
   type WhenHeld,
 } from "./entry-write-hold";
-import { applyOwnFieldRules } from "./kept-back";
 import { languageSetKey, languageSetsToAsk } from "./language-sets";
 import { publishCallerOf, publishGate, type PublishPart } from "./publish-gate";
 import {
@@ -3520,8 +3519,6 @@ export class CollectionMutationService extends BaseService {
       authenticatedScope?: AuthenticatedScope;
       /** The language the write is made in. */
       locale?: string;
-      /** The write's own context, by which its caller asks what it kept back (`askKeptBack`). */
-      context?: Record<string, unknown>;
     };
     executor?: unknown;
     /** The caller's transaction, whose `executor` it is, for a write made inside one. */
@@ -3600,21 +3597,18 @@ export class CollectionMutationService extends BaseService {
       // The entry's own rules, in the same judgment: a group is written whole,
       // so a denied child of one keeps its stored value rather than clearing.
       ownRules: (document, entry) =>
-        applyOwnFieldRules(
-          {
-            kind: "collection",
-            slug: args.collectionName,
-            data: document,
-            operation: "update",
-            user: args.params.user,
-            authenticatedScope: args.params.authenticatedScope,
-            overrideAccess: args.params.overrideAccess,
-            id: args.storedId,
-            grants,
-            entry,
-          },
-          args.params.context
-        ),
+        applyFieldWriteAccess({
+          kind: "collection",
+          slug: args.collectionName,
+          data: document,
+          operation: "update",
+          user: args.params.user,
+          authenticatedScope: args.params.authenticatedScope,
+          overrideAccess: args.params.overrideAccess,
+          id: args.storedId,
+          grants,
+          entry,
+        }),
     });
   }
 

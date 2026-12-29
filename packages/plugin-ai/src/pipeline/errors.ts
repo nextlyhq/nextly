@@ -233,10 +233,10 @@ export function resultTargetUnavailable(
   );
 }
 
-/** The task would write its draft into a field the site never shows AI. */
+/** The task would write its draft into a field the site never shows AI, or shows it in part. */
 export function draftFieldHeldBack(task: string, field: string): NextlyError {
   return NextlyError.invalidInput({
-    message: `The AI task "${task}" can't write "${field}": this site holds that field back from AI. Nothing was sent to a model, and nothing was written.`,
+    message: `The AI task "${task}" can't write "${field}": this site holds that field, or something in it, back from AI. Nothing was sent to a model, and nothing was written.`,
     logContext: { reason: "ai-draft-field-held-back", task },
   });
 }

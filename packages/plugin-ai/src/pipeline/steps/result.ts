@@ -5,7 +5,7 @@ import {
   imageInputUnavailable,
   resultTargetUnavailable,
 } from "../errors";
-import { declaredFieldsToSend, rulesFor } from "../never-send";
+import { fieldToSend, rulesFor } from "../never-send";
 import type { PipelineSite } from "../site";
 import type { HandedAnswer, PipelineRun, PipelineTask } from "../types";
 
@@ -22,7 +22,9 @@ const TARGET_NAMES: Record<AITaskResultTarget, string> = {
  * Refuses a run whose result can't be kept where its task says, before
  * anything is read or sent: it must not spend. A suggestion can't be kept by
  * this version, nor a draft on a Nextly that hands the run no place for one,
- * nor a draft in a field the site holds back from AI.
+ * nor a draft in a field the site holds back from AI, or holds a part of back:
+ * the model isn't told of that part, and a result written without it would
+ * take it away.
  */
 export async function checkResultTarget(
   run: PipelineRun,
@@ -40,7 +42,12 @@ export async function checkResultTarget(
     await site.neverSend(),
     await site.collectionFacts(collection)
   );
-  if (declaredFieldsToSend([field], rules).send.length === 0) {
+  const { leftOut } = fieldToSend(
+    field,
+    request.draft.entry[field] ?? null,
+    rules
+  );
+  if (rules.holdsSubmissions || leftOut.length > 0) {
     throw draftFieldHeldBack(named, field);
   }
 }

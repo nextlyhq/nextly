@@ -59,14 +59,27 @@ describe("a result kept as a draft", () => {
     }
   });
 
-  it("is refused in a field the site holds back from AI, and taken in another", async () => {
-    const site = siteWith({}, [{ collection: "posts", field: "notes" }]);
-    await expect(
-      checkResultTarget(await runOf(drafting, draftOn(POST), "notes"), site)
-    ).rejects.toMatchObject({ code: "INVALID_INPUT" });
-    await expect(
-      checkResultTarget(await runOf(drafting, draftOn(POST)), site)
-    ).resolves.toBeUndefined();
+  it("is refused in a field the site holds back from AI, whole or in part, and taken in another", async () => {
+    const site = siteWith({}, [
+      { collection: "posts", field: "notes" },
+      { collection: "posts", field: "links.owner" },
+    ]);
+    const entry = {
+      ...POST,
+      settings: { theme: "dark", apiKey: "sk-in-a-group" },
+      links: [{ label: "Home", owner: "someone" }],
+      plain: { theme: "dark" },
+    };
+    for (const field of ["notes", "settings", "links"]) {
+      await expect(
+        checkResultTarget(await runOf(drafting, draftOn(entry), field), site)
+      ).rejects.toMatchObject({ code: "INVALID_INPUT" });
+    }
+    for (const field of ["title", "plain", "neverSet"]) {
+      await expect(
+        checkResultTarget(await runOf(drafting, draftOn(entry), field), site)
+      ).resolves.toBeUndefined();
+    }
   });
 
   it("tells the model of the entry the draft is saved over, the declared fields only", async () => {

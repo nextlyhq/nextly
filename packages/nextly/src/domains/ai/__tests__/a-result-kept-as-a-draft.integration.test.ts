@@ -119,6 +119,19 @@ const fields = () => [
       text({ name: "note", access: { update: no } }),
     ],
   }),
+  // A row holding "kept" may not be taken away.
+  repeater({
+    name: "steps",
+    fields: [
+      text({ name: "label" }),
+      text({
+        name: "mark",
+        access: {
+          update: ({ data }: { data?: Doc }) => data?.mark !== "kept",
+        },
+      }),
+    ],
+  }),
   fieldGroup({ name: "card", component: CARD }),
 ];
 
@@ -321,6 +334,82 @@ describeEachDialect("an AI result kept as a draft", dialect => {
       expect(kept).toEqual({ keptBack: ["items.price"] });
       expect(await draft(POSTS, id)).toMatchObject({
         items: [{ label: "B", price: "1" }],
+      });
+    });
+  });
+
+  it("saves the rest where a stored row never had a value new rows need", async () => {
+    const id = await make(POSTS, {
+      items: [{ label: "A" }, { label: "B", price: "1" }],
+    });
+    const rows = (await draft(POSTS, id)).items as Doc[];
+    answer = [
+      { ...rows[0], label: "Changed" },
+      { ...rows[1], price: "2" },
+    ];
+    const { draft: kept } = await run({
+      collection: POSTS,
+      id,
+      field: "items",
+    });
+    expect(kept).toEqual({ keptBack: ["items.price"] });
+    expect(await draft(POSTS, id)).toMatchObject({
+      items: [{ label: "Changed" }, { label: "B", price: "1" }],
+    });
+  });
+
+  describe("puts back, and names", () => {
+    const steps = [
+      { label: "One", mark: "kept" },
+      { label: "Two", mark: "free" },
+    ];
+
+    it("a row the person may not take away, beside a change they may make", async () => {
+      const id = await make(POSTS, { steps });
+      const rows = (await draft(POSTS, id)).steps as Doc[];
+      answer = [{ ...rows[1], label: "Changed" }];
+      const { draft: kept } = await run({
+        collection: POSTS,
+        id,
+        field: "steps",
+      });
+      expect(kept).toEqual({ keptBack: ["steps"] });
+      const after = (await draft(POSTS, id)).steps as Doc[];
+      expect(after.map(row => row.label).sort()).toEqual(["Changed", "One"]);
+    });
+
+    it("a group's part the person may not take away", async () => {
+      const id = await make(POSTS, { seo: { words: "old", locked: "mine" } });
+      answer = { words: "new" };
+      const { draft: kept } = await run({
+        collection: POSTS,
+        id,
+        field: "seo",
+      });
+      expect(kept).toEqual({ keptBack: ["seo.locked"] });
+      expect(await draft(POSTS, id)).toMatchObject({
+        seo: { words: "new", locked: "mine" },
+      });
+    });
+
+    it("either where it was all the result changed, saving nothing", async () => {
+      const id = await make(POSTS, {
+        steps: steps.slice(0, 1),
+        seo: { words: "old", locked: "mine" },
+      });
+      answer = [];
+      expect(
+        await refusedRun(() => run({ collection: POSTS, id, field: "steps" }))
+      ).toMatchObject({
+        message:
+          "You may not change steps, and nothing else was left to save. Nothing was saved.",
+      });
+      answer = { words: "old" };
+      expect(
+        await refusedRun(() => run({ collection: POSTS, id, field: "seo" }))
+      ).toMatchObject({
+        message:
+          "You may not change seo.locked, and nothing else was left to save. Nothing was saved.",
       });
     });
   });
