@@ -19,6 +19,7 @@ import {
   eq,
   getColumns,
   type Column,
+  type SQL,
   type Table,
 } from "drizzle-orm";
 
@@ -34,14 +35,49 @@ interface JoiningDb {
   };
 }
 
+/** The rows of a table under a second name, and how each is found by its key. */
+export interface RowsByKey {
+  readonly rows: Table;
+  /** The rows' columns, by property name, as a read of the table selects them. */
+  readonly columns: Record<string, Column>;
+  readonly on: SQL;
+}
+
 /**
- * `plain`, a read of every column of `table` that is about to be sorted, or
- * the same read with its rows joined to their keys. It stays as it is:
+ * `table` under the second name a sorted read takes its rows from, or
+ * undefined where the read takes them from the table alone:
  *
  * - on a server that sorts JSON of any size, or isn't known yet;
  * - where the table holds no JSON;
  * - where the read takes a lock, which is on the rows the table alone gives it;
  * - where no one column is the table's key.
+ */
+export function rowsByKey(
+  table: unknown,
+  adapter: ReadingAdapter
+): RowsByKey | undefined {
+  if (adapter.getCapabilities().sortsJsonInMemory !== true) return undefined;
+  if (readLocksRows(adapter)) return undefined;
+  const sorted = table as Table;
+  const own = Object.entries<Column>(getColumns(sorted));
+  const [key, ...others] = own.filter(([, column]) => column.primary);
+  if (
+    key === undefined ||
+    others.length > 0 ||
+    !own.some(([, column]) => column.getSQLType() === "json")
+  ) {
+    return undefined;
+  }
+  const rows = aliasedTable(sorted, ROWS);
+  const columns: Record<string, Column> = getColumns(rows);
+  const [name, id] = key;
+  return { rows, columns, on: eq(columns[name]!, id) };
+}
+
+/**
+ * `plain`, a read of every column of `table` that is about to be sorted, or
+ * the same read with its rows joined to their keys, where {@link rowsByKey}
+ * gives them.
  *
  * Sort by something other than the key first: led by the key, the read has its
  * order from the key's index and sorts nothing.
@@ -52,23 +88,10 @@ export function sortedByKeys<Q>(
   table: unknown,
   adapter: ReadingAdapter
 ): Q {
-  if (adapter.getCapabilities().sortsJsonInMemory !== true) return plain;
-  if (readLocksRows(adapter)) return plain;
-  const sorted = table as Table;
-  const columns = Object.entries<Column>(getColumns(sorted));
-  const [key, ...others] = columns.filter(([, column]) => column.primary);
-  if (
-    key === undefined ||
-    others.length > 0 ||
-    !columns.some(([, column]) => column.getSQLType() === "json")
-  ) {
-    return plain;
-  }
-  const rows = aliasedTable(sorted, ROWS);
-  const selected: Record<string, Column> = getColumns(rows);
-  const [name, id] = key;
+  const apart = rowsByKey(table, adapter);
+  if (apart === undefined) return plain;
   return (db as JoiningDb)
-    .select(selected)
-    .from(sorted)
-    .leftJoin(rows, eq(selected[name]!, id)) as Q;
+    .select(apart.columns)
+    .from(table as Table)
+    .leftJoin(apart.rows, apart.on) as Q;
 }
