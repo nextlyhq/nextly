@@ -1,4 +1,3 @@
-// @vitest-environment jsdom
 /**
  * The plugin's own script on a page drawing one of its forms, run in a
  * document: what it does before Google's or Cloudflare's script has loaded,
@@ -11,6 +10,7 @@ import { CHOICE_SCRIPT } from "./choice-script";
 import { CONDITION_SCRIPT } from "./condition-script";
 import { PREFILL_SCRIPT } from "./prefill-script";
 import { UPLOAD_SCRIPT } from "./upload-script";
+import "./page-window.test-setup";
 
 // A browser runs the module once per page; these tests run it once per test
 // in one document. Each run's observer is recorded so it stops with its test,
