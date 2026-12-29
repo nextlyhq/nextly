@@ -36,6 +36,11 @@ export type ItemPlace =
  * The place of the text at `path`: a row of the field set by its name, else
  * the container the server's unit of that path starts in. Undefined where
  * neither holds it, such as a field with an editor of its own.
+ *
+ * Where the units no longer list the path (the text's row was removed, or a
+ * fresh read left it out), the container is the one the path itself starts
+ * with, so an item being written keeps its form, and its words, through the
+ * read that dropped it.
  */
 export function placeOf(
   set: TranslationFieldSet,
@@ -44,14 +49,30 @@ export function placeOf(
 ): ItemPlace | undefined {
   const row = set.rows.find(candidate => candidate.name === path);
   if (row !== undefined) return { kind: "row", row };
+  const container = containerOf(set, units, path);
+  return container === undefined ? undefined : { kind: "inside", container };
+}
+
+/** The container the text at `path` is inside, by its unit, else by its path. */
+function containerOf(
+  set: TranslationFieldSet,
+  units: readonly TranslationUnit[],
+  path: string
+): TranslationField | undefined {
   const unit = units.find(candidate => candidate.path === path);
+  if (unit === undefined) {
+    // A unit's path names its container first, then a row (`#`) or a field
+    // (`.`) inside it.
+    return set.nested.find(
+      ({ name }) => path.startsWith(`${name}#`) || path.startsWith(`${name}.`)
+    );
+  }
   // A text inside a container is addressed from the container down: one step
   // alone is a field, not a text inside one.
-  if (unit === undefined || unit.address.length < 2) return undefined;
+  if (unit.address.length < 2) return undefined;
   const first = unit.address[0];
   if (first === undefined || !("field" in first)) return undefined;
-  const container = set.nested.find(({ name }) => name === first.field);
-  return container === undefined ? undefined : { kind: "inside", container };
+  return set.nested.find(({ name }) => name === first.field);
 }
 
 /** The level `level` with only what leads to the text at `path`, or none. */
@@ -82,9 +103,12 @@ export function nestedTextOf(
 }
 
 /** The note a field's schema gives it, or undefined where it gives none. */
-export function noteOf(field: FieldConfig): string | undefined {
-  const note = (field as { admin?: { description?: unknown } }).admin
-    ?.description;
+export function noteOf(
+  text: { field: FieldConfig } | undefined
+): string | undefined {
+  const note = (
+    text?.field as { admin?: { description?: unknown } } | undefined
+  )?.admin?.description;
   return typeof note === "string" && note.trim() !== "" ? note : undefined;
 }
 
@@ -93,7 +117,7 @@ export function noteOf(field: FieldConfig): string | undefined {
  * queue's column says once, beside the text, as the queue is designed.
  */
 export function withoutNote(field: FieldConfig): FieldConfig {
-  if (noteOf(field) === undefined) return field;
+  if (noteOf({ field }) === undefined) return field;
   const admin = (field as { admin?: Record<string, unknown> }).admin;
   return { ...field, admin: { ...admin, description: undefined } };
 }

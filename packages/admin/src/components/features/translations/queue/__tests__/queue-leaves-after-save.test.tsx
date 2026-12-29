@@ -246,6 +246,32 @@ describe("a save that moves the run on", () => {
     ).toBeNull();
   });
 
+  it("reaches the next field when Skip's unsaved words are discarded, asking once", async () => {
+    await openTheRun(() => ({
+      items: [queueItem(FIRST), queueItem(SECOND)],
+      meta: { total: 2, limit: 50 },
+    }));
+    const group = await screen.findByRole("group", { name: "Title" });
+    const input = within(group).getByRole("textbox", { name: "Title" });
+    await userEvent.clear(input);
+    await userEvent.type(input, "Borrador");
+    await userEvent.click(screen.getByRole("button", { name: "Skip" }));
+
+    // The queue asks, and its Discard is the only answer the move needs: the
+    // item's own guard is told the question was answered, and does not ask it
+    // again as the address moves.
+    const ask = await screen.findByRole("alertdialog", {
+      name: "Leave with unsaved changes?",
+    });
+    await userEvent.click(within(ask).getByRole("button", { name: "Discard" }));
+    await waitFor(() =>
+      expect(window.location.search).toContain(`pages%3A${SECOND.id}`)
+    );
+    await screen.findByRole("form", { name: "Again, Spanish translation" });
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    expect(api.update).not.toHaveBeenCalled();
+  });
+
   it("reaches the next field after Save anyway too", async () => {
     const { parseApiError } = await import("@admin/lib/api/parseApiError");
     // Someone saved the document after it was read: the first save is

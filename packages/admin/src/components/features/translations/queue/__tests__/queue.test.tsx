@@ -747,6 +747,151 @@ describe("the queue's item", () => {
     expect(Object.keys(payload)).not.toContain("title");
   });
 
+  describe("a text inside a repeater, as its item", () => {
+    const FINGERPRINT = "f".repeat(64);
+    const slides = (captions: { a?: string | null; b?: string | null }) =>
+      Object.entries(captions).map(([id, caption]) => ({ id, caption }));
+    const caption = (id: string) => ({
+      address: [{ field: "slides" }, { row: id }, { field: "caption" }],
+      path: `slides#${id}.caption`,
+      canEdit: true,
+      sources: [
+        { locale: "en", value: `Listed ${id}`, fingerprint: FINGERPRINT },
+      ],
+      suggestion: null,
+    });
+    const nestedItem = {
+      ...ITEM,
+      field: "slides#b.caption",
+      fieldLabel: "Slides › Caption",
+      state: "missing",
+    };
+    const serve = (captions: { a?: string | null; b?: string | null }) => {
+      const written = { ...WRITTEN, slides: slides(captions) };
+      const live = {
+        ...LIVE,
+        slides: written.slides,
+        _allLocales: {
+          ...LIVE._allLocales,
+          slides: { en: slides({ a: "One", b: "Two" }), es: written.slides },
+        },
+      };
+      api.findByID.mockImplementation(
+        (_slug: string, _id: string, read: { everyLanguage?: boolean }) =>
+          Promise.resolve(read.everyLanguage ? live : written)
+      );
+    };
+    beforeEach(() => {
+      schemas.collection = {
+        ...COLLECTION,
+        fields: [
+          ...COLLECTION.fields,
+          {
+            name: "slides",
+            type: "repeater",
+            label: "Slides",
+            labels: { singular: "Slide", plural: "Slides" },
+            fields: [{ name: "caption", type: "text", label: "Caption" }],
+          },
+        ],
+      };
+      serve({ a: "Uno", b: null });
+      api.entryUnits.mockResolvedValue([...UNITS, caption("a"), caption("b")]);
+    });
+    const draw = async (
+      onSaved = vi.fn(),
+      queryClient = new QueryClient({
+        defaultOptions: { queries: { retry: false } },
+      })
+    ) => {
+      const { QueueItem } = await import("../QueueItem");
+      renderWithProviders(
+        <QueueItem
+          item={nestedItem}
+          target={{ code: "es", label: "Spanish", rtl: false }}
+          defaultLocale="en"
+          onSaved={onSaved}
+          onSkipped={() => {}}
+          onDirtyChange={() => {}}
+        />,
+        { queryClient }
+      );
+      const text = await screen.findByRole("group", {
+        name: "Slide 2, Caption",
+      });
+      return within(text).getByRole("textbox");
+    };
+
+    it("stays, and says nothing was saved, where a text was typed and put back", async () => {
+      const onSaved = vi.fn();
+      const box = await draw(onSaved);
+      await userEvent.type(box, "Dos");
+      await userEvent.clear(box);
+      await userEvent.click(
+        screen.getByRole("button", { name: "Save and next" })
+      );
+      expect(
+        await screen.findByText(/^Nothing was changed, so nothing was saved/)
+      ).toBeInTheDocument();
+      expect(onSaved).not.toHaveBeenCalled();
+      expect(api.update).not.toHaveBeenCalled();
+    });
+
+    it("keeps the words typed where a fresh read no longer lists the text", async () => {
+      const queryClient = new QueryClient({
+        defaultOptions: { queries: { retry: false } },
+      });
+      const box = await draw(vi.fn(), queryClient);
+      await userEvent.type(box, "Dos");
+      // Read again, the units no longer list the repeater's texts.
+      api.entryUnits.mockResolvedValue(UNITS);
+      await queryClient.invalidateQueries();
+      expect(
+        await screen.findByText(/no longer lists this text/)
+      ).toBeInTheDocument();
+      expect(screen.getByDisplayValue("Dos")).toBeInTheDocument();
+    });
+
+    it("does not move on where Save anyway no longer has the text to write", async () => {
+      const { parseApiError } = await import("@admin/lib/api/parseApiError");
+      const onSaved = vi.fn();
+      api.update.mockRejectedValueOnce(
+        parseApiError(
+          {
+            error: {
+              code: "STALE_VERSION",
+              message: "The document changed.",
+              data: { currentVersion: "3.es:2" },
+            },
+          },
+          409
+        )
+      );
+      const box = await draw(onSaved);
+      await userEvent.type(box, "Dos");
+      await userEvent.click(
+        screen.getByRole("button", { name: "Save and next" })
+      );
+      // Someone removed the row the text was in, and kept the repeater.
+      serve({ a: "Uno" });
+      await userEvent.click(
+        await screen.findByRole("button", { name: "Save anyway" })
+      );
+      const replace = await screen
+        .findByRole(
+          "button",
+          { name: "Replace their changes" },
+          { timeout: 2000 }
+        )
+        .catch(() => undefined);
+      if (replace !== undefined) await userEvent.click(replace);
+      expect(
+        await screen.findByText(/wasn.t saved: its row was removed/)
+      ).toBeInTheDocument();
+      expect(onSaved).not.toHaveBeenCalled();
+    });
+  });
+
   it("drops a saved field from its own language's list and no other", async ({
     onTestFinished,
   }) => {

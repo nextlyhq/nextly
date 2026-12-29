@@ -18,7 +18,14 @@
  */
 
 import { useQueryClient } from "@tanstack/react-query";
-import { useCallback, useEffect, useMemo, useState, type JSX } from "react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type JSX,
+} from "react";
 
 import type { TranslationLanguage } from "@admin/components/features/translations/page/TranslationFieldRow";
 import {
@@ -162,6 +169,8 @@ export function TranslationQueue({
   const queryClient = useQueryClient();
   const [itemDirty, setItemDirty] = useState(false);
   const [held, setHeld] = useState<HeldMove | undefined>(undefined);
+  // The item's guard's own way of leaving without asking, kept by the item.
+  const itemLeave = useRef<(() => void) | undefined>(undefined);
   // Keys served earlier in this run, per language, dropped from the list
   // locally until the server's answer agrees — a save must never offer its
   // own item again. A key names a field and not a language, and a field saved
@@ -470,6 +479,7 @@ export function TranslationQueue({
                 onSaved={() => advanceAfterSave(selected)}
                 onSkipped={() => skip(selected)}
                 onDirtyChange={setItemDirty}
+                leaveRef={itemLeave}
               />
             ) : (
               items.length > 0 && (
@@ -507,7 +517,9 @@ export function TranslationQueue({
                 const move = held;
                 setHeld(undefined);
                 // The answer was given; the next item's form starts clean of
-                // this one's words.
+                // this one's words, and the item's own guard is told so, so
+                // it does not ask the same question again as the run moves.
+                itemLeave.current?.();
                 setItemDirty(false);
                 if (move?.next !== undefined) moveTo(move.next);
                 else clearSelection();

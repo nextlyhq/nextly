@@ -355,11 +355,20 @@ test.describe("the translation queue", () => {
       "Primera biografía"
     );
 
-    // The second: skipped. The run moves on, nothing is saved, and the text
+    // The second: written in, then skipped. The run asks before it leaves
+    // words unsaved; discarded, it moves on, nothing is saved, and the text
     // stays on the list, the run's to come back to.
     await selectField(page, skipped.title, "Biography");
     const afterSkipped = await listedAfter(page, skipped.title, "Biography");
+    await formOf(skipped.title)
+      .getByRole("textbox", { name: "Biography" })
+      .fill("Borrador sin guardar");
     await page.getByRole("button", { name: "Skip" }).click();
+    const ask = page.getByRole("alertdialog", {
+      name: "Leave with unsaved changes?",
+    });
+    await expect(ask).toBeVisible();
+    await ask.getByRole("button", { name: "Discard" }).click();
     await expect(formOf(afterSkipped.title)).toBeVisible();
     await expect(fieldButton(page, skipped.title, "Biography")).toHaveCount(1);
     expect((await storedIn(page, skipped.id, "es")).bio ?? null).toBeNull();

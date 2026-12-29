@@ -137,18 +137,16 @@ describe("the queue's bar", () => {
 
   it("says a count it could not finish as a floor, never as a total", () => {
     draw({ all: 500, missing: 500, outOfDate: 0, exact: false });
-    const missing = screen.getByRole("button", {
-      name: "Missing at least 500",
-    });
-    expect(within(missing).getByText("500+")).toHaveAttribute(
-      "aria-hidden",
-      "true"
-    );
+    // The name holds the words on the button, "500+", and says what they
+    // mean, so a person who says what they see reaches it and one who hears
+    // it is told it is a floor.
+    expect(
+      screen.getByRole("button", { name: "Missing 500+ (at least 500)" })
+    ).toBeTruthy();
     // Not finished is not nothing: a floor of none is still said as a floor.
-    const outOfDate = screen.getByRole("button", {
-      name: "Out of date at least 0",
-    });
-    expect(within(outOfDate).getByText("0+")).toBeTruthy();
+    expect(
+      screen.getByRole("button", { name: "Out of date 0+ (at least 0)" })
+    ).toBeTruthy();
   });
 
   it("shows no number where the answer carries no counts", () => {
