@@ -137,7 +137,8 @@ function refused(error: CliError): AccessAnswer {
 
 /**
  * The access a run of `op` through `door`, asked for by `caller`, gets, or
- * the refusal that stops it before anything is read or changed.
+ * the refusal that stops it before anything is read or changed. One switch on
+ * purpose: which kind of permission lets whom through is read in one place.
  */
 export async function accessFor(
   op: Accessed,

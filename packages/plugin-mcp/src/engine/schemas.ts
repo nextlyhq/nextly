@@ -758,7 +758,7 @@ function pageProblem(output: JsonSchema, label: string): string | undefined {
   }
   return PAGE_KEY in properties
     ? `${label}: its output already has a "${PAGE_KEY}" property, which the adapter adds to every list`
-    : undefined;
+    : patternProblem(output, PAGE_KEY, `${label}: its output`);
 }
 
 /** The tool's input schema: the operation's, with paging stated and `format` added. */
@@ -812,6 +812,35 @@ function toolOutputSchema(output: JsonSchema, paged: boolean): JsonSchema {
   });
 }
 
+/** Both sides of the operation's schema, as its tool shows them, or what is wrong with them. */
+function shownSides(
+  label: string,
+  operation: AgentOperation,
+  shape: ToolShape
+): ReturnType<typeof shapedSides> {
+  const input = describedSide(operation, "input", label);
+  const output = describedSide(operation, "output", label);
+  if (typeof input === "string" || typeof output === "string") {
+    return {
+      problems: [input, output].filter(
+        (side): side is string => typeof side === "string"
+      ),
+    };
+  }
+  return shapedSides(label, shape, input, output);
+}
+
+/** What stops the input taking `format`, which the adapter adds to every tool, if anything. */
+function formatProblem(
+  input: JsonSchema,
+  properties: Readonly<Record<string, PropertySchema>>,
+  label: string
+): string | undefined {
+  return FORMAT_KEY in properties
+    ? `${label}: its input already has a "${FORMAT_KEY}" property, which the adapter adds to every tool`
+    : patternProblem(input, FORMAT_KEY, `${label}: its input`);
+}
+
 /**
  * The tool's schemas for `operation`, with what its row's `shape` takes away,
  * or the problems that stop it being served. `name` only labels the problems.
@@ -822,19 +851,7 @@ export function toolSchemas(
   shape: ToolShape = {}
 ): ToolSchemas | { readonly problems: readonly string[] } {
   const label = `The tool "${name}" (operation "${operation.id}")`;
-  const describedInput = describedSide(operation, "input", label);
-  const describedOutput = describedSide(operation, "output", label);
-  if (
-    typeof describedInput === "string" ||
-    typeof describedOutput === "string"
-  ) {
-    return {
-      problems: [describedInput, describedOutput].filter(
-        (side): side is string => typeof side === "string"
-      ),
-    };
-  }
-  const shaped = shapedSides(label, shape, describedInput, describedOutput);
+  const shaped = shownSides(label, operation, shape);
   if ("problems" in shaped) return shaped;
   // Every input gains `format`, so the input is always extended.
   const input = readyToExtend(shaped.input, sideProblems(label, "input"), true);
@@ -856,13 +873,10 @@ export function toolSchemas(
     typeof output === "string"
       ? output
       : paged
-        ? (pageProblem(output, label) ??
-          patternProblem(output, PAGE_KEY, `${label}: its output`))
+        ? pageProblem(output, label)
         : undefined;
   const problems = [
-    FORMAT_KEY in properties
-      ? `${label}: its input already has a "${FORMAT_KEY}" property, which the adapter adds to every tool`
-      : patternProblem(input, FORMAT_KEY, `${label}: its input`),
+    formatProblem(input, properties, label),
     outputProblem,
   ].filter((problem): problem is string => problem !== undefined);
   if (problems.length > 0 || typeof output === "string") return { problems };
