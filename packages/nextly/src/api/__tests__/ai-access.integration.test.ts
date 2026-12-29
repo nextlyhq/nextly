@@ -1049,7 +1049,7 @@ for (const dialect of getConfiguredTestDialects()) {
           changedFields: ["who-may-connect"],
         });
         expect(sentTo()).toEqual([owner.email, secondOwner.email].sort());
-        expect(sent[0]?.subject).toContain("Chosen roles (aa-steward)");
+        expect(sent[0]?.subject).toMatch(/ changed to Chosen roles on /);
       });
 
       it("refuses the Public role, and nothing moves", async () => {

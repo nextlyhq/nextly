@@ -226,12 +226,23 @@ describe("changing who may connect AI apps", () => {
       ["one@example.com", "two@example.com"].map((to, index) =>
         expect.objectContaining({
           to,
-          subject:
-            "Who may connect AI apps changed to Chosen roles (Editor, Support) on Acme",
+          // The choice alone, however many roles it names; they are in the text.
+          subject: "Who may connect AI apps changed to Chosen roles on Acme",
+          plainText: expect.stringContaining(
+            "To: Chosen roles (Editor, Support)"
+          ),
+          html: expect.stringContaining("To: Chosen roles (Editor, Support)"),
           idempotencyKey: `ai-access:${version}:o${index + 1}`,
         })
       )
     );
+  });
+
+  it("names a choice without roles in the email's subject as it reads everywhere", async () => {
+    await patch({ version: null, to: { who: "super-admins" } });
+    expect(queued.mock.calls[0]?.[1]).toMatchObject({
+      subject: "Who may connect AI apps changed to Super admins only on Acme",
+    });
   });
 
   it("says so, and records and emails nothing, when it is already so", async () => {

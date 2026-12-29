@@ -58,6 +58,8 @@ interface WordedChange {
   setting: string;
   from: string;
   to: string;
+  /** `to` as the subject says it, where the email's own words run long. */
+  toInSubject?: string;
   at: Date;
   /** What an owner who did not expect it does to put it back. */
   undo: string;
@@ -166,12 +168,13 @@ export function aiAccessChangedMessage(
 
 /**
  * The same email for a change of who may connect AI apps, `from` and `to` in
- * words, roles by name.
+ * words, roles by name. A choice may name a hundred roles, so the subject says
+ * the choice alone (`toInSubject`): "Chosen roles".
  *
  * @experimental
  */
 export function aiAppConnectorsChangedMessage(
-  change: Pick<WordedChange, "from" | "to" | "at">,
+  change: Pick<WordedChange, "from" | "to" | "at"> & { toInSubject: string },
   changer: OwnerEmailChanger,
   site: OwnerEmailSite
 ): OwnerEmailMessage {
@@ -194,7 +197,7 @@ function settingChangedMessage(
   changer: OwnerEmailChanger,
   site: OwnerEmailSite
 ): OwnerEmailMessage {
-  const { setting, from, to } = change;
+  const { setting, from, to, toInSubject = to } = change;
   const named = ownerEmailSiteName(site);
   const heading = `${setting} on ${named} changed from ${from} to ${to}`;
   const paragraphs = [
@@ -231,7 +234,7 @@ function settingChangedMessage(
     footer,
   ].join("\n\n");
   // One line: a site name carrying a line break must not become a header.
-  const subject = `${setting} changed to ${to} on ${named}`
+  const subject = `${setting} changed to ${toInSubject} on ${named}`
     .replace(/\s+/g, " ")
     .trim();
   return { subject, html, plainText };

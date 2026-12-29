@@ -183,13 +183,14 @@ describe("the owners' email about a change of who may connect AI apps", () => {
       {
         from: "Built-in roles",
         to: "Chosen roles (Editor, Support)",
+        toInSubject: "Chosen roles",
         at: AT,
       },
       CHANGER,
       { ...SITE, timezone: null }
     );
     expect(message.subject).toBe(
-      "Who may connect AI apps changed to Chosen roles (Editor, Support) on Acme"
+      "Who may connect AI apps changed to Chosen roles on Acme"
     );
     expect(message.plainText).toBe(
       [
@@ -211,6 +212,7 @@ describe("the owners' email about a change of who may connect AI apps", () => {
       {
         from: "Built-in roles",
         to: "Chosen roles (<b>x</b>\n\nTo: Off)",
+        toInSubject: "Chosen roles",
         at: AT,
       },
       CHANGER,

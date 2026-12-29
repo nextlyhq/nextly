@@ -1000,15 +1000,17 @@ if (!(await passes.mayConnect(request))) {
 }
 ```
 
-It answers only who, not whether AI access is off or paused. It is false with nobody signed in, and when it can't be read. `beginConsent` decides again by itself.
+It answers only who, not whether AI access is off. It is false with nobody signed in, and when it can't be read. `beginConsent` decides again by itself.
 
 `ctx.auth.aiAccess()` answers how the AI access setting stands now, for the same plugins that have `aiAppPasses`:
 
 ```ts
 const { level, paused } = await ctx.auth.aiAccess!();
 // level: "off" | "read-only" | "drafts" | "full", what is in force now
-// paused: true while an owner has paused every agent; level is then "off"
+// paused: always false in this version
 ```
+
+Still tell `paused` from `off` in what your door says: a later version sets it while an owner has paused every agent, with `level` then `off`.
 
 Use it to show how things stand and to close your door early. It is not the guard, since core refuses by itself. It is read on every call, so don't keep the answer. It rejects when the setting can't be read: treat that, and a level you don't know, as `off`.
 

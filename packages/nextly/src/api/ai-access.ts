@@ -47,6 +47,7 @@ import { getService } from "../di/service-access";
 import {
   AI_ACCESS_LEVEL_LABELS,
   AI_ACCESS_LEVELS,
+  AI_APP_CONNECTORS_LABELS,
 } from "../domains/ai/ai-contract";
 import {
   recordAIAccessChange,
@@ -246,6 +247,7 @@ export const updateWhoMayConnect = withErrorHandler(async (req: Request) => {
         const words = {
           from: connectorsLabel(from.choice, roles),
           to: connectorsLabel(change.to, roles),
+          toInSubject: AI_APP_CONNECTORS_LABELS[change.to.who],
           at,
         };
         await queueOwnersMessage(email, tx, {
