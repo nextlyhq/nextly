@@ -466,6 +466,14 @@ export interface AdminBranding {
   devReload?: boolean;
 
   /**
+   * Whether AI is turned off where the site is deployed or in its config,
+   * from the session-gated half alone. Absent means the server did not say,
+   * so the Settings menu draws neither core's AI group nor the line that
+   * takes its place.
+   */
+  aiTurnedOff?: boolean;
+
+  /**
    * The collections and Singles a workflow holds that this reader may read,
    * by slug, from the session-gated half alone. Absent means the server did
    * not say (the answer has not arrived, or it comes from a server that does

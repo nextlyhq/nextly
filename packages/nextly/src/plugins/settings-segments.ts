@@ -33,3 +33,16 @@ export const CORE_SETTINGS_SEGMENTS: readonly string[] = [
   "webhooks",
   "workflows",
 ];
+
+/**
+ * The addresses of core's own pages in a Settings group plugins host pages
+ * in too: core's AI access page sits in the "ai" group, which stays open to
+ * plugins, so its first segment is not in {@link CORE_SETTINGS_SEGMENTS} and
+ * the one address is kept instead. Start-up refuses a plugin's page at one,
+ * and the admin never routes one there.
+ *
+ * @experimental
+ */
+export const CORE_PAGES_IN_SHARED_GROUPS: readonly string[] = [
+  "/admin/settings/ai/access",
+];
