@@ -21882,6 +21882,10 @@ export class CollectionMutationService extends BaseService {
           // caller's translated values, not the ones a lost attempt promoted.
           localizedUpdate = baseLocalizedUpdate;
           workingDraftDocument = undefined;
+          priorWorkingDraftDocument = undefined;
+          // The filters this attempt is held to: those the write was judged by
+          // before it, and those the attempt's own shared change is judged by.
+          const attemptFilters = [...writeFilters];
           // `let` because promote-on-publish rebinds it from the merged
           // draft+payload after the working draft is folded in below. Annotated
           // rather than inferred: the literal's own shape would refuse the
@@ -21974,7 +21978,7 @@ export class CollectionMutationService extends BaseService {
               tx,
               schema,
               params.entryId,
-              writeFilters
+              attemptFilters
             )
           );
           // A draft's save that the entry's publishing overtook, in any
@@ -22367,7 +22371,7 @@ export class CollectionMutationService extends BaseService {
                 sharedPublishFilters
               )
             );
-            writeFilters.push(...sharedPublishFilters);
+            attemptFilters.push(...sharedPublishFilters);
           }
           // A status publish putting a shared change live is asked each other live language's
           // field rules for that change, as a publish of the shared part is. Only where a field
@@ -22397,7 +22401,7 @@ export class CollectionMutationService extends BaseService {
                 authenticatedScope: params.authenticatedScope,
                 keepsPerLanguage,
               });
-            writeFilters.push(...everyLanguageFilters);
+            attemptFilters.push(...everyLanguageFilters);
           }
           if (
             (transitionNextStatus === "published" || !collectionHasStatus) &&
@@ -23210,7 +23214,7 @@ export class CollectionMutationService extends BaseService {
               tx,
               schema,
               params.entryId,
-              writeFilters
+              attemptFilters
             )
           );
 
@@ -23546,7 +23550,7 @@ export class CollectionMutationService extends BaseService {
                   snapshotM2M,
                   splitComponentSchemas,
                   updatePayload,
-                  updateFilters: writeFilters.filter(
+                  updateFilters: attemptFilters.filter(
                     check => check.params.operation === "update"
                   ),
                   deferredRowIds,
