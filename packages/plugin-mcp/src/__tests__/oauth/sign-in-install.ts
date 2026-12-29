@@ -14,7 +14,11 @@ process.env.NEXTLY_SECRET =
 
 import { createHash } from "node:crypto";
 
-import type { AiAppPasses, PluginContext } from "@nextlyhq/plugin-sdk";
+import type {
+  AiAppPasses,
+  PluginContext,
+  PluginRouteContext,
+} from "@nextlyhq/plugin-sdk";
 import {
   createTestNextly,
   type TestDialect,
@@ -24,6 +28,7 @@ import { buildClaims, signAccessToken } from "nextly/auth";
 import { createDynamicHandlers } from "nextly/runtime";
 import { expect, vi } from "vitest";
 
+import { connectionRecorder } from "../../connections/recorder";
 import type { ClientDocumentFetcher } from "../../oauth/document-fetch";
 import type { AiAccess } from "../../oauth/sign-in/access";
 import type {
@@ -78,37 +83,38 @@ export async function sessionOf(
   };
 }
 
-/** Records connections in memory, and remembers what it was told. */
-class MemoryRecorder implements ConnectionRecorder {
+/**
+ * The recorder this package ships, watched: what it was told to record and to
+ * take back, so a suite can say so without reading the table.
+ */
+class WatchedRecorder implements ConnectionRecorder {
   readonly connections: Map<string, NewConnection> = new Map();
   readonly discarded: string[] = [];
 
-  async record(_ctx: unknown, connection: NewConnection): Promise<void> {
+  async record(
+    ctx: PluginRouteContext,
+    connection: NewConnection
+  ): Promise<void> {
+    await connectionRecorder.record(ctx, connection);
     this.connections.set(connection.connectionId, connection);
   }
 
-  async othersOf(
-    _ctx: unknown,
-    connectionId: string
-  ): Promise<{ earlier: string[]; later: boolean }> {
-    const own = this.connections.get(connectionId);
-    // A map keeps the order its entries were added in.
-    const ids = [...this.connections.values()]
-      .filter(held => held.userId === own?.userId && held.app.id === own.app.id)
-      .map(held => held.connectionId);
-    const at = ids.indexOf(connectionId);
-    return { earlier: ids.slice(0, at), later: at < ids.length - 1 };
-  }
+  othersOf: ConnectionRecorder["othersOf"] = (ctx, connectionId) =>
+    connectionRecorder.othersOf(ctx, connectionId);
 
-  async discard(_ctx: unknown, connectionId: string): Promise<void> {
+  pickedUp: ConnectionRecorder["pickedUp"] = (ctx, connectionId, endsAt) =>
+    connectionRecorder.pickedUp(ctx, connectionId, endsAt);
+
+  ended: ConnectionRecorder["ended"] = (ctx, connectionId) =>
+    connectionRecorder.ended(ctx, connectionId);
+
+  connectionsOf: ConnectionRecorder["connectionsOf"] = (ctx, clientId) =>
+    connectionRecorder.connectionsOf(ctx, clientId);
+
+  async discard(ctx: PluginRouteContext, connectionId: string): Promise<void> {
+    await connectionRecorder.discard(ctx, connectionId);
     this.connections.delete(connectionId);
     this.discarded.push(connectionId);
-  }
-
-  async connectionsOf(_ctx: unknown, appId: string): Promise<string[]> {
-    return [...this.connections.values()]
-      .filter(held => held.app.id === appId)
-      .map(held => held.connectionId);
   }
 }
 
@@ -140,7 +146,7 @@ export interface SignInInstall {
   readonly handle: TestNextly;
   readonly ctx: PluginContext;
   readonly handlers: Handlers;
-  readonly recorder: MemoryRecorder;
+  readonly recorder: WatchedRecorder;
   readonly fetchDocument: ReturnType<typeof vi.fn<ClientDocumentFetcher>>;
   readonly site: Site;
   readonly owner: Credential;
@@ -167,7 +173,7 @@ export async function bootSignIn(
   address: string | null = ISSUER
 ): Promise<SignInInstall> {
   vi.stubEnv("NEXT_PUBLIC_APP_URL", address ?? undefined);
-  const recorder = new MemoryRecorder();
+  const recorder = new WatchedRecorder();
   const site: Site = {
     aiAccess: { level: "drafts", paused: false },
     mayNotConnect: new Set(),
@@ -393,16 +399,21 @@ export async function decide(
 export async function allow(
   install: SignInInstall,
   handle: string,
-  ceiling: Record<string, unknown> = { level: "read" }
+  ceiling: Record<string, unknown> = { level: "read" },
+  credential: Credential = install.owner
 ): Promise<Answer> {
-  const shown = await look(install, handle);
+  const shown = await look(install, handle, credential);
   expect(shown.status, JSON.stringify(shown.json)).toBe(200);
-  return decide(install, {
-    request: handle,
-    decision: "allow",
-    ceiling,
-    details: shown.json.details,
-  });
+  return decide(
+    install,
+    {
+      request: handle,
+      decision: "allow",
+      ceiling,
+      details: shown.json.details,
+    },
+    credential
+  );
 }
 
 /** The answer an app reads from the address a person is sent back to. */
@@ -487,10 +498,16 @@ export function refresh(
 /** An app connected from authorize to tokens. */
 export async function connected(
   install: SignInInstall,
-  ceiling?: Record<string, unknown>
+  ceiling?: Record<string, unknown>,
+  credential?: Credential
 ): Promise<{ accessToken: string; refreshToken: string }> {
   const { code } = appAnswer(
-    await allow(install, await begin(install), ceiling)
+    await allow(
+      install,
+      await begin(install, {}, credential),
+      ceiling,
+      credential
+    )
   );
   const tokens = await exchange(install, code ?? "");
   expect(tokens.status, String(tokens.json.error)).toBe(200);

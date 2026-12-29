@@ -11,11 +11,12 @@
  *
  * Beside the endpoint is AI apps signing in with OAuth (`oauth/`): the table
  * of apps the site knows (`mcp__apps`), the rules a client ID and a return
- * address are held to, apps a person who manages AI access adds by hand, and
- * the authorization server (`oauth/sign-in/`). A site is given all of it
- * together, and only with every part sign-in needs (`oauth/sign-in/parts.ts`).
- * This version doesn't bring them all, so a site has none of it yet: no table,
- * no migration, no route.
+ * address are held to, apps a person who manages AI access adds by hand, the
+ * record of the connections people make with them (`connections/`), and the
+ * authorization server (`oauth/sign-in/`). A site is given all of it together,
+ * and only with every part sign-in needs (`oauth/sign-in/parts.ts`). This
+ * version doesn't bring them all, so a site has none of it yet: no table, no
+ * migration, no route.
  *
  * Installing the package still changes nothing. The endpoint exists only once
  * an operator passes `enabled: true`, and while it is off the plugin
@@ -198,7 +199,7 @@ interface AiApps {
 }
 
 /**
- * What AI apps signing in need of a site: the table, its migrations and the
+ * What AI apps signing in need of a site: the tables, their migrations and the
  * version they reach, the routes of apps added by hand and of sign-in, what
  * those record and reserve, and the passes asked of core. One group, so a
  * site has all of it or none.
@@ -234,8 +235,8 @@ function aiAppsOf(
     },
     routes: [
       // Apps added by hand, under the endpoint's own address.
-      ...appsByHandRoutes(path, (ctx, appId) =>
-        endConnectionsOf(ctx, serving, appId)
+      ...appsByHandRoutes(path, (ctx, clientId) =>
+        endConnectionsOf(ctx, serving, clientId)
       ),
       ...signInRoutes(path, serving),
     ],

@@ -53,7 +53,7 @@ export async function token(
 
   let outcome: ExchangeOutcome;
   try {
-    outcome = await exchange(request, ctx, asked);
+    outcome = await exchange(request, ctx, serving, asked);
   } catch (error) {
     // The site's fault, never the caller's failure.
     await attempt.giveBack();
@@ -95,6 +95,7 @@ const failed = (error: TokenError): ExchangeOutcome => ({ ok: false, error });
 async function exchange(
   request: Request,
   ctx: PluginRouteContext,
+  serving: SignInServing,
   asked: TokenRequest
 ): Promise<ExchangeOutcome> {
   // A removed app is as unknown as one never seen.
@@ -114,7 +115,10 @@ async function exchange(
     proof === null
       ? await passes.rotate(credential, { clientId })
       : await passes.issue(credential, { ...proof, clientId });
-  if (answered.ok) return { ok: true, tokens: answered };
+  if (answered.ok) {
+    await notePickedUp(ctx, serving, answered);
+    return { ok: true, tokens: answered };
+  }
   // AI access was turned off meanwhile, or the person may not connect apps at
   // the moment. Told it is over, an app would throw away a token that works
   // again once that changes.
@@ -132,6 +136,27 @@ async function exchange(
     );
   }
   return failed("invalid_grant");
+}
+
+/**
+ * Note that the app has its tokens. Told at every renewal too, so one that
+ * couldn't be noted is noted at the next, and never a reason to keep back
+ * tokens core has already issued: the code they came from is spent.
+ */
+async function notePickedUp(
+  ctx: PluginRouteContext,
+  serving: SignInServing,
+  { connectionId, passEndsAt }: AiAppPassTokens
+): Promise<void> {
+  try {
+    await serving.parts.recorder.pickedUp(ctx, connectionId, passEndsAt);
+  } catch (error) {
+    ctx.logger.error("An AI app's connection can't be noted as picked up", {
+      reason: "mcp-connection-not-noted",
+      connectionId,
+      error: error instanceof Error ? error.message : String(error),
+    });
+  }
 }
 
 /**
