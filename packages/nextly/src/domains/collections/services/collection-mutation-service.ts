@@ -84,6 +84,7 @@ import {
   errorEnvelopeFields,
   errorFromServiceEnvelope,
 } from "../../../errors/from-service-envelope";
+import { refusedByDatabase } from "../../../errors/refused-by-database";
 import { emitDocumentEvent } from "../../../events/domain-events";
 import {
   detachedForListeners,
@@ -14714,7 +14715,10 @@ export class CollectionMutationService extends BaseService {
         // A typed error keeps its own status and code. Hardcoding 500 reported
         // a hook's refusal or rate limit as a server fault, and left a boundary
         // nothing to rebuild it from.
-        ...errorEnvelopeFields(thrown),
+        // What the database refused of its own accord names its reason too.
+        ...errorEnvelopeFields(
+          refusedByDatabase(thrown, this.dialect) ?? thrown
+        ),
         committed: committedWrite,
         // Set only once the publish has committed, so its tags flush whatever
         // failed after it.

@@ -9255,8 +9255,7 @@ export class SingleMutationService extends BaseService {
             { written: committedWrite }
           ),
           "Failed to update Single document",
-          this.adapter.dialect,
-          committedWrite
+          this.adapter.dialect
         ),
         eventRecorded,
         revalidationIntent,
@@ -10978,8 +10977,7 @@ export class SingleMutationService extends BaseService {
             { written: committed }
           ),
           "Failed to rewrite the field",
-          this.adapter.dialect,
-          committed
+          this.adapter.dialect
         ),
         data: undefined,
         committed,
