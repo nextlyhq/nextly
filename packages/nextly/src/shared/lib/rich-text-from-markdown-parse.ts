@@ -56,7 +56,7 @@ export interface MarkdownProblem {
 export const MARKDOWN_LIMITS = {
   /** Characters in one text. */
   characters: 200_000,
-  /** Characters in all the texts of one call. */
+  /** Characters in all the texts of one call, an address each time it is used by name. */
   callCharacters: 400_000,
   /** Lines with something on them. */
   lines: 10_000,
@@ -66,20 +66,27 @@ export const MARKDOWN_LIMITS = {
   emphasis: 200,
   /** `[`, `]` and `<` in one paragraph. */
   brackets: 400,
-  /** Cells in all the tables of one text. */
+  /** Cells in all the tables of one call, those a short row is filled up with included. */
   cells: 5_000,
 } as const;
 
-/** What is left of one call's characters, shared by every text it reads. */
+/** A number as a message writes it. */
+export const count = (value: number): string => value.toLocaleString("en-US");
+
+/** What is left of one call's characters and cells, shared by every text it reads. */
 export interface MarkdownBudget {
   characters: number;
+  cells: number;
 }
 
 export function createMarkdownBudget(): MarkdownBudget {
-  return { characters: MARKDOWN_LIMITS.callCharacters };
+  return {
+    characters: MARKDOWN_LIMITS.callCharacters,
+    cells: MARKDOWN_LIMITS.cells,
+  };
 }
 
-const count = (value: number): string => value.toLocaleString("en-US");
+export const TOO_MANY_CELLS = `The text's tables have more than ${count(MARKDOWN_LIMITS.cells)} cells.`;
 
 /** Takes characters off a call's budget, or answers why there are too many. */
 export function spendCharacters(
@@ -290,7 +297,9 @@ function boundedSigns(stop: Stop): Extension {
 export const CELL_TOKEN = "tableCellDivider";
 
 /**
- * The table extension, which counts its cells before it matches them.
+ * The table extension, which counts the cells that are written before it
+ * matches them. The tree holds no others; what a short row is filled up with
+ * is counted where the table is built (`rich-text-from-markdown.ts`).
  *
  * It wraps the extension's own `resolveAll` and counts a token by its name,
  * neither of which the package promises to keep.
@@ -308,11 +317,7 @@ function boundedCells(table: Extension, stop: Stop): Extension {
         if (event !== "enter" || token.type !== CELL_TOKEN) continue;
         cells += 1;
         if (cells > MARKDOWN_LIMITS.cells) {
-          stop(
-            token.start.line,
-            "limit",
-            `The text's tables have more than ${count(MARKDOWN_LIMITS.cells)} cells.`
-          );
+          stop(token.start.line, "limit", TOO_MANY_CELLS);
         }
       }
       return resolve(events, context);
