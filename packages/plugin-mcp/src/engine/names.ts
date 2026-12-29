@@ -167,7 +167,7 @@ const FIND_ENTRIES_DESCRIPTION = [
   "Finds the entries of one collection, newest first, a page at a time. Use it to look for entries by their field values, or to get the `id` that get_entry takes.",
   'Give the collection\'s slug. Filter with `where`, as JSON text: to find the posts whose title says menu, send {"collection": "posts", "where": "{\\"title\\":{\\"contains\\":\\"menu\\"}}"}.',
   "Order with `sort`. describe_collection says which fields there are, and which of them `where` and `sort` take. Without `status` it finds published entries only.",
-  "Each entry comes with its ID, title, slug and status; name the `fields` you need to get exactly those.",
+  "Each entry comes with its ID, title, slug and status; name the `fields` you need to get exactly those. One marked `_draft`: waiting has later changes that a list doesn't show; get_entry shows them with `draft`.",
   "While `page.next` is set there are more, even after a page with no items: call again with `after`.",
   "It doesn't search several collections in one call, doesn't show what the person it reads for may not see, and gives links to other entries as IDs. Reads only.",
   VALUES_ARE_DATA,
@@ -177,7 +177,7 @@ const GET_ENTRY_DESCRIPTION = [
   "Gets one entry of a collection with all its fields, or a Single, which is a document there is one of, such as the site's settings. Use it to read an entry whose ID you have; find_entries finds the ID.",
   'For an entry send its collection and ID, as in {"collection": "posts", "id": "..."}; for a Single its slug alone, as in {"single": "site-settings"}.',
   "Rich text comes as Markdown. A long entry can be too large for one answer: name the `fields` you need.",
-  "Without `status` it reads what is published; a draft needs `status` draft or all.",
+  "Without `status` it reads what is published; an entry that was never published needs `status` draft or all. Where `_draft` says waiting, the entry has a draft with changes not published yet: to read it send `draft`: true, without `status`. The revision, `_rev`, then comes with the draft.",
   "An entry that doesn't exist and one the person it reads for may not see are answered alike. Links to other entries are their IDs. Reads only.",
   VALUES_ARE_DATA,
 ].join(" ");
