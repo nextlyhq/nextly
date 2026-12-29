@@ -118,11 +118,18 @@ export interface SettledDesignChanges {
    * compiled. A variable made since it last published is not among them.
    */
   readonly liveVariables: ReadonlySet<string>;
+  /**
+   * The live site's shared styles, every tier, read from the same live
+   * sections: which style is each block type's default ★ until a publish
+   * moves it. A style made since it last published is not among them.
+   */
+  readonly liveClasses: readonly NamedClass[];
 }
 
 /**
  * The waiting changes of one read, with the styles and variables it draws,
- * and the variables live: what a fresh read (`settleWithClasses`) answers.
+ * and the variables and styles live: what a fresh read (`settleWithClasses`)
+ * answers.
  */
 export function settledOf(
   read: EditorSiteStyle | undefined,
@@ -131,26 +138,33 @@ export function settledOf(
   // Over the code's tier, as the canvas draws the site: a style or a
   // variable the code defines is drawn as one stored is.
   const drawn = resolveSiteStyle(defaults, readSiteStyleRecord(read));
+  // One live reading gives both the variables and the styles live.
+  const live = liveSiteOf(read, defaults);
   return {
     items: designChangeItems(read, defaults),
     classes: drawn.classes ?? [],
     tokens: resolveSiteTokens(drawn.tokens),
-    liveVariables: liveVariablesOf(read, defaults),
+    liveVariables: new Set(
+      resolveSiteTokens(live.tokens).tokens.map(tokenIdentity)
+    ),
+    liveClasses: live.classes ?? [],
   };
 }
 
-/** The identities of the variables the live site defines, every tier. */
-function liveVariablesOf(
+/**
+ * The live site, every tier: the sections with every waiting change put
+ * back, over the code's tier, as a visitor's CSS is compiled.
+ */
+function liveSiteOf(
   read: EditorSiteStyle | undefined,
   defaults: SiteStyleData | undefined
-): Set<string> {
+): SiteStyleData {
   let live: unknown;
   if (read !== undefined) {
     const { designChanges, ...sections } = read;
     live = publishedSections(sections, designChanges ?? NO_DESIGN_CHANGES);
   }
-  const tokens = resolveSiteStyle(defaults, readSiteStyleRecord(live)).tokens;
-  return new Set(resolveSiteTokens(tokens).tokens.map(tokenIdentity));
+  return resolveSiteStyle(defaults, readSiteStyleRecord(live));
 }
 
 /** What the editor can do with the waiting design changes. */

@@ -5,8 +5,9 @@
  * publish…". The site is kept as the Site Style Single keeps it, published
  * and read with the server's own functions, so a test reads what a publish
  * puts live as a visitor's CSS is compiled, and a publish leaving a shared
- * style naming a variable the live site lacks is refused as the server
- * refuses it.
+ * style naming a variable the live site lacks, or a live section the Single
+ * would not store (a block type with two default ★), is refused as the
+ * server refuses it.
  *
  * @module admin/__tests__/page-style.fixture
  */
@@ -25,13 +26,20 @@ import {
   publishedChanges,
   publishedSections,
   type DesignChangeMark,
+  type DesignSections,
   type EditorSiteStyle,
 } from "../../site-style-drafts";
-import { readSiteStyleRecord } from "../../site-style-record";
+import {
+  checkStoredClasses,
+  checkStoredFonts,
+  checkStoredTokens,
+  readSiteStyleRecord,
+} from "../../site-style-record";
 import {
   undefinedSharedStyleVariables,
   undefinedSharedStyleVariablesRefusal,
 } from "../../site-style-storage";
+import { readStoredJson } from "../../stored-json";
 
 /**
  * The text size only Feature card gives a block, as its CSS writes it: no
@@ -66,18 +74,40 @@ export const NOTE: NamedClass = {
   styles: { base: { base: { fontSize: "0.875rem" } } },
 };
 
-/**
- * The ★ look of a text block, as the site published it: what a text block
- * wearing none of its type's looks draws with, though it names none.
- */
-const LEAD_PUBLISHED: NamedClass = {
+/** A text block's look, as the site published it, with no ★. */
+const LEAD_UNSTARRED: NamedClass = {
   id: "s-lead",
   slug: "lead-text",
   label: "Lead text",
   orderIndex: 3,
   blockType: "core/text",
-  starred: true,
   styles: { base: { base: { fontSize: "1.0625rem" } } },
+};
+
+/**
+ * The ★ look of a text block, as the site published it: what a text block
+ * wearing none of its type's looks draws with, though it names none.
+ */
+const LEAD_PUBLISHED: NamedClass = { ...LEAD_UNSTARRED, starred: true };
+
+/**
+ * The text size only Large lead gives a block, as its CSS writes it: no
+ * other value of the site's CSS is this one.
+ */
+export const LARGE_LEAD_SIZE = "1.3125rem";
+
+/**
+ * A text block look made since the site last published, given the text
+ * block's ★, which Lead text held: not live at all.
+ */
+const LARGE_LEAD: NamedClass = {
+  id: "s-lead-large",
+  slug: "large-lead",
+  label: "Large lead",
+  orderIndex: 5,
+  blockType: "core/text",
+  starred: true,
+  styles: { base: { base: { fontSize: LARGE_LEAD_SIZE } } },
 };
 
 /** The text block's ★ look, changed since the site last published. */
@@ -134,6 +164,20 @@ export function siteWithChangedLead(): EditorSiteStyle {
   return siteDrafted([NOTE, LEAD_PUBLISHED], [NOTE, LEAD]);
 }
 
+/**
+ * The site once the text block's ★ moved from Lead text, published with it,
+ * to Large lead, made since, with `made` made too: two changes wait, Lead
+ * text's losing ★ and Large lead.
+ */
+export function siteWithStarMoved(
+  made: readonly NamedClass[] = []
+): EditorSiteStyle {
+  return siteDrafted(
+    [NOTE, LEAD_PUBLISHED],
+    [NOTE, LEAD_UNSTARRED, LARGE_LEAD, ...made]
+  );
+}
+
 /** The site once `made` were made: Quiet note was published before. */
 export function siteWithNew(made: readonly NamedClass[]): EditorSiteStyle {
   return siteDrafted([NOTE], [NOTE, ...made]);
@@ -182,10 +226,13 @@ function siteDrafted(
  * The site once the publish route took `marks`: each value they name waits
  * no longer, as the route stores it. Answers the keys published too.
  *
- * Refused, as the route refuses it, where the shared styles it puts live
- * name a variable the live site would not define and did before
- * (`undefinedSharedStyleVariables`, the check the route makes), with the
- * words the editor shows: nothing is published.
+ * Refused, as the route refuses it, with the words the editor shows, and
+ * nothing is published: where a live section it leaves holds an issue the
+ * Single's own check finds and the live one did not (two default ★ on one
+ * block type, say), checked section by section as the route's
+ * `refuseNewSectionIssues` checks them; and where the shared styles it puts
+ * live name a variable the live site would not define and did before
+ * (`undefinedSharedStyleVariables`, the check the route makes next).
  */
 export function afterDesignPublish(
   stored: EditorSiteStyle,
@@ -198,6 +245,11 @@ export function afterDesignPublish(
     by: "ana",
     at: "2026-12-24T09:00:00.000Z",
   });
+  const issues = newSectionIssues(
+    publishedSections(sections, waiting),
+    publishedSections(sections, after)
+  );
+  if (issues.length > 0) throw new Error(issues.join(" "));
   const unresolved = (changes: typeof waiting) => {
     const live = publishedSections(sections, changes);
     return undefinedSharedStyleVariables(undefined, {
@@ -215,6 +267,23 @@ export function afterDesignPublish(
     );
   }
   return { keys, stored: { ...sections, designChanges: after } };
+}
+
+/**
+ * The issues the Single's checks find in each section of `next` that they
+ * do not find in `now`, as the route judges a publish: an issue the live
+ * design already had is never one this publish brings in.
+ */
+function newSectionIssues(now: DesignSections, next: DesignSections): string[] {
+  const checks = {
+    tokens: (raw: unknown) => checkStoredTokens(readStoredJson(raw)).issues,
+    fonts: (raw: unknown) => checkStoredFonts(readStoredJson(raw)).issues,
+    classes: (raw: unknown) => checkStoredClasses(readStoredJson(raw)).issues,
+  } as const;
+  return (["tokens", "fonts", "classes"] as const).flatMap(section => {
+    const before = new Set(checks[section](now[section]));
+    return checks[section](next[section]).filter(issue => !before.has(issue));
+  });
 }
 
 /** A validation's reasons, as the admin reads them from the route's answer. */

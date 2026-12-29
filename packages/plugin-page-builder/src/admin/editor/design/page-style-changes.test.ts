@@ -4,7 +4,9 @@
  * making the variables those styles name that the live site lacks, which
  * the server refuses the styles without. A variable the live site defines,
  * changed or not, and a new one no style the page draws with names, are left
- * to the site-wide question.
+ * to the site-wide question. Where a changed style the page draws with is
+ * its block type's default ★ now, the change taking ★ from the type's live
+ * default is named too, since the server refuses a block type two.
  *
  * Each site is kept as the Site Style Single keeps it (`draftedChanges`
  * between the live sections and the edited ones) and read as the editor's
@@ -72,6 +74,122 @@ function named(read: EditorSiteStyle, page: BlockDocument) {
     needs: changes.needs.map(item => item.key),
   };
 }
+
+/** A text block's look, the type's default ★ where `starred`. */
+const look = (
+  id: string,
+  starred: boolean,
+  values: StyleValues = { fontSize: "1rem" },
+  blockType = "core/text"
+): NamedClass => ({
+  ...style(id, values),
+  blockType,
+  ...(starred ? { starred: true } : {}),
+});
+
+/** What the page's Publish names for `page`: the styles, and each need with why. */
+function namedWithReasons(read: EditorSiteStyle, page: BlockDocument) {
+  const changes = pageStyleChanges(
+    settledOf(read, undefined),
+    [page],
+    new Map(),
+    DEFAULT_LIMITS
+  );
+  return {
+    items: changes.items.map(item => item.key),
+    needs: changes.needs
+      .map(item => [item.key, item.because])
+      .sort(([a], [b]) => String(a).localeCompare(String(b))),
+  };
+}
+
+/** No variables and no fonts, with `classes` as the shared styles. */
+const styled = (classes: readonly NamedClass[]): DesignSections => ({
+  tokens: null,
+  fonts: null,
+  classes,
+});
+
+describe("the default ★ a page's changed style takes over", () => {
+  // Lead held the text block's ★ live; Large, made since, holds it now.
+  const moved = () =>
+    site(
+      styled([look("lead", true)]),
+      styled([look("lead", false), look("large", true, { fontSize: "2rem" })])
+    );
+
+  it.each([
+    ["by its ★, naming no style", pageWearing()],
+    ["by name", pageWearing("large")],
+  ])(
+    "names the change taking ★ from the live default, beside the style drawn %s",
+    (_, page) => {
+      expect(namedWithReasons(moved(), page)).toEqual({
+        items: ["style:large"],
+        needs: [["style:lead", "starred"]],
+      });
+    }
+  );
+
+  it("leaves out another changed look of the type, and a live default of a type it does not take over", () => {
+    // Quote is a text look, never ★; Title is the heading block's live ★,
+    // changed and still ★. Both changes wait, and the page draws neither.
+    const read = site(
+      styled([
+        look("lead", true),
+        look("quote", false),
+        look("title", true, { fontSize: "3rem" }, "core/heading"),
+      ]),
+      styled([
+        look("lead", false),
+        look("large", true, { fontSize: "2rem" }),
+        look("quote", false, { fontSize: "0.9rem" }),
+        look("title", true, { fontSize: "3.5rem" }, "core/heading"),
+      ])
+    );
+    expect(namedWithReasons(read, pageWearing())).toEqual({
+      items: ["style:large"],
+      needs: [["style:lead", "starred"]],
+    });
+  });
+
+  it("names a new variable the old default's change names, beside it", () => {
+    // Lead's change takes its ★ away and colours it with Accent, as new.
+    const read = site(
+      { tokens: { tokens: [] }, fonts: null, classes: [look("lead", true)] },
+      {
+        tokens: { tokens: [colour("accent", "#0F766E")] },
+        fonts: null,
+        classes: [
+          look("lead", false, { color: { $token: "accent" } }),
+          look("large", true, { fontSize: "2rem" }),
+        ],
+      }
+    );
+    expect(namedWithReasons(read, pageWearing())).toEqual({
+      items: ["style:large"],
+      needs: [
+        ["style:lead", "starred"],
+        ["token:accent", "variable"],
+      ],
+    });
+  });
+
+  it("names nothing more where the style keeps the ★ it held live", () => {
+    // Large was the live default and stays it; Lead, never ★, changed too.
+    const read = site(
+      styled([look("lead", false), look("large", true)]),
+      styled([
+        look("lead", false, { fontSize: "0.9rem" }),
+        look("large", true, { fontSize: "2rem" }),
+      ])
+    );
+    expect(namedWithReasons(read, pageWearing())).toEqual({
+      items: ["style:large"],
+      needs: [],
+    });
+  });
+});
 
 describe("the variables a page's changed styles need", () => {
   it("names the new variable a changed style the page wears uses, beside the style", () => {

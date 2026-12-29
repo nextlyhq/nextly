@@ -6,7 +6,9 @@
  * before the parts go live, so the style's CSS goes live with them;
  * unticked, it says what that leaves visitors seeing, and Confirm publishes
  * no design change. A new variable such a style names is listed beside it
- * and goes live with it, since the server refuses the style without it.
+ * and goes live with it, since the server refuses the style without it; and
+ * so is the change taking the default ★ from a block type's live default,
+ * where such a style holds it now, since the server refuses a type two.
  *
  * Which blocks it judges are the ones going live: those the readiness check
  * reads for the fields and languages chosen, not those the open form holds.
@@ -39,12 +41,14 @@ import {
   CALLOUT,
   CARD,
   CARD_SIZE,
+  LARGE_LEAD_SIZE,
   liveCss,
   NOTE,
   pageWearing,
   siteWithNew,
   siteWithNewCallout,
   siteWithNewCard,
+  siteWithStarMoved,
 } from "./__tests__/page-style.fixture";
 
 type Chosen = { locales: readonly string[]; shared: boolean };
@@ -298,6 +302,30 @@ describe("the choice of what to publish, with a style the blocks wear naming a n
     expect(visitorCss()).toContain(ACCENT_COLOUR);
     expect(listed.textContent).toContain("Callout");
     expect(listed.textContent).toContain("Accent");
+  });
+});
+
+describe("the choice of what to publish, with the text block's ★ moved to a new look", () => {
+  it("lists the old default beside the new one and publishes both on Confirm, so the server takes the new ★", async () => {
+    // Lead text held ★ live, and Large lead holds it now; English's block
+    // names no style, so it draws with Large lead.
+    site.stored = siteWithStarMoved();
+    site.page = page({ en: pageWearing(), footer: pageWearing(NOTE.id) });
+    openSection();
+    const listed = await screen.findByRole("list", {
+      name: "Shared styles with design changes not published",
+    });
+
+    await act(() => confirm());
+    expect(site.designPublishes).toEqual([
+      ["style:s-lead-large", "style:s-lead"],
+    ]);
+    expect(visitorCss()).toContain(LARGE_LEAD_SIZE);
+    expect(listed.textContent).toContain("Large lead");
+    expect(listed.textContent).toContain("Lead text");
+    expect(listed.textContent).toContain(
+      "Old ★ default, unstarred for this style"
+    );
   });
 });
 

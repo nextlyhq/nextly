@@ -27,17 +27,31 @@ import type { ComponentLookup } from "@nextlyhq/blocks-engine";
 
 import type { DesignChangeItem } from "./editor/design/design-changes";
 
+/**
+ * A waiting change the page's styles cannot go live without, and why: the
+ * server refuses them without it. Listed beside them, each by its reason.
+ */
+export interface NeededDesignChange extends DesignChangeItem {
+  /**
+   * `"variable"`: it makes a variable they name that the live site does not
+   * define. `"starred"`: it takes the default ★ from the live style of a
+   * block type one of them is the ★ of now, since a block type has one.
+   */
+  readonly because: "variable" | "starred";
+}
+
 /** The design changes waiting on the shared styles a page draws with. */
 export interface PageStyleChanges {
   /** The changes, each a shared style's, in the list's order. */
   readonly items: readonly DesignChangeItem[];
   /**
-   * The changes making the variables those styles name that the live site
-   * does not define, in the list's order: named beside the styles and
-   * published with them, never apart, since the server refuses a style
-   * naming a variable the live site lacks.
+   * The changes those styles need to go live, in the list's order: those
+   * making the variables they name that the live site does not define, and
+   * those taking the default ★ from the live style of a block type one of
+   * them takes ★ over. Named beside the styles and published with them,
+   * never apart, since the server refuses the styles without them.
    */
-  readonly needs: readonly DesignChangeItem[];
+  readonly needs: readonly NeededDesignChange[];
   /** Whether this author may publish them (Design's update). */
   readonly mayPublish: boolean;
   /**
@@ -145,7 +159,7 @@ export async function askOtherDesignChanges(
 
 /**
  * Every design change the page's question names, and so publishes when its
- * design changes go too: the styles', then the variables they need. None
+ * design changes go too: the styles', then the changes they need. None
  * where it names none. The one list the publish and the site-wide question
  * both read, so what goes and what is left to the other question agree.
  */

@@ -18,6 +18,7 @@ import {
   PanelRight,
   TriangleAlert,
   Variable,
+  type LucideIcon,
 } from "lucide-react";
 import { useId, type JSX } from "react";
 
@@ -36,7 +37,11 @@ import {
 
 import { namedList } from "./conflict-words";
 import type { DesignChangeItem } from "./editor/design/design-changes";
-import { pageStyleItems, type PageStyleChanges } from "./page-style-question";
+import {
+  pageStyleItems,
+  type NeededDesignChange,
+  type PageStyleChanges,
+} from "./page-style-question";
 
 /** What is being published, in the words the dialog uses for it. */
 export type PublishSubject = "page" | "component" | "header & footer";
@@ -366,6 +371,14 @@ export const STYLE_PART_WORDS = {
     styles === 1
       ? "New variable this style uses"
       : "New variable these styles use",
+  /**
+   * Beside the live default ★ of a block type one of the styles is the
+   * default of now, whose change, taking its ★ away, goes live with them.
+   */
+  unstarred: (styles: number): string =>
+    styles === 1
+      ? "Old ★ default, unstarred for this style"
+      : "Old ★ default, unstarred for these styles",
   publishToo: "Publish design changes too",
   /** The leading choice's words while the design changes go with it. */
   withThem: (subject: PublishSubject): string =>
@@ -385,11 +398,27 @@ export const STYLE_PART_WORDS = {
 } as const;
 
 /**
+ * How a change the styles need is drawn, by why it goes with them: a new
+ * variable they name by the variable's icon, and the old default ★ of a
+ * block type by a style's, each with the words that say why.
+ */
+const NEED_ROWS: Record<
+  NeededDesignChange["because"],
+  {
+    readonly Icon: LucideIcon;
+    readonly words: (styles: number) => string;
+  }
+> = {
+  variable: { Icon: Variable, words: STYLE_PART_WORDS.needed },
+  starred: { Icon: Palette, words: STYLE_PART_WORDS.unstarred },
+};
+
+/**
  * The design changes that go live with the page: every one named, the
- * styles' and the new variables they need (`pageStyleItems`), where they are
+ * styles' and the changes they need (`pageStyleItems`), where they are
  * offered to this author and left ticked, else none. The one place the
  * dialog and "Choose what to publish…" decide it, so the words and the
- * publish agree, and a style never goes without a variable it needs.
+ * publish agree, and a style never goes without a change it needs.
  */
 export function stylesChosen(
   styles: PageStyleChanges | null,
@@ -402,8 +431,9 @@ export function stylesChosen(
 
 /**
  * The shared styles a page draws with whose design changes aren't published:
- * one row each by name, then a row for each new variable they need, which
- * goes with them, as the Design panel lists each change it publishes;
+ * one row each by name, then a row for each change they need, which goes
+ * with them, as the Design panel lists each change it publishes: a new
+ * variable they name, or the old default ★ of a block type they take over;
  * "Publish design changes too", ticked to begin with, for an author who may
  * publish them; and, while they stay behind, what that leaves visitors
  * seeing. An author who may not publish them is told why, with no choice to
@@ -447,20 +477,24 @@ export function StylePart({
             <span className="sr-only">, shared style</span>
           </li>
         ))}
-        {styles.needs.map(item => (
-          <li key={item.key} className="flex items-center gap-3 px-3 py-2">
-            <Variable
-              aria-hidden
-              className="size-4 shrink-0 text-muted-foreground"
-            />
-            <span className="min-w-0 flex-1 text-sm break-words">
-              {item.name}
-            </span>
-            <span className="shrink-0 text-xs text-muted-foreground">
-              {STYLE_PART_WORDS.needed(count)}
-            </span>
-          </li>
-        ))}
+        {styles.needs.map(item => {
+          // Each drawn by why it goes, with the same tokens as the rows above.
+          const { Icon, words } = NEED_ROWS[item.because];
+          return (
+            <li key={item.key} className="flex items-center gap-3 px-3 py-2">
+              <Icon
+                aria-hidden
+                className="size-4 shrink-0 text-muted-foreground"
+              />
+              <span className="min-w-0 flex-1 text-sm break-words">
+                {item.name}
+              </span>
+              <span className="shrink-0 text-xs text-muted-foreground">
+                {words(count)}
+              </span>
+            </li>
+          );
+        })}
       </ul>
       {styles.mayPublish ? (
         <div className="flex items-center gap-2">

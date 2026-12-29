@@ -18,12 +18,12 @@
  * is published, the page included, and the refusal says who. Cancel or Esc
  * calls the publish off.
  *
- * The changes to the shared styles the page itself draws with, and to the
- * new variables they need, are not offered here: the page's own publish
- * question names them, leading with publishing them, since without them the
- * page's blocks go live unstyled (`publish-offer`). This companion lends
- * that question how to read and publish them (`page-style-question`), and
- * offers the rest.
+ * The changes to the shared styles the page itself draws with, and the
+ * changes they need (`pageStyleItems`), are not offered here: the page's
+ * own publish question names them, leading with publishing them, since
+ * without them the page's blocks go live unstyled (`publish-offer`). This
+ * companion lends that question how to read and publish them
+ * (`page-style-question`), and offers the rest.
  *
  * Where the page's question asks for the document, it asks this one too,
  * after its own, through what this lends, and publishes every design change

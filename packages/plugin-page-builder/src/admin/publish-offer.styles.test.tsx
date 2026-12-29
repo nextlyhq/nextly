@@ -10,7 +10,9 @@
  * A new variable such a style names is listed beside it and goes live with
  * it, since the server refuses the style without it; and where the page's
  * own read of its styles fails, the site-wide offer, reading them again,
- * offers them instead.
+ * offers them instead. Where the default ★ of a block type moved to a
+ * style the page draws with, the change taking it from the live default is
+ * listed beside it and goes too, since the server refuses a type two.
  *
  * Drawn as the document editor draws them: the page's publish question and
  * the companion that offers the site's waiting design changes, beside each
@@ -42,6 +44,7 @@ import {
   CALLOUT,
   CARD,
   CARD_SIZE,
+  LARGE_LEAD_SIZE,
   liveCss,
   NOTE,
   pageWearing,
@@ -49,6 +52,7 @@ import {
   siteWithNew,
   siteWithNewCallout,
   siteWithNewCard,
+  siteWithStarMoved,
 } from "./__tests__/page-style.fixture";
 
 /** The before-action handlers registered, in mount order, as the admin keeps them. */
@@ -336,6 +340,44 @@ describe("the page's Publish, with the ★ look its block draws with changed", (
     );
     await act(() => going);
     expect(site.designPublishes).toEqual([["style:s-lead"]]);
+  });
+});
+
+describe("the page's Publish, with the text block's ★ moved to a new look", () => {
+  it("lists the old default beside the new one and publishes both, so the server takes the new ★", async () => {
+    // Lead text held ★ live, and Large lead holds it now; the page's block
+    // names no style, so it draws with Large lead. Hero banner waits too, on
+    // no block of the page: the site-wide question asks after the page's.
+    site.stored = siteWithStarMoved([BANNER]);
+    drawEditor(pageWearing());
+    const going = startPublish();
+
+    const pageQuestion = await screen.findByRole("list", {
+      name: "Shared styles with design changes not published",
+    });
+    const listed = pageQuestion.textContent;
+    fireEvent.click(
+      screen.getByRole("button", { name: "Publish page with design changes" })
+    );
+    // The site-wide question, answered with its leading choice.
+    const without = await screen.findByRole("button", {
+      name: DESIGN_CHANGES_OFFER_WORDS.without,
+    });
+    const others = screen.getByRole("alertdialog").textContent;
+    fireEvent.click(without);
+    await act(() => going);
+
+    expect(site.designPublishes).toEqual([
+      ["style:s-lead-large", "style:s-lead"],
+    ]);
+    expect(visitorCss()).toContain(LARGE_LEAD_SIZE);
+    // Named where it goes, beside the new default, and not asked about again.
+    expect(listed).toContain("Large lead");
+    expect(listed).toContain("Lead text");
+    expect(listed).toContain("Old ★ default, unstarred for this style");
+    expect(others).toContain(DESIGN_CHANGES_OFFER_WORDS.title(1));
+    expect(others).toContain("Hero banner");
+    expect(others).not.toContain("Lead text");
   });
 });
 
