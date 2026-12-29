@@ -30,3 +30,5 @@
 ---
 
 On Windows, cancelling a question (Ctrl+C) while a command is changing something ends the command the way it does on Linux and macOS: `nextly plugins add` and `nextly plugins update` put back the files they changed, and a command that holds the schema lock gives it back at once. The command ended on the spot there, leaving both as they were at that moment, the lock for up to two minutes.
+
+`nextly upgrade` names Next.js and React in its closing lines where it moved them into the release's supported range (`next: 15.0.0 → 16.1.0`). They are part of what the upgrade did, so they are on standard output with the rest of its result, where a script or a coding tool reads it.
