@@ -9,6 +9,7 @@ import type { NextlyServiceConfig } from "../../di/register";
 
 import type { SanitizedLocalizationConfig } from "./config/types";
 import type { LanguageRegistry } from "./language-registry";
+import { storedLanguageCodes } from "./localization-source";
 
 /**
  * The configured locale codes, or `null` when the install configures none.
@@ -43,6 +44,24 @@ export function appLocalization(): SanitizedLocalizationConfig | undefined {
 export function appLanguageOrder(): string[] | undefined {
   try {
     return appLocalization()?.locales.map(locale => locale.code);
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * Every language whose content the site keeps, in its order: the active ones, as
+ * {@link appLanguageOrder} lists them, then any Settings removed and keeps inactive
+ * (`storedLanguageCodes`). For a judgement of what a write takes from every stored translation,
+ * which a removal of a shared row prunes in each. Undefined where {@link appLanguageOrder} is.
+ */
+export function appStoredLanguageOrder(): string[] | undefined {
+  try {
+    if (!container.has("languageRegistry")) return appLanguageOrder();
+    const registry = container.get<LanguageRegistry>("languageRegistry");
+    return registry.current() === undefined
+      ? undefined
+      : storedLanguageCodes(registry);
   } catch {
     return undefined;
   }

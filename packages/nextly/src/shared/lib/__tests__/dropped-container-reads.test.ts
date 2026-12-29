@@ -19,10 +19,15 @@ import {
   type JudgedEntryWrite,
 } from "../entry-validation";
 
-const languages = vi.hoisted(() => ({ order: ["en", "de", "fr"] }));
+const languages = vi.hoisted(() => ({
+  order: ["en", "de", "fr"],
+  // Removed in Settings and kept, inactive, with their content.
+  retained: [] as string[],
+}));
 vi.mock("../../../domains/i18n/configured-locales", async importOriginal => ({
   ...(await importOriginal<object>()),
   appLanguageOrder: () => languages.order,
+  appStoredLanguageOrder: () => [...languages.order, ...languages.retained],
 }));
 
 const held = (value: unknown): PluginStoredValue => ({ kind: "value", value });
@@ -60,6 +65,7 @@ const sections = (body: Record<string, unknown>, localized = false) => [
 
 beforeEach(() => {
   languages.order = ["en", "de", "fr"];
+  languages.retained = [];
   registerFieldType({
     type: "page",
     storage: "json",
@@ -143,6 +149,29 @@ describe("the stored reads a write's drops are judged by", () => {
     );
     expect(reads).toEqual([undefined, "de", "fr"]);
     expect(issues.map(issue => issue.message)).toEqual(['dropped "de".']);
+  });
+
+  it("is one per stored language, one removed in Settings and kept inactive included", async () => {
+    // Removing a shared row prunes every stored translation of it, an
+    // inactive language's too: its locked value is judged with the others.
+    languages.order = ["en", "de"];
+    languages.retained = ["fr"];
+    const { write, reads } = writeReading(
+      locale =>
+        new Map([
+          [
+            "sections",
+            held([{ id: "r1", body: locale === "fr" ? "locked" : null }]),
+          ],
+        ])
+    );
+    const issues = await validateEntryData(
+      { sections: [] },
+      sections({ localized: true }),
+      { mode: "update", write }
+    );
+    expect(reads).toEqual([undefined, "de", "fr"]);
+    expect(issues.map(issue => issue.message)).toEqual(['dropped "locked".']);
   });
 
   it("refuses a language whose stored containers can't be read", async () => {

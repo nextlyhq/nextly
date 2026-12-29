@@ -40,7 +40,7 @@ import {
   isFieldGroupFieldType,
 } from "../../domains/field-groups/storage/field-group-field-type";
 import { readFieldGroupType } from "../../domains/field-groups/storage/field-group-type-key";
-import { appLanguageOrder } from "../../domains/i18n/configured-locales";
+import { appStoredLanguageOrder } from "../../domains/i18n/configured-locales";
 import { getFieldType } from "../../domains/schema/field-types/field-type-registry";
 import {
   numberFieldStoresFractions,
@@ -2132,9 +2132,11 @@ export function distinctIssues(
 /**
  * The languages a write's drops are judged in, each one stored read: the
  * write's own, or, where a container it sends is shared by every language
- * and holds a judging field kept per language, every site language, since
- * dropping one of its rows takes that field's value in each. Bounded by the
- * site's languages, never by the write.
+ * and holds a judging field kept per language, every language whose content
+ * the site keeps, since dropping one of its rows takes that field's value in
+ * each: a language removed in Settings and kept inactive included, whose
+ * translations the removal prunes as well (`appStoredLanguageOrder`).
+ * Bounded by the site's languages, never by the write.
  */
 function droppedLanguages(
   entry: JudgedEntryWrite,
@@ -2144,7 +2146,7 @@ function droppedLanguages(
 ): (string | undefined)[] {
   // The same containers the drop walk reads, an unnamed group's included.
   const languages = sendsTranslatedJudged(data, fields, components)
-    ? appLanguageOrder()
+    ? appStoredLanguageOrder()
     : undefined;
   if (languages === undefined || languages.length < 2) {
     return [writtenLanguage(entry)];
