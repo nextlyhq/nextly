@@ -50,6 +50,37 @@ describe("a client metadata document", () => {
     expect(read.ok).toBe(true);
   });
 
+  it("keeps the return addresses this site can use, and leaves out the rest", () => {
+    const read = readClientDocument(
+      body({
+        redirect_uris: [
+          "cursor://app/cb",
+          "https://app.example/cb",
+          "http://app.example/cb",
+          // More than an app may have, none of them of use.
+          ...Array.from({ length: 11 }, (_, i) => `app${i}://cb`),
+        ],
+      }),
+      CLIENT_ID
+    );
+    expect(read).toMatchObject({
+      ok: true,
+      document: { redirectUris: ["https://app.example/cb"] },
+    });
+  });
+
+  it("may prefer another way to prove itself where it lists `none` as one it supports", () => {
+    expect(
+      readClientDocument(
+        body({
+          token_endpoint_auth_method: "private_key_jwt",
+          token_endpoint_auth_methods_supported: ["none", "private_key_jwt"],
+        }),
+        CLIENT_ID
+      ).ok
+    ).toBe(true);
+  });
+
   it.each([
     ["not-json", "{"],
     ["not-an-object", "[]"],
@@ -64,6 +95,7 @@ describe("a client metadata document", () => {
     ["redirect-uris", body({ redirect_uris: "https://app.example/cb" })],
     ["redirect-uris", body({ redirect_uris: ["cursor://app/cb"] })],
     ["redirect-uris", body({ redirect_uris: ["https://app.example/cb#x"] })],
+    ["redirect-uris", body({ redirect_uris: ["https://app.example/cb", 1] })],
     [
       "redirect-uris",
       body({
@@ -77,6 +109,20 @@ describe("a client metadata document", () => {
     [
       "auth-method",
       body({ token_endpoint_auth_method: "client_secret_basic" }),
+    ],
+    [
+      "auth-method",
+      body({
+        token_endpoint_auth_method: "private_key_jwt",
+        token_endpoint_auth_methods_supported: ["private_key_jwt"],
+      }),
+    ],
+    [
+      "auth-method",
+      body({
+        token_endpoint_auth_method: "private_key_jwt",
+        token_endpoint_auth_methods_supported: "none",
+      }),
     ],
     ["grant-types", body({ grant_types: ["client_credentials"] })],
     ["response-types", body({ response_types: ["token"] })],
@@ -117,6 +163,18 @@ describe("a client metadata document", () => {
     expect(
       hashOf(body({ redirect_uris: ["https://app.example/elsewhere"] }))
     ).not.toBe(base);
+    // Nothing returns to an address left out, so consent never shows it.
+    expect(
+      hashOf(
+        body({
+          redirect_uris: [
+            "https://app.example/cb",
+            "http://127.0.0.1:5000/cb",
+            "app://cb",
+          ],
+        })
+      )
+    ).toBe(base);
   });
 });
 

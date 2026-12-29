@@ -55,6 +55,12 @@ export interface UploadMediaArgs extends DirectAPIConfig {
   /** Alternative text for accessibility */
   altText?: string;
 
+  /** Caption, stored with the file in the upload's one write. */
+  caption?: string;
+
+  /** Tags, stored with the file in the upload's one write. */
+  tags?: string[];
+
   /** Folder ID to upload into (defaults to root) */
   folder?: string;
 }

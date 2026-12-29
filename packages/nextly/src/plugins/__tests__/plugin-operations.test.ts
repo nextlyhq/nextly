@@ -200,7 +200,7 @@ describe("the list refuses to start, naming the plugin", () => {
     expect(silent).toEqual(shared);
   });
 
-  it.each(["list", "get", "create", "update", "delete", "publish"])(
+  it.each(["list", "get", "describe", "create", "update", "delete", "publish"])(
     "on a verb Nextly makes for its own collection: %s",
     async verb => {
       const problems = await refusal([
@@ -209,7 +209,7 @@ describe("the list refuses to start, naming the plugin", () => {
         ]),
       ]);
       expect(problems).toEqual([
-        `Operation "pages.mine" ${OWN}: its command "nextly pages ${verb}" is one Nextly makes for the plugin's own "pages"; add a verb of its own beside the generated list, get, create, update, delete, publish, unpublish`,
+        `Operation "pages.mine" ${OWN}: its command "nextly pages ${verb}" is one Nextly makes for the plugin's own "pages"; add a verb of its own beside the generated list, get, describe, create, update, delete, publish, unpublish`,
       ]);
     }
   );

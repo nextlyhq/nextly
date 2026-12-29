@@ -167,7 +167,12 @@ describe("the plugin is published and inert", () => {
     };
     expect(places(on.contributes?.routes)).toEqual([
       ...places(mcpPlugin({ enabled: true }).contributes?.routes),
-      ...places(appsByHandRoutes("/mcp", async () => {})),
+      ...places(
+        appsByHandRoutes("/mcp", {
+          endConnections: async () => {},
+          isOnSite: () => false,
+        })
+      ),
       ...places(signInRoutes("/mcp", serving)),
       ...places(blockedAppsRoutes("/mcp", serving)),
     ]);

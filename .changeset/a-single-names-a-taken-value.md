@@ -29,4 +29,4 @@
 "@nextlyhq/module-specifiers": patch
 ---
 
-A save of a Single that the database refuses now answers what the database refused, as an entry's save does: `DUPLICATE` (409) for a value another row holds under a unique index, `CONFLICT` (409) for a deadlock that can be retried and `VALIDATION_ERROR` (400) for a constraint, where it answered `INTERNAL_ERROR` (500). A statement that timed out or a lost connection is `DATABASE_ERROR` (500). Reading a Single, discarding its changes and taking its live values answer the same way.
+A save of a Single that the database refuses now answers what the database refused, as an entry's save does: `DUPLICATE` (409) for a value another row holds under a unique index, `CONFLICT` (409) for a deadlock that can be retried and `VALIDATION_ERROR` (400) for a constraint, where it answered `INTERNAL_ERROR` (500). A statement that timed out is `DATABASE_ERROR` (500). Reading a Single, discarding its changes and taking its live values answer the same way.

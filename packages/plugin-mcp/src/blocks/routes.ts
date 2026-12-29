@@ -12,6 +12,8 @@
  * The block is written first and the app's connections ended after it, so no
  * connection is made behind it: one being made finds the block once its pass
  * stands (`sign-in/grant.ts`), or was recorded before it and is ended here.
+ * They end in the record, all at once and at every address of the site that
+ * shares its database (`connections/recorder.ts`).
  * What the app wrote stays. Unblocking lets people connect the app again, and
  * brings no old connection back.
  *
@@ -36,7 +38,7 @@ import {
   personAsking,
   respondPage,
 } from "../oauth/route-help";
-import { endBlocked, type SignInServing } from "../oauth/sign-in/serving";
+import { endConnections, type SignInServing } from "../oauth/sign-in/serving";
 
 import {
   blockApp,
@@ -134,15 +136,11 @@ export function blockedAppsRoutes(
             metadata: clientFacts(app),
           });
         }
-        const left = await endBlocked(ctx, serving, app.id);
+        await endConnections(ctx, serving, { blockId: app.id });
         const [answer] = await counted(ctx.db, [app]);
-        return respondMutation(
-          left === 0
-            ? "The app is blocked."
-            : "The app is blocked, but not every connection could be ended. Block it again to end the rest.",
-          { ...answer, connectionsLeft: left },
-          { status: created ? 201 : 200 }
-        );
+        return respondMutation("The app is blocked.", answer, {
+          status: created ? 201 : 200,
+        });
       },
     },
     {
@@ -156,14 +154,9 @@ export function blockedAppsRoutes(
         const id = BLOCK_ID.safeParse(ctx.params.id);
         const app = id.success ? await blockById(ctx.db, id.data) : null;
         if (app === null) throw NextlyError.notFound();
-        // One that blocking couldn't end would work again without the block.
-        if ((await endBlocked(ctx, serving, app.id)) > 0) {
-          throw NextlyError.conflict({
-            message:
-              "The app stays blocked: not every connection it had could be ended. Try again in a few minutes.",
-            logContext: { reason: "mcp-unblock-connections-left" },
-          });
-        }
+        // Any left, by a block that was stopped half way, would work again
+        // without it: where they can't be ended, the app stays blocked.
+        await endConnections(ctx, serving, { blockId: app.id });
         if (!(await liftBlock(ctx.db, app.id))) throw NextlyError.notFound();
         await audit.write({
           kind: AUDIT_KINDS.unblocked,

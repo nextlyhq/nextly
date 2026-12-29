@@ -513,6 +513,53 @@ export function checkedScope(
 }
 
 /**
+ * The refusal of a call that names another key than the one its scope was made
+ * for, as a key that no longer stands is refused: the caller is told nothing
+ * of either key, and which two they were is for the record.
+ */
+export function anotherKeyNamed(call: {
+  /** What the record says was refused. */
+  readonly reason: string;
+  readonly userId: string;
+  /** The id the call gave. */
+  readonly named: string;
+  /** The key the scope was made for; `undefined` for a scope made for none. */
+  readonly madeFor: string | undefined;
+}): NextlyError {
+  return NextlyError.authRequired({
+    logContext: {
+      reason: call.reason,
+      cause: "key-mismatch",
+      userId: call.userId,
+      apiKeyId: call.named,
+      ...(call.madeFor === undefined ? {} : { scopeKeyId: call.madeFor }),
+    },
+  });
+}
+
+/**
+ * The key a call judged by `scope` is recorded as. A scope authentication made
+ * for a key, whole or narrowed, says which key it is, and an id given beside it
+ * has to name that one: recorded as another, a call would be judged by one key
+ * and written down as the next. Beside a scope built by hand, which says
+ * nothing of a key, the id given is the key.
+ *
+ * @throws NextlyError (`AUTH_REQUIRED`) for an id that names another key.
+ */
+export function keyRecordedFor(
+  scope: AuthenticatedScope | undefined,
+  named: string | undefined,
+  call: { readonly reason: string; readonly userId: string }
+): string | undefined {
+  const madeFor = keyOfScope(scope)?.keyId;
+  if (madeFor === undefined) return named;
+  if (named !== undefined && named !== madeFor) {
+    throw anotherKeyNamed({ ...call, named, madeFor });
+  }
+  return madeFor;
+}
+
+/**
  * Whether `caller` holds `grant`, asked of the decision the REST route asks,
  * so one caller gets one answer through either door: `authorizeCaller` (the
  * `requirePermission` decision) for one permission, `authorizeCallerForAny`

@@ -77,6 +77,8 @@ import {
 import {
   acceptsForShare,
   checkDialectVersion,
+  sharedLockClause,
+  type DialectVariant,
 } from "@nextlyhq/adapter-drizzle/version-check";
 import { and, eq, getColumns } from "drizzle-orm";
 import type { AnyRelations, Column, SQL } from "drizzle-orm";
@@ -84,6 +86,7 @@ import {
   getTableConfig,
   mysqlTable,
   timestamp,
+  type MySqlColumn,
   type MySqlTable,
 } from "drizzle-orm/mysql-core";
 import { drizzle, type MySql2Database } from "drizzle-orm/mysql2";
@@ -100,8 +103,10 @@ import type {
 } from "mysql2/promise";
 
 import { probeExactCollation } from "./exact-collation";
+import { viewsInServersWords, type ClientView } from "./for-share";
 import { sweepIdleConnections, type SweepablePool } from "./idle-sweep";
 import { boundPoolWait, type QueueingPool } from "./pool-wait";
+import { sortedKeysOf } from "./sort-by-keys";
 import {
   configuredIsolationFrom,
   decideTransactionIsolation,
@@ -484,6 +489,13 @@ export class MySqlAdapter extends DrizzleAdapter {
    * string at connect. Undefined until then, which callers treat as not known.
    */
   private sharedRowLock: boolean | undefined;
+
+  /**
+   * A view of the driver's pool or connection that asks for a shared row lock
+   * in this server's words, on a server that rejects `FOR SHARE`. Undefined on
+   * every other, whose statements go to the driver's own objects.
+   */
+  private inServersWords: ClientView | undefined;
   private functionalIndexes: boolean | undefined;
   private enforcesCheckConstraints: boolean | undefined;
   private serverVersion: string | undefined;
@@ -617,6 +629,7 @@ export class MySqlAdapter extends DrizzleAdapter {
         // MariaDB and TiDB connect through this adapter too, and reject
         // `FOR SHARE`; the capability tells callers which lock they can take.
         this.sharedRowLock = acceptsForShare(variant);
+        this.askInWordsOf(variant);
         // Whether a unique index may key on an expression, which per-language uniqueness of a
         // translated value does.
         this.functionalIndexes = functionalIndexes;
@@ -664,9 +677,31 @@ export class MySqlAdapter extends DrizzleAdapter {
       if (this.pool) {
         await this.pool.end().catch(() => {});
         this.pool = null;
+        // A handle made while this connect ran is on the pool just closed.
+        this.drizzleBare = undefined;
+        this.drizzleByRelations = new WeakMap();
       }
       throw this.classifyError(error);
     }
+  }
+
+  /**
+   * From here on, a shared row lock is asked for in the words of the server
+   * its version tells of. MySQL 8, Aurora MySQL and Vitess take `FOR SHARE`,
+   * so nothing stands before the driver there. MariaDB and TiDB reject it, so
+   * everything after the connect goes through a view of the pool
+   * (`for-share`). A Drizzle handle made while the version was being read is
+   * on the driver's own pool, and is not handed out again.
+   * A caller that keeps such a handle goes on asking for `FOR SHARE` with it.
+   */
+  private askInWordsOf(variant: DialectVariant | null): void {
+    const clause = sharedLockClause(variant);
+    this.inServersWords =
+      clause === "FOR SHARE" ? undefined : viewsInServersWords(clause);
+    if (this.inServersWords === undefined || this.pool === null) return;
+    this.pool = this.inServersWords(this.pool);
+    this.drizzleBare = undefined;
+    this.drizzleByRelations = new WeakMap();
   }
 
   /**
@@ -944,6 +979,8 @@ export class MySqlAdapter extends DrizzleAdapter {
     try {
       // mysql2's connection already satisfies `OwnConnection`, so it is assigned as it comes.
       connection = await mysql.createConnection(this.buildConnectionConfig());
+      // In this server's words, as the pool is.
+      connection = this.inServersWords?.(connection) ?? connection;
     } catch (error) {
       throw this.classifyError(error);
     }
@@ -1826,6 +1863,26 @@ export class MySqlAdapter extends DrizzleAdapter {
     mapToDriverValue(value: unknown): unknown;
   } {
     return DATE_FIELD_COLUMN;
+  }
+
+  /**
+   * The keys of an ordered read's rows, sorted apart from rows that hold JSON
+   * (`sort-by-keys`). On MySQL alone: MariaDB stores JSON as text, and the other
+   * servers this adapter connects to are not spoken for, so each keeps the read
+   * of the table alone.
+   */
+  protected override sortedApart(
+    tableObj: unknown,
+    projection: Record<string, unknown> | undefined,
+    options: SelectOptions | undefined
+  ): ReturnType<typeof sortedKeysOf> {
+    if (!this.isMySql || !options?.orderBy?.length) return undefined;
+    const table = tableObj as MySqlTable;
+    return sortedKeysOf(
+      table,
+      Object.values(projection ?? getColumns(table)) as MySqlColumn[],
+      options
+    );
   }
 
   /** A table-level `primaryKey({ columns })`, read through the MySQL table config. */
