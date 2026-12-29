@@ -17,6 +17,7 @@ import { apps } from "../../schema/tables";
 import { bearer, keyGranting } from "../helpers";
 
 import {
+  addedByHand,
   allow,
   anotherPerson,
   APP_DOCUMENT,
@@ -417,37 +418,32 @@ describe.each(getConfiguredTestDialects())(
         await expectTakenBack(install, made.code());
       });
 
-      it("while the same person connects the app again: the later one stands", async () => {
+      it("whose pass core can't end again: its record is gone, so the pass is worth nothing", async () => {
         const install = await bootSignIn(dialect);
-        const later = await begin(install);
-        let laterCode = "";
-        const made = whilePassIsMade(install, async () => {
-          laterCode = appAnswer(await allow(install, later)).code ?? "";
-        });
-        const answer = await allow(install, await begin(install));
-        expect(codeOf(answer)).toBe("MCP_SIGN_IN_EXPIRED");
-        await expectTakenBack(install, made.code());
-        expect(install.recorder.connections.size).toBe(1);
-        expect((await redeem(install, laterCode)).ok).toBe(true);
-      });
-
-      it("whose earlier connection can't be ended: the new one is taken back", async () => {
-        const install = await bootSignIn(dialect);
-        expect(
-          appAnswer(await allow(install, await begin(install))).code
-        ).toBeTruthy();
-        let failed = false;
-        const made = whilePassIsMade(install, async () => undefined, {
-          end: async input => {
-            if (failed) return install.passes.end(input);
-            failed = true;
-            throw new Error("the database went away");
+        const table = install.ctx.db.table(apps);
+        const made = whilePassIsMade(
+          install,
+          async () => {
+            await install.ctx.db
+              .update(apps, { removedAt: new Date() })
+              .where(eq(table.clientKey, clientKeyOf(CLIENT_ID)));
           },
-        });
+          {
+            end: async () => {
+              throw new Error("the database went away");
+            },
+          }
+        );
         const answer = await allow(install, await begin(install));
-        expect(answer.status).toBe(500);
-        expect(failed).toBe(true);
-        await expectTakenBack(install, made.code());
+        expect(codeOf(answer)).toBe("MCP_SIGN_IN_APP_UNKNOWN");
+        expect(install.recorder.discarded).toHaveLength(1);
+        await install.ctx.db
+          .update(apps, { removedAt: null })
+          .where(eq(table.clientKey, clientKeyOf(CLIENT_ID)));
+        expect(await exchange(install, made.code())).toMatchObject({
+          status: 400,
+          json: { error: "invalid_grant" },
+        });
       });
 
       it("above the level offered, and the page is told what is", async () => {
@@ -704,7 +700,6 @@ describe.each(getConfiguredTestDialects())(
           expect((await attempt()).status).toBe(200);
         };
         await refusedThenTaken("rotate", () => refresh(install, refreshToken));
-        // A new code replaces that connection, so it comes second.
         const code = await codeFor(install);
         await refusedThenTaken("issue", () => exchange(install, code));
       }
@@ -772,6 +767,27 @@ describe.each(getConfiguredTestDialects())(
             appId: expect.any(String),
             appName: "Chat Helper",
             appNameSha256: expect.any(String),
+          },
+        ]);
+      });
+
+      it("presented again and again is recorded once, as the app it was given to, and who presented it", async () => {
+        const install = await bootSignIn(dialect);
+        const code = await codeFor(install);
+        await exchange(install, code);
+        const other = await addedByHand(install);
+        const as = { client_id: other.clientId };
+        for (let again = 0; again < 3; again += 1) {
+          expect((await exchange(install, code, as)).status).toBe(400);
+        }
+        expect(
+          await auditRows(install, "nextlyhq-plugin-mcp.ai-app.code-replayed")
+        ).toEqual([
+          {
+            appId: expect.any(String),
+            appName: "Chat Helper",
+            appNameSha256: expect.any(String),
+            presentedAs: other.clientId,
           },
         ]);
       });

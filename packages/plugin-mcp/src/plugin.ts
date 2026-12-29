@@ -50,7 +50,7 @@ import {
 } from "./oauth/sign-in/parts";
 import { signInRoutes } from "./oauth/sign-in/routes";
 import {
-  endConnectionsOf,
+  endConnections,
   passesOf,
   type SignInServing,
 } from "./oauth/sign-in/serving";
@@ -242,7 +242,7 @@ function aiAppsOf(
     routes: [
       // Apps added by hand, under the endpoint's own address.
       ...appsByHandRoutes(path, (ctx, clientId) =>
-        endConnectionsOf(ctx, serving, clientId)
+        endConnections(ctx, serving, { clientId })
       ),
       ...signInRoutes(path, serving),
       ...blockedAppsRoutes(path, serving),

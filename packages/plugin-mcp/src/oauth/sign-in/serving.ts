@@ -19,7 +19,7 @@ import type { SignInAddress } from "./address";
 import type { AccessLevel } from "./ceiling";
 import type { ClientCheckDeps } from "./client-check";
 import { signInError } from "./errors";
-import type { SignInParts } from "./parts";
+import type { ConnectionsToEnd, SignInParts } from "./parts";
 
 /** What the routes are built from. */
 export interface SignInServing {
@@ -135,56 +135,35 @@ export async function personConnecting(
 }
 
 /**
- * End a connection: its pass first, and only then is it noted as ended, so
- * one whose pass couldn't be ended is still found the next time. `blockId`
- * names the block of its app that ends it, where one does.
+ * End the pass of a connection the record holds as ended already. One that
+ * can't be, or that another address of the site issued, is refused when it is
+ * next used, so nothing waits for this.
  */
-export async function endConnection(
+export async function endPass(
   ctx: PluginRouteContext,
-  serving: SignInServing,
-  connectionId: string,
-  blockId?: string
+  connectionId: string
 ): Promise<void> {
-  await passesOf(ctx).end({ connectionId });
-  await serving.parts.recorder.ended(ctx, connectionId, blockId);
-}
-
-/** End every connection of the app with this client ID. */
-export async function endConnectionsOf(
-  ctx: PluginRouteContext,
-  serving: SignInServing,
-  clientId: string
-): Promise<void> {
-  const { recorder } = serving.parts;
-  for (const connectionId of await recorder.connectionsOf(ctx, clientId)) {
-    await endConnection(ctx, serving, connectionId);
+  try {
+    await passesOf(ctx).end({ connectionId });
+  } catch (error) {
+    ctx.logger.warn("The pass of an AI app's ended connection still stands", {
+      reason: "mcp-pass-end-failed",
+      connectionId,
+      error: error instanceof Error ? error.message : String(error),
+    });
   }
 }
 
 /**
- * End every connection of a blocked app that can be ended, in the name of its
- * block: one that can't doesn't keep the rest. Answers how many are left.
- * Whoever read the block a while ago may call it: once the block is lifted it
- * ends nothing, and never a connection made since.
+ * End every connection of an app, at every address of the site: over from this
+ * moment, however many there are, since the record says so.
  */
-export async function endBlocked(
+export async function endConnections(
   ctx: PluginRouteContext,
   serving: SignInServing,
-  blockId: string
-): Promise<number> {
-  let left = 0;
-  const { recorder } = serving.parts;
-  for (const id of await recorder.connectionsUnder(ctx, blockId)) {
-    try {
-      await endConnection(ctx, serving, id, blockId);
-    } catch (error) {
-      left += 1;
-      ctx.logger.error("A blocked AI app's connection can't be ended", {
-        reason: "mcp-block-end-failed",
-        connectionId: id,
-        error: error instanceof Error ? error.message : String(error),
-      });
-    }
+  which: ConnectionsToEnd
+): Promise<void> {
+  for (const connectionId of await serving.parts.recorder.endAll(ctx, which)) {
+    await endPass(ctx, connectionId);
   }
-  return left;
 }

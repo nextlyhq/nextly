@@ -51,13 +51,13 @@ const CHALLENGE = "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM";
 const everyPart: SignInParts = {
   recorder: {
     record: async () => undefined,
-    othersOf: async () => ({ earlier: [], later: false }),
-    pickedUp: async () => undefined,
-    ended: async () => undefined,
+    stands: async () => true,
+    renewed: async () => "first",
+    ended: async () => true,
+    endAll: async () => [],
+    endBeyondMost: async () => [],
     lastShown: async () => null,
     discard: async () => undefined,
-    connectionsOf: async () => [],
-    connectionsUnder: async () => [],
   },
   aiAccess: async () => ({ level: "drafts", paused: false }),
   mayConnect: async () => true,

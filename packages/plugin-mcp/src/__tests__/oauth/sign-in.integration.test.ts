@@ -361,7 +361,7 @@ describe.each(getConfiguredTestDialects())(
           })
         ).length;
 
-      vi.spyOn(install.recorder, "connectionsOf").mockRejectedValueOnce(
+      vi.spyOn(install.recorder, "endAll").mockRejectedValueOnce(
         new Error("the database went away")
       );
       expect(await remove()).toBe(500);
@@ -374,25 +374,12 @@ describe.each(getConfiguredTestDialects())(
       expect(await removals()).toBe(1);
     });
 
-    it("connecting again ends the connection it replaces, once the new one stands", async () => {
+    it("connected again keeps the connection it had: the two may be two computers", async () => {
       const install = await bootSignIn(dialect);
       const first = await connected(install);
       const second = await connected(install);
-      expect(await standing(install, first.accessToken)).toBe("revoked");
+      expect(await standing(install, first.accessToken)).toBe("stands");
       expect(await standing(install, second.accessToken)).toBe("stands");
-    });
-  }
-);
-
-describe.each(getConfiguredTestDialects())(
-  "an install that serves no sign-in (%s)",
-  dialect => {
-    let handle: TestNextly | undefined;
-
-    afterEach(async () => {
-      await handle?.destroy();
-      handle = undefined;
-      await endInstall();
     });
 
     it("as shipped: starts without being listed, and has no sign-in address", async () => {

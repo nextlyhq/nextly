@@ -1,14 +1,15 @@
 /**
- * The record of connections, on every configured dialect: what a sign-in
- * writes, which connections it counts as standing, the one order they have,
- * and what ends with an app, with a person's account and with a new sign-in.
+ * The record of connections, on every configured dialect: what a sign-in and a
+ * renewal write, that each consent is a connection of its own up to the most
+ * one person may have, that one ended on record is over whatever core holds,
+ * and what ends with an app and with a person's account.
  */
 import type { PluginRouteContext } from "@nextlyhq/plugin-sdk";
 import type { InferRow } from "@nextlyhq/plugin-sdk/schema";
 import { getConfiguredTestDialects } from "@nextlyhq/plugin-sdk/testing";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { connectionRecorder } from "../../connections/recorder";
+import { connectionRecorder, MOST_PER_APP } from "../../connections/recorder";
 import type { NewConnection } from "../../oauth/sign-in/parts";
 import { connections } from "../../schema/tables";
 
@@ -17,6 +18,7 @@ import {
   allow,
   anotherPerson,
   appAnswer,
+  auditRows,
   begin,
   bootSignIn,
   call,
@@ -52,7 +54,7 @@ const routeOf = (install: SignInInstall) => install.ctx as PluginRouteContext;
 function connectionOf(
   install: SignInInstall,
   connectionId: string,
-  changes: { userId?: string; clientId?: string } = {}
+  changes: { userId?: string; clientId?: string; resource?: string } = {}
 ): NewConnection {
   return {
     connectionId,
@@ -64,9 +66,18 @@ function connectionOf(
       detailsHash: "a".repeat(64),
     },
     ceiling: READ_POSTS,
-    resource: RESOURCE,
+    resource: changes.resource ?? RESOURCE,
+    onThisComputer: false,
   };
 }
+
+/** When core would end the pass of tokens given now. */
+const endsFrom = (now: number) => ({
+  passEndsAt: new Date(now + 90 * DAY),
+  unusedEndsAt: new Date(now + 30 * DAY),
+});
+
+const REPLACED = "nextlyhq-plugin-mcp.ai-app.connection-replaced";
 
 /** Record connections straight, one after the other. */
 async function record(
@@ -107,7 +118,9 @@ describe.each(getConfiguredTestDialects())(
         level: "draft",
         collections: '["posts","pages"]',
         resource: RESOURCE,
+        onThisComputer: false,
         pickedUpAt: null,
+        renewedAt: null,
         endsAt: null,
         endedAt: null,
       });
@@ -120,11 +133,24 @@ describe.each(getConfiguredTestDialects())(
       // Core's own end of the pass, 90 days on; a second for the rounding.
       const end = picked?.endsAt?.getTime() ?? 0;
       expect(Math.abs(end - before - 90 * DAY)).toBeLessThan(60_000);
+      const unused = picked?.unusedEndsAt?.getTime() ?? 0;
+      expect(Math.abs(unused - before - 30 * DAY)).toBeLessThan(60_000);
+      expect(picked?.renewedAt).toEqual(picked?.pickedUpAt);
+    });
+
+    it("says whether the app returned to the person's own computer", async () => {
+      const install = await bootSignIn(dialect);
+      await allow(install, await begin(install, { redirect_uri: LOOPBACK }));
+      await allow(install, await begin(install));
+      expect((await rowsOf(install)).map(row => row.onThisComputer)).toEqual([
+        true,
+        false,
+      ]);
     });
 
     it("gives the app its tokens when the pick-up can't be noted, and notes it at the next renewal", async () => {
       const install = await bootSignIn(dialect);
-      vi.spyOn(install.recorder, "pickedUp").mockRejectedValueOnce(
+      vi.spyOn(install.recorder, "renewed").mockRejectedValueOnce(
         new Error("the database went away")
       );
       const { refreshToken } = await connected(install);
@@ -136,153 +162,187 @@ describe.each(getConfiguredTestDialects())(
       expect(noted?.endsAt).toBeInstanceOf(Date);
     });
 
-    it("keeps when a connection was first picked up", async () => {
+    it("keeps when a connection was first picked up, and moves its last renewal", async () => {
       const install = await bootSignIn(dialect);
       await record(install, connectionOf(install, "one"));
       const ctx = routeOf(install);
       const start = Date.now();
       vi.useFakeTimers({ toFake: ["Date"], now: start });
-      await connectionRecorder.pickedUp(ctx, "one", new Date(start + DAY));
-      const [first] = await rowsOf(install);
-      vi.setSystemTime(start + 10_000);
-      await connectionRecorder.pickedUp(ctx, "one", new Date(start + DAY));
-      expect(await rowsOf(install)).toEqual([first]);
+      const first = await connectionRecorder.renewed(
+        ctx,
+        "one",
+        endsFrom(start)
+      );
+      const [picked] = await rowsOf(install);
+      vi.setSystemTime(start + DAY);
+      const again = await connectionRecorder.renewed(
+        ctx,
+        "one",
+        endsFrom(start + DAY)
+      );
+      expect([first, again]).toEqual(["first", "again"]);
+      const [renewed] = await rowsOf(install);
+      expect(renewed?.pickedUpAt).toEqual(picked?.pickedUpAt);
+      expect(renewed?.renewedAt?.getTime()).toBe(
+        (picked?.renewedAt?.getTime() ?? 0) + DAY
+      );
     });
 
-    it("connecting again marks the connection it replaces as ended, and nobody else's", async () => {
+    it("keeps every connection a person makes with one app, as on two computers", async () => {
       const install = await bootSignIn(dialect);
       const second = await anotherPerson(install);
-      await connected(install);
-      const theirs = await connected(install, undefined, second.credential);
-      await connected(install);
-      expect(
-        (await rowsOf(install)).map(row => [row.userId, row.endedAt !== null])
-      ).toEqual([
-        [install.ownerId, true],
-        [second.id, false],
-        [install.ownerId, false],
-      ]);
-      expect(await standing(install, theirs.accessToken)).toBe("stands");
-    });
-
-    it("leaves a connection standing whose pass couldn't be ended", async () => {
-      const install = await bootSignIn(dialect);
-      await connected(install);
-      const { auth } = install.ctx;
-      auth.aiAppPasses = {
-        ...install.passes,
-        end: async () => {
-          throw new Error("the database went away");
-        },
-      };
-      expect((await allow(install, await begin(install))).status).toBe(500);
-      // The first still stands, and so does the new one, which couldn't be
-      // taken back either: whoever lists connections sees both.
+      const made = [
+        await connected(install),
+        await connected(install, undefined, second.credential),
+        await connected(install),
+      ];
       expect(await rowsOf(install)).toMatchObject([
-        { endedAt: null },
-        { endedAt: null },
+        { userId: install.ownerId, endedAt: null },
+        { userId: second.id, endedAt: null },
+        { userId: install.ownerId, endedAt: null },
+      ]);
+      for (const { accessToken, refreshToken } of made) {
+        expect(await standing(install, accessToken)).toBe("stands");
+        expect((await refresh(install, refreshToken)).status).toBe(200);
+      }
+    });
+
+    it("lets both of two sign-ins at the same moment stand", async () => {
+      const install = await bootSignIn(dialect);
+      const handles = [await begin(install), await begin(install)];
+      const answers = await Promise.all(
+        handles.map(handle => allow(install, handle))
+      );
+      for (const answer of answers) {
+        const { code } = appAnswer(answer);
+        expect((await exchange(install, code ?? "")).status).toBe(200);
+      }
+    });
+
+    it("ends the longest unused of more than 10, once the new one is picked up, and says so on the audit log", async () => {
+      const install = await bootSignIn(dialect);
+      const second = await anotherPerson(install);
+      const start = Date.now();
+      vi.useFakeTimers({ toFake: ["Date"], now: start });
+      const ctx = routeOf(install);
+      const minute = 60_000;
+      // Made one a minute. The first renewed since, so the second is the one
+      // longest unused; the last was made a moment ago and never renewed.
+      const names = Array.from({ length: MOST_PER_APP }, (_, i) => `own ${i}`);
+      for (const [index, id] of names.entries()) {
+        vi.setSystemTime(start + index * minute);
+        await record(install, connectionOf(install, id));
+        await connectionRecorder.renewed(ctx, id, endsFrom(Date.now()));
+      }
+      const others = [
+        connectionOf(install, "another person's", { userId: second.id }),
+        connectionOf(install, "another app's", { clientId: `${CLIENT_ID}x` }),
+        // Allowed and never picked up: it takes nobody's place.
+        connectionOf(install, "never picked up"),
+      ];
+      await record(install, ...others);
+      vi.setSystemTime(start + names.length * minute);
+      await connectionRecorder.renewed(ctx, "own 0", endsFrom(Date.now()));
+
+      const { code } = appAnswer(await allow(install, await begin(install)));
+      const endedOnes = async () =>
+        (await rowsOf(install))
+          .filter(row => row.endedAt !== null)
+          .map(row => [row.connectionId, row.endedBecause]);
+      // Not at consent: an app that never comes for its code replaces nothing.
+      expect(await endedOnes()).toEqual([]);
+      const tokens = await exchange(install, code ?? "");
+      expect(tokens.status).toBe(200);
+      expect(await endedOnes()).toEqual([["own 1", "replaced"]]);
+      expect(await standing(install, String(tokens.json.access_token))).toBe(
+        "stands"
+      );
+      expect(await auditRows(install, REPLACED)).toEqual([
+        {
+          appId: expect.any(String),
+          appName: "Chat Helper",
+          appNameSha256: expect.any(String),
+          mostPerApp: MOST_PER_APP,
+        },
       ]);
     });
 
-    it("has one order for connections recorded in one second, whoever asks", async () => {
+    it("decides over core: tokens of a connection ended on record are never handed on", async () => {
       const install = await bootSignIn(dialect);
-      vi.useFakeTimers({ toFake: ["Date"], now: Date.now() });
-      // Neither their ids nor their times tell which came first.
-      await record(
-        install,
-        connectionOf(install, "c"),
-        connectionOf(install, "a"),
-        connectionOf(install, "b")
-      );
-      const ctx = routeOf(install);
-      expect(await connectionRecorder.othersOf(ctx, "c")).toEqual({
-        earlier: [],
-        later: true,
+      const { accessToken, refreshToken } = await connected(install);
+      const [made] = install.recorder.connections.keys();
+      // As blocking the app at another address of the site leaves it: core
+      // ends only passes that address issued.
+      await connectionRecorder.ended(routeOf(install), made ?? "", "blocked");
+      expect(
+        (
+          await install.passes.check(accessToken, {
+            audience: RESOURCE,
+          })
+        ).ok
+      ).toBe(true);
+      expect(await standing(install, accessToken)).toBe("ended");
+      const answer = await refresh(install, refreshToken);
+      expect(answer).toMatchObject({
+        status: 400,
+        json: { error: "invalid_grant" },
       });
-      expect(await connectionRecorder.othersOf(ctx, "a")).toEqual({
-        earlier: ["c"],
-        later: true,
-      });
-      const last = await connectionRecorder.othersOf(ctx, "b");
-      expect([...(last?.earlier ?? [])].sort()).toEqual(["a", "c"]);
-      expect(last?.later).toBe(false);
+      expect(answer.json).not.toHaveProperty("access_token");
+      // And core's pass is ended now that it was met.
+      expect(await standing(install, accessToken)).toBe("revoked");
     });
 
-    it("counts only the same person's connections to the same app, letter for letter", async () => {
+    it("ends the connections of every address of the site, letter for letter the app's", async () => {
       const install = await bootSignIn(dialect);
       const { id: userId } = await anotherPerson(install);
       const clientId = CLIENT_ID.replace("client.json", "Client.json");
       await record(
         install,
+        connectionOf(install, "own"),
         connectionOf(install, "another person's", { userId }),
-        connectionOf(install, "another app's", { clientId }),
-        connectionOf(install, "own")
+        connectionOf(install, "at a preview site", {
+          resource: "https://preview.example.com/admin/api/mcp",
+        }),
+        connectionOf(install, "another app's", { clientId })
       );
-      const ctx = routeOf(install);
-      expect(await connectionRecorder.othersOf(ctx, "own")).toEqual({
-        earlier: [],
-        later: false,
+      await connectionRecorder.endAll(routeOf(install), {
+        clientId: CLIENT_ID,
       });
       expect(
-        [...(await connectionRecorder.connectionsOf(ctx, CLIENT_ID))].sort()
-      ).toEqual(["another person's", "own"]);
-      expect(await connectionRecorder.connectionsOf(ctx, clientId)).toEqual([
-        "another app's",
+        (await rowsOf(install)).map(row => [row.connectionId, row.endedBecause])
+      ).toEqual([
+        ["own", "removed"],
+        ["another person's", "removed"],
+        ["at a preview site", "removed"],
+        ["another app's", null],
       ]);
     });
 
-    it("counts no connection that was ended, or whose time is over", async () => {
+    it("keeps why a connection was ended first", async () => {
       const install = await bootSignIn(dialect);
-      await record(
-        install,
-        connectionOf(install, "ended"),
-        connectionOf(install, "over"),
-        connectionOf(install, "standing"),
-        connectionOf(install, "own")
-      );
+      await record(install, connectionOf(install, "one"));
       const ctx = routeOf(install);
-      const now = Date.now();
-      await connectionRecorder.ended(ctx, "ended");
-      await connectionRecorder.pickedUp(ctx, "over", new Date(now - DAY));
-      await connectionRecorder.pickedUp(ctx, "standing", new Date(now + DAY));
-      expect(await connectionRecorder.othersOf(ctx, "own")).toEqual({
-        earlier: ["standing"],
-        later: false,
-      });
-      expect(
-        [...(await connectionRecorder.connectionsOf(ctx, CLIENT_ID))].sort()
-      ).toEqual(["own", "standing"]);
-    });
-
-    it("lets one of two sign-ins at the same moment stand: the one recorded last", async () => {
-      const install = await bootSignIn(dialect);
-      const handles = [await begin(install), await begin(install)];
-      await look(install, handles[0] ?? "");
-      vi.useFakeTimers({ toFake: ["Date"], now: Date.now() });
-      // Neither looks at the other connections before both passes are made.
-      let bothLook = () => {};
-      const both = new Promise<void>(resolve => (bothLook = resolve));
-      let looking = 0;
-      vi.spyOn(install.recorder, "othersOf").mockImplementation(
-        async (ctx, connectionId) => {
-          looking += 1;
-          if (looking === 2) bothLook();
-          await both;
-          return connectionRecorder.othersOf(ctx, connectionId);
-        }
-      );
-      const answers = await Promise.all(
-        handles.map(handle => allow(install, handle))
-      );
-      const recorded = [...install.recorder.connections.keys()];
-      expect(answers.map(answer => answer.status).sort()).toEqual([200, 410]);
-      expect(install.recorder.discarded).toHaveLength(1);
+      expect(await connectionRecorder.ended(ctx, "one", "replaced")).toBe(true);
+      expect(await connectionRecorder.ended(ctx, "one", "removed")).toBe(false);
+      await connectionRecorder.endAll(ctx, { clientId: CLIENT_ID });
       expect(await rowsOf(install)).toMatchObject([
-        { connectionId: recorded[0], endedAt: null },
+        { endedBecause: "replaced" },
       ]);
-      const [given] = answers.filter(answer => answer.status === 200);
-      const { code } = appAnswer(given ?? answers[0]!);
-      expect((await exchange(install, code ?? "")).status).toBe(200);
+      expect(
+        await connectionRecorder.renewed(ctx, "one", endsFrom(Date.now()))
+      ).toBe("ended");
+      expect(await rowsOf(install)).toMatchObject([{ renewedAt: null }]);
+    });
+
+    it("notes a connection core ended as over, once its app comes back", async () => {
+      const install = await bootSignIn(dialect);
+      const { refreshToken } = await connected(install);
+      const [made] = install.recorder.connections.keys();
+      await install.passes.end({ connectionId: made ?? "" });
+      expect((await refresh(install, refreshToken)).status).toBe(400);
+      expect(await rowsOf(install)).toMatchObject([
+        { endedBecause: "pass-over" },
+      ]);
     });
 
     it("goes with the person's account, and everyone else's stays", async () => {
@@ -311,10 +371,10 @@ describe.each(getConfiguredTestDialects())(
           beginConsent: async (request, input) => {
             // Whoever ends it now finds no pass to end.
             await install.passes.end({ connectionId: input.connectionId });
-            await connectionRecorder[over](
-              routeOf(install),
-              input.connectionId
-            );
+            const ctx = routeOf(install);
+            await (over === "discard"
+              ? connectionRecorder.discard(ctx, input.connectionId)
+              : connectionRecorder.ended(ctx, input.connectionId, "removed"));
             const consent = await install.passes.beginConsent(request, input);
             if (consent.ok) code = consent.grantCode;
             return consent;

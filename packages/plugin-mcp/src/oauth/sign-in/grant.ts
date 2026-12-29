@@ -12,10 +12,13 @@
  * Spending it is one write only one answer can win, and it comes before
  * anything is made. An allowed app is then recorded first and given its pass
  * second, so no pass stands without a record. What may have changed while the
- * pass was being made is asked once it stands: an app removed or blocked then,
- * or connected again, found no pass to end. The connections it replaces end last.
- * Whatever stops this part way takes the pass and its record back, since the
- * app is never given the code.
+ * pass was being made is asked once it stands. Whatever stops this part way
+ * takes the pass and its record back, since the app is never given the code.
+ *
+ * A connection is one install of an app. The same app on another computer asks
+ * under the same client ID, and nothing it sends says which install it is, so
+ * a new connection ends none of the person's others: each goes on until it is
+ * revoked or goes unused.
  *
  * @module oauth/sign-in/grant
  */
@@ -47,7 +50,7 @@ import { scopeOfLevel } from "./scopes";
 import {
   addressOf,
   clientCheckDeps,
-  endConnection,
+  endPass,
   openState,
   passesOf,
   personConnecting,
@@ -155,8 +158,8 @@ function refuseUnlessOffered(
 }
 
 /**
- * Record the connection, make its pass and end the ones it replaces. Answers
- * the one-use code the app exchanges, or takes back what it made and throws.
+ * Record the connection and make its pass. Answers the one-use code the app
+ * exchanges, or takes back what it made and throws.
  */
 async function connect(
   request: Request,
@@ -172,7 +175,7 @@ async function connect(
   }
 ): Promise<string> {
   const { recorder } = serving.parts;
-  const { app } = allowed.client;
+  const { app, facts } = allowed.client;
   const { resource } = allowed.address;
   const { ceiling } = allowed;
   const connectionId = randomUUID();
@@ -188,6 +191,7 @@ async function connect(
     },
     ceiling,
     resource,
+    onThisComputer: facts.returnsToThisComputer,
   });
 
   try {
@@ -202,7 +206,7 @@ async function connect(
       ceiling,
     });
     if (!consent.ok) throw await refusedConsent(ctx, serving, consent.reason);
-    await replaceEarlier(ctx, serving, app.clientId, connectionId);
+    await confirmMade(ctx, serving, app.clientId, connectionId);
     return consent.grantCode;
   } catch (error) {
     await takeBack(ctx, serving, connectionId);
@@ -211,13 +215,12 @@ async function connect(
 }
 
 /**
- * End the connections the new one replaces, once it is still the one to keep.
- * Removing an app, blocking it and connecting it again each end the
- * connections they find recorded, and one whose pass isn't made yet has
- * nothing to end. Asked now that the pass stands, any of them came before and
- * is seen here, or comes after and ends this connection itself.
+ * Go on only with a connection that is still to be had. Removing an app and
+ * blocking it end the connections they find recorded, and one may have come
+ * while this pass was being made. Asked now that it stands, either came before
+ * and is seen here, or comes after and ends this connection itself.
  */
-async function replaceEarlier(
+async function confirmMade(
   ctx: PluginRouteContext,
   serving: SignInServing,
   clientId: string,
@@ -230,22 +233,15 @@ async function replaceEarlier(
   if ((await knownClient(ctx.db, clientId)) === null) {
     throw signInError("MCP_SIGN_IN_APP_UNKNOWN", "client-removed-meanwhile");
   }
-  const others = await serving.parts.recorder.othersOf(ctx, connectionId);
-  if (others === null) {
+  if (!(await serving.parts.recorder.stands(ctx, connectionId))) {
     throw signInError("MCP_SIGN_IN_EXPIRED", "ended-meanwhile");
-  }
-  const { earlier, later } = others;
-  if (later) throw signInError("MCP_SIGN_IN_EXPIRED", "connected-meanwhile");
-  for (const replaced of earlier) {
-    await endConnection(ctx, serving, replaced);
   }
 }
 
 /**
- * Take back a connection that was not made after all: its pass, where one was
- * made, and then its record, which stays while the pass can't be ended, so
- * that whoever lists connections still sees it. Never throws, so the person is
- * told what stopped the connection rather than what stopped this.
+ * Take back a connection that was not made after all: its record, without
+ * which no pass of it may be used, and then the pass. Never throws, so the
+ * person is told what stopped the connection rather than what stopped this.
  */
 async function takeBack(
   ctx: PluginRouteContext,
@@ -253,7 +249,6 @@ async function takeBack(
   connectionId: string
 ): Promise<void> {
   try {
-    await passesOf(ctx).end({ connectionId });
     await serving.parts.recorder.discard(ctx, connectionId);
   } catch (error) {
     ctx.logger.error("An AI app's unfinished connection can't be taken back", {
@@ -262,6 +257,7 @@ async function takeBack(
       error: error instanceof Error ? error.message : String(error),
     });
   }
+  await endPass(ctx, connectionId);
 }
 
 /**
