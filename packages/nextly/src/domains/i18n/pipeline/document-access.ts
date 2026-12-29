@@ -35,6 +35,7 @@ import {
   hasFieldAccessRule,
 } from "../../../shared/lib/field-level-registry";
 import type { UserContext } from "../../collections/services/collection-types";
+import type { StoredFieldGroupsInLanguages } from "../../field-groups/field-group-write-access";
 import {
   resolveSingleDocumentId,
   singleDocumentEditable,
@@ -211,6 +212,23 @@ export async function storedForWriteRules(
     // With its held change in place, as the save it stands for adds to that change or publishes it.
     draft: true,
   });
+}
+
+/**
+ * The live document in each of the site's languages, without a waiting change, as a save reads what
+ * a removal takes from all of them.
+ */
+export function storedInEachLanguage(
+  document: TranslatedDocument
+): StoredFieldGroupsInLanguages {
+  const { locales } = getService("config").localization ?? {};
+  return {
+    locales: locales?.map(({ code }) => code) ?? [],
+    read: async locale =>
+      (await readDocumentIn(document, { overrideAccess: true }, locale, {
+        hooksWaived: true,
+      })) ?? {},
+  };
 }
 
 /** The document's id, or null for a Single with none yet. */
