@@ -32,3 +32,5 @@
 On MariaDB and TiDB, a shared row lock is asked for in words the server accepts. Both reject `SELECT ... FOR SHARE` as a syntax error, and from 0.0.2-alpha.81 on every create, update, delete and publish of a collection entry asks for one, so on those servers it failed. The MySQL adapter now sends `LOCK IN SHARE MODE` to MariaDB, which is the same lock, and `FOR UPDATE` to TiDB, which has no shared lock by default. The same goes for the check that keeps the last super-admin, a version's marks, a plugin's `holdEntryInTransaction` and `holdCollectionInTransaction`, `lock("share")` in `ctx.db`, and a statement of your own that ends in `FOR SHARE`.
 
 On TiDB the lock is exclusive, so writes to one collection wait for each other. MySQL 8, Aurora MySQL, Vitess, PostgreSQL and SQLite are asked as before.
+
+Creating or changing a collection's tables on MariaDB isn't possible yet.
