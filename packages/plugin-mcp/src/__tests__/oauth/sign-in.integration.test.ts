@@ -407,6 +407,19 @@ describe.each(getConfiguredTestDialects())(
       expect(await standing(install, first.accessToken)).toBe("stands");
       expect(await standing(install, second.accessToken)).toBe("stands");
     });
+  }
+);
+
+describe.each(getConfiguredTestDialects())(
+  "an install that serves no sign-in (%s)",
+  dialect => {
+    let handle: TestNextly | undefined;
+
+    afterEach(async () => {
+      await handle?.destroy();
+      handle = undefined;
+      await endInstall();
+    });
 
     it("as shipped: starts without being listed, and has no sign-in address", async () => {
       vi.stubEnv("NEXT_PUBLIC_APP_URL", ISSUER);

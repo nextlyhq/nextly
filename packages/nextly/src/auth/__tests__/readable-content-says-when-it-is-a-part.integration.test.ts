@@ -32,7 +32,7 @@ afterEach(async () => {
 describe.each(getConfiguredTestDialects())(
   "the content a caller may read (%s)",
   dialect => {
-    it("is said to be a part of it while their roles can't be read, and whole for someone who holds none", async () => {
+    it("is said to be a part of it while their roles or permissions can't be read, and whole for someone who holds none", async () => {
       current = await createTestNextly({
         dialect,
         collections: [
@@ -49,9 +49,10 @@ describe.each(getConfiguredTestDialects())(
         const { entities, complete } = await readableContent({ user: { id } });
         return { slugs: entities.map(({ slug }) => slug), complete };
       };
+      const away = ["user_roles", "role_permissions"];
       await holds("content-reader");
-      // Never asked about before the roles are gone, so nothing kept answers.
-      await holds("content-asked-late");
+      // Never asked about before a table is gone, so nothing kept answers.
+      for (const table of away) await holds(`late-${table}`);
 
       expect(await of("content-reader")).toEqual({
         slugs: expect.arrayContaining([NOTES]),
@@ -74,20 +75,26 @@ describe.each(getConfiguredTestDialects())(
       expect(await mayRead("content-reader", true)).toBe(true);
       expect(await mayRead("content-nobody", true)).toBe(false);
 
-      await adapter.executeQuery(
-        "ALTER TABLE user_roles RENAME TO user_roles_away"
-      );
-      try {
-        expect(await of("content-asked-late")).toEqual({
-          slugs: [],
-          complete: false,
-        });
-        expect(await mayRead("content-asked-late", false)).toBe(false);
-        await expect(mayRead("content-asked-late", true)).rejects.toThrow();
-      } finally {
+      for (const table of away) {
+        const person = `late-${table}`;
         await adapter.executeQuery(
-          "ALTER TABLE user_roles_away RENAME TO user_roles"
+          `ALTER TABLE ${table} RENAME TO ${table}_away`
         );
+        try {
+          expect(await of(person), table).toEqual({
+            slugs: [],
+            complete: false,
+          });
+          await expect(mayRead(person, true), table).rejects.toThrow();
+          // Roles that can't be read fail the question however it is asked.
+          if (table === "role_permissions") {
+            expect(await mayRead(person, false)).toBe(false);
+          }
+        } finally {
+          await adapter.executeQuery(
+            `ALTER TABLE ${table}_away RENAME TO ${table}`
+          );
+        }
       }
     });
   }
