@@ -37,4 +37,4 @@ What the MCP plugin does once AI apps can sign in is closer to what they send (`
 - Adding an app by hand with a return address on your own site is refused, since no app may return there.
 - A code or token used twice is recorded once, for the app and the person whose connection it was.
 
-For plugins that issue passes for AI apps (`ctx.auth.aiAppPasses`), a refusal of `issue` or `rotate` names the connection once it is over (`over`), and the tokens say when the pass ends unused (`unusedEndsAt`). `readableContent` answers `complete: false` where the caller's roles or permissions can't be read.
+For plugins that issue passes for AI apps (`ctx.auth.aiAppPasses`), a refusal of `issue` or `rotate` names the connection once it is over (`over`), and the tokens say when the pass ends unused (`unusedEndsAt`). `readableContent` answers `complete: false` where the caller's roles or permissions can't be read, and `ctx.caller.can` throws there when it is asked with `{ orThrow: true }`.

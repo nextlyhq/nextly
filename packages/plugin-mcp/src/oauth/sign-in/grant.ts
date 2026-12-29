@@ -51,10 +51,9 @@ import {
   addressOf,
   clientCheckDeps,
   endPass,
-  openState,
+  mostAllowed,
   passesOf,
   personConnecting,
-  personMayNot,
   type SignInServing,
 } from "./serving";
 
@@ -205,7 +204,9 @@ async function connect(
       scope: scopeOfLevel(ceiling.level),
       ceiling,
     });
-    if (!consent.ok) throw await refusedConsent(ctx, serving, consent.reason);
+    if (!consent.ok) {
+      throw await refusedConsent(request, ctx, serving, consent.reason);
+    }
     await confirmMade(ctx, serving, app.clientId, connectionId);
     return consent.grantCode;
   } catch (error) {
@@ -266,17 +267,16 @@ async function takeBack(
  * in between.
  */
 async function refusedConsent(
+  request: Request,
   ctx: PluginRouteContext,
   serving: SignInServing,
   refusal: AiAppPassRefusal
 ): Promise<NextlyError> {
   if (isPassingRefusal(refusal)) {
-    if (refusal === "person-not-allowed") return personMayNot();
-    // Paused is told apart from off by the setting itself.
-    await openState(ctx, serving);
-    return signInError("MCP_SIGN_IN_CLOSED", "closed-meanwhile", {
-      reason: "off",
-    });
+    // Core answers the same where a setting can't be read, so the settings
+    // are asked again: they say which it was, or that nothing holds it now.
+    await mostAllowed(request, ctx, serving);
+    return signInError("MCP_SIGN_IN_TRY_AGAIN", "held-back-meanwhile");
   }
   const logContext = { reason: "mcp-sign-in-pass-refused", refusal };
   // The person's session ended between this route's check and core's own.

@@ -401,14 +401,14 @@ describe("the site's AI access setting", () => {
     expect(connectStateOf(answer)).toEqual({ open: false, reason: "off" });
   });
 
-  it("counts as off when it can't be read, and says so in the log", async () => {
+  it("is open to nobody when it can't be read, which isn't called off, and the log says so", async () => {
     const warn = vi.fn();
     const ctx = { logger: { warn } } as unknown as PluginContext;
     expect(
       await connectState(ctx, async () => {
         throw new Error("no answer");
       })
-    ).toEqual({ open: false, reason: "off" });
+    ).toEqual({ open: false, reason: "unread" });
     expect(warn).toHaveBeenCalledOnce();
   });
 });
@@ -425,12 +425,12 @@ describe("who may connect an app", () => {
     expect(await mayConnect(ctx, request, async () => false)).toBe(false);
   });
 
-  it("is nobody while the site can't say, which the log tells", async () => {
+  it("is nobody while the site can't say, which is no answer about them, and the log tells", async () => {
     warn.mockClear();
     const unread = async () => {
       throw new Error("no answer");
     };
-    expect(await mayConnect(ctx, request, unread)).toBe(false);
+    expect(await mayConnect(ctx, request, unread)).toBeNull();
     expect(warn).toHaveBeenCalledOnce();
   });
 

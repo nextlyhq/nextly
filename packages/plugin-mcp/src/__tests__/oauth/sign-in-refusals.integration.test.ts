@@ -365,38 +365,83 @@ describe.each(getConfiguredTestDialects())(
         expect((await look(install, handle, second)).status).toBe(200);
       });
 
-      it("from anyone, while the site can't say who may connect an app", async () => {
-        const install = await bootSignIn(dialect, {
-          mayConnect: async () => {
-            throw new Error("the setting can't be read");
-          },
-        });
-        const handle = await begin(install);
-        expect(codeOf(await look(install, handle))).toBe(
-          "MCP_SIGN_IN_NOT_ALLOWED"
-        );
-        expect(install.fetchDocument).not.toHaveBeenCalled();
-      });
+      it.each(["mayConnect", "aiAccess"] as const)(
+        "from anyone, while the site can't read %s: they are told to try again, and no reason nobody gave",
+        async setting => {
+          let readable = true;
+          const read = async () => {
+            if (!readable) throw new Error("the setting can't be read");
+          };
+          const install = await bootSignIn(
+            dialect,
+            setting === "mayConnect"
+              ? { mayConnect: async () => (await read(), true) }
+              : {
+                  aiAccess: async () => {
+                    await read();
+                    return { level: "drafts", paused: false };
+                  },
+                }
+          );
+          const handle = await begin(install);
+          readable = false;
+          for (const answer of [
+            await look(install, handle),
+            await decide(install, { request: handle, decision: "deny" }),
+          ]) {
+            expect(answer.status).toBe(503);
+            expect(codeOf(answer)).toBe("MCP_SIGN_IN_TRY_AGAIN");
+          }
+          expect(install.fetchDocument).not.toHaveBeenCalled();
+          readable = true;
+          expect((await look(install, handle)).status).toBe(200);
+        }
+      );
+
+      it.each(["ai-access-off", "person-not-allowed"])(
+        "core holds back as %s, where neither setting says so: told to try again, and the record goes",
+        async reason => {
+          const install = await bootSignIn(dialect);
+          const coreAgain = coreAnswers(install, "beginConsent", reason);
+          const answer = await allow(install, await begin(install));
+          expect(answer.status).toBe(503);
+          expect(codeOf(answer)).toBe("MCP_SIGN_IN_TRY_AGAIN");
+          expect(install.recorder.connections.size).toBe(0);
+          coreAgain();
+        }
+      );
 
       // The site's own settings, changed once sign-in has asked its part.
-      it.each<[string, (install: SignInInstall) => Promise<void>, object]>([
+      it.each<
+        [
+          string,
+          (install: SignInInstall, personId: string) => Promise<void>,
+          object,
+        ]
+      >([
         [
           "who may connect apps is changed",
-          install => siteLetsConnect(install, () => ({ who: "super-admins" })),
+          async (install, personId) => {
+            install.site.mayNotConnect.add(personId);
+            await siteLetsConnect(install, () => ({ who: "super-admins" }));
+          },
           { code: "MCP_SIGN_IN_NOT_ALLOWED" },
         ],
         [
           "AI access is turned off",
-          install => siteOpens(install, "drafts", "off"),
+          async install => {
+            install.site.aiAccess = { level: "off", paused: false };
+            await siteOpens(install, "drafts", "off");
+          },
           { code: "MCP_SIGN_IN_CLOSED", data: { reason: "off" } },
         ],
       ])(
         "core refuses once %s meanwhile, whose record goes too",
         async (_what, change, error) => {
           const install = await bootSignIn(dialect);
-          const { credential } = await anotherPerson(install);
+          const { id, credential } = await anotherPerson(install);
           const waiting = await begin(install, {}, credential);
-          await change(install);
+          whilePassIsMade(install, () => change(install, id));
           const answer = await allow(install, waiting, READ_POSTS, credential);
           expect(answer.status).toBe(403);
           expect(answer.json.error).toMatchObject(error);

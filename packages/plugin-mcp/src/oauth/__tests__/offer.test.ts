@@ -1,11 +1,20 @@
 /**
  * What the consent page calls a collection or Single: the site's own name for
- * it, however many there are, or its slug where the site gave it none.
+ * it, however many there are, or its slug where the site gave it none; and that
+ * nobody is told their role can't write drafts where that couldn't be read.
  */
 import type { PluginRouteContext } from "@nextlyhq/plugin-sdk";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
-import { labelled } from "../sign-in/offer";
+import { labelled, offerTo } from "../sign-in/offer";
+
+vi.mock(import("@nextlyhq/plugin-sdk"), async original => ({
+  ...(await original()),
+  readableContent: async () => ({
+    entities: [{ slug: "posts", kind: "collection" as const }],
+    complete: true,
+  }),
+}));
 
 const names = (prefix: string, count: number) =>
   Array.from({ length: count }, (_, n) => `${prefix}-${n}`);
@@ -64,5 +73,48 @@ describe("the names the consent page shows", () => {
       { slug: "unnamed", kind: "collection", label: "unnamed" },
       { slug: "just-made", kind: "collection", label: "just-made" },
     ]);
+  });
+});
+
+describe("whether drafts may be allowed", () => {
+  const askedBy = (can: () => Promise<boolean>) =>
+    ({
+      user: { id: "ada" },
+      caller: { can },
+      logger: { warn: vi.fn() },
+    }) as unknown as PluginRouteContext;
+
+  it("is the person's own role's to say, once it has been read", async () => {
+    expect(
+      await offerTo(
+        askedBy(async () => false),
+        "draft"
+      )
+    ).toMatchObject({
+      levels: ["read"],
+      draftsWithheld: "role",
+    });
+    expect(
+      await offerTo(
+        askedBy(async () => true),
+        "draft"
+      )
+    ).toMatchObject({
+      levels: ["read", "draft"],
+      draftsWithheld: null,
+    });
+  });
+
+  it("is never said to be their role's no where it couldn't be read", async () => {
+    const unread = askedBy(async () => {
+      throw new Error("the database went away");
+    });
+    await expect(offerTo(unread, "draft")).rejects.toMatchObject({
+      code: "MCP_SIGN_IN_TRY_AGAIN",
+    });
+    // Not asked where the site keeps drafts back itself.
+    expect(await offerTo(unread, "read")).toMatchObject({
+      draftsWithheld: "site",
+    });
   });
 });

@@ -138,7 +138,7 @@ export function readAuthorizeRequest(
       ok: false,
       reason: "state",
       message:
-        "The app's state value was sent more than once, is too long to keep with the rest of its request, or holds a character outside plain ASCII.",
+        "Part of the app's request is too long, or can't be read. Whoever makes the app can fix that.",
     };
   }
   return { ok: true, request };

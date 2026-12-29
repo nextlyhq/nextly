@@ -88,22 +88,21 @@ export function clientCheckDeps(
 /**
  * The site's state, once it is open to AI apps.
  *
- * @throws `MCP_SIGN_IN_CLOSED` while AI access is off or agents are paused
+ * @throws `MCP_SIGN_IN_CLOSED` while AI access is off or agents are paused;
+ *   `MCP_SIGN_IN_TRY_AGAIN` where the site can't say
  */
-export async function openState(
+async function openState(
   ctx: PluginContext,
   serving: SignInServing
 ): Promise<Extract<ConnectState, { open: true }>> {
   const state = await connectState(ctx, serving.parts.aiAccess);
   if (state.open) return state;
+  if (state.reason === "unread") {
+    throw signInError("MCP_SIGN_IN_TRY_AGAIN", "ai-access-unread");
+  }
   throw signInError("MCP_SIGN_IN_CLOSED", `closed-${state.reason}`, {
     reason: state.reason,
   });
-}
-
-/** What a person who may not connect an app is told. */
-export function personMayNot(): NextlyError {
-  return signInError("MCP_SIGN_IN_NOT_ALLOWED", "person-may-not-connect");
 }
 
 /** Who is answering for an app, and the most they may allow it. */
@@ -113,13 +112,35 @@ export interface Connecting {
 }
 
 /**
- * The signed-in person answering for an app, once they and the site may
- * connect one. Asked before the request is read, and so before anything is
- * fetched on their behalf.
+ * The most the person asking may allow an app, once they and the site may
+ * connect one. Whoever can't is told why, and never of a no nobody gave: a
+ * setting that can't be read lets nobody connect, and says to try again.
  *
- * @throws `FORBIDDEN` for a caller that isn't a signed-in person;
- *   `MCP_SIGN_IN_NOT_ALLOWED` for one who may not connect an app;
- *   `MCP_SIGN_IN_CLOSED` while AI access is off or agents are paused
+ * @throws `MCP_SIGN_IN_NOT_ALLOWED` for a person who may not connect an app;
+ *   `MCP_SIGN_IN_CLOSED` while AI access is off or agents are paused;
+ *   `MCP_SIGN_IN_TRY_AGAIN` where either can't be read
+ */
+export async function mostAllowed(
+  request: Request,
+  ctx: PluginRouteContext,
+  serving: SignInServing
+): Promise<AccessLevel> {
+  const may = await mayConnect(ctx, request, serving.parts.mayConnect);
+  if (may === null) {
+    throw signInError("MCP_SIGN_IN_TRY_AGAIN", "who-may-connect-unread");
+  }
+  if (!may) {
+    throw signInError("MCP_SIGN_IN_NOT_ALLOWED", "person-may-not-connect");
+  }
+  return (await openState(ctx, serving)).highestLevel;
+}
+
+/**
+ * The signed-in person answering for an app, once they may. Asked before the
+ * request is read, and so before anything is fetched on their behalf.
+ *
+ * @throws `FORBIDDEN` for a caller that isn't a signed-in person, and what
+ *   {@link mostAllowed} does
  */
 export async function personConnecting(
   request: Request,
@@ -127,11 +148,7 @@ export async function personConnecting(
   serving: SignInServing
 ): Promise<Connecting> {
   const userId = personAsking(ctx, "connect an AI app");
-  if (!(await mayConnect(ctx, request, serving.parts.mayConnect))) {
-    throw personMayNot();
-  }
-  const { highestLevel } = await openState(ctx, serving);
-  return { userId, highestLevel };
+  return { userId, highestLevel: await mostAllowed(request, ctx, serving) };
 }
 
 /**
