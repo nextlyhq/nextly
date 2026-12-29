@@ -31,7 +31,7 @@ export const invoicePaid = defineNoticeKind({
   subjectType: "invoice",
   data: z.object({ number: z.string() }),
   render: data => ({ title: `Invoice ${data.number} was paid` }),
-  audience: { action: "update", resource: "settings" },
+  audience: { action: "read", resource: "invoices" },
   channels: { inApp: true, email: true, emailTiming: "ifUnread" },
 });
 
