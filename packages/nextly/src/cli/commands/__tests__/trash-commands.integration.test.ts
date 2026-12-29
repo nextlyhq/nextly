@@ -16,6 +16,11 @@
  *   holds no `restore-<slug>` or `empty-<slug>` is refused naming it, with
  *   exit 2 and nothing changed; an entry of a collection they may not read
  *   is answered as not in the trash.
+ * - From code that isn't the database's: `list` changes no table; `restore`
+ *   and `empty` refuse with exit 2, naming the fields, only where a collection they
+ *   would change differs, one whose entry the deletion took with it included, or a field group
+ *   such a collection uses, and never write a definition. Each acts on the very records it
+ *   compared: what is deleted after that comparison stays in the trash.
  *
  * @module cli/commands/__tests__/trash-commands.integration.test
  */
@@ -27,7 +32,15 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import {
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  onTestFinished,
+  vi,
+} from "vitest";
 
 /**
  * What the config file says, as `loadConfig` returns it: `appConfig` as the
@@ -76,8 +89,33 @@ vi.mock("../../environment", async importOriginal => {
   };
 });
 
+/** What happens on the site right after a command compared its collections with the code. */
+const afterComparing = vi.hoisted(() => ({
+  run: undefined as (() => Promise<void>) | undefined,
+}));
+vi.mock("../media-reindex-definitions", async importOriginal => {
+  const actual =
+    await importOriginal<typeof import("../media-reindex-definitions")>();
+  return {
+    ...actual,
+    assertCodeDescribesCollections: async (
+      ...args: Parameters<typeof actual.assertCodeDescribesCollections>
+    ) => {
+      await actual.assertCodeDescribesCollections(...args);
+      await afterComparing.run?.();
+    },
+  };
+});
+
 import { createScratchDatabase } from "../../../__tests__/helpers/fresh-database";
-import { defineCollection, defineConfig, text } from "../../../config";
+import type { FieldConfig } from "../../../collections/fields/types";
+import {
+  defineCollection,
+  defineConfig,
+  defineFieldGroup,
+  fieldGroup,
+  text,
+} from "../../../config";
 import { getService } from "../../../di/service-access";
 import { Nextly } from "../../../direct-api/nextly";
 import {
@@ -89,6 +127,11 @@ import { NO_PLUGIN_CONSENT } from "../../../plugins/plugin-consent";
 import { definePlugin } from "../../../plugins/plugin-context";
 import { describeEachDialect } from "../../../plugins/__tests__/helpers/dialect-matrix";
 import type { TestNextly } from "../../../plugins/test-nextly";
+import type {
+  DeletedWithMember,
+  TrashedEntry,
+} from "../../../schemas/trash/types";
+import { TRASH_TABLE } from "../../../schemas/trash/table-name";
 import { _resetEnvCache } from "../../../shared/lib/env";
 import { commandAt } from "../../__tests__/helpers/answer-only-invocations";
 import {
@@ -113,8 +156,11 @@ import {
   runTrashListCommand,
   runTrashRestoreCommand,
   trashEmptyAction,
+  trashListAction,
   trashRestoreAction,
 } from "../trash";
+
+import { changedTables, wholeDatabase } from "./helpers/whole-database";
 
 const POSTS = "clitrash_posts";
 const NOTES = "clitrash_plugin_notes";
@@ -135,15 +181,58 @@ const notesPlugin = definePlugin({
   contributes: { collections: [notesCollection] },
 });
 
-const config = defineConfig({
-  plugins: [notesPlugin],
-  collections: [
-    defineCollection({
-      slug: POSTS,
-      fields: [text({ name: "title" }), text({ name: "slug", unique: true })],
-    }),
-  ],
-});
+/** The pages hold the first field group, which holds the second; no collection holds the third. */
+const PAGES = "clitrash_pages";
+const SEO = "clitrash_seo";
+const CARD = "clitrash_card";
+const UNUSED = "clitrash_unused";
+
+const POST_FIELDS = [
+  text({ name: "title" }),
+  text({ name: "slug", unique: true }),
+];
+
+/**
+ * The project's code: the posts with `posts`, and each field group named in
+ * `extra` with one more field than the site's.
+ */
+function projectWith(posts: FieldConfig[], extra: readonly string[] = []) {
+  const more = (slug: string) =>
+    extra.includes(slug) ? [text({ name: "laptop_only" })] : [];
+  return defineConfig({
+    plugins: [notesPlugin],
+    collections: [
+      defineCollection({ slug: POSTS, fields: posts }),
+      defineCollection({
+        slug: PAGES,
+        fields: [
+          text({ name: "title" }),
+          fieldGroup({ name: "seo", component: SEO }),
+        ],
+      }),
+    ],
+    fieldGroups: [
+      defineFieldGroup({
+        slug: SEO,
+        fields: [
+          text({ name: "summary" }),
+          fieldGroup({ name: "card", component: CARD }),
+          ...more(SEO),
+        ],
+      }),
+      defineFieldGroup({
+        slug: CARD,
+        fields: [text({ name: "headline" }), ...more(CARD)],
+      }),
+      defineFieldGroup({
+        slug: UNUSED,
+        fields: [text({ name: "headline" }), ...more(UNUSED)],
+      }),
+    ],
+  });
+}
+
+const config = projectWith(POST_FIELDS);
 
 /** A context whose logger keeps every line, by kind. */
 function contextKeeping(said: string[]): CommandContext {
@@ -566,4 +655,300 @@ describeEachDialect("nextly trash list, restore and empty", dialect => {
     const still = await onTheSite(nextly => nextly.trash.list());
     expect(still.items.map(item => item.itemId)).toEqual([note]);
   }, 120_000);
+
+  describe("from code that isn't the database's", () => {
+    /** The tables that hold the site's definitions. */
+    const DEFINITIONS = /^dynamic_/;
+
+    /** The posts' fields in the other code: one the site doesn't have, unless a row says else. */
+    const LAPTOP = [
+      text({ name: "title" }),
+      text({ name: "slug", unique: true }),
+      text({ name: "laptop_only" }),
+    ];
+
+    /** From now on the project's code is `other`. */
+    function onOtherCode(other: typeof config): void {
+      loaded.appConfig = other;
+      loaded.config = {
+        ...other,
+        collections: [...(other.collections ?? []), notesCollection],
+      };
+    }
+
+    /** How `action` ended and which tables it changed, from the other code. */
+    async function run(
+      action: () => Promise<void>,
+      fields = LAPTOP,
+      groups: readonly string[] = []
+    ) {
+      onOtherCode(projectWith(fields, groups));
+      const before = await wholeDatabase(dialect);
+      const { code, printed } = await ending(action);
+      return {
+        code,
+        printed,
+        changed: changedTables(before, await wholeDatabase(dialect)),
+      };
+    }
+
+    const REFUSAL = `collection \`${POSTS}\`: only in the code: \`laptop_only\``;
+
+    it("lists, and changes no table", async () => {
+      const id = await trashed(POSTS, "Deleted on the site");
+      const listed = await run(() => trashListAction({}, begin("list")));
+      expect(listed.code, listed.printed).toBeUndefined();
+      expect(listed.printed).toContain(id);
+      expect(listed.changed).toEqual([]);
+    }, 120_000);
+
+    it.each([
+      ["restore", {}],
+      ["restore", { dryRun: true }],
+      ["empty", {}],
+      ["empty", { dryRun: true }],
+    ] as const)(
+      "refuses to %s %o entries of a collection that differs, and changes nothing",
+      async (verb, options) => {
+        const id = await trashed(POSTS, "Deleted on the site");
+        const refused = await run(() =>
+          verb === "restore"
+            ? trashRestoreAction(id, options, begin(verb))
+            : trashEmptyAction(options, begin(verb))
+        );
+        expect(refused.code).toBe(2);
+        expect(refused.printed).toContain("(CODE_DIFFERS_FROM_DATABASE)");
+        expect(refused.printed).toContain(REFUSAL);
+        expect(refused.printed).toContain(
+          "Run it from the code this database was deployed from."
+        );
+        expect(refused.changed).toEqual([]);
+      },
+      120_000
+    );
+
+    it.each([
+      ["restore", {}, "uses", SEO],
+      ["restore", {}, "uses through another", CARD],
+      ["restore", { dryRun: true }, "uses", SEO],
+      ["empty", {}, "uses", SEO],
+      ["empty", {}, "uses through another", CARD],
+      ["empty", { dryRun: true }, "uses", SEO],
+    ] as const)(
+      "refuses to %s %o entries of a collection that %s a field group that differs, and changes nothing",
+      async (verb, options, _how, group) => {
+        const id = await trashed(PAGES, "Deleted on the site");
+        const refused = await run(
+          () =>
+            verb === "restore"
+              ? trashRestoreAction(id, options, begin(verb))
+              : trashEmptyAction(options, begin(verb)),
+          POST_FIELDS,
+          [group]
+        );
+        expect(refused.code, refused.printed).toBe(2);
+        expect(refused.printed).toContain("(CODE_DIFFERS_FROM_DATABASE)");
+        expect(refused.printed).toContain(
+          `field group \`${group}\`: only in the code: \`laptop_only\``
+        );
+        expect(refused.changed).toEqual([]);
+      },
+      120_000
+    );
+
+    it.each(["restore", "empty"] as const)(
+      "lets %s run where only a field group the collection does not use differs",
+      async verb => {
+        const id = await trashed(PAGES, "Deleted on the site");
+        const ran = await run(
+          () =>
+            verb === "restore"
+              ? trashRestoreAction(id, {}, begin(verb))
+              : trashEmptyAction({}, begin(verb)),
+          POST_FIELDS,
+          [UNUSED]
+        );
+        expect(ran.code, ran.printed).toBeUndefined();
+        expect(ran.printed).toContain(
+          verb === "restore" ? "Restored" : "Removed 1 entry for good."
+        );
+      },
+      120_000
+    );
+
+    /**
+     * A deleted note whose deletion took a post with it, as a relation that deletes its entry
+     * with its target leaves the two: one record, the post kept whole in the note's.
+     */
+    async function noteWithItsPost(): Promise<string> {
+      const note = await trashed(NOTES, "Took a post with it");
+      const post = await trashed(POSTS, "Taken with the note");
+      await onTheSite(async () => {
+        const db = getService("adapter");
+        const recordOf = async (itemId: string) => {
+          const [row] = await db.select<{ id: string; stored: unknown }>(
+            TRASH_TABLE,
+            {
+              columns: ["id", "stored"],
+              where: { and: [{ column: "itemId", op: "=", value: itemId }] },
+            }
+          );
+          if (row === undefined) throw new Error(`no record of ${itemId}`);
+          const text = typeof row.stored === "string";
+          const stored = (
+            text ? JSON.parse(row.stored as string) : row.stored
+          ) as TrashedEntry;
+          return { id: row.id, text, stored };
+        };
+        const kept = await recordOf(note);
+        const taken = await recordOf(post);
+        const { tables, links, languageRevisions, incoming, collectionId } =
+          taken.stored;
+        const member: DeletedWithMember = {
+          collection: POSTS,
+          ...(collectionId === undefined ? {} : { collectionId }),
+          tableName: `dc_${POSTS}`,
+          entryId: post,
+          stored: {
+            tables,
+            links,
+            incoming,
+            ...(languageRevisions === undefined ? {} : { languageRevisions }),
+          },
+        };
+        const stored: TrashedEntry = { ...kept.stored, deletedWith: [member] };
+        const by = (id: string) => ({
+          and: [{ column: "id", op: "=" as const, value: id }],
+        });
+        await db.update(
+          TRASH_TABLE,
+          { stored: kept.text ? JSON.stringify(stored) : stored },
+          by(kept.id)
+        );
+        await db.delete(TRASH_TABLE, by(taken.id));
+      });
+      return note;
+    }
+
+    it.each([
+      ["restore", {}],
+      ["restore", { dryRun: true }],
+      ["empty", {}],
+      ["empty", { dryRun: true }],
+    ] as const)(
+      "refuses to %s %o an entry whose deletion took one of a collection that differs, and changes nothing",
+      async (verb, options) => {
+        const note = await noteWithItsPost();
+        const refused = await run(() =>
+          verb === "restore"
+            ? trashRestoreAction(note, options, begin(verb))
+            : trashEmptyAction(options, begin(verb))
+        );
+        expect(refused.code, refused.printed).toBe(2);
+        expect(refused.printed).toContain(REFUSAL);
+        expect(refused.changed).toEqual([]);
+      },
+      120_000
+    );
+
+    it("leaves an entry of a collection that differs in the trash when it is deleted while the trash is emptied", async () => {
+      const emptied = await trashed(NOTES, "Goes for good");
+      const late = await onTheSite(async nextly =>
+        String(
+          (
+            await nextly.create({
+              collection: POSTS,
+              data: { title: "Deleted meanwhile" },
+            })
+          ).item.id
+        )
+      );
+      afterComparing.run = () =>
+        new Nextly({ overrideAccess: true })
+          .delete({ collection: POSTS, id: late })
+          .then(() => undefined);
+      onTestFinished(() => {
+        afterComparing.run = undefined;
+      });
+      // Code without the posts' `slug`, so the posts differ, and can still be deleted here.
+      const gone = await run(
+        () => trashEmptyAction({}, begin("empty")),
+        [text({ name: "title" })]
+      );
+      expect(gone.code, gone.printed).toBeUndefined();
+      expect(gone.printed).toContain("Removed 1 entry for good.");
+      const left = await onTheSite(async nextly =>
+        (await nextly.trash.list()).items.map(item => item.itemId)
+      );
+      expect(left).toEqual([late]);
+      expect(left).not.toContain(emptied);
+    }, 120_000);
+
+    it("restores the entry it compared, never one of a collection that differs trashed under its id meanwhile", async () => {
+      const id = await trashed(NOTES, "Compared");
+      // A post under the same id, still on the site.
+      await onTheSite(async nextly => {
+        const made = await nextly.create({
+          collection: POSTS,
+          data: { title: "Deleted meanwhile" },
+        });
+        await getService("adapter").update(
+          `dc_${POSTS}`,
+          { id },
+          {
+            and: [{ column: "id", op: "=", value: String(made.item.id) }],
+          }
+        );
+      });
+      afterComparing.run = async () => {
+        const site = new Nextly({ overrideAccess: true });
+        await site.trash.restore({ id, collection: NOTES });
+        await site.delete({ collection: POSTS, id });
+      };
+      onTestFinished(() => {
+        afterComparing.run = undefined;
+      });
+      const restored = await run(
+        () => trashRestoreAction(id, {}, begin("restore")),
+        [text({ name: "title" })]
+      );
+      expect(restored.code, restored.printed).toBe(1);
+      expect(restored.printed).not.toContain("Restored");
+      const left = await onTheSite(async nextly =>
+        (await nextly.trash.list()).items.map(item => [
+          item.scopeSlug,
+          item.itemId,
+        ])
+      );
+      expect(left).toEqual([[POSTS, id]]);
+    }, 120_000);
+
+    it("restores and empties a collection that does not differ, and writes no definition", async () => {
+      const restored = await trashed(NOTES, "Comes back");
+      const emptied = await trashed(NOTES, "Goes for good");
+      const back = await run(() =>
+        trashRestoreAction(restored, {}, begin("restore"))
+      );
+      expect(back.code, back.printed).toBeUndefined();
+      expect(back.printed).toContain("Restored");
+      const gone = await run(() =>
+        trashEmptyAction({ collection: NOTES }, begin("empty"))
+      );
+      expect(gone.code, gone.printed).toBeUndefined();
+      expect(gone.printed).toContain("Removed 1 entry for good.");
+      for (const { changed } of [back, gone]) {
+        expect(changed).not.toEqual([]);
+        expect(changed.filter(name => DEFINITIONS.test(name))).toEqual([]);
+      }
+
+      const left = await onTheSite(async nextly => ({
+        trash: (await nextly.trash.list()).items.map(item => item.itemId),
+        notes: (await nextly.find({ collection: NOTES })).items.map(item =>
+          String(item.id)
+        ),
+      }));
+      expect(left).toEqual({ trash: [], notes: [restored] });
+      expect(left.notes).not.toContain(emptied);
+    }, 120_000);
+  });
 });

@@ -12,7 +12,8 @@ process.env.NEXTLY_SECRET =
 
 import { afterEach, describe, expect, it } from "vitest";
 
-import { apiKeyScope } from "../../../auth/authenticated-scope";
+import { grantsNamed } from "../../../auth/__tests__/helpers/grants-named";
+import { apiKeyScopeFrom } from "../../../auth/authenticated-scope";
 import { runWithCallerScope } from "../../../auth/caller-scope";
 import { defineSingle, text } from "../../../config";
 import {
@@ -69,16 +70,20 @@ async function boot(dialect: TestDialect): Promise<{
   return { singles, owner };
 }
 
-/** A key its owner made to read the Single, and nothing else. */
-const readOnlyKey = apiKeyScope([
-  { slug: `read-${SINGLE}`, action: "read", resource: SINGLE },
-]);
+/** A key `owner` made to read the Single, and nothing else. */
+const readOnlyKeyOf = (owner: string) =>
+  apiKeyScopeFrom({
+    grants: grantsNamed([`read-${SINGLE}`]),
+    userId: owner,
+    apiKeyId: "read-only",
+  });
 
 describe.each(getConfiguredTestDialects())(
   "a Single call inside a key's request, naming no scope (%s)",
   dialect => {
     it("is judged as the key: its update is refused, though the key's owner may update", async () => {
       const { singles, owner } = await boot(dialect);
+      const readOnlyKey = readOnlyKeyOf(owner);
       const update = () =>
         singles.updateSingle({
           slug: SINGLE,

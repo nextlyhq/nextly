@@ -1,9 +1,10 @@
 /**
- * `nextly_dashboard_pins` on MySQL: the entries and Singles each reader
- * pinned to their dashboard.
+ * `nextly_dashboard_pins` on MySQL: every admin pin each person keeps, the
+ * dashboard's entries and Singles and the Content panel's whole collections.
  *
- * One row is one pin, of a collection entry or a Single, by one reader. A
- * Single has no entry, so its `entry_id` is "" rather than NULL: the unique
+ * One row is one pin, of a collection entry, a Single or a whole collection,
+ * by one reader. A Single or a whole collection has no entry, so its
+ * `entry_id` is "" rather than NULL: the unique
  * index over (reader, target) then holds on every dialect, with no partial
  * index. Losing access to a target keeps the pin; the reader sees it again if
  * access returns. The pin goes with its reader, and with its target when that
@@ -34,7 +35,8 @@ export const nextlyDashboardPinsMysql = mysqlTable(
     userId: varchar("user_id", { length: 191 })
       .notNull()
       .references(() => users.id, { onDelete: "cascade" }),
-    // "collection" or "single".
+    // "collection" (an entry), "single" or "collection-list" (a whole
+    // collection); within the column's 16 characters on MySQL.
     targetType: varchar("target_type", { length: 16 }).notNull(),
     targetSlug: varchar("target_slug", { length: 191 }).notNull(),
     // The pinned entry's id; "" for a Single. The unique index over these four

@@ -388,10 +388,10 @@ export function RelationshipInput<
           if (isPolymorphicField) {
             // Polymorphic: store as { relationTo, value }
             currentValues.push({
+              // Include full item for display, the pair over any field of its own
+              ...item,
               relationTo: collectionSlug,
               value: item.id,
-              // Include full item for display
-              ...item,
             });
           } else {
             // Non-polymorphic: store full item for display
@@ -403,9 +403,9 @@ export function RelationshipInput<
         // Single selection
         if (isPolymorphicField) {
           onChange({
+            ...item,
             relationTo: collectionSlug,
             value: item.id,
-            ...item,
           });
         } else {
           onChange(item);

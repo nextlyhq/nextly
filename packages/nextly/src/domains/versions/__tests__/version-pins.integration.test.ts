@@ -7,6 +7,7 @@ import { tmpdir } from "node:os";
 
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { keptSnapshot } from "../../../__tests__/helpers/kept-snapshot";
 import { defineCollection, text } from "../../../config";
 import { dispatchSingles } from "../../../dispatcher/handlers/single-dispatcher";
 import type { SanitizedNextlyConfig } from "../../../shared/types/config";
@@ -97,8 +98,10 @@ async function cappedDocument(dialect: TestDialect) {
       )
       .map(row => row.versionNo as number)
       .sort((a, b) => a - b);
-  const inTx = <T>(work: Parameters<TestNextly["adapter"]["transaction"]>[0]) =>
-    current!.adapter.transaction(work) as Promise<T>;
+  const inTx = <T>(
+    work: Parameters<TestNextly["adapter"]["transaction"]>[0],
+    options?: Parameters<TestNextly["adapter"]["transaction"]>[1]
+  ) => current!.adapter.transaction(work, options) as Promise<T>;
   return { ref, save, kept, inTx, handler, entryId };
 }
 
@@ -176,9 +179,10 @@ describe.each(getConfiguredTestDialects())(
 
     // SQLite runs one writer at a time, so a pin there cannot overlap a save;
     // the race this guards only exists where transactions run side by side.
-    // MySQL answers a plain read from the snapshot a transaction's first read
-    // took; a save that has read anything before it trims would otherwise miss
-    // a pin committed since, and prune the version it holds.
+    // At REPEATABLE READ, named here as a MySQL site or server may keep it, a
+    // plain read answers from the snapshot a transaction's first read took; a
+    // save that has read anything before it trims would otherwise miss a pin
+    // committed since, and prune the version it holds.
     it.skipIf(dialect === "sqlite")(
       "reads a pin committed after the saving transaction's first read",
       async () => {
@@ -198,7 +202,7 @@ describe.each(getConfiguredTestDialects())(
           started();
           await pinned;
           return pinnedVersionNos(tx, doc.ref);
-        });
+        }, keptSnapshot(dialect));
         await snapshotTaken;
         await doc.inTx(tx =>
           workflows.pin(tx, { ref: doc.ref, slot: "approved", versionNo: 1 })

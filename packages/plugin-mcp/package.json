@@ -1,6 +1,6 @@
 {
   "name": "@nextlyhq/plugin-mcp",
-  "version": "0.0.2-alpha.106.4",
+  "version": "0.0.2-alpha.106.7",
   "description": "Serves a Model Context Protocol endpoint for AI agents, off by default and authenticated like every other Nextly route. Agents read what their credential may read and where documents stand in review, and may submit for review; no tool approves or publishes",
   "license": "MIT",
   "type": "module",
@@ -17,6 +17,11 @@
       "types": "./dist/stdio/index.d.ts",
       "import": "./dist/stdio/index.js",
       "default": "./dist/stdio/index.js"
+    },
+    "./next": {
+      "types": "./dist/next/index.d.ts",
+      "import": "./dist/next/index.js",
+      "default": "./dist/next/index.js"
     }
   },
   "files": [
@@ -50,11 +55,12 @@
   },
   "dependencies": {
     "@modelcontextprotocol/server": "2.5.0",
+    "tldts": "^7.6.10",
     "zod": "^4.6.7"
   },
   "peerDependencies": {
     "@nextlyhq/plugin-sdk": "workspace:*",
-    "nextly": "0.0.2-alpha.106.4"
+    "nextly": "0.0.2-alpha.106.7"
   },
   "peerDependenciesMeta": {
     "@nextlyhq/plugin-sdk": {

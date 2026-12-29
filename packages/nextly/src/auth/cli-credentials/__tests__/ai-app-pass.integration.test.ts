@@ -16,6 +16,10 @@
  * - revoking by a refresh token ends the connection, access token included;
  * - a plugin checks, ends and revokes only passes for audiences it
  *   registered, decided in the store's own write;
+ * - what the person allowed is kept on the row in one form, however many
+ *   collections it names, and answered by the check;
+ * - the plugin that issued a pass is kept on its row, byte for byte, and no
+ *   other plugin checks, renews, ends or revokes it, even at its own audience;
  * - two consents racing for one connection record one pass, and the other is
  *   refused by the connection's unique index rather than failing.
  *
@@ -59,7 +63,14 @@ import {
 } from "../service";
 import { cliCredentialStore, type CliCredentialStore } from "../store";
 
-import { CLIENT, EXCHANGE, RENEWAL } from "./ai-app-client";
+import {
+  askedBy,
+  CEILING,
+  CLIENT,
+  EXCHANGE,
+  PLUGIN,
+  RENEWAL,
+} from "./ai-app-client";
 
 const SECRET = "an-integration-secret-of-plenty-of-characters";
 const PERSON = { id: "ai-app-pass-person", email: "ai-app@example.com" };
@@ -69,7 +80,8 @@ const START = new Date("2026-11-27T09:00:00.000Z");
 // The resource the passes are consented for: the AI apps' door's address.
 const AUDIENCE = "https://site.example/admin/api/mcp";
 const IN_AUDIENCE = { audience: AUDIENCE };
-// Another plugin's door, served at an address of its own.
+/** Another plugin, whose door is served at an address of its own. */
+const OTHER_PLUGIN = "@other/ai-door";
 const OTHER_AUDIENCE = "https://site.example/admin/api/other-door";
 
 /**
@@ -117,9 +129,10 @@ describeEachDialect("AI-app passes", dialect => {
   let roleId: string;
 
   /** Every stored row, every column, as the adapter reads it. */
-  // The rows as stored, read past the store. MySQL keeps the connection id
-  // and the audience as bytes and may hand them back so; they are decoded as
-  // the store decodes them, so each dialect's rows compare as text.
+  // The rows as stored, read past the store. MySQL keeps the connection id,
+  // the audience and the issuing plugin as bytes and may hand them back so;
+  // they are decoded as the store decodes them, so each dialect's rows
+  // compare as text.
   const storedRows = async () =>
     (
       await current.adapter.select<Record<string, unknown>>(
@@ -128,7 +141,7 @@ describeEachDialect("AI-app passes", dialect => {
       )
     ).map(
       // Typed as the row it came from: spreading a record into a literal
-      // would keep only the two keys written here, and every other column
+      // would keep only the three keys written here, and every other column
       // would read as missing.
       (row): Record<string, unknown> => ({
         ...row,
@@ -140,6 +153,10 @@ describeEachDialect("AI-app passes", dialect => {
           row.audience instanceof Uint8Array
             ? new TextDecoder().decode(row.audience)
             : row.audience,
+        issuedBy:
+          row.issuedBy instanceof Uint8Array
+            ? new TextDecoder().decode(row.issuedBy)
+            : row.issuedBy,
       })
     );
   const storedRow = async (id: string) =>
@@ -183,12 +200,15 @@ describeEachDialect("AI-app passes", dialect => {
       appName: "An AI app",
       audience: AUDIENCE,
       ...CLIENT,
+      issuedBy: PLUGIN,
       sessionEpoch: await epoch(),
     });
     if (!consent.ok) throw new Error(`consent refused: ${consent.reason}`);
-    const issued = await service.issueAiAppPass(consent.grantCode, EXCHANGE, [
-      AUDIENCE,
-    ]);
+    const issued = await service.issueAiAppPass(
+      consent.grantCode,
+      EXCHANGE,
+      askedBy(AUDIENCE)
+    );
     if (!issued.ok) throw new Error(`exchange refused: ${issued.reason}`);
     return issued;
   }
@@ -217,25 +237,29 @@ describeEachDialect("AI-app passes", dialect => {
     });
     const audiences = aiAppAudiences();
     passes = createAiAppPasses({
-      plugin: "@acme/ai-door",
+      plugin: PLUGIN,
       credentials: () => service,
       currentSession: async () => ({
         id: PERSON.id,
         sessionEpoch: await epoch(),
       }),
       verifyCsrf: async () => ({ valid: true }),
+      aiAccess: async () => ({ level: "full", paused: false }),
+      mayConnect: async () => true,
       audiences: () => audiences,
       siteOrigin: () => "https://site.example",
     });
     expect(passes.registerAudience("/admin/api/mcp")).toBe(AUDIENCE);
     otherPasses = createAiAppPasses({
-      plugin: "@other/ai-door",
+      plugin: OTHER_PLUGIN,
       credentials: () => service,
       currentSession: async () => ({
         id: PERSON.id,
         sessionEpoch: await epoch(),
       }),
       verifyCsrf: async () => ({ valid: true }),
+      aiAccess: async () => ({ level: "full", paused: false }),
+      mayConnect: async () => true,
       audiences: () => audiences,
       siteOrigin: () => "https://site.example",
     });
@@ -267,18 +291,21 @@ describeEachDialect("AI-app passes", dialect => {
         appName: "An AI app",
         audience: AUDIENCE,
         ...CLIENT,
+        issuedBy: PLUGIN,
         sessionEpoch: await epoch(),
       });
       if (!consent.ok) throw new Error(`consent refused: ${consent.reason}`);
-      const issued = await service.issueAiAppPass(consent.grantCode, EXCHANGE, [
-        AUDIENCE,
-      ]);
+      const issued = await service.issueAiAppPass(
+        consent.grantCode,
+        EXCHANGE,
+        askedBy(AUDIENCE)
+      );
       if (!issued.ok) throw new Error(`exchange refused: ${issued.reason}`);
       at(MINUTE);
       const renewed = await service.renewAiAppPass(
         issued.refreshToken,
         RENEWAL,
-        [AUDIENCE]
+        askedBy(AUDIENCE)
       );
       if (!renewed.ok) throw new Error(`renewal refused: ${renewed.reason}`);
 
@@ -364,6 +391,7 @@ describeEachDialect("AI-app passes", dialect => {
         appName: null,
         audience: AUDIENCE,
         ...CLIENT,
+        issuedBy: PLUGIN,
         sessionEpoch: await epoch(),
       });
       const late = await service.beginAiAppConsent({
@@ -372,13 +400,14 @@ describeEachDialect("AI-app passes", dialect => {
         appName: null,
         audience: AUDIENCE,
         ...CLIENT,
+        issuedBy: PLUGIN,
         sessionEpoch: await epoch(),
       });
       if (!early.ok || !late.ok) throw new Error("consent refused");
       at(10 * MINUTE - 1000);
       expect((await passes.issue(early.grantCode, EXCHANGE)).ok).toBe(true);
       at(10 * MINUTE);
-      expect(await passes.issue(late.grantCode, EXCHANGE)).toEqual({
+      expect(await passes.issue(late.grantCode, EXCHANGE)).toMatchObject({
         ok: false,
         reason: "expired",
       });
@@ -393,7 +422,7 @@ describeEachDialect("AI-app passes", dialect => {
       const again = await passes.rotate(renewed.refreshToken, RENEWAL);
       if (!again.ok) throw new Error(`renewal refused: ${again.reason}`);
       at(29 * DAY + 30 * DAY - 1000 + 30 * DAY);
-      expect(await passes.rotate(again.refreshToken, RENEWAL)).toEqual({
+      expect(await passes.rotate(again.refreshToken, RENEWAL)).toMatchObject({
         ok: false,
         reason: "expired",
       });
@@ -415,7 +444,7 @@ describeEachDialect("AI-app passes", dialect => {
         START.getTime() + 90 * DAY
       );
       at(90 * DAY);
-      expect(await passes.rotate(last.refreshToken, RENEWAL)).toEqual({
+      expect(await passes.rotate(last.refreshToken, RENEWAL)).toMatchObject({
         ok: false,
         reason: "expired",
       });
@@ -432,6 +461,16 @@ describeEachDialect("AI-app passes", dialect => {
       expect(await passes.rotate(issued.refreshToken, RENEWAL)).toEqual({
         ok: false,
         reason: "reused",
+        over: {
+          connectionId: "replayed-connection",
+          userId: PERSON.id,
+          clientId: CLIENT.clientId,
+          endedNow: true,
+        },
+      });
+      expect(await passes.rotate(issued.refreshToken, RENEWAL)).toMatchObject({
+        reason: "reused",
+        over: { endedNow: false },
       });
       expect(await passes.check(renewed.accessToken, IN_AUDIENCE)).toEqual({
         ok: false,
@@ -456,13 +495,14 @@ describeEachDialect("AI-app passes", dialect => {
         appName: null,
         audience: AUDIENCE,
         ...CLIENT,
+        issuedBy: PLUGIN,
         sessionEpoch: await epoch(),
       });
       if (!consent.ok) throw new Error(`consent refused: ${consent.reason}`);
       const issued = await passes.issue(consent.grantCode, EXCHANGE);
       if (!issued.ok) throw new Error(`exchange refused: ${issued.reason}`);
 
-      expect(await passes.issue(consent.grantCode, EXCHANGE)).toEqual({
+      expect(await passes.issue(consent.grantCode, EXCHANGE)).toMatchObject({
         ok: false,
         reason: "reused",
       });
@@ -557,7 +597,7 @@ describeEachDialect("AI-app passes", dialect => {
         ok: false,
         reason: "account",
       });
-      expect(await passes.rotate(issued.refreshToken, RENEWAL)).toEqual({
+      expect(await passes.rotate(issued.refreshToken, RENEWAL)).toMatchObject({
         ok: false,
         reason: "account",
       });
@@ -573,7 +613,7 @@ describeEachDialect("AI-app passes", dialect => {
         ok: false,
         reason: "account",
       });
-      expect(await passes.rotate(issued.refreshToken, RENEWAL)).toEqual({
+      expect(await passes.rotate(issued.refreshToken, RENEWAL)).toMatchObject({
         ok: false,
         reason: "account",
       });
@@ -656,6 +696,154 @@ describeEachDialect("AI-app passes", dialect => {
     });
   });
 
+  describe("the consented ceiling", () => {
+    /** `count` different slugs, each 50 characters long, in order. */
+    const slugs = (count: number): string[] =>
+      Array.from({ length: count }, (_, n) =>
+        `c${String(n).padStart(4, "0")}`.padEnd(50, "x")
+      );
+
+    const consentAllowing = async (connectionId: string, ceiling: unknown) =>
+      service.beginAiAppConsent({
+        userId: PERSON.id,
+        connectionId,
+        appName: null,
+        audience: AUDIENCE,
+        ...CLIENT,
+        ceiling: ceiling as typeof CEILING,
+        issuedBy: PLUGIN,
+        sessionEpoch: await epoch(),
+      });
+
+    it("is kept in one form and read back whole, 500 collections included", async () => {
+      const consent = await consentAllowing("widest-ceiling", {
+        collections: slugs(500).reverse(),
+        level: "draft",
+      });
+      if (!consent.ok) throw new Error(`consent refused: ${consent.reason}`);
+      expect((await storedRow(consent.credentialId))?.ceiling).toBe(
+        JSON.stringify({ level: "draft", collections: slugs(500) })
+      );
+      const issued = await passes.issue(consent.grantCode, EXCHANGE);
+      if (!issued.ok) throw new Error(`exchange refused: ${issued.reason}`);
+      const checked = await passes.check(issued.accessToken, IN_AUDIENCE);
+      expect(checked.ok && checked.pass.ceiling).toEqual({
+        level: "draft",
+        collections: slugs(500),
+      });
+    });
+
+    it("is refused before anything is written when it is not one", async () => {
+      for (const ceiling of [
+        undefined,
+        { level: "publish" },
+        { level: "draft", collections: slugs(501) },
+      ]) {
+        expect(await consentAllowing("no-ceiling", ceiling)).toEqual({
+          ok: false,
+          reason: "invalid",
+        });
+      }
+      expect(await storedRows()).toEqual([]);
+    });
+  });
+
+  describe("the issuing plugin", () => {
+    /** A plugin of this name that registered `AUDIENCE` at a later start. */
+    const laterHolder = (plugin: string): AiAppPasses => {
+      const audiences = aiAppAudiences();
+      const later = createAiAppPasses({
+        plugin,
+        credentials: () => service,
+        currentSession: async () => ({
+          id: PERSON.id,
+          sessionEpoch: await epoch(),
+        }),
+        verifyCsrf: async () => ({ valid: true }),
+        aiAccess: async () => ({ level: "full", paused: false }),
+        mayConnect: async () => true,
+        audiences: () => audiences,
+        siteOrigin: () => "https://site.example",
+      });
+      expect(later.registerAudience("/admin/api/mcp")).toBe(AUDIENCE);
+      return later;
+    };
+
+    const consentIssuedBy = async (connectionId: string, issuedBy: string) =>
+      service.beginAiAppConsent({
+        userId: PERSON.id,
+        connectionId,
+        appName: null,
+        audience: AUDIENCE,
+        ...CLIENT,
+        issuedBy,
+        sessionEpoch: await epoch(),
+      });
+
+    it("is refused at the same audience when it is not the one that issued the pass, and ends nothing", async () => {
+      const issued = await connected("issuer-connection");
+      const refusal = { ok: false, reason: "invalid" };
+      // One differing only in case, one only in a trailing space, both of
+      // which MySQL's usual collations read as the same name, and another.
+      for (const plugin of [PLUGIN.toUpperCase(), `${PLUGIN} `, OTHER_PLUGIN]) {
+        const later = laterHolder(plugin);
+        expect(await later.check(issued.accessToken, IN_AUDIENCE)).toEqual(
+          refusal
+        );
+        expect(await later.rotate(issued.refreshToken, RENEWAL)).toEqual(
+          refusal
+        );
+        await later.end({ connectionId: "issuer-connection" });
+        await later.revoke(issued.accessToken);
+        await later.revoke(issued.refreshToken);
+        expect((await storedRow(issued.credentialId))?.revokedAt).toBeNull();
+      }
+      // The control: the plugin that issued it, at the same later start.
+      const same = laterHolder(PLUGIN);
+      expect((await same.check(issued.accessToken, IN_AUDIENCE)).ok).toBe(true);
+      await same.end({ connectionId: "issuer-connection" });
+      expect((await storedRow(issued.credentialId))?.revokedReason).toBe(
+        "connection-revoked"
+      );
+    });
+
+    it("is kept byte for byte up to 255 bytes, and refused over them before anything is written", async () => {
+      // 127 "é" are 254 UTF-8 bytes; one letter more is 255, one "é" 256.
+      const longest = `${"é".repeat(127)}a`;
+      const consent = await consentIssuedBy("longest-name", longest);
+      if (!consent.ok) throw new Error(`consent refused: ${consent.reason}`);
+      expect((await storedRow(consent.credentialId))?.issuedBy).toBe(longest);
+
+      expect(await consentIssuedBy("name-too-long", "é".repeat(128))).toEqual({
+        ok: false,
+        reason: "invalid",
+      });
+      expect(await storedRows()).toHaveLength(1);
+    });
+
+    it("is refused, but can still end the connection, for a pass that records no issuer and no ceiling", async () => {
+      const issued = await connected("unrecorded-connection");
+      await current.adapter.update(
+        CLI_CREDENTIALS_TABLE,
+        { issuedBy: null, ceiling: null },
+        { and: [{ column: "id", op: "=", value: issued.credentialId }] }
+      );
+      const refusal = { ok: false, reason: "invalid" };
+      expect(await passes.check(issued.accessToken, IN_AUDIENCE)).toEqual(
+        refusal
+      );
+      expect(await passes.rotate(issued.refreshToken, RENEWAL)).toEqual(
+        refusal
+      );
+      expect((await storedRow(issued.credentialId))?.revokedAt).toBeNull();
+
+      await passes.end({ connectionId: "unrecorded-connection" });
+      expect((await storedRow(issued.credentialId))?.revokedReason).toBe(
+        "connection-revoked"
+      );
+    });
+  });
+
   describe("the one-use code's binding", () => {
     it("refuses a victim's code with an attacker's own verifier, and ends the victim's connection", async () => {
       const consent = await service.beginAiAppConsent({
@@ -664,6 +852,7 @@ describeEachDialect("AI-app passes", dialect => {
         appName: null,
         audience: AUDIENCE,
         ...CLIENT,
+        issuedBy: PLUGIN,
         sessionEpoch: await epoch(),
       });
       if (!consent.ok) throw new Error(`consent refused: ${consent.reason}`);
@@ -673,7 +862,7 @@ describeEachDialect("AI-app passes", dialect => {
           ...EXCHANGE,
           codeVerifier: "attacker-verifier-".repeat(3).slice(0, 43),
         })
-      ).toEqual({ ok: false, reason: "invalid" });
+      ).toMatchObject({ ok: false, reason: "invalid" });
       const row = await storedRow(consent.credentialId);
       expect(row?.revokedReason).toBe("binding-mismatch");
       expect(row?.revokedAt).not.toBeNull();
@@ -701,7 +890,7 @@ describeEachDialect("AI-app passes", dialect => {
         await passes.rotate(issued.refreshToken, {
           clientId: "https://evil.example/client.json",
         })
-      ).toEqual({ ok: false, reason: "invalid" });
+      ).toMatchObject({ ok: false, reason: "invalid" });
       expect((await storedRow(issued.credentialId))?.revokedReason).toBe(
         "binding-mismatch"
       );
@@ -765,6 +954,7 @@ describeEachDialect("AI-app passes", dialect => {
         appName: null,
         audience: OTHER_AUDIENCE,
         ...CLIENT,
+        issuedBy: OTHER_PLUGIN,
         sessionEpoch: await epoch(),
       });
       if (!theirs.ok) throw new Error(`consent refused: ${theirs.reason}`);
@@ -788,6 +978,7 @@ describeEachDialect("AI-app passes", dialect => {
         appName: null,
         audience: AUDIENCE,
         ...CLIENT,
+        issuedBy: PLUGIN,
         sessionEpoch: await epoch(),
       });
       // A connection id differing only in case is another connection.
@@ -798,7 +989,7 @@ describeEachDialect("AI-app passes", dialect => {
       await service.endAiAppConnection(
         "case-connection",
         "connection-revoked",
-        [AUDIENCE.toUpperCase()]
+        askedBy(AUDIENCE.toUpperCase())
       );
       expect((await storedRow(lower.credentialId))?.revokedAt).toBeNull();
 
@@ -806,7 +997,7 @@ describeEachDialect("AI-app passes", dialect => {
       await service.endAiAppConnection(
         "case-connection",
         "connection-revoked",
-        [AUDIENCE]
+        askedBy(AUDIENCE)
       );
       expect((await storedRow(lower.credentialId))?.revokedReason).toBe(
         "connection-revoked"
@@ -827,6 +1018,7 @@ describeEachDialect("AI-app passes", dialect => {
           appName: null,
           audience: AUDIENCE,
           ...CLIENT,
+          issuedBy: PLUGIN,
           sessionEpoch: await epoch(),
         })
       ).toEqual({ ok: false, reason: "invalid" });
@@ -847,6 +1039,7 @@ describeEachDialect("AI-app passes", dialect => {
           appName: null,
           audience: AUDIENCE,
           ...CLIENT,
+          issuedBy: PLUGIN,
           sessionEpoch,
         });
 

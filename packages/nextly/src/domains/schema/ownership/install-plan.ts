@@ -31,6 +31,8 @@ export interface InstallCandidate {
   optionallyRequires: readonly string[];
   /** Every migration module the plugin declares, applied or not. */
   declaredModules: readonly string[];
+  /** `false` for one switched off, whose install waits until it is on. */
+  enabled?: boolean;
 }
 
 export interface InstallDependencyInput {
@@ -140,8 +142,9 @@ function notInstalledReason(
   }
 }
 
-function describeMissing(dep: MissingDependency): string {
-  const install = `run \`nextly plugins install ${dep.name}\``;
+/** A missing dependency, why, and what installs it: one switched off is switched on first. */
+function describeMissing(dep: MissingDependency, switchedOff: boolean): string {
+  const install = `${switchedOff ? "switch it on, then " : ""}run \`nextly plugins install ${dep.name}\``;
   switch (dep.reason) {
     case "not-configured":
       return `  - "${dep.name}": it is not configured — add it to your config, then ${install}`;
@@ -172,7 +175,10 @@ export function assertDependenciesInstalled(
   const missing = missingDependencies(input);
   if (missing.length === 0) return;
 
-  const lines = missing.map(describeMissing);
+  const off = new Set(
+    input.configured.filter(each => each.enabled === false).map(p => p.name)
+  );
+  const lines = missing.map(dep => describeMissing(dep, off.has(dep.name)));
   throw new NextlyError({
     code: "PLUGIN_DEPENDENCY_NOT_INSTALLED",
     publicMessage:

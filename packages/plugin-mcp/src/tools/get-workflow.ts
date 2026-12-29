@@ -12,6 +12,8 @@ import type { McpServer } from "@modelcontextprotocol/server";
 import type { PluginWorkflowEntityRef } from "@nextlyhq/plugin-sdk";
 import { z } from "zod";
 
+import { GET_WORKFLOW_TEXT } from "../engine";
+
 import { answered, forCaller, type ToolCaller } from "./answer";
 
 /** The name an agent calls it by. */
@@ -64,8 +66,7 @@ export function registerGetWorkflow(
     GET_WORKFLOW_TOOL,
     {
       title: "Get a workflow",
-      description:
-        "The review workflow attached to a collection or a Single: its stages, in order, and the steps between them (each with its kind: submit, approve, request-changes or move). Name exactly one of `collection` and `single`.",
+      description: GET_WORKFLOW_TEXT,
       inputSchema: INPUT,
       outputSchema: OUTPUT,
       annotations: { readOnlyHint: true },

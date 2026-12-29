@@ -38,12 +38,11 @@ import type { ListResult, MutationResult } from "../types/shared";
 export interface NoticesNamespace {
   /**
    * A page of this person's notices, the most recently written first, as
-   * `{ items, meta }`. `tab` (experimental) narrows it to the Inbox's "For
-   * you" or "Alerts"; `open` (experimental) to alerts still open; `done`
-   * (experimental) lists the Done ones instead. A kind's live items of one
-   * group are one row, with their count. `kind` (experimental) keeps one
-   * kind's items, a kind the person may not see reading as empty; with it,
-   * `group` (experimental) lists the members of one of its groups apart, by
+   * `{ items, meta }`. `tab` narrows it to the Inbox's "For you" or
+   * "Alerts"; `open` to alerts still open; `done` lists the Done ones
+   * instead. A kind's live items of one group are one row, with their count.
+   * `kind` keeps one kind's items, a kind the person may not see reading as
+   * empty; with it, `group` lists the members of one of its groups apart, by
    * the key a collapsed row carries.
    */
   find(args: {
@@ -59,8 +58,7 @@ export interface NoticesNamespace {
   }): Promise<ListResult<NoticeView>>;
   /**
    * How many notices this person has, or how many are unread, in both tabs
-   * or, with `tab` (experimental), in one; with `kind` (experimental), of
-   * one kind.
+   * or, with `tab`, in one; with `kind`, of one kind.
    */
   count(args: {
     userId: string;
@@ -72,15 +70,11 @@ export interface NoticesNamespace {
   /**
    * The kinds this person may receive now, each with its label and the tab
    * its items are listed in: what the Inbox page's kind filter offers.
-   *
-   * @experimental
    */
   kinds(args: { userId: string }): Promise<ReceivableNoticeKind[]>;
   /**
    * This person's notification settings: per kind they may receive, whether
    * its items show in their Inbox and whether its email is sent to them.
-   *
-   * @experimental
    */
   settings: {
     /**
@@ -101,25 +95,21 @@ export interface NoticesNamespace {
   /**
    * The Inbox's counts in one answer: unread in both tabs and in For you,
    * the open alerts, and the open critical ones.
-   *
-   * @experimental
    */
   counts(args: { userId: string }): Promise<InboxCounts>;
   /**
    * Mark this person's notices read: the ones named, or all of them, in both
-   * tabs or, with `tab` (experimental), in one.
+   * tabs or, with `tab`, in one.
    */
   markRead(
     args: {
       userId: string;
-      /** Only the open alerts, the view the person was shown. @experimental */
+      /** Only the open alerts, the view the person was shown. */
       open?: boolean;
     } & ({ ids: string[] } | { all: true; tab?: NoticeTab })
   ): Promise<MutationResult<{ marked: number }>>;
   /**
    * Make this person's named notices unread again.
-   *
-   * @experimental
    */
   markUnread(args: {
     userId: string;
@@ -128,8 +118,6 @@ export interface NoticesNamespace {
   /**
    * File this person's named notices away as Done. An alert still open is
    * refused, and the whole call with it.
-   *
-   * @experimental
    */
   markDone(args: {
     userId: string;
@@ -137,8 +125,6 @@ export interface NoticesNamespace {
   }): Promise<MutationResult<{ marked: number }>>;
   /**
    * Bring this person's named Done notices back to their tab.
-   *
-   * @experimental
    */
   markUndone(args: {
     userId: string;

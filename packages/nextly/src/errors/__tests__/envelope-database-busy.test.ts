@@ -112,6 +112,15 @@ describe("a write that committed before the database was busy", () => {
         })
       ),
     },
+    ...(["unique-violation", "deadlock", "not-null-violation"] as const).map(
+      kind => ({
+        // A 4xx of the database's own, about a statement after the write.
+        name: `a ${kind}, mapped from the database's error`,
+        error: NextlyError.fromDatabaseError(
+          new DbError({ message: "refused", kind, dialect: "postgresql" })
+        ),
+      })
+    ),
     { name: "an internal error", error: NextlyError.internal() },
     {
       // A hook's rate limit with no hint still says "try later".

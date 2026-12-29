@@ -20,6 +20,7 @@ process.env.NEXTLY_SECRET =
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { defineCollection, text } from "../config";
+import { recordAILock } from "../domains/ai/ai-switch";
 import type { WidgetDefinition } from "../domains/widgets/definition";
 import { clearWidgets, registerWidget } from "../domains/widgets/registry";
 import { definePlugin } from "../plugins/plugin-context";
@@ -143,6 +144,8 @@ interface WorkspaceBody {
   widgetAudience?: string;
   /** The running server's dev-reload answer — the emission pinned below. */
   devReload?: boolean;
+  /** Whether AI is turned off, which the Settings menu's AI group reads. */
+  aiTurnedOff?: boolean;
 }
 
 async function workspace(headers: Record<string, string>): Promise<Response> {
@@ -565,5 +568,37 @@ describe("GET /api/admin-meta/workspace, devReload", () => {
     vi.stubEnv("NODE_ENV", "production");
     const body = await workspaceFor(await keyHolding([`read-${NOTES}`]));
     expect(body.devReload).toBe(false);
+  });
+});
+
+describe("GET /api/admin-meta/workspace, aiTurnedOff", () => {
+  const notes = () => keyHolding([`read-${NOTES}`]);
+
+  afterEach(() => {
+    recordAILock({ environment: {} });
+  });
+
+  it.each([
+    ["AI is on", { environment: {} }, false],
+    ["NEXTLY_AI=off is set", { environment: { NEXTLY_AI: "off" } }, true],
+    [
+      'the config sets ai: "off"',
+      { environment: {}, configuration: true },
+      true,
+    ],
+  ])("answers it to any signed-in reader when %s", async (_case, lock, off) => {
+    recordAILock(lock);
+    expect((await workspaceFor(await notes())).aiTurnedOff).toBe(off);
+  });
+
+  it("is in the signed-in half alone: the public half says nothing of AI", async () => {
+    recordAILock({ environment: { NEXTLY_AI: "off" } });
+    const res = await createDynamicHandlers({
+      config: sanitizeConfig({ collections: [], plugins: [contributor] }),
+    }).GET(new Request("http://localhost/api/admin-meta"), {
+      params: Promise.resolve({ params: ["admin-meta"] }),
+    });
+    expect(res.status).toBe(200);
+    expect(await res.json()).not.toHaveProperty("aiTurnedOff");
   });
 });

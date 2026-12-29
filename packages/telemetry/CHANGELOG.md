@@ -1,5 +1,56 @@
 # @nextlyhq/telemetry
 
+## 0.0.2-alpha.106.7
+
+### Patch Changes
+
+- [#6690](https://github.com/nextlyhq/nextly/pull/6690) [`d19ce72`](https://github.com/nextlyhq/nextly/commit/d19ce7231905316ae3ca6e11f38839a3bb519041) Thanks [@mobeenabdullah](https://github.com/mobeenabdullah)! - An entry or a Single with a waiting change opens in the editor when a link that may name several collections was saved with its whole entry.
+
+- [#6691](https://github.com/nextlyhq/nextly/pull/6691) [`9be785c`](https://github.com/nextlyhq/nextly/commit/9be785c0d2d85eec03c8704829e51bf5a617c220) Thanks [@mobeenabdullah](https://github.com/mobeenabdullah)! - On the pages of a collection's entries, a structured data detail that is mapped to a link in a field group is named by the entry it links to. One mapped to a date in a field group is stated as the day alone where the field keeps no time, as a date outside a field group is.
+
+  The link field in the admin stores the picked entry's id, whatever fields the entry has.
+
+## 0.0.2-alpha.106.6
+
+### Patch Changes
+
+- [#6687](https://github.com/nextlyhq/nextly/pull/6687) [`79f622d`](https://github.com/nextlyhq/nextly/commit/79f622d5023cad45101811e62406c5d5b103c9a7) Thanks [@mobeenabdullah](https://github.com/mobeenabdullah)! - A request made with an API key is judged by that key's permissions throughout: by every REST route and the command door, and in the hooks, access rules, event handlers, Direct API calls, plugin services and streamed answers it sets going. A call that isn't trusted, which is the default, and names the key's owner is made with the key: give the key the permissions your code needs. One for another person passes that caller's `actor` (`authenticatedScope` for releases and plugin services), or is trusted where your own code decides who may do this; without either it is refused with `FORBIDDEN`. One that names nobody is a signed-out visitor's. What a key changes is recorded under the key's own id.
+
+- [#6665](https://github.com/nextlyhq/nextly/pull/6665) [`b58f609`](https://github.com/nextlyhq/nextly/commit/b58f609f7624c4ef7ea94776332aa88699d3e231) Thanks [@muzzamil-rx](https://github.com/muzzamil-rx)! - A file too large for its form field is now refused with the limit the field holds when the file is sent, not the one the page was drawn with: when an author lowers a field's limit while a visitor has the form open, the visitor reads the new limit, in the page's language. The limit is also rounded down, so the message never names more than the field takes: a 5,000,000-byte limit reads "up to 4.7 MB", not "4.8 MB".
+
+- [#6625](https://github.com/nextlyhq/nextly/pull/6625) [`706b14a`](https://github.com/nextlyhq/nextly/commit/706b14a3b1c26a985467d8538633b40ecaab0dbc) Thanks [@muzzamil-rx](https://github.com/muzzamil-rx)! - A form's file field now names its limit when it refuses a file that is too large: "This file is too large. Please choose one up to 4 MB." The page says it before the file is sent, and the server says the same words when it refuses one, both from the field's own limit. The sentence follows the page's language (English, Spanish, French, German, Portuguese, Italian and Dutch), and a site or an author can change it on the Visitor words screen, using `{size}` for the limit. The upload route answers in the language `?locale=` names.
+
+- [#6624](https://github.com/nextlyhq/nextly/pull/6624) [`ca0eb43`](https://github.com/nextlyhq/nextly/commit/ca0eb43115b4e092600e4e69ebb5bf942b774a80) Thanks [@muzzamil-rx](https://github.com/muzzamil-rx)! - Word styles and Site text, four fixes. A word style on code inside a code block now shows while the code is being edited, not only on the published page. A site's stored word styles or Site text stuffed with unknown parts, or with a very long list of problems, are now refused with a short report, and a long report no longer overflows the call stack when the site's styles are checked. For word styles, the first few unknown parts are named and the rest counted, and the whole list stops at 100 issues with a count of the rest. For Site text, the first few unknown rows, and the first few unknown parts of each row, are named and the rest counted, and the report stops at 50 issues with a count of the rest, though every refused row is still named. The full text editor offers the Word style button only where its editor can set one. While the full editor's word-style list is open, the list is held to a fifth of the screen and the page to the room left, so on a short screen Done and Cancel stay on screen even with a long passage. The page and the list scroll past that.
+
+## 0.0.2-alpha.106.5
+
+### Patch Changes
+
+- [#6653](https://github.com/nextlyhq/nextly/pull/6653) [`3b4e0a6`](https://github.com/nextlyhq/nextly/commit/3b4e0a68b5fe5e6a7c1d20ec705e0c9cf6128b96) Thanks [@mobeenabdullah](https://github.com/mobeenabdullah)! - A migration that takes `unique` off a field now drops an older unique index (one Nextly did not name, such as `posts_code_key`) only where it is the index the file was written for. `nextly migrate` looks the name up before the first migration file runs. It refuses the run, before any migration file, where that name is on another column or table, covers more than the column, is not unique, is a `CHECK` on PostgreSQL, or where a foreign key needs the index. Files already written and not yet run are checked too. The file, `nextly migrate --dry-run` and `nextly migrate` each name the index, its table and column, and say that values in that column will no longer have to be unique.
+
+- [#6660](https://github.com/nextlyhq/nextly/pull/6660) [`9ec6d74`](https://github.com/nextlyhq/nextly/commit/9ec6d74a5b0eec6de31ede91d92b20f4adaf781a) Thanks [@mobeenabdullah](https://github.com/mobeenabdullah)! - An API key is judged on the permissions it holds, by action and resource, as a person is. A key passes with a permission whose slug was changed, as a person with that role does. Where code asks for a permission by its slug, a key is answered as a person is: by the action and resource that slug names. A plugin route that asks for a permission whose action has a hyphen asks it with `ctx.caller.can(action, resource)`.
+
+  A read-only key holds the permissions that read, by their action. A key scope written by hand needs the key's `grants`: pass the `actor` that `nextly.access.checkApiKey` returns, or a plugin route's `ctx.authenticatedScope`.
+
+- [#6654](https://github.com/nextlyhq/nextly/pull/6654) [`25b192f`](https://github.com/nextlyhq/nextly/commit/25b192f14bd14a62604c28e68689e361f33ab303) Thanks [@mobeenabdullah](https://github.com/mobeenabdullah)! - Four faults in the admin are fixed. The translation page no longer calls a text inside a repeater,
+  group or component out of date when the language has never been given that text. A link that names
+  the language to translate from as well as the one to write now keeps it. Adding documents to a
+  release works again on sites with the Page Builder: it lists every collection and Single that can be
+  read, names one it couldn't load, and leaves out one the site no longer serves. The Settings and
+  Plugins side panels are navigation landmarks with a name, so a screen reader can jump to them as it
+  can to the other panels.
+
+- [#6650](https://github.com/nextlyhq/nextly/pull/6650) [`eceac0b`](https://github.com/nextlyhq/nextly/commit/eceac0b02eca959319596fd965f85539c0ba0b47) Thanks [@mobeenabdullah](https://github.com/mobeenabdullah)! - Posts drawn by a page-builder template, and any entry's page whose route reads relationships as ids, now serve their full structured data and article tags: the author, tags and category are named from their own entries, where a visitor may read them and the field that links to them, and a renamed author refreshes the pages that name them. An entry whose name visitors may not read is not named, there or in an RSS feed. Where visitors cannot read the author or that field, the SEO problem list and the server log say so.
+
+- [#6655](https://github.com/nextlyhq/nextly/pull/6655) [`d96b588`](https://github.com/nextlyhq/nextly/commit/d96b588479803510125827793b78fb25305cd8f9) Thanks [@mobeenabdullah](https://github.com/mobeenabdullah)! - Where no workflow is attached, unpublishing an entry or a Single with a request that sends the status alone, as **Unpublish** does, takes it offline and leaves the changes that were waiting on it whole, in every language. The editor shows them, later saves are added to them, and publishing the page puts them live, the text of rows they added included. Publishing one language alone can leave out the text of a row the change added. To publish that too, choose **Publish other languages…** in the page's languages menu and tick the language and **Shared fields**, which changes the shared fields in every language.
+
+  To take a document offline and change it, unpublish first, then save. A save that sends other values together with `status: "draft"` can lose part of the waiting change, or leave the values it sent hidden behind it.
+  - A waiting change never stops such an unpublish, whatever it holds and whichever language it waits in. That holds for the editor, the API, bulk actions, releases and `locale: "*"`.
+  - Publishing a whole page with a release, or with `locale: "*"`, while a change waits in another language is refused. That is also so after the language was unpublished: publish or discard its change first. The release's check names the language (`detail.locales`). A request for every language answers "The resource has changed since you last loaded it. Please refresh and try again."
+  - **Discard draft** on a page that isn't published says that the page goes back to what was saved without the change.
+  - For code: a save to such a page goes into the waiting change, so a read needs `draft: true` to see it. A publish made inside a transaction, or with the server's `updateEntries`, leaves the change waiting and puts the last live values live. Publish with `nextly.update` to include it.
+  - Where a workflow is attached, publish or discard a waiting change before you unpublish an entry. The unpublish saves its waiting texts into the entry, a changed number goes on waiting, and text in a row or group that only the change had isn't kept. A Single's change stays waiting whole. A waiting change can still stop an entry or a Single from going offline.
+
 ## 0.0.2-alpha.106.4
 
 ### Patch Changes
