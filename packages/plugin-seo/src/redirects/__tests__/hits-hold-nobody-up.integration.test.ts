@@ -8,6 +8,8 @@
  *   goes through, with every hit that server noted meanwhile.
  * - A visitor's redirect is answered while its row is locked, by a server
  *   whose pool has one connection as well.
+ * - Hits that found every connection of the pool in use are kept, and written
+ *   with the next one.
  * - Two servers counting one redirect at once lose no hit, and the later time
  *   stands, whichever wrote last.
  *
@@ -159,7 +161,27 @@ describe.runIf(dialects.includes("postgresql"))(
         async () => expect(await stored(t)).toMatchObject({ hits: 5 }),
         { timeout: 10_000 }
       );
-      expect(seo.logger).toBeDefined();
+    }, 60_000);
+
+    it("keeps the hits that found every connection in use", async () => {
+      vi.stubEnv("DB_POOL_MAX", "1");
+      vi.stubEnv("DB_POOL_CONNECTION_TIMEOUT", "1000");
+      const { t, seo, id } = await siteWithARedirect("postgresql");
+      const counter = redirectHits();
+      let letGo: () => void = () => undefined;
+      const inUse = new Promise<void>(resolve => (letGo = resolve));
+      const holder = t.adapter.transaction(async () => inUse);
+      try {
+        await hitBy(counter, seo, id);
+      } finally {
+        letGo();
+        await holder;
+      }
+      // The control: nothing was written while the connection was in use.
+      expect(await stored(t)).toMatchObject({ hits: 0 });
+
+      await hitBy(counter, seo, id);
+      expect(await stored(t)).toMatchObject({ hits: 2 });
     }, 60_000);
   }
 );

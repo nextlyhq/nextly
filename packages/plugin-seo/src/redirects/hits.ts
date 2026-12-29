@@ -13,14 +13,20 @@
  * A write waits for the redirect's row, and may be left standing, only as long
  * as {@link COUNT_BOUNDS} says: a serverless host can suspend a server in the
  * middle of one, and every other server counting that redirect would wait for
- * it. Hits whose row was busy are kept and written with the next hit.
+ * it. Hits whose write only waited are kept and written with the next hit.
  *
  * @module redirects/hits
  */
-import { NextlyError, type PluginContext } from "@nextlyhq/plugin-sdk";
+import {
+  NextlyError,
+  type ParticipantTransaction,
+  type PluginContext,
+} from "@nextlyhq/plugin-sdk";
 
 import { redirectsSlug } from "./collection";
 import { redirectOf } from "./store";
+
+type Transaction = ParticipantTransaction["transaction"];
 
 /** The hits noted on one redirect and not yet written. */
 interface Noted {
@@ -37,50 +43,67 @@ interface Noted {
  */
 const COUNT_BOUNDS = { idleMs: 5_000, lockWaitMs: 1_000 } as const;
 
+/**
+ * A failure after a count's last statement: at the commit, or in what a save
+ * does once it is stored. The hits may stand already, so whatever the cause
+ * says, they are not written again.
+ */
+class MayBeStored extends Error {
+  constructor(cause: unknown) {
+    super("A redirect's hits may have been stored", { cause });
+    this.name = "MayBeStored";
+  }
+}
+
 /** Add `noted` to the redirect `id`'s count, under its row's lock. */
 async function writeHits(
   ctx: PluginContext,
   id: string,
   noted: Noted
 ): Promise<void> {
-  await ctx.db.withTransactionBounds(COUNT_BOUNDS, () =>
-    addHits(ctx, id, noted)
-  );
+  let sent = false;
+  try {
+    await ctx.db.withTransactionBounds(COUNT_BOUNDS, () =>
+      ctx.services.collections.withTransaction(async transaction => {
+        await addHits(ctx, transaction, id, noted);
+        sent = true;
+      })
+    );
+  } catch (error) {
+    throw sent ? new MayBeStored(error) : error;
+  }
 }
 
 async function addHits(
   ctx: PluginContext,
+  transaction: Transaction,
   id: string,
   noted: Noted
 ): Promise<void> {
   const slug = redirectsSlug(ctx);
-  await ctx.services.collections.withTransaction(async transaction => {
-    const { data } = await ctx.services.ownCollections.listEntriesInTransaction(
-      transaction,
-      slug,
-      {
-        where: { id: { equals: id } },
-        pagination: { limit: 1, page: 1 },
-        depth: 0,
-      },
-      { lock: "update" }
-    );
-    const [entry] = data as unknown[];
-    // Removed since the hit: nothing is left to count it on.
-    if (entry === undefined) return;
-    const row = redirectOf(entry);
-    const lastHit =
-      row.lastHit !== null && row.lastHit > noted.last
-        ? row.lastHit
-        : noted.last;
-    await ctx.services.collections.updateEntryInTransaction(
-      transaction,
-      slug,
-      id,
-      { hits: row.hits + noted.hits, lastHit, _overwrite: true },
-      { as: "system" }
-    );
-  });
+  const { data } = await ctx.services.ownCollections.listEntriesInTransaction(
+    transaction,
+    slug,
+    {
+      where: { id: { equals: id } },
+      pagination: { limit: 1, page: 1 },
+      depth: 0,
+    },
+    { lock: "update" }
+  );
+  const [entry] = data as unknown[];
+  // Removed since the hit: nothing is left to count it on.
+  if (entry === undefined) return;
+  const row = redirectOf(entry);
+  const lastHit =
+    row.lastHit !== null && row.lastHit > noted.last ? row.lastHit : noted.last;
+  await ctx.services.collections.updateEntryInTransaction(
+    transaction,
+    slug,
+    id,
+    { hits: row.hits + noted.hits, lastHit, _overwrite: true },
+    { as: "system" }
+  );
 }
 
 /** The hit counter one server's Proxy notes on. */
@@ -113,10 +136,15 @@ function add(held: Map<string, Noted>, id: string, noted: Noted): void {
 /**
  * Whether a write failed for waiting, on the row or for a connection: then
  * nothing of it is stored, so writing its hits again counts none twice. After
- * any other failure that is not certain.
+ * any other failure that is not certain. A wait for a connection arrives as
+ * the adapter threw it, so core's own rule reads the error.
  */
 function onlyWaited(error: unknown): boolean {
-  return NextlyError.isCode(error, "DATABASE_BUSY");
+  if (error instanceof MayBeStored) return false;
+  const answer = NextlyError.is(error)
+    ? error
+    : NextlyError.databaseAnswerFor(error);
+  return NextlyError.isCode(answer, "DATABASE_BUSY");
 }
 
 /**
@@ -125,7 +153,7 @@ function onlyWaited(error: unknown): boolean {
  */
 export function redirectHits(write: HitWriter = writeHits): RedirectHits {
   const pending = new Map<string, Noted>();
-  /** Hits whose row was busy: written again with the next hit, never in a loop. */
+  /** Hits whose write only waited: written again with the next hit, never in a loop. */
   const waiting = new Map<string, Noted>();
   let writing: Promise<void> | undefined;
   /** Said once, until a write goes through again: a busy site has a hit every moment. */
