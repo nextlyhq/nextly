@@ -863,6 +863,136 @@ describe("links and images", () => {
     ]);
   });
 
+  describe("moved by two edits, across a block neither touches", () => {
+    const centred = paragraph([text("Come and "), red("see us")], {
+      format: "center",
+    });
+    const cells = node(
+      "table",
+      [
+        node("tablerow", [
+          node("tablecell", [paragraph([text("c")])], { headerState: 1 }),
+        ]),
+      ],
+      { colWidths: [90] }
+    );
+    const items = node(
+      "list",
+      [node("listitem", [red("one")], { value: 1, indent: 0 })],
+      { listType: "bullet", start: 1, tag: "ul" }
+    );
+    const opened = paragraph([
+      node("link", [text("our page")], { url: "/p", target: "_blank" }),
+    ]);
+    const between = paragraph([text("Between")], { format: "right" });
+
+    it.each<[string, RichTextNode]>([
+      ["an image alone", image as unknown as RichTextNode],
+      ["an image with a caption", captioned as unknown as RichTextNode],
+      ["a centred paragraph with red words", centred],
+      [
+        "a paragraph with an image among its words",
+        paragraph([text("See "), image]),
+      ],
+      ["a link that opens in a new tab", opened],
+      ["a list", items],
+      ["a table", cells],
+    ])("%s is the one that was stored", async (_, moving) => {
+      const stored = document(
+        paragraph([text("First")]),
+        moving,
+        between,
+        paragraph([text("Last")])
+      );
+      const words = convertRichTextToMarkdown(document(moving)) ?? "";
+      for (const edits of [
+        [
+          { find: `First\n\n${words}`, replace: "First" },
+          { find: "Last", replace: `Last\n\n${words}` },
+        ],
+        // Written there first: it stands in the text twice for a while.
+        [
+          { find: "Last", replace: `Last\n\n${words}` },
+          { find: `First\n\n${words}`, replace: "First" },
+        ],
+      ]) {
+        const change = made(await editRichText(stored, edits));
+        expect(change.lost).toEqual([]);
+        const [first, second, last, moved] = change.value.root.children;
+        expect(first).toMatchObject({ children: [{ text: "First" }] });
+        expect(second).toBe(stored.root.children[2]);
+        expect(last).toMatchObject({ children: [{ text: "Last" }] });
+        expect(moved).toEqual(
+          moving.type === "image" ? moving : stored.root.children[1]
+        );
+        // As the whole text says it, too.
+        const whole = await replaceRichText(stored, change.markdown);
+        expect(made(whole).value).toEqual(change.value);
+      }
+    });
+
+    it("an image goes from the words of one block to those of another", async () => {
+      const stored = document(
+        paragraph([text("See "), image, text(" here")]),
+        between,
+        paragraph([text("Last")])
+      );
+      const change = made(
+        await editRichText(stored, [
+          { find: "See ![a](/a.png) here", replace: "See here" },
+          { find: "Last", replace: "Last ![a](/a.png)" },
+        ])
+      );
+      expect(change.lost).toEqual([]);
+      expect(change.value.root.children[2]?.children).toEqual([
+        text("Last "),
+        image,
+      ]);
+    });
+  });
+
+  it.each([
+    [
+      "beside the stored one",
+      "![a](/a.png)\n\nBetween\n\nLast ![a](/a.png)",
+      [5, undefined],
+    ],
+    [
+      "in place of it, twice",
+      "Between\n\n![a](/a.png)\n\nLast ![a](/a.png)",
+      [5, undefined],
+    ],
+  ])(
+    "an image that is copied keeps its size once: %s",
+    async (_, markdown, widths) => {
+      const stored = document(
+        image,
+        paragraph([text("Between")]),
+        paragraph([text("Last")])
+      );
+      const isMoved = markdown.startsWith("Between");
+      const edits = isMoved
+        ? [
+            { find: "![a](/a.png)\n\nBetween", replace: "Between" },
+            { find: "Last", replace: "![a](/a.png)\n\nLast ![a](/a.png)" },
+          ]
+        : [{ find: "Last", replace: "Last ![a](/a.png)" }];
+      for (const change of [
+        made(await replaceRichText(stored, markdown)),
+        made(await editRichText(stored, edits)),
+      ]) {
+        expect(change.markdown).toBe(markdown);
+        const images = change.value.root.children
+          .flatMap(block =>
+            block.type === "image" ? [block] : (block.children ?? [])
+          )
+          .filter(({ type }) => type === "image");
+        expect(images.map(({ width }) => width)).toEqual(widths);
+        if (!isMoved) expect(images[0]).toBe(stored.root.children[0]);
+      }
+    }
+  );
+
   it("the size of another image is not taken over", async () => {
     for (const old of [
       document(image),

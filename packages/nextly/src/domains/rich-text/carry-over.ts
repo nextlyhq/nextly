@@ -92,6 +92,57 @@ function segmentsOf(
   return segments;
 }
 
+/** A block at the top of a document that a change didn't touch. */
+export interface UntouchedBlock {
+  /** The stored children it is, `to` not among them. */
+  readonly from: number;
+  readonly to: number;
+  /** Which child of the new document it is. */
+  readonly at: number;
+}
+
+interface PlacedSegment {
+  readonly segment: Segment;
+  /** Whether it is an untouched block, which stays with its stored one. */
+  readonly isPinned: boolean;
+}
+
+/** The segments of two lists of children, each untouched block one of its own on both sides. */
+function segmentsAround(
+  untouched: readonly UntouchedBlock[],
+  before: readonly RichTextNode[],
+  after: readonly RichTextNode[],
+  holder: Holder
+): { stored: PlacedSegment[]; read: PlacedSegment[] } {
+  const divide = (
+    nodes: readonly RichTextNode[],
+    blocks: readonly { from: number; to: number }[]
+  ): PlacedSegment[] => {
+    const segments: PlacedSegment[] = [];
+    let start = 0;
+    const between = (end: number): void => {
+      for (const segment of segmentsOf(nodes.slice(start, end), holder)) {
+        segments.push({ segment, isPinned: false });
+      }
+    };
+    for (const { from, to } of blocks) {
+      between(from);
+      const segment: Segment = { isLine: true, nodes: nodes.slice(from, to) };
+      segments.push({ segment, isPinned: true });
+      start = to;
+    }
+    between(nodes.length);
+    return segments;
+  };
+  return {
+    stored: divide(before, untouched),
+    read: divide(
+      after,
+      untouched.map(({ at }) => ({ from: at, to: at + 1 }))
+    ),
+  };
+}
+
 // ============================================================
 // Blocks
 // ============================================================
@@ -238,17 +289,70 @@ function pairRun(
   return partners;
 }
 
+/** An untouched segment: the stored one, by its place, and where it is in the new text. */
+interface Pin {
+  readonly from: number;
+  readonly to: number;
+}
+
+/** A pair of two parts of the lists, by its places in the whole ones. */
+function movedBy(pair: UnitPair, from: number, to: number): UnitPair {
+  switch (pair.status) {
+    case "added":
+      return { ...pair, toIndex: pair.toIndex + to };
+    case "removed":
+      return { ...pair, fromIndex: pair.fromIndex + from };
+    default:
+      return {
+        ...pair,
+        fromIndex: pair.fromIndex + from,
+        toIndex: pair.toIndex + to,
+      };
+  }
+}
+
+/** The pairs of two lists in which the pinned ones, given in their order, stay with each other. */
+function pairsAround(
+  pins: readonly Pin[],
+  beforeKeys: readonly string[],
+  afterKeys: readonly string[]
+): UnitPair[] {
+  const pairs: UnitPair[] = [];
+  let from = 0;
+  let to = 0;
+  const align = (end: Pin): void => {
+    const between = alignUnits(
+      beforeKeys.slice(from, end.from),
+      afterKeys.slice(to, end.to)
+    );
+    for (const pair of between.pairs) pairs.push(movedBy(pair, from, to));
+  };
+  for (const pin of pins) {
+    align(pin);
+    pairs.push({
+      status: "unchanged",
+      before: beforeKeys[pin.from] ?? "",
+      after: afterKeys[pin.to] ?? "",
+      fromIndex: pin.from,
+      toIndex: pin.to,
+    });
+    from = pin.from + 1;
+    to = pin.to + 1;
+  }
+  align({ from: beforeKeys.length, to: afterKeys.length });
+  return pairs;
+}
+
 /** Aligns new segments with the stored ones, and counts what is lost. */
 function originsOf(
   before: readonly Segment[],
+  pairs: readonly UnitPair[],
   beforeKeys: readonly string[],
   afterKeys: readonly string[],
   carrying: Carrying
 ): Map<number, Origin> {
   const origins = new Map<number, Origin>();
-  const alignment = alignUnits(beforeKeys, afterKeys);
-  if (!alignment.aligned) return origins;
-  const { same, runs } = readPairs(alignment.pairs);
+  const { same, runs } = readPairs(pairs);
   for (const { fromIndex, toIndex } of same) {
     origins.set(toIndex, { index: fromIndex, isSame: true });
   }
@@ -311,16 +415,19 @@ function carryChildren(
   before: readonly RichTextNode[],
   after: readonly RichTextNode[],
   holder: Holder,
-  carrying: Carrying
+  carrying: Carrying,
+  untouched: readonly UntouchedBlock[] = []
 ): RichTextNode[] {
-  const stored = segmentsOf(before, holder);
-  const read = segmentsOf(after, holder);
+  const { stored, read } = segmentsAround(untouched, before, after, holder);
+  const pinned = new Set<Segment>();
   const filled: Segment[] = [];
   const beforeKeys: string[] = [];
   // `empties[i]` stand before the filled segment `i`.
   const empties: RichTextNode[][] = [[]];
-  for (const segment of stored) {
-    const key = keyOf(segment, holder, carrying);
+  for (const { segment, isPinned } of stored) {
+    // It is paired already, so nothing asks what it says.
+    const key = isPinned ? "pinned" : keyOf(segment, holder, carrying);
+    if (isPinned) pinned.add(segment);
     if (key === "") empties.at(-1)?.push(...segment.nodes);
     else {
       filled.push(segment);
@@ -334,7 +441,8 @@ function carryChildren(
   const keyBy = new Map(
     filled.map(({ nodes }, i) => [nodes[0], beforeKeys[i]])
   );
-  const afterKeys = read.map(segment => {
+  const afterKeys = read.map(({ segment, isPinned }) => {
+    if (isPinned) return "pinned";
     const [node] = segment.nodes;
     const as = node && carrying.unchanged.get(node);
     const known = as && keyBy.get(as);
@@ -342,14 +450,21 @@ function carryChildren(
     const key = keyOf(segment, holder, carrying);
     return saysAlignment(segment.nodes) ? `${key}\naligned` : key;
   });
-  const origins = originsOf(filled, beforeKeys, afterKeys, carrying);
+  const indexesOf = (flags: readonly boolean[]): number[] =>
+    flags.flatMap((isPinned, i) => (isPinned ? [i] : []));
+  const to = indexesOf(read.map(({ isPinned }) => isPinned));
+  const pins = indexesOf(filled.map(segment => pinned.has(segment))).map(
+    (from, i): Pin => ({ from, to: to[i] ?? 0 })
+  );
+  const pairs = pairsAround(pins, beforeKeys, afterKeys);
+  const origins = originsOf(filled, pairs, beforeKeys, afterKeys, carrying);
   const survivors = new Set([...origins.values()].map(({ index }) => index));
   const out: RichTextNode[] = [];
   const takeEmpties = (index: number): void => {
     out.push(...(empties[index] ?? []));
     empties[index] = [];
   };
-  read.forEach((segment, i) => {
+  read.forEach(({ segment }, i) => {
     const origin = origins.get(i);
     const source = origin && filled[origin.index];
     if (!source) {
@@ -361,7 +476,9 @@ function carryChildren(
       takeEmpties(origin.index);
     }
     // A line that is a paragraph now says the same and is another node.
-    const isAsStored = origin.isSame && (segment.isLine || !source.isLine);
+    const isAsStored =
+      pinned.has(source) ||
+      (origin.isSame && (segment.isLine || !source.isLine));
     out.push(
       ...(isAsStored
         ? placedAs(source.nodes, segment.nodes)
@@ -904,7 +1021,9 @@ function assemble(
  * @param before - the stored children
  * @param after - the children read from Markdown
  * @param known - `kept`: the stored nodes placeholders stand for; `unchanged`:
- *   for each new block whose Markdown is a stored one's, such a block
+ *   for each new block whose Markdown is a stored one's, such a block;
+ *   `untouched`: the blocks a change left alone, in their order, which stay
+ *   the stored ones wherever others go
  * @param losses - counts what could not be carried over
  */
 export function carryOver(
@@ -913,6 +1032,7 @@ export function carryOver(
   known: {
     readonly kept: ReadonlySet<unknown>;
     readonly unchanged: ReadonlyMap<RichTextNode, RichTextNode>;
+    readonly untouched?: readonly UntouchedBlock[];
   },
   losses: LossCount
 ): RichTextNode[] {
@@ -924,12 +1044,9 @@ export function carryOver(
     read: imagesIn(after, known.kept),
     placed,
   };
-  const children = carryChildren(before, after, ROOT, {
-    ...known,
-    losses,
-    names,
-    placed,
-  });
+  const { kept, unchanged, untouched } = known;
+  const carrying = { kept, unchanged, losses, names, placed };
+  const children = carryChildren(before, after, ROOT, carrying, untouched);
   placeImages(children, images, known.kept, withWritten, losses);
   return children;
 }

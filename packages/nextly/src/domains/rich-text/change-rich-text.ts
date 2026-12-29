@@ -30,7 +30,7 @@ import {
 } from "../../shared/lib/rich-text-markdown";
 import type { StoredPlaceholder } from "../../shared/lib/rich-text-markdown-inline";
 
-import { carryOver } from "./carry-over";
+import { carryOver, type UntouchedBlock } from "./carry-over";
 import { type FormattingLoss, LossCount } from "./looks";
 import { lossesOf } from "./standing-words";
 
@@ -124,13 +124,8 @@ export async function replaceRichText(
     budget: options.budget,
   });
   if (!reading.ok) return refused(...reading.problems);
-  const known = {
-    kept: keptIn(written),
-    unchanged: unchangedIn(before, written, markdown, reading),
-  };
-  return finish(before, written, reading, options, losses =>
-    carryOver(before.root.children, reading.value.root.children, known, losses)
-  );
+  const unchanged = unchangedIn(before, written, markdown, reading);
+  return finish(before, written, reading, options, { unchanged });
 }
 
 const keptIn = ({ placeholders }: RichTextMarkdown): ReadonlySet<unknown> =>
@@ -226,12 +221,14 @@ export async function editRichText(
       message: `The change would alter how the text from here on is read, though it doesn't touch it: "${excerpt(markdown.slice(places.start, places.end))}". Close what the change opens, and leave an empty line after it.`,
     });
   }
-  const known = { kept: keptIn(written), unchanged: new Map() };
-  return finish(stored, written, reading, options, losses =>
-    between(stored, reading, untouched, places.indexes, (before, after) =>
-      carryOver(before, after, known, losses)
-    )
-  );
+  return finish(stored, written, reading, options, {
+    unchanged: unchangedIn(stored, written, markdown, reading),
+    untouched: untouched.map(({ from, to }, i) => ({
+      from,
+      to,
+      at: places.indexes[i] ?? 0,
+    })),
+  });
 }
 
 /** How many edits one change may have. */
@@ -386,36 +383,6 @@ function placesOf(
   return { indexes };
 }
 
-/** The stored children, with what stands between the untouched ones new. */
-function between(
-  stored: RichTextValue,
-  { value }: Read,
-  untouched: readonly Untouched[],
-  indexes: readonly number[],
-  carry: (
-    before: readonly RichTextNode[],
-    after: readonly RichTextNode[]
-  ) => RichTextNode[]
-): RichTextNode[] {
-  const before = stored.root.children;
-  const after = value.root.children;
-  const out: RichTextNode[] = [];
-  let from = 0;
-  let start = 0;
-  const change = (to: number, end: number): void => {
-    out.push(...carry(before.slice(from, to), after.slice(start, end)));
-  };
-  untouched.forEach((block, i) => {
-    const index = indexes[i] ?? 0;
-    change(block.from, index);
-    out.push(...before.slice(block.from, block.to));
-    from = block.to;
-    start = index + 1;
-  });
-  change(before.length, after.length);
-  return out;
-}
-
 // ============================================================
 // Both
 // ============================================================
@@ -454,13 +421,20 @@ function finish(
   written: RichTextMarkdown,
   reading: Read,
   { removeBlocks = [] }: ChangeOptions,
-  carry: (losses: LossCount) => RichTextNode[]
+  same: {
+    readonly unchanged: ReadonlyMap<RichTextNode, RichTextNode>;
+    readonly untouched?: readonly UntouchedBlock[];
+  }
 ): RichTextChange {
   const problems = removalProblems(written, reading, removeBlocks);
   if (problems.length > 0) return refused(...problems);
   const losses = new LossCount();
-  const children = carry(losses);
+  const kept = keptIn(written);
   const before = stored.root.children;
+  // Over the whole document for a part of it too: what one edit takes away
+  // another may put back somewhere else.
+  const after = reading.value.root.children;
+  const children = carryOver(before, after, { kept, ...same }, losses);
   const value: RichTextValue = {
     ...stored,
     root: { ...stored.root, children },
@@ -478,6 +452,6 @@ function finish(
       kind,
       words,
     })),
-    lost: lossesOf(before, children, now, keptIn(written), losses),
+    lost: lossesOf(before, children, now, kept, losses),
   };
 }

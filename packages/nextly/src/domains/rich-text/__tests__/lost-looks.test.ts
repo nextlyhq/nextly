@@ -16,7 +16,7 @@ import {
   convertRichTextToMarkdown,
   writeRichTextMarkdown,
 } from "../../../shared/lib/rich-text-markdown";
-import { replaceRichText } from "../change-rich-text";
+import { editRichText, replaceRichText } from "../change-rich-text";
 import type { FormattingLoss } from "../looks";
 import { MAX_NAMED } from "../standing-words";
 
@@ -497,5 +497,39 @@ describe("random edits", () => {
     expect(lost).toBeGreaterThan(1000);
     expect(moved.intoLine).toBeGreaterThan(100);
     expect(moved.outOfLine).toBeGreaterThan(100);
+  });
+
+  it("that move a block are the same made as edits and as the whole text", async () => {
+    const dice = random(11);
+    const { next } = documents(dice);
+    const different: unknown[] = [];
+    let across = 0;
+    for (let i = 0; i < 1500; i += 1) {
+      const stored = next();
+      const blocks = (writeRichTextMarkdown(stored)?.markdown ?? "").split(
+        "\n\n"
+      );
+      const from = dice.below(blocks.length);
+      const to = dice.below(blocks.length);
+      const [block = "", goal = ""] = [blocks[from], blocks[to]];
+      // The block, with the empty line that sets it apart.
+      const cut =
+        from === 0
+          ? { find: `${block}\n\n`, replace: "" }
+          : { find: `\n\n${block}`, replace: "" };
+      if (from === to) continue;
+      const change = await editRichText(stored, [
+        cut,
+        { find: goal, replace: `${goal}\n\n${block}` },
+      ]);
+      if (!change.ok) continue;
+      if (Math.abs(from - to) > 2) across += 1;
+      const whole = await replaceRichText(stored, change.markdown);
+      if (JSON.stringify(whole) !== JSON.stringify(change)) {
+        different.push({ whole, change });
+      }
+    }
+    expect(across).toBeGreaterThan(50);
+    expect(different.slice(0, 2)).toEqual([]);
   });
 });
