@@ -953,6 +953,9 @@ const consent = await passes.beginConsent(request, {
   redirectUri,
   codeChallenge, // S256 only
   scope: "content:read", // optional, kept and read back as given
+  // What the person allowed: "read" or "draft", and the only collections the
+  // app may work in. Leave `collections` out when they named none.
+  ceiling: { level: "draft", collections: ["posts", "pages"] },
 });
 // consent.grantCode is a one-use code, good for 10 minutes. At the token
 // endpoint, the app's code is exchanged:
@@ -963,6 +966,7 @@ const tokens = await passes.issue(code, {
 });
 // On every call at the door:
 const checked = await passes.check(accessToken, { audience });
+if (checked.ok) checked.pass.ceiling; // what this pass's person allowed
 // When the app renews, at the revocation endpoint, and when the connection is
 // revoked:
 await passes.rotate(refreshToken, { clientId });
@@ -971,6 +975,12 @@ await passes.end({ connectionId });
 ```
 
 `beginConsent` refuses anything but a POST that passes the admin's cross-site check, and an audience the plugin did not register. An audience is made by core from the door's canonical path (a leading slash; no trailing slash, query, fragment, percent-encoding, empty, `.` or `..` segment) joined to `NEXT_PUBLIC_APP_URL`, at most 512 UTF-8 bytes; `registerAudience` throws for a path that is not canonical, for an audience another plugin registered, and once every plugin's `init` has run. It reads the person from the admin session on the request, with the checks `currentUser` makes, and refuses a session signed before the person's sessions were last ended, even in the few seconds another instance's change takes to reach this one. It refuses a connection id that already has a pass, a second consent racing the first included. A plugin exchanges, checks, renews, ends and revokes only passes for audiences it registered: another plugin's code or token is refused by `issue`, `check` and `rotate` as an unknown one, ending nothing, and changes nothing at `end` or `revoke`. `audience` is the resource the pass is for, as the app named it in its `resource` parameter, at most 512 characters; every access token is signed for it as its `aud` claim, and `check` accepts a token only for the audience the door serves.
+
+`ceiling` is required, and records what the person allowed: a `level`, `read` or `draft`, and, when they named any, `collections`, 1 to 500 different collection slugs. `check` answers it as `pass.ceiling`, with the collections in alphabetical order, and your door holds the app to it. `beginConsent` refuses anything else as `invalid`, a key it does not know included, so a limit core cannot record is never dropped in silence.
+
+A pass belongs to the plugin that began it, by the plugin's name. No other plugin can exchange, check, renew, end or revoke it, even one that registers the same audience later. A plugin whose name is longer than 255 UTF-8 bytes can't begin a pass: `beginConsent` answers `invalid`, and the server log says why. A pass whose record names no plugin or no ceiling is refused, and its person connects the app again; its connection can still be ended.
+
+An existing database needs `nextly migrate` to hold both. Until then the command line keeps working, every AI-app pass is refused, `beginConsent` throws an error that names `nextly migrate`, and `end` and `revoke` still end a connection.
 
 The code is bound to the app that asked for it. `issue` exchanges it only for the same `clientId` and `redirectUri`, with the PKCE verifier whose SHA-256 is the `codeChallenge`. `rotate` renews only for that `clientId`. Any other client, address or verifier ends the connection, as a code or refresh token used twice does, so a wrong redeemer cannot try again. `check`, `issue` and `rotate` answer the pass's `clientId` and `scope`.
 

@@ -525,12 +525,14 @@ export type {
  *   audience, renew for that client, revoke by token, end a connection),
  *   what its calls
  *   answer (`AiAppPassResult`, `AiAppPassRefusal`, `AiAppConsent`,
- *   `AiAppPassTokens`) and the pass a checked token belongs to
- *   (`CheckedAiAppPass`). Core keeps every token and stores only hashes; the
+ *   `AiAppPassTokens`), the pass a checked token belongs to
+ *   (`CheckedAiAppPass`) and what its person allowed (`AiAppCeiling`: a level
+ *   and, when they named any, the collections). Core keeps every token and stores only hashes; the
  *   plugin holds none. Held experimental until the AI apps' door is complete
  *   (see STABILITY.md).
  */
 export type {
+  AiAppCeiling,
   AiAppConsent,
   AiAppPasses,
   AiAppPassRefusal,
