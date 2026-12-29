@@ -450,7 +450,7 @@ describe("the forms plugin as a provider", () => {
     expect(described.script).toEqual({
       module: `/admin/api/plugins/@nextlyhq/plugin-form-builder${BOT_CHECK_SCRIPT_PATH}`,
       reason:
-        "Draws the form's bot check and its browser token, uploads its files as they are picked, orders and counts its choices, and fills hidden fields from the page.",
+        "Draws the form's bot check and its browser token, uploads its files as they are picked, orders and counts its choices, fills hidden fields from the page, and shows, hides and requires its conditional fields as they are answered.",
     });
     expect(described.fields.at(-1)).toEqual({
       name: "cf-turnstile-response",

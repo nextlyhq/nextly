@@ -30,6 +30,7 @@ import { sql } from "drizzle-orm";
 import { Pool } from "pg";
 import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 
+import { keptSnapshot } from "../../../__tests__/helpers/kept-snapshot";
 import {
   grantTo,
   superAdminUser,
@@ -505,7 +506,7 @@ describe.each(getConfiguredTestDialects())(
             captureContext(t, tx)
           );
           return members;
-        });
+        }, keptSnapshot(dialect));
         await firstRead.reached;
         // Linked from another request, committed after that snapshot.
         const late = await make(t, BOOKS, { title: "Late", writtenBy: author });

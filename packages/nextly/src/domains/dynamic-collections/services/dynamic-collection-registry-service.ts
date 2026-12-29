@@ -1216,6 +1216,8 @@ async function holdEntityWith(
   );
   const own = rowRead === "own-transaction";
   try {
+    // At the session's own level, not the adapter's: it holds one locking read and commits, and a
+    // locking read sees the latest committed row at either level.
     if (own) await rowsOn(sql`START TRANSACTION`);
     await rowsOn(
       sql`SELECT ${sql.identifier("id")} FROM ${sql.identifier(registryTableOf(entity))} WHERE ${sql.identifier("slug")} = ${entity.slug} FOR UPDATE`

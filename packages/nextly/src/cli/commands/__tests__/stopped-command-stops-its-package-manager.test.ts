@@ -98,11 +98,11 @@ setTimeout(() => {}, 120000);
 `;
 
 /** The coding tools' refresh as each command runs it, with the runner they hand it. */
-const refreshAfter = (after: "upgrade" | "plugin") => `
-    import { nodeRunner, refreshCodingTools } from "./commands/upgrade-coding-tools";
+const refreshAfter = (after: "upgrade" | "plugin", runner: string) => `
+    import { endStoppedAt, nodeRunner, refreshCodingTools } from "./commands/upgrade-coding-tools";
     await refreshCodingTools(
       { projectDir: process.argv[2], dryRun: false, after: "${after}" },
-      { runNode: nodeRunner(), log: line => console.log(line), warn: line => console.error(line) }
+      { runNode: ${runner}, log: line => console.log(line), warn: line => console.error(line) }
     );`;
 
 /** What each command's process runs: the command's own code, without the program around it. */
@@ -132,8 +132,11 @@ const ENTRIES = {
       package: { name: "@nextlyhq/plugin-mcp", version: "1.0.0", state: "missing", install: install.text },
     });
     await applySetup(plan, projectRoot, { install: () => runMcpInstall(install, "no file was written.") });`,
-  "refresh-after-upgrade": refreshAfter("upgrade"),
-  "refresh-after-plugin": refreshAfter("plugin"),
+  "refresh-after-upgrade": refreshAfter(
+    "upgrade",
+    'nodeRunner(undefined, endStoppedAt("9.9.9"))'
+  ),
+  "refresh-after-plugin": refreshAfter("plugin", "nodeRunner()"),
 } as const;
 
 /**
@@ -483,7 +486,7 @@ describe.skipIf(process.platform === "win32")(
         const last = lastLine(run);
         expect(last).toMatch(/^Interrupted: /);
         // What is done already, then each command still to run, in order.
-        expect(last).toContain("the packages have moved");
+        expect(last).toContain("the packages have moved to 9.9.9.");
         expect(last).toContain("`npx --no nextly agents setup --refresh`");
         expect(last).toContain("`nextly migrate:create`");
         expect(last).toContain("then `nextly migrate`");
