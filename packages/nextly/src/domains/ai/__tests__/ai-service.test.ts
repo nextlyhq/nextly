@@ -2966,6 +2966,8 @@ function callerStanding(
         roleId: "role-reviewer",
         roles: [...unchanged.roles],
         grants: [...(unchanged.grants ?? [])],
+        forAgent: false,
+        expiresAt: null,
       };
     },
     accountIsActive: async userId => {
@@ -2987,6 +2989,8 @@ describe("a run's caller, asked again before each read and model call", () => {
       roleId: "role-reviewer",
       roles: [...keyCaller().roles],
       grants: [...(keyCaller().grants ?? [])],
+      forAgent: false,
+      expiresAt: null,
       ...change,
     });
 
