@@ -161,6 +161,8 @@ const contentDescribeOperation = defineOperation({
   input: DESCRIBE_INPUT,
   output: DESCRIBE_OUTPUT,
   level: "read",
+  // The fields a site made in its admin are part of what it holds.
+  showsSiteData: true,
   effects: READS,
   doors: ["local", "site", "chat"],
   chatExposed: true,
