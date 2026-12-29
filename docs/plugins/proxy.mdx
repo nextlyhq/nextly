@@ -113,6 +113,8 @@ On Vercel the Proxy runs in the visitor's region, which may be far from the site
 
 A handler that throws is logged with its plugin's logger and passed over, and the page is served as if it had answered nothing.
 
+A transaction a handler opens is held to the site's [transaction limits](/docs/database/transactions), as a route's request is, and so is work it leaves running after its answer. So a handler that waits on another service inside a transaction for more than 30 seconds has that transaction ended by the database (PostgreSQL). Make the call outside the transaction, or name limits of your own with `ctx.db.withTransactionBounds`.
+
 ## Answer before Nextly has started
 
 A handler that can answer a request from the request alone, such as a rewrite to the plugin's own route, says so with `answerBeforeStart`. Until Nextly has started, the Proxy asks every handler's `answerBeforeStart`, put together in plugin order as `handle`'s answers are, and where one gives a `response` or a `rewrite`, sends it at once, without waiting for the start; anything else leaves the request to go on as any other. Once Nextly has started, `answerBeforeStart` is never asked: `handle` answers, in plugin order with every other handler.
