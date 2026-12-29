@@ -29,4 +29,4 @@
 "@nextlyhq/module-specifiers": patch
 ---
 
-An AI task whose result goes to a draft (`resultGoesTo: "draft"`) now saves it: into the one field its run names (`target.field`), as the person the run is for, and never live. What the person may not change is left as it was and named in the run's `draft.keptBack`. A run whose draft can't be kept is refused before a model is asked.
+An AI task can keep its result as a draft: with `resultGoesTo: "draft"` it is saved in the one field its run names (`target.field`), as the person the run is for, and never live. What the person may not change stays as it is and is named in the run's `draft.keptBack`. A run whose draft can't be kept is refused before a model is asked. It works on entries of a collection with Draft/Published, in the site's default language.

@@ -74,7 +74,7 @@ export async function tellingKeptBack<T>(
     told: new Set(),
     needed: new Set(),
   };
-  const level = { place: "", name: "", added: false };
+  const level = { place: "", name: "", added: false, own: false };
   const read = compared(
     {
       ...level,
@@ -120,6 +120,8 @@ interface Level {
   readonly name: string;
   /** Whether it is in a row the update adds. */
   readonly added: boolean;
+  /** Whether all of it is the row's own, put back where the update left it out. */
+  readonly own: boolean;
 }
 
 /** Compares one value at every depth, answering what is left of it as its writer would read it. */
@@ -139,7 +141,16 @@ function compared(level: Level, found: Found): unknown {
       if (level.added && found.required.has(name)) found.needed.add(name);
       continue;
     }
-    if (!found.storedPaths.has(place)) {
+    const own = level.own || found.storedPaths.has(place);
+    // Left out by the update and put back, in whole or in part: each part of it is told by itself, so
+    // one its writer isn't shown says nothing of itself.
+    const isShown = Object.hasOwn(shown, key);
+    const putBack =
+      own &&
+      isShown &&
+      alike(sent[key], undefined) &&
+      nestedRows(left[key]).length > 0;
+    if (!own || putBack) {
       read[key] = compared(
         {
           ...level,
@@ -148,6 +159,7 @@ function compared(level: Level, found: Found): unknown {
           shown: shown[key],
           place,
           name,
+          own: putBack,
         },
         found
       );
@@ -155,7 +167,6 @@ function compared(level: Level, found: Found): unknown {
     }
     // The row's own value. One its writer isn't shown is kept unasked where they sent none, and
     // told of whatever they sent, so the answer never says whether they sent the value it holds.
-    const isShown = Object.hasOwn(shown, key);
     if (isShown ? !alike(sent[key], shown[key]) : Object.hasOwn(sent, key)) {
       found.told.add(name);
     }
@@ -185,7 +196,7 @@ function comparedRows(
   let next = 0;
   return left.map((row, at) => {
     const place = `${level.place}[${at}]`;
-    if (found.storedPaths.has(place)) {
+    if (level.own || found.storedPaths.has(place)) {
       found.told.add(level.name);
       return byId.get(rowId(row) ?? "") ?? row;
     }
@@ -201,6 +212,7 @@ function comparedRows(
         place,
         name: level.name,
         added: level.added || was === undefined,
+        own: false,
       },
       found
     );
@@ -220,12 +232,11 @@ function withoutEmpty(value: unknown): unknown {
   if (Array.isArray(value))
     return value.map(each => withoutEmpty(each) ?? null);
   if (!isNestedRow(value)) return value;
-  return Object.fromEntries(
-    Object.entries(value).flatMap(([key, each]) => {
-      const held = withoutEmpty(each);
-      return held === undefined ? [] : [[key, held]];
-    })
-  );
+  const held = Object.entries(value).flatMap(([key, each]) => {
+    const kept = withoutEmpty(each);
+    return kept === undefined ? [] : [[key, kept] as const];
+  });
+  return held.length === 0 ? undefined : Object.fromEntries(held);
 }
 
 /** The names `paths` are told by, each once (`asShown`). */
