@@ -69,6 +69,13 @@ const RENAME_TABLE: readonly {
     becomes: `plugins ${verb}`,
     operation: `plugins.${verb}`,
   })),
+  // New with the operation list, beside the media upkeep commands registered by hand: each is
+  // its own name, with no older one to answer to.
+  ...["list", "get", "upload", "delete"].map(verb => ({
+    today: `media ${verb}`,
+    becomes: `media ${verb}`,
+    operation: `media.${verb}`,
+  })),
   { today: "upgrade", becomes: "upgrade", operation: "upgrade" },
   // New with the list, with no older name to answer to.
   ...["list", "get", "describe"].map(verb => ({

@@ -19,10 +19,18 @@ import { assembleOperationList } from "../list";
 import { readOperation, writeOperation } from "./fixtures";
 
 /** Core's content and media operations whose handler deletes rows, by ID. */
-const DELETES_ROWS: readonly string[] = [];
+const DELETES_ROWS: readonly string[] = [
+  // Deletes the media item's row, and its files in storage.
+  "media.delete",
+];
 
 /** Core's content and media operations whose handler deletes no row, by ID. */
 const DELETES_NO_ROWS: readonly string[] = [
+  // Read the media library.
+  "media.list",
+  "media.get",
+  // Adds a media item's row, and sets its caption and tags.
+  "media.upload",
   // Read a collection's entries, and one entry or a Single.
   "content.list",
   "content.get",
