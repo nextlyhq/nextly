@@ -769,6 +769,76 @@ describe("the bounds", () => {
     ]);
   });
 
+  /** A table whose first row has `columns` cells, and each other row one. */
+  const wide = (columns: number, rows: number): string =>
+    `|${"a|".repeat(columns)}\n|${"-|".repeat(columns)}\n${"|b|\n".repeat(rows - 1)}`;
+
+  it("cells are counted as they are stored, which is as many as in the first row", async () => {
+    const most = await nodesOf(wide(100, cells / 100));
+    expect(JSON.stringify(most).split('"tablecell"')).toHaveLength(cells + 1);
+    const half = wide(100, cells / 200 + 1);
+    expect(problemsOf(await readRichTextMarkdown(half))).toEqual(["accepted"]);
+    for (const [over, line] of [
+      [wide(1_000, 1_000), 3],
+      [wide(100, cells / 100 + 1), 3],
+      // Neither alone, but the two together.
+      [`${half}\n${half}`, cells / 200 + 6],
+      [`${half}\n> ${half.replaceAll("\n", "\n> ")}`, cells / 200 + 6],
+    ] as const) {
+      const reading = await readRichTextMarkdown(`a\n\n${over}`);
+      expect(problemsOf(reading)).toEqual([`${line} limit`]);
+    }
+    const budget = createMarkdownBudget();
+    expect((await readRichTextMarkdown(half, { budget })).ok).toBe(true);
+    for (const again of [half, wide(1, 1)]) {
+      expect((await readRichTextMarkdown(again, { budget })).ok).toBe(false);
+    }
+  });
+
+  const LONG = "x".repeat(1_000);
+
+  it.each([
+    ["a link's address", `[a]: /${LONG}`, "[a] "],
+    ["a link's title", `[a]: /x "${LONG}"`, "[a] "],
+    ["an image's address", `[a]: /${LONG}`, "![a] "],
+    ["an image's title", `[a]: /x "${LONG}"`, "![a] "],
+  ])("%s is counted each time it is used", async (_name, definition, use) => {
+    const used = (times: number): string =>
+      `${definition}\n\n${`${use.repeat(10)}\n\n`.repeat(times / 10)}`;
+    const most = callCharacters / LONG.length - 10;
+    const reading = await readRichTextMarkdown(used(most));
+    expect(problemsOf(reading)).toEqual(["accepted"]);
+    expect(JSON.stringify(reading).split(LONG)).toHaveLength(most + 1);
+    const over = await readRichTextMarkdown(used(most + 20));
+    expect(problemsOf(over)).toEqual(["81 limit"]);
+  });
+
+  // Everything else a text holds grows with its length alone.
+  it.each([
+    ["tabs", "\t", "```\n"],
+    ["tabs between letters", "a\t", "```\n"],
+    ["empty lines in code", "\n", "```\n"],
+    ["quotes", `${">".repeat(depth - 1)}\n\n`],
+    ["lists", "-\n*\n"],
+    ["list items", "-\n"],
+    ["tables", "|a|\n|-|\n\n"],
+    ["headings", "#\n"],
+    ["rules", "***\n"],
+    ["code blocks", "```\n```\n"],
+    ["bold letters", "**a**b\n\n"],
+    ["links", "[](/a)"],
+    ["images", "![](/a)"],
+    ["typed addresses", "www.a "],
+    ["entities", "&quot;"],
+  ])(
+    "%s are stored in at most 150 times their size",
+    async (_name, one, start = "") => {
+      const markdown = `${start}${one.repeat(1_000 / one.length)}`;
+      const nodes = await nodesOf(markdown);
+      expect(JSON.stringify(nodes).length / markdown.length).toBeLessThan(150);
+    }
+  );
+
   it("nesting is refused by signs and by indent", async () => {
     const nested = (levels: number): string =>
       Array.from({ length: levels }, (_, i) => `${"  ".repeat(i)}- a`).join(

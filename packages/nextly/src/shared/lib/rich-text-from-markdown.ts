@@ -34,12 +34,14 @@ import type {
 
 import { isUrlSafe } from "./rich-text-address";
 import {
+  count,
   createMarkdownBudget,
   MARKDOWN_LIMITS,
   type MarkdownBudget,
   type MarkdownProblem,
   type MarkdownProblemCode,
   parseMarkdown,
+  TOO_MANY_CELLS,
 } from "./rich-text-from-markdown-parse";
 import {
   type StoredPlaceholder,
@@ -70,6 +72,7 @@ const MAX_PROBLEMS = 20;
 interface Reading {
   readonly markdown: string;
   readonly problems: MarkdownProblem[];
+  readonly budget: MarkdownBudget;
   readonly placeholders: ReadonlyMap<number, StoredPlaceholder>;
   /**
    * The nodes the placeholders stand for. The document holds the stored nodes
@@ -108,6 +111,26 @@ function refuse(
   if (reading.problems.length < MAX_PROBLEMS) {
     reading.problems.push({ line: lineOf(node), code, message });
   }
+}
+
+/**
+ * Takes what is stored more often than it is written off what one call may
+ * have, before it is built. A text that asks for more is refused, once.
+ */
+function spend(
+  reading: Reading,
+  kind: keyof MarkdownBudget,
+  amount: number,
+  node: Nodes,
+  message: string
+): boolean {
+  const { budget, problems } = reading;
+  budget[kind] -= amount;
+  if (budget[kind] >= 0) return true;
+  if (!problems.some(problem => problem.message === message)) {
+    refuse(reading, node, "limit", message);
+  }
+  return false;
 }
 
 /** A piece of the text in a message, short enough to read. */
@@ -317,6 +340,14 @@ function readReference(
   if (!definition) return [];
   reading.usedDefinitions.add(node.identifier);
   const { url, title } = definition;
+  const isPaid = spend(
+    reading,
+    "characters",
+    url.length + (title?.length ?? 0),
+    node,
+    `The addresses that are used by name here, counted each time, make the text longer than ${count(MARKDOWN_LIMITS.callCharacters)} characters. Use shorter ones, or use them less often.`
+  );
+  if (!isPaid) return [];
   return node.type === "imageReference"
     ? readImage(node, url, title, reading)
     : readLink(node, url, title, reading, format, line);
@@ -712,9 +743,12 @@ function refuseBox(
 // Tables
 // ============================================================
 
-function readTable(source: Table, reading: Reading): RichTextNode {
+function readTable(source: Table, reading: Reading): RichTextNode | undefined {
   const [header, ...body] = source.children;
   const width = header?.children.length ?? 0;
+  // Every row is stored as wide as the first, however few cells it has here.
+  const cells = width * source.children.length;
+  if (!spend(reading, "cells", cells, source, TOO_MANY_CELLS)) return undefined;
   for (const row of body) {
     if (row.children.length > width) {
       refuse(
@@ -858,10 +892,8 @@ export async function readRichTextMarkdown(
 ): Promise<MarkdownReading> {
   // One kind of line ending, as the stored code and the captions have.
   const markdown = source.replace(/\r\n?/g, "\n");
-  const parsed = await parseMarkdown(
-    markdown,
-    options.budget ?? createMarkdownBudget()
-  );
+  const budget = options.budget ?? createMarkdownBudget();
+  const parsed = await parseMarkdown(markdown, budget);
   if ("problem" in parsed) return { ok: false, problems: [parsed.problem] };
   const { children } = parsed.tree;
   const stored = options.placeholders ?? [];
@@ -869,6 +901,7 @@ export async function readRichTextMarkdown(
   const reading: Reading = {
     markdown,
     problems: [],
+    budget,
     placeholders: new Map(stored.map(block => [block.number, block])),
     kept: new Set(stored.map(({ node }) => node)),
     placed: new Map(),
