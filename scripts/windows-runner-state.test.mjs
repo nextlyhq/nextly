@@ -15,7 +15,7 @@ const ACTION = "./.github/actions/windows-runner-state";
 
 describe("the Windows gate jobs", () => {
   it("are found", () => {
-    expect(WINDOWS_JOBS.sort()).toEqual(["windows-gates", "windows-gates-admin", "windows-gates-nextly"]);
+    expect(WINDOWS_JOBS.sort()).toEqual(["windows-gates", "windows-gates-admin", "windows-gates-nextly", "windows-gates-others"]);
   });
 
   it.each(WINDOWS_JOBS)("%s ends by printing the runner's state, only after a failure, and never failing for it", id => {
@@ -52,9 +52,10 @@ describe("the steps whose failure lets later work run", () => {
 
   it("are found from the steps' own conditions", () => {
     expect(Object.fromEntries(WINDOWS_JOBS.map(id => [id, freeing(workflow.jobs[id].steps).map(step => step.id)]))).toEqual({
-      "windows-gates": ["limits", "design-lint", "workspace-lint", "scripts-lint", "lint", "typecheck"],
+      "windows-gates": ["limits", "design-lint", "workspace-lint", "scripts-lint", "lint"],
       "windows-gates-admin": [],
       "windows-gates-nextly": [],
+      "windows-gates-others": [],
     });
   });
 

@@ -10,9 +10,15 @@
  * and no word that it is missing. Without the flag the same line is refused
  * as an unknown command, with the nearest name suggested; with it, now too.
  *
+ * The same question, asked before Commander parses the words, finds the runs that may be of a
+ * collection's own command, which only the project's configuration can tell
+ * (`projectWordsTyped`).
+ *
  * @module cli/unknown-command-help
  */
 import type { Command, ParseOptionsResult } from "commander";
+
+import { findConfigFile } from "../shared/lib/config-file";
 
 /** The help flags, as Commander declares them on every command here. */
 const HELP_FLAGS: ReadonlySet<string> = new Set(["-h", "--help"]);
@@ -73,4 +79,33 @@ export function refuseHelpForUnknownCommands(command: Command): void {
     };
   }
   for (const child of command.commands) refuseHelpForUnknownCommands(child);
+}
+
+/**
+ * The words that may name one of the project's collections or Singles, where `words` (those typed
+ * after `nextly`) lead to no command of `program` and the run is in a project: the first word
+ * (`posts`), or `content` and the word after it; for `nextly help <word>`, the word it asks about.
+ * Undefined for a command `program` has, for the program's own help and a version, and in a folder
+ * with no configuration file, so none of those loads one.
+ *
+ * Read by the program's own option parsing, so the words are the ones Commander will look for; a
+ * flag it answers or refuses while it parses (`--version`, a `--mode` that is none) ends the run
+ * here as it would there. The folder is `--cwd`'s, and a file `--config` names counts as one found:
+ * loading it says where it isn't there.
+ */
+export function projectWordsTyped(
+  program: Command,
+  words: readonly string[]
+): readonly string[] | undefined {
+  const { operands } = program.parseOptions([...words]);
+  // The help command answers for one word, so what follows it is not read.
+  const typed =
+    operands[0] === "help"
+      ? operands.slice(1, 2)
+      : operands.slice(0, operands[0] === "content" ? 2 : 1);
+  if (!namesUnknownCommand(program, typed)) return undefined;
+  const { config, cwd } = program.opts<{ config?: string; cwd: string }>();
+  return config !== undefined || findConfigFile(cwd) !== undefined
+    ? typed
+    : undefined;
 }

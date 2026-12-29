@@ -243,6 +243,7 @@ describe("the word lists", () => {
       // reading many, reading one
       "list",
       "get",
+      "describe",
       // records
       "create",
       "update",

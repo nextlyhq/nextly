@@ -291,7 +291,7 @@ function judgeConditionsOnce(form) {
     if (!field.slotId) continue;
     const holder = conditionHolder(field);
     if (hidden.has(field.name)) {
-      rules.push(holder + "{display:none!important}");
+      rules.push(holder + "{display:none!important}"); // design-lint-ok: hidden whatever display the site gives the field
       conditionHide(field);
       continue;
     }

@@ -4,6 +4,7 @@
     "login",
     "sites",
     "whoami",
+    "content",
     "approvals",
     "plan-run",
     "api-keys",

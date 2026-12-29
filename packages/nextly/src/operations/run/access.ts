@@ -22,6 +22,12 @@
  * (`own-approval-requests`) run as the person, and are handed only the requests of the sign-in the
  * door resolved, so no permission decides which requests are theirs.
  *
+ * Another is judged on the collection or Single its input names: core's own `content.` and
+ * `trash.` operations (`entity`) need the permission for their action on it, made from the parsed
+ * input (`./entity-permission`) and asked of the door (`RunCaller.mayOnEntity`). Someone who lacks
+ * it is told which it is, in the same words whether the name exists or not; only someone who holds
+ * it learns that a name is none of the site's.
+ *
  * Both exceptions are core's fixed set by operation ID
  * (`OPERATIONS_WITHOUT_PERMISSION`). Every other operation needs a person,
  * and a stored permission unless it is a plugin's read of its own data. The
@@ -40,21 +46,27 @@ import {
 } from "../../cli/errors/areas/local-owner";
 import {
   backgroundRunNotFound,
+  entityNotFound,
+  entityNotNamed,
   operationDoorRefused,
   operationNeedsPerson,
   operationNotTrusted,
 } from "../../cli/errors/areas/operations";
 import type { CliError } from "../../cli/errors/cli-error";
+import { NextlyError } from "../../errors/nextly-error";
 import type { Door, OperationAccess } from "../definition";
 import type { ListedOperation } from "../list";
 import { longOperationOf, type FollowedRuns } from "../long/runs";
 import {
   DOORS_WITHOUT_PERMISSION,
+  isEntityPermissionAction,
+  mayBeJudgedOnEntity,
   mayFollowBackgroundRuns,
   mayReadOwnApprovalRequests,
   mayRunWithoutPermission,
 } from "../start-up-checks";
 
+import { namedEntityOf } from "./entity-permission";
 import type { RunCaller } from "./request";
 
 /** The part of an operation its access is decided from. */
@@ -150,6 +162,8 @@ export async function accessFor(
     }
     case "background-run":
       return backgroundRunAccess(op, caller, subject);
+    case "entity":
+      return entityAccess(op, permission.action, caller, subject.input);
     case "own-approval-requests":
       // Read again here, beside the list's check: only core's own `approvals.` operations are
       // handed the caller's requests. They run as the person; which requests are theirs is the
@@ -201,6 +215,57 @@ function asPerson(op: Accessed, caller: RunCaller): AccessAnswer {
     return refused(operationNeedsPerson(op.command));
   }
   return { kind: "allowed", access: { kind: "person", person: caller.person } };
+}
+
+/**
+ * The access of an `entity` operation, core's own `content.` and `trash.` operations alone: a
+ * person who holds the permission for `action` on the collection or Single `input` names.
+ *
+ * The door answers it (`mayOnEntity`), in the order that is safe where it is reached from, and
+ * every answer is worded here: lacking the permission is one refusal, naming it, whether the site
+ * has the name or not. A super-admin holds the permission on any name, so a name the site doesn't
+ * have is an answer of its own, and never lets a run through.
+ */
+async function entityAccess(
+  op: Accessed,
+  action: unknown,
+  caller: RunCaller,
+  input: unknown
+): Promise<AccessAnswer> {
+  // Read again here, beside the list's check, as every kind that grants trust is.
+  if (!mayBeJudgedOnEntity(op) || !isEntityPermissionAction(action)) {
+    return refused(operationNotTrusted(op.command, "entity"));
+  }
+  if (caller.kind !== "person") {
+    return refused(operationNeedsPerson(op.command));
+  }
+  const named = namedEntityOf(action, input);
+  if ("problem" in named) {
+    return refused(entityNotNamed(op.command, named.problem));
+  }
+  if (caller.mayOnEntity === undefined) {
+    // The door's fault, not the person's: it can't say what they may do to the name.
+    throw NextlyError.internal({
+      logContext: { reason: "door-judges-no-entities", operation: op.id },
+    });
+  }
+  const answer = await caller.mayOnEntity(action, {
+    kind: named.kind,
+    slug: named.slug,
+  });
+  switch (answer.kind) {
+    case "may":
+      return asPerson(op, caller);
+    case "not-found":
+      return refused(entityNotFound(op.command, named.slug, answer.found));
+    default:
+      // Lacking the permission, and any answer that is none of the three.
+      return refused(
+        actingPersonNotPermitted(caller.person.name, op.command.join(" "), [
+          named.permission,
+        ])
+      );
+  }
 }
 
 /**

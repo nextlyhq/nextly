@@ -198,6 +198,8 @@ Each transaction Nextly opens on MySQL runs at READ COMMITTED, as on PostgreSQL:
 To keep REPEATABLE READ, set it in `nextly.config.ts`. It changes Nextly's own transactions only: nothing on the server, and no other app.
 
 ```typescript title="nextly.config.ts"
+import { defineConfig } from "nextly/config";
+
 export default defineConfig({
   db: { mysql: { transactionIsolation: "repeatable read" } },
 });

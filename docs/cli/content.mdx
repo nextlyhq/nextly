@@ -1,0 +1,105 @@
+---
+title: nextly content
+description: Read your entries and Singles from the terminal, and see which fields they have, on your machine or on a saved site.
+---
+
+<Callout type="warn">
+  Experimental. `nextly content list`, `get` and `describe`, each collection's
+  own commands and their output may change in a later release.
+</Callout>
+
+`nextly content` reads the entries of your collections and your Singles, and says which fields they have. It changes nothing. Inside a project, every collection and Single of your configuration has the same commands under its own name:
+
+```bash
+nextly posts list
+nextly posts get <id>
+nextly posts describe
+nextly site-settings get
+```
+
+`nextly content list --collection posts` is the same as `nextly posts list`, and works for every collection, those made in the admin included. Each command runs on this machine or, with `--site <name>`, on a [saved site](/docs/cli/sites).
+
+## What you see
+
+What you may read, and no more. On this machine you are the person [`nextly whoami`](/docs/cli/whoami) names; on a saved site, the person signed in there. An API key sees what its own permissions let it read.
+
+- **Published entries,** unless you ask for others with `--status draft` or `--status all`. A person who may read a collection may read its drafts, unless the collection's own read rule says otherwise.
+- **Only entries and fields you may read.** An entry that doesn't exist and one you may not read are answered alike.
+- **No hidden field and no password,** for anyone. Naming one in a flag is refused as a name that doesn't exist.
+- **Links to other entries as their IDs.**
+
+## `content list`
+
+The entries of one collection, newest first, 20 a page:
+
+```text
+id  title   slug    status     createdAt
+──  ──────  ──────  ─────────  ────────────────────────
+1   Spring  spring  published  2026-12-28T10:00:00.000Z
+1 of 45. Next page: nextly posts list --limit 1 --after <cursor>
+```
+
+| Flag                   | Meaning                                                                                |
+| ---------------------- | -------------------------------------------------------------------------------------- |
+| `--where <json>`       | A filter as JSON, as the [REST API](/docs/api-reference/rest-api) takes it             |
+| `--sort <field>`       | A field to sort by, or several with commas between; `-` before one sorts it descending |
+| `--status <status>`    | `published` (unless given), `draft` or `all`                                           |
+| `--locale <code>`      | One language                                                                           |
+| `--fields <names>`     | Only these fields, with commas between                                                 |
+| `--rich-text markdown` | Rich text as Markdown rather than as stored                                            |
+| `--limit <n>`          | How many on one page, 1 to 100 (default 20)                                            |
+| `--after <cursor>`     | The page after the one that gave `cursor`, with the same other flags                   |
+| `--all`                | Every page in one run, up to 1,000 entries                                             |
+
+```bash
+nextly posts list --where '{"title":{"contains":"menu"}}' --sort title
+nextly posts list --status draft --fields id,title
+```
+
+Go on while there is a next page: a page can hold fewer entries than its limit, or none, before the list ends. A page over 64 KB stops early, after a whole entry, and says so. An entry added or removed between two pages moves those after it by one.
+
+With `--json`, `result` is `{ items, meta }`. `meta.next` is the cursor for the next page, or `null` on the last, and `meta.total` the count, or `null` where not everything could be counted.
+
+## `content get`
+
+One entry by its ID, or a Single, with every field you may read:
+
+```bash
+nextly posts get <id>
+nextly content get <id> --collection posts
+nextly content get --single site-settings
+```
+
+`--status`, `--locale`, `--fields` and `--rich-text` work as for a list. A draft needs `--status draft` or `--status all`. Reading a Single nobody has opened yet doesn't create it.
+
+## `content describe`
+
+What a collection or a Single is made of: each field with its type, and what it takes.
+
+```text
+Collection posts: draft and published, a change stays a draft until published
+Languages: en, de
+
+title     text  required; translated; filter; sort
+body      richText  Markdown; translated
+category  select  one of news, recipe; filter; sort
+          Where the post is listed.
+author    relationship  links to authors; filter
+seo       group  holds title, description
+```
+
+`filter` and `sort` mark the fields that `--where` and `--sort` take from you. Give a field's path to see what is inside it, such as `nextly posts describe seo`.
+
+A field is shown only to someone who may read it on every entry. One whose rule refuses you, or depends on the entry, is left out, and so is a label, a help text or a choice that names such a field. Every answer says that something may be missing, and none says whether it is. A very large collection is shortened, help texts and long lists of choices first; the answer says what was left out, and naming one field shows it.
+
+## A collection's own name
+
+- **They follow your configuration.** A new collection has its commands on the next run, and a misspelt name is answered with the nearest one. `nextly commands` lists them all.
+- **Some names are taken.** Where a word already leads a command, such as `jobs`, use `nextly content jobs list`. That form works for every collection.
+- **A collection named `list`, `get`, `describe` or `help`** is reached with `--collection`: `nextly content list --collection list`.
+- **One made in the admin has none.** Use `nextly content list --collection <slug>`.
+- **Your configuration is loaded** to find them. Where a pipe or a file takes the output, what it prints goes to standard error, so standard output holds the result alone.
+
+## In a coding tool
+
+[`nextly mcp`](/docs/cli/mcp#the-tools) gives a coding tool the same three reads, as `find_entries`, `get_entry` and `describe_collection`.

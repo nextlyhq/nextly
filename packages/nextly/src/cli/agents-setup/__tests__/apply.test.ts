@@ -140,12 +140,15 @@ function record(): {
   ) as { pinned: Record<string, string>; files: Record<string, unknown> };
 }
 
+/** Windows keeps no permission bits: every file reads 0666 there, whatever is set. */
+const KEEPS_BITS = process.platform !== "win32";
+
 describe("carrying out a setup's plan", () => {
   it.each([
     ["private", 0o600],
     ["shared", 0o644],
   ])(
-    "keeps a %s file's permission bits when it replaces it, and writes what it held where only its owner reads",
+    "keeps a %s file's text when it replaces it and, but on Windows, which has none, its permission bits, writing where only its owner reads",
     async (_kind, bits) => {
       const file = join(project, ".mcp.json");
       writeFileSync(file, WITH_A_TOKEN);
@@ -156,14 +159,15 @@ describe("carrying out a setup's plan", () => {
         NO_INSTALL
       );
       expect(applied.written).toContain(".mcp.json");
-      expect(statSync(file).mode & 0o777).toBe(bits);
+      if (KEEPS_BITS) expect(statSync(file).mode & 0o777).toBe(bits);
       expect(readFileSync(file, "utf8")).toContain("nextly@0.0.2-alpha.105");
       // The replaced file's text, first of the run's writes.
-      expect(disk.bitsWhileWritten[0]).toBe(0o600);
+      expect(disk.bitsWhileWritten.length).toBeGreaterThan(0);
+      if (KEEPS_BITS) expect(disk.bitsWhileWritten[0]).toBe(0o600);
     }
   );
 
-  it("leaves the file as it was and nothing beside it when the disk fills up part way", async () => {
+  it("leaves the file as it was and nothing beside it when the disk fills up part way, the part written read by its owner alone but on Windows", async () => {
     const file = join(project, ".mcp.json");
     writeFileSync(file, WITH_A_TOKEN);
     chmodSync(file, 0o600);
@@ -171,7 +175,8 @@ describe("carrying out a setup's plan", () => {
     await expect(
       applySetup(plan({ rules: false }), project, NO_INSTALL)
     ).rejects.toMatchObject({ code: "AGENTS_FILE_NOT_WRITTEN" });
-    expect(disk.bitsWhileWritten).toEqual([0o600]);
+    expect(disk.bitsWhileWritten).toHaveLength(1);
+    if (KEEPS_BITS) expect(disk.bitsWhileWritten).toEqual([0o600]);
     expect(readdirSync(project)).toEqual([".mcp.json"]);
     expect(readFileSync(file, "utf8")).toBe(WITH_A_TOKEN);
   });

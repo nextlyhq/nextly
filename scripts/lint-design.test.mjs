@@ -180,6 +180,18 @@ describe("auditFile", () => {
     expect(admin.adminImportant).toBe(1);
   });
 
+  it("lets a plugin's !important pass with a reason, and only with one", () => {
+    const important = 'rules.push("{display:none!important}");';
+    const file = "packages/plugin-seo/src/x.ts";
+    const said = auditFile(file, `${important} // design-lint-ok: outweighs the site's display`);
+    expect(said.violations).toEqual([]);
+    // It is no part of the admin's baseline either.
+    expect(said.adminImportant).toBe(0);
+    for (const unsaid of ["", " // design-lint-ok", " // design-lint-ok:"]) {
+      expect(auditFile(file, important + unsaid).violations).toHaveLength(1);
+    }
+  });
+
   it("is clean on token-driven source", () => {
     const result = auditFile(
       "packages/admin/src/x.tsx",

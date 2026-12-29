@@ -2,7 +2,7 @@
  * The fixture door's tool list against its checked-in snapshot: any change to
  * a name, title, description, hint or schema fails here until the snapshot is
  * updated in the same change. A real door's snapshot sits in
- * `src/engine/__snapshots__/` and is checked the same way.
+ * `src/engine/__snapshots__/` and is checked the same way (`core-operations.test.ts`).
  *
  * To accept a change: `UPDATE_TOOL_SNAPSHOTS=1 pnpm --filter @nextlyhq/plugin-mcp test`.
  */
