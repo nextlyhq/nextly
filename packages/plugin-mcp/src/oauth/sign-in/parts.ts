@@ -19,6 +19,7 @@ import type {
   PluginRouteContext,
 } from "@nextlyhq/plugin-sdk";
 
+import { CONSENT_PAGE_ADDRESS } from "../../admin/contract";
 import { connectionRecorder } from "../../connections/recorder";
 import type { ClientDocumentFetcher } from "../document-fetch";
 
@@ -192,6 +193,7 @@ const PART_NAMES: Readonly<Record<keyof SignInParts, true>> = {
 /** The parts this version of the plugin brings. */
 export const SHIPPED_SIGN_IN_PARTS: Partial<SignInParts> = {
   recorder: connectionRecorder,
+  consentPage: CONSENT_PAGE_ADDRESS,
 };
 
 /** `parts` when every one is there, or null: sign-in is then not served. */
