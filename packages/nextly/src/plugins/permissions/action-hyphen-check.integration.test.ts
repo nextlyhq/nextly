@@ -2,7 +2,8 @@
  * A plugin's permission whose action has a hyphen, on a running site: the start
  * warns naming it, and what the warning says is so. A caller holding that very
  * permission is refused at the plugin's route that asks for it, where one
- * holding a permission of one word beside it is served.
+ * holding a permission of one word beside it is served. The same action on a
+ * collection whose workflow names it is not warned of.
  */
 process.env.NEXTLY_SECRET =
   process.env.NEXTLY_SECRET ??
@@ -11,6 +12,8 @@ process.env.NEXTLY_SECRET =
 import { afterEach, expect, it, vi } from "vitest";
 
 import { seedAllPermissions } from "../../init/seed-permissions";
+import { defineCollection, text } from "../../config";
+import { editorial } from "../../domains/workflows/__tests__/helpers/step-workflows";
 import { createDynamicHandlers } from "../../routeHandler";
 import { definePlugin } from "../plugin-context";
 import { createTestNextly, type TestNextly } from "../test-nextly";
@@ -24,6 +27,8 @@ const orders = definePlugin({
   contributes: {
     permissions: [
       { action: "sign-off", resource: "orders" },
+      // Beside it, the one the workflow on Pages seeds, opened to a preset role.
+      { action: "sign-off", resource: "hyphenpages", presets: ["editor"] },
       { action: "approve", resource: "orders" },
     ],
     routes: ["sign-off", "approve"].map(action => ({
@@ -99,7 +104,19 @@ it("is warned of at start, and refuses at its route a caller who holds it", asyn
     warn: vi.fn(),
     error: vi.fn(),
   };
-  site = await createTestNextly({ collections: [], plugins: [orders], logger });
+  site = await createTestNextly({
+    collections: [
+      defineCollection({
+        slug: "hyphenpages",
+        status: true,
+        versions: { drafts: true },
+        fields: [text({ name: "title" })],
+        workflow: editorial,
+      }),
+    ],
+    plugins: [orders],
+    logger,
+  });
 
   const warned = logger.warn.mock.calls
     .map(([line]) => String(line))

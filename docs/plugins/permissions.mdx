@@ -41,8 +41,8 @@ its first hyphen, so `requiredPermission: "sign-off-orders"` asks for `sign` on 
 which no role holds, and refuses everyone but a super-admin. A resource may have hyphens
 (`export-order-lines`). Nextly warns at start about a permission whose action has one, naming
 the plugin; a later release will refuse to start with it. This is about a permission a plugin
-or the config declares for its own checks, not about the one a [workflow](/docs/workflows)
-step names, which may have hyphens and is asked for without its slug. A permission under a new
+or the config declares for its own checks, not about the one a step of an attached
+[workflow](/docs/workflows) names, which may have hyphens and is asked for without its slug. A permission under a new
 action is a new permission: give it to the roles that held the old one.
 
 ### The preset roles

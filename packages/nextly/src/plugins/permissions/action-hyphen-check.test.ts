@@ -7,6 +7,7 @@
 import { describe, expect, it } from "vitest";
 
 import { editorial } from "../../domains/workflows/__tests__/helpers/step-workflows";
+import { workflowSeededPermissions } from "../../domains/workflows/permissions";
 import type { Logger } from "../../shared/types";
 import type { PluginDefinition } from "../plugin-context";
 import { parsePermissionSlug } from "../routes/permission-slug";
@@ -16,6 +17,9 @@ import {
   warnHyphenatedActions,
 } from "./action-hyphen-check";
 import { collectCustomPermissions } from "./collect-permissions";
+
+/** A site with no workflow attached. */
+const NO_WORKFLOW = workflowSeededPermissions([]);
 
 /** What `permissions`, declared by a plugin, and `app`'s are collected as. */
 const collected = (
@@ -32,7 +36,8 @@ describe("a declared permission whose action has a hyphen", () => {
       collected(
         [{ action: "sign-off", resource: "orders" }],
         [{ action: "hand-over", resource: "keys" }]
-      )
+      ),
+      NO_WORKFLOW
     );
     expect(lines).toHaveLength(2);
     expect(lines).toContainEqual(
@@ -60,32 +65,34 @@ describe("a declared permission whose action has a hyphen", () => {
     expect(misread.map(each => each.slug)).toEqual([
       "sign-off-purchase-orders",
     ]);
-    expect(hyphenatedActionLines(all)).toEqual(hyphenatedActionLines(misread));
+    expect(hyphenatedActionLines(all, NO_WORKFLOW)).toEqual(
+      hyphenatedActionLines(misread, NO_WORKFLOW)
+    );
   });
 
-  it("is not told where a workflow of the site names the action, listed or attached, whose step asks for it by its action", () => {
-    const both = collected([
-      { action: "sign-off", resource: "orders" },
-      { action: "hand-over", resource: "orders" },
+  it("is not told where a workflow attached to that very entity seeds it, and is on any other", () => {
+    // The workflow's clear step names `sign-off`; it is attached to Pages and to the Home Single.
+    const seeded = workflowSeededPermissions([
+      { workflow: editorial, collections: ["pages"], singles: ["home"] },
+      // Listed, and attached to nothing.
+      {
+        workflow: { ...editorial, slug: "unused" },
+        collections: [],
+        singles: [],
+      },
     ]);
-    // The workflow's clear step names `sign-off`.
-    for (const site of [
-      { workflows: [editorial] },
-      { collections: [{}, { workflow: editorial }] },
-      { singles: [{ workflow: editorial }] },
-    ]) {
-      const lines = hyphenatedActionLines(both, site);
-      expect(lines).toHaveLength(1);
-      expect(lines[0]).toContain('"hand-over-orders"');
-    }
-    // A workflow without steps, or with a step not whole, is another check's to refuse.
-    for (const broken of [{}, { steps: [{ name: "send" }] }]) {
-      expect(
-        hyphenatedActionLines(both, {
-          workflows: [broken as unknown as typeof editorial],
-        })
-      ).toHaveLength(2);
-    }
+    const lines = hyphenatedActionLines(
+      collected([
+        { action: "sign-off", resource: "pages" },
+        { action: "Sign-Off", resource: "Home" },
+        { action: "sign-off", resource: "orders" },
+        { action: "hand-over", resource: "pages" },
+      ]),
+      seeded
+    );
+    expect(lines).toHaveLength(2);
+    expect(lines[0]).toContain('"sign-off-orders"');
+    expect(lines[1]).toContain('"hand-over-pages"');
   });
 
   it("is one warning each, and none where there is none", () => {
@@ -95,7 +102,7 @@ describe("a declared permission whose action has a hyphen", () => {
     } as unknown as Logger;
     warnHyphenatedActions(
       collected([{ action: "export", resource: "order-lines" }]),
-      {},
+      NO_WORKFLOW,
       logger
     );
     expect(said).toEqual([]);
@@ -104,7 +111,7 @@ describe("a declared permission whose action has a hyphen", () => {
         { action: "sign-off", resource: "orders" },
         { action: "hand-over", resource: "orders" },
       ]),
-      {},
+      NO_WORKFLOW,
       logger
     );
     expect(said).toHaveLength(2);
