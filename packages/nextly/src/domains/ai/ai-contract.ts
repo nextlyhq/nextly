@@ -109,6 +109,16 @@ const CONNECTOR_RULES: Readonly<Record<"builtIn" | "every", ConnectorRule>> = {
 export const AI_APP_CONNECTORS_DEFAULT = CONNECTOR_RULES.builtIn;
 
 /**
+ * @experimental The choices of who may connect AI apps, each as a person reads
+ * it: on screens, in the Activity log and in the owners' email.
+ */
+export const AI_APP_CONNECTORS_LABELS = Object.freeze({
+  default: AI_APP_CONNECTORS_DEFAULT.label,
+  chosen: "Chosen roles",
+  "super-admins": "Super admins only",
+});
+
+/**
  * @experimental The kinds of model a task may ask for. A task names a role,
  * never a model; the owner maps each role to a model in the provider.
  */

@@ -23,8 +23,9 @@ export interface PluginAiAccess {
    */
   readonly level: AIAccessLevel;
   /**
-   * True while an owner has paused every agent. It only chooses the words a
-   * page shows, so look at it before `level`.
+   * Always false in this version. A later one sets it while an owner has
+   * paused every agent, so a door tells that from off by it: it only chooses
+   * the words a page shows, so look at it before `level`.
    */
   readonly paused: boolean;
 }
