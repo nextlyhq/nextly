@@ -39,6 +39,7 @@ import { NextlyError } from "../../errors";
 import type { JobState } from "../../schemas/jobs/types";
 import { isUniqueViolation } from "../../shared/lib/unique-violation";
 
+import { jobsPageFilter, recentJobsFilter } from "./job-list-filters";
 import { normalizeJobSlug } from "./job-registry";
 import {
   endSetAsideJobIn,
@@ -551,35 +552,54 @@ export class JobsRepository {
     // database and into memory for nothing.
     return this.db.select<JobSummaryRow>(JOBS, {
       columns: [...SUMMARY_COLUMNS],
-      ...(() => {
-        const conditions: Array<Record<string, unknown>> = [];
-        // Stuck means still queued with the mark set. A discarded Stuck job
-        // keeps its mark once cancelled, and must not be added back: newer
-        // discarded rows would otherwise fill the window and push out the
-        // failures a reader asked for.
-        const isStuck = {
-          and: [
-            { column: "state", op: "=", value: "pending" },
-            { column: "stuckSince", op: "IS NOT NULL" },
-          ],
-        };
-        if (input.states !== undefined && input.states.length > 0) {
-          const inStates = {
-            column: "state",
-            op: "IN",
-            value: [...input.states],
-          };
-          conditions.push(
-            input.stuck === "also" ? { or: [inStates, isStuck] } : inStates
-          );
-        }
-        if (input.stuck === "only") conditions.push(isStuck);
-        if (input.slug !== undefined) {
-          conditions.push({ column: "slug", op: "=", value: input.slug });
-        }
-        return conditions.length === 0 ? {} : { where: { and: conditions } };
-      })(),
+      ...recentJobsFilter(input),
       orderBy: [{ column: "updatedAt", direction: "desc" }],
+      limit: input.limit,
+    });
+  }
+
+  /**
+   * One page of jobs, newest first by when each was queued, for a list that
+   * pages on with a cursor (`nextly jobs list`).
+   *
+   * Ordered by `createdAt`, then `id`, rather than `updatedAt` as
+   * {@link listRecent} is: a job's `updatedAt` moves each time it is tried,
+   * so a cursor on it would skip a job tried between two pages, or list it
+   * twice. Creation never moves, so `before` (the last row of the page
+   * before) continues exactly where that page ended. `exceptSlugs` leaves
+   * out job types another list already shows, applied in the query so the
+   * page still holds `limit` rows. Projected as {@link listRecent} is:
+   * never `input`.
+   */
+  async listPage(input: {
+    limit: number;
+    /** Restrict to these states. Omitted means every state. */
+    states?: readonly JobState[];
+    /**
+     * `"only"` narrows the page to Stuck jobs (within `states`), in the query:
+     * Stuck is stored `pending`, so `states` alone would read every waiting
+     * job to find the few that are Stuck.
+     */
+    stuck?: "only";
+    /**
+     * Narrows the page to jobs that show as running at this instant, in the query: a live
+     * lease in any stored state, or a stored `running` state.
+     */
+    runningAt?: Date;
+    /** Leave out jobs of these types. */
+    exceptSlugs?: readonly string[];
+    /** Only jobs queued before this one, in the page's order. */
+    before?: { createdAt: Date; id: string };
+  }): Promise<JobSummaryRow[]> {
+    const filter = jobsPageFilter(input);
+    if (filter === null) return [];
+    return this.db.select<JobSummaryRow>(JOBS, {
+      columns: [...SUMMARY_COLUMNS],
+      ...filter,
+      orderBy: [
+        { column: "createdAt", direction: "desc" },
+        { column: "id", direction: "desc" },
+      ],
       limit: input.limit,
     });
   }
