@@ -665,7 +665,7 @@ describe("the bounds", () => {
     ]);
   });
 
-  it("nesting is refused before the parse, by signs and by indent", async () => {
+  it("nesting is refused by signs and by indent", async () => {
     const nested = (levels: number): string =>
       Array.from({ length: levels }, (_, i) => `${"  ".repeat(i)}- a`).join(
         "\n"
@@ -680,6 +680,83 @@ describe("the bounds", () => {
         `Lists and quotes are more than ${depth} levels deep here.`,
       ]);
     }
+  });
+
+  // What stands in a code block, one level deeper than lists and quotes may.
+  const DEEP = `${"> ".repeat(depth + 1)}text`;
+  const LOOKS_DEEP = [
+    DEEP,
+    ...Array.from({ length: depth + 1 }, (_, i) => `${"  ".repeat(i)}- item`),
+    "| a | b |",
+    "| - | - |",
+    "~~~",
+    DEEP,
+  ];
+
+  it.each<[string, (block: Json) => Json]>([
+    ["at the top", block => block],
+    [
+      "in a quote",
+      block =>
+        element("quote", [paragraph([text("Look:")]), block], {
+          shadowRoot: true,
+        }),
+    ],
+    ["in a list item", block => bullets([item(1, [text("Look:"), block])])],
+  ])(
+    "lists, quotes and tables in a stored code block come back, %s",
+    async (_name, around) => {
+      const block = element(
+        "code",
+        LOOKS_DEEP.flatMap((line, i) =>
+          (i === 0 ? [] : [br]).concat(code(line))
+        ),
+        { language: "md" }
+      );
+      const stored = {
+        root: element("root", [around(block), paragraph([text("End")])]),
+      };
+      const markdown = writeRichTextMarkdown(stored)?.markdown ?? "";
+      expect(markdown).toContain(DEEP);
+      const reading = await readRichTextMarkdown(markdown);
+      expect(problemsOf(reading)).toEqual(["accepted"]);
+      if (reading.ok) {
+        expect(writeRichTextMarkdown(reading.value)?.markdown).toBe(markdown);
+      }
+    }
+  );
+
+  it.each<[string, string]>([
+    ["a fence that is never closed", `~~~\n${DEEP}`],
+    ["a shorter fence in a longer one", `\`\`\`\`\n\`\`\`\n${DEEP}\n\`\`\`\``],
+    ["tildes in a fence of backticks", `\`\`\`\n~~~\n${DEEP}\n\`\`\``],
+    ["a fence in a quote that goes on", `> \`\`\`\n> ${DEEP}\n> \`\`\``],
+    ["code by its indent", `a\n\n    ${DEEP}`],
+    ["a paragraph's next line, indented like code", `a\n    ${DEEP}`],
+  ])("nothing is nested in %s", async (_name, markdown) => {
+    expect(problemsOf(await readRichTextMarkdown(markdown))).toEqual([
+      "accepted",
+    ]);
+  });
+
+  /** Beginnings that look like code, after which lists and quotes are real, and the line they are on. */
+  const NO_COVER: [string, string, number][] = [
+    ["a closed fence", "```\na\n```\n", 4],
+    ["a longer fence that closes a shorter one", "```\na\n`````\n", 4],
+    ["a fence in a quote that has ended", "> ```\n\n", 3],
+    ["a fence in a list item that has ended", "- ```\n", 2],
+    ["a fence whose words hold a backtick", "``` a`b\n\n", 3],
+    ["a fence of two signs", "``\n\n", 3],
+    ["a fence set in like code", "    ```\n", 2],
+    ["code by its indent", "    a\n", 2],
+    ["a paragraph", "a\n", 2],
+    ["three spaces", "   ", 1],
+    ["one list item", "- ", 1],
+  ];
+  it.each(NO_COVER)("%s hides no nesting", async (_name, start, line) => {
+    expect(problemsOf(await readRichTextMarkdown(`${start}${DEEP}`))).toEqual([
+      `${line} limit`,
+    ]);
   });
 
   it("nothing is built that the converter would write as a placeholder", async () => {
@@ -764,6 +841,21 @@ describe("a text at full size is read or refused in time", () => {
     ["starts of a comment, each on its line", full("<!--\n")],
     ["quotes", full("> ")],
     ["quotes that go on without a sign", full("> a\nb\n")],
+    ["quotes after a closed fence", full("> ", "```\na\n```\n")],
+    ["quotes after a fence in a quote", full("> ", "> ```\n\n")],
+    ["quotes after a fence in a list item", full("> ", "- ```\n")],
+    ["quotes in a fence that never closes", full("> ", "~~~\n")],
+    ["lines of quotes in a fence", full(`${"> ".repeat(99)}\n`, "```\n")],
+    ["quotes in code by its indent", full("> ", "    ")],
+    ["list items in a fence in a quote", full("> - - a\n", "> ```\n")],
+    ["fences in quotes, each ended", full("> ```\n\n")],
+    ["quotes as deep as allowed", full(`${"> ".repeat(32)}a\n`)],
+    [
+      "lists as deep as allowed, by their indent",
+      full(
+        Array.from({ length: 31 }, (_, i) => `${"  ".repeat(i)}- a\n`).join("")
+      ),
+    ],
     ["list items on one line", full("- ")],
     ["bullets", everyLine("- ")],
     ["numbers", everyLine("1. ")],
