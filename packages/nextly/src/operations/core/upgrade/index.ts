@@ -115,6 +115,19 @@ async function commandLine(): Promise<UpgradeCommandLine> {
 /** What a run that found the project's report empty answers: nothing could be read to move. */
 const NOTHING_READ: DryRunPlan = { changes: [] };
 
+/** What a finished upgrade says: where the packages are now, and what to run next. */
+function upgradedLines(result: z.output<typeof OUTPUT>): string[] {
+  if (!result.moved) return [...result.notes];
+  return [
+    `Every Nextly package is at ${result.version ?? ""}.`,
+    ...result.notes,
+    ...(result.releaseNotes === null
+      ? []
+      : [`Release notes: ${result.releaseNotes}`]),
+    "Next: run `nextly migrate:create`, which captures a migration if this release changes your schema and says so if it does not, then `nextly migrate`.",
+  ];
+}
+
 const upgradeOperation = defineOperation({
   id: "upgrade",
   version: 1,
@@ -205,9 +218,8 @@ const upgradeOperation = defineOperation({
       }
     );
   },
-  // Every line was said as the run went, while the package manager installed: nothing is left to
-  // print once it is done.
-  text: () => [],
+  // The moves were said as the run went, while the package manager installed.
+  text: result => upgradedLines(result),
 });
 
 /** The upgrade, as core's list holds it. */
