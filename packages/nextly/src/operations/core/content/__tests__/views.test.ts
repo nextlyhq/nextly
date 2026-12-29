@@ -13,6 +13,7 @@ import { addOperationCommands } from "../../../../cli/render/build";
 import {
   defineCollection,
   defineSingle,
+  group,
   password,
   text,
 } from "../../../../config";
@@ -61,6 +62,9 @@ const ENTITIES = contentEntities({
         text({ name: "margin", admin: { hidden: true } }),
         text({ name: "salary", access: { read: () => false } }),
         password({ name: "pin" }),
+        // Hidden with all that is in it, which none of its own fields says.
+        group({ admin: { hidden: true }, fields: [text({ name: "attic" })] }),
+        group({ fields: [text({ name: "porch" })] }),
       ],
     }),
     defineCollection({ slug: "menu-items", fields: [text({ name: "title" })] }),
@@ -198,7 +202,9 @@ describe("the commands of each collection and Single", () => {
     expect(described).toMatch(
       /Return only these fields, such as [^"]*\btitle\b/
     );
-    for (const name of ["margin", "salary", "pin"]) {
+    // One in a group that hides nothing is named.
+    expect(described).toMatch(/such as [^"]*\bporch\b/);
+    for (const name of ["margin", "salary", "pin", "attic"]) {
       expect(described).not.toContain(name);
     }
   });

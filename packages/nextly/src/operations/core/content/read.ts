@@ -252,15 +252,29 @@ export async function listContent(
    * Every page in turn, in the largest there are, whatever size a cursor holds: only the last
    * cursor is handed out, so smaller ones would be more reads for the same entries. It ends at
    * the stated most of rows passed as well as of entries, so a list whose entries a hook drops is
-   * not read to its end in one run.
+   * not read to its end in one run. A page to which a hook added more entries than there is room
+   * for is read again with fewer rows, and left to the next run where not even one row's fit. One
+   * row alone is answered whole, whatever a hook adds to it, so a run always gets on.
    */
   const everyPage = async (): Promise<Reached> => {
     const read: ContentItem[] = [];
     let passed = 0;
-    let last: Reached["last"];
+    // Set by the first page, which is always kept.
+    let last!: Reached["last"];
     do {
-      const limit = Math.min(PAGE_MOST, LIST_ALL_MOST - passed);
-      const found = await page(start.offset + passed, limit);
+      const room = LIST_ALL_MOST - read.length;
+      let limit = Math.min(PAGE_MOST, LIST_ALL_MOST - passed);
+      let found = await page(start.offset + passed, limit);
+      while (found.items.length > room && limit > 1) {
+        // As many rows as would fit if each brought what these did, and always fewer than now.
+        limit = Math.max(
+          1,
+          Math.min(limit - 1, Math.floor((limit * room) / found.items.length))
+        );
+        found = await page(start.offset + passed, limit);
+      }
+      // The last page kept says that there is more, and its cursor starts at this one.
+      if (found.items.length > room && read.length > 0) break;
       passed += limit;
       read.push(...found.items.map(asJson));
       last = found.meta;
