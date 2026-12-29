@@ -3026,6 +3026,25 @@ describe("a plugin switched off in the config", () => {
     }
   );
 
+  it("installed before, has its newly declared access written as a repeat install writes it, with no hook and no second record", async () => {
+    const { lines, d } = watched({
+      readLifecycle: vi.fn(
+        async () => new Map([[disabled.name, { state: "installed" as const }]])
+      ),
+    });
+    await runPluginInstallCommand("@acme/fx", d);
+    expect(d.applyMigrations).toHaveBeenCalledExactlyOnceWith(disabled);
+    expect(d.recordLifecycle).toHaveBeenCalledExactlyOnceWith(
+      disabled,
+      { state: "installed" },
+      { recordEvent: false }
+    );
+    expect(d.runLifecycleHook).not.toHaveBeenCalled();
+    expect(lines).toEqual([
+      "@acme/fx is installed, switched off: 2 migrations it was missing ran, and any access it newly declares is recorded. Switching it on needs no other step.",
+    ]);
+  });
+
   it("is planned by a dry run as the real run prepares it, with the consent its deletion needs", async () => {
     const d = deps({
       plugins: [disabled],

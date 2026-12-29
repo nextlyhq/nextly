@@ -469,7 +469,9 @@ async function installPlugin(
  * on or off, and `nextly migrate` applies its modules either way. Its
  * `onInstall` has no context to run in, so it is not run and no install is
  * recorded: a plugin not installed before is installed once it is on, which
- * the start then asks for, and one installed before stays recorded installed.
+ * the start then asks for. One installed before stays recorded installed, and
+ * the access its package newly declares is written as a repeat install writes
+ * it, with no hook, so switching it on needs no other step.
  *
  * Its dependencies are not required to be installed, since nothing of it runs
  * over them; its install checks them once it is on. One whose uninstall was
@@ -483,9 +485,12 @@ async function prepareDisabled(
   agreedBefore?: Agreement
 ): Promise<void> {
   const before = await readDisabled(plugin, deps);
-  if (before.pending.length === 0 || before.uninstall !== undefined) {
-    const say = before.uninstall === undefined ? "info" : "warn";
-    deps.logger[say](disabledSentence(before, "ran"));
+  if (before.uninstall !== undefined) {
+    deps.logger.warn(disabledSentence(before, "ran"));
+    return;
+  }
+  if (before.pending.length === 0 && !before.isInstalled) {
+    deps.logger.info(disabledSentence(before, "ran"));
     return;
   }
   const agreed =
@@ -493,9 +498,18 @@ async function prepareDisabled(
   const done = await deps.underMigrateLock(async () => {
     // Read again under the lock, where no uninstall or migration can change it.
     const now = await readDisabled(plugin, deps);
-    if (now.pending.length === 0 || now.uninstall !== undefined) return now;
-    await judgeInstallDeletions(plugin, deps, options, agreed);
-    await deps.applyMigrations(plugin);
+    if (now.uninstall !== undefined) return now;
+    if (now.pending.length > 0) {
+      await judgeInstallDeletions(plugin, deps, options, agreed);
+      await deps.applyMigrations(plugin);
+    }
+    if (now.isInstalled) {
+      await deps.recordLifecycle(
+        plugin,
+        { state: "installed" },
+        { recordEvent: false }
+      );
+    }
     return now;
   });
   deps.logger.success(disabledSentence(done, "ran"));
@@ -564,12 +578,14 @@ function disabledSentence(
       ? "1 migration"
       : `${String(pending.length)} migrations`;
   if (isInstalled) {
+    const was = tense === "ran" ? "was" : "is";
     return (
       `${name} is installed, switched off: ` +
       (pending.length === 0
-        ? `nothing ${tense === "ran" ? "was" : "is"} missing.`
-        : `${migrations} it was missing ${tense}.`) +
-      " Switching it on needs no other step."
+        ? `no migration ${was} missing`
+        : `${migrations} it ${was} missing ${tense}`) +
+      `, and any access it newly declares ${tense === "ran" ? "is" : "would be"} recorded. ` +
+      "Switching it on needs no other step."
     );
   }
   const tables =

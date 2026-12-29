@@ -236,7 +236,8 @@ consent for one that deletes data, and says so. It runs no `onInstall`, records 
 install, and ends with exit code 0, so one build script serves the plugin on and off. A
 production boot needs those tables but no install. Once you enable a plugin that was
 never installed, the boot refuses it until `nextly plugins install <name>` has run its
-`onInstall`; one installed before stays installed and needs nothing. A disabled plugin
+`onInstall`; one installed before stays installed, gets any permission or role its package
+newly declares, and needs nothing. A disabled plugin
 that was uninstalled, or whose uninstall stopped part way, is left as it is and still
 refused at boot: enable it to install it again, or remove it from the config.
 

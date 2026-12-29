@@ -236,6 +236,7 @@ interface Shape {
   tables?: Table[];
   modules?: readonly PluginMigration[];
   dependsOn?: Record<string, string>;
+  permissions?: { action: string; resource: string }[];
 }
 
 /** The permissions a plugin providing AI declares. */
@@ -280,6 +281,7 @@ function plugin(
     tables = [notes],
     modules = [],
     dependsOn,
+    permissions = [],
   }: Shape,
   more: Partial<PluginDefinition> = {}
 ): PluginDefinition {
@@ -295,6 +297,7 @@ function plugin(
     ...(modules.length === 0 ? {} : { schemaVersion: modules.length }),
     contributes: {
       ...more.contributes,
+      permissions: [...(more.contributes?.permissions ?? []), ...permissions],
       ...(modules.length === 0
         ? {}
         : { schema: { prefix, tables, migrations: [...modules] } }),
@@ -544,7 +547,7 @@ describe.each(
       for (const step of steps()) await command(step);
       expect(said).toEqual(
         expect.arrayContaining([
-          `${PLUGIN} is installed, switched off: nothing was missing. Switching it on needs no other step.`,
+          `${PLUGIN} is installed, switched off: no migration was missing, and any access it newly declares is recorded. Switching it on needs no other step.`,
         ])
       );
       expect(await start()).toBeUndefined();
@@ -558,6 +561,37 @@ describe.each(
 
       deploy(true, { tables: [notes, tags], modules });
       expect(await start()).toBeUndefined();
+      expect(installs).toEqual({ [PLUGIN]: 1 });
+    }
+  );
+
+  it.each([
+    ["by name", BY_NAME],
+    ["with every plugin", ALL],
+  ])(
+    "installed %s once more after its new version declared a permission, holds that permission when it is on again",
+    async (_how, install) => {
+      const first = { tables: [notes], modules: modules.slice(0, 1) };
+      deploy(true, first);
+      for (const step of buildSteps()) await command(step);
+      const stored = () =>
+        reading(adapter =>
+          adapter.executeQuery(
+            "SELECT slug, orphaned_at FROM permissions WHERE slug = 'publish-off-notes'"
+          )
+        );
+
+      const next = {
+        ...first,
+        permissions: [{ action: "publish", resource: "off-notes" }],
+      };
+      deploy(false, next);
+      await command(install);
+      deploy(true, next);
+      expect(await start()).toBeUndefined();
+      expect(await stored()).toEqual([
+        { slug: "publish-off-notes", orphaned_at: null },
+      ]);
       expect(installs).toEqual({ [PLUGIN]: 1 });
     }
   );
