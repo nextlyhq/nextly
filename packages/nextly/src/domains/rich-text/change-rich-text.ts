@@ -252,7 +252,8 @@ function applyEdits(
     const find = edit.find.replace(/\r\n?/g, "\n");
     const replace = edit.replace.replace(/\r\n?/g, "\n");
     const start = text.indexOf(find);
-    const problem = findProblem(text, find, start);
+    const wasThere = start === -1 && index > 0 && markdown.includes(find);
+    const problem = findProblem(text, find, start, wasThere);
     if (problem) return { problem: { ...problem, edit: index + 1 } };
     const end = start + find.length;
     // Asked before the text is made, so that no edit makes one too long to
@@ -275,14 +276,24 @@ function applyEdits(
   return { markdown: text, untouched };
 }
 
-/** Why the words of an edit can't be found, or found more than once. */
+/**
+ * Why the words of an edit can't be found, or are found more than once.
+ * `wasThere` says that an edit before it took them away.
+ */
 function findProblem(
   text: string,
   find: string,
-  start: number
+  start: number,
+  wasThere: boolean
 ): ChangeProblem | undefined {
   if (find === "") {
     return { code: "find", message: "An edit needs the words to replace." };
+  }
+  if (start === -1 && wasThere) {
+    return {
+      code: "find",
+      message: `An edit before this one changed "${excerpt(find)}". The edits are made in their order, each on the text the one before it left: look for the words as they stand then.`,
+    };
   }
   if (start === -1) {
     const nearest = nearestLine(text, find);

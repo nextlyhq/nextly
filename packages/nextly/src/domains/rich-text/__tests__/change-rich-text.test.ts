@@ -215,7 +215,17 @@ describe("an edit that can't be made", () => {
       { find: "Munday", replace: "Monday" },
       { find: "Munday", replace: "Tuesday" },
     ]);
-    expect(change).toMatchObject({ ok: false, problems: [{ edit: 2 }] });
+    expect(change).toMatchObject({
+      ok: false,
+      problems: [
+        {
+          edit: 2,
+          message: expect.stringContaining(
+            'An edit before this one changed "Munday"'
+          ),
+        },
+      ],
+    });
   });
 
   it.each([
