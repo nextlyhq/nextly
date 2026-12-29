@@ -39,6 +39,7 @@ import { join } from "node:path";
 import type { TestDialect, TestNextly } from "../../plugins/test-nextly";
 
 import { recordStatements, type StatementRecorder } from "./record-statements";
+import { exactly, TIMED_READS, type SentStatement } from "./timed-reads";
 
 /** One thing a scenario did, in the order it happened across every kind. */
 interface Entry {
@@ -57,33 +58,6 @@ interface Scenario {
   ranEffects: number;
 }
 
-/** A statement the driver was handed, as the trace reads it. */
-interface Sent {
-  text: string;
-  values: readonly unknown[];
-}
-
-/**
- * A match for one statement exactly: its whole text, in any dialect's quoting and placeholders,
- * and every value it was sent with. A statement that differs in any part is not it, so a read
- * left out takes nothing beside it, and a changed one shows.
- */
-function exactly(
-  text: string,
-  values: readonly unknown[]
-): (sent: Sent) => boolean {
-  const spelled = (statement: string): string =>
-    statement
-      .replace(/`/g, '"')
-      .replace(/\$\d+/g, "?")
-      .replace(/\s+/g, " ")
-      .trim();
-  return sent =>
-    spelled(sent.text) === text &&
-    sent.values.length === values.length &&
-    sent.values.every((value, i) => value === values[i]);
-}
-
 /**
  * The statements left out of every trace, each with why: whether they are sent depends on
  * something other than the write, so two runs of one commit would differ by them.
@@ -91,7 +65,7 @@ function exactly(
 const LEFT_OUT: ReadonlyArray<{
   why: string;
   dialects: readonly TestDialect[];
-  is: (sent: Sent) => boolean;
+  is: (sent: SentStatement) => boolean;
 }> = [
   {
     why:
@@ -101,26 +75,10 @@ const LEFT_OUT: ReadonlyArray<{
     dialects: ["mysql"],
     is: exactly("SET SESSION time_zone = '+00:00'", []),
   },
-  {
-    why:
-      "services/lib/rbac-epoch.ts `refreshEpoch` reads the access epoch at most once per " +
-      "EPOCH_TTL_MS (1s), so whether a scenario holds the read depends on how long the run took",
-    dialects: ["postgresql", "mysql", "sqlite"],
-    is: exactly(
-      'select "revision", "generation" from "nextly_rbac_epoch" where "nextly_rbac_epoch"."id" = ? limit ?',
-      ["global", 1]
-    ),
-  },
-  {
-    why:
-      "domains/schema/schema-version.ts `readSchemaVersion`, the one module that spells the key, " +
-      "is asked at most once per SCHEMA_VERSION_READ_INTERVAL_MS, so likewise",
-    dialects: ["postgresql", "mysql", "sqlite"],
-    is: exactly(
-      'select "value" from "nextly_meta" where "nextly_meta"."key" = ? limit ?',
-      ["schema_version", 1]
-    ),
-  },
+  ...TIMED_READS.map(read => ({
+    ...read,
+    dialects: ["postgresql", "mysql", "sqlite"] as const,
+  })),
 ];
 
 /** A transaction's own boundaries, which the trace exists to place and never leaves out. */

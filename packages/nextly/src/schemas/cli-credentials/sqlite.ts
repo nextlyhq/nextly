@@ -51,6 +51,8 @@ export const nextlyCliCredentialsSqlite = sqliteTable(
     redirectUri: text("redirect_uri"),
     codeChallenge: text("code_challenge"),
     scope: text("scope"),
+    ceiling: text("ceiling"),
+    issuedBy: text("issued_by"),
   },
   t => [
     index("ncc_user_id_idx").on(t.userId),

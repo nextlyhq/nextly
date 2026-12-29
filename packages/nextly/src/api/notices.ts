@@ -14,14 +14,14 @@
  *   POST /api/notices/undone    bring `{ ids }` back from Done
  *
  * `tab` is `for-you` or `alerts`, the Inbox's two tabs, or `done`, the Inbox
- * page's Done view; absent means both tabs. `done=true` is the older spelling
- * of `tab=done`. `open=true` keeps only alerts still open. `kind` keeps one
- * kind's items, and with it `group` lists the members of one of its groups
- * apart, the key a collapsed row carries. A group of a kind's live items is
- * otherwise one row, with its count. Everything added since the notices list
- * first shipped (the tabs, the counts' fields, `open`, `done`, `kind`,
- * `group`, `/kinds`, `/settings`, `/unread`, `/done`, `/undone`) is
- * experimental until the Inbox is complete.
+ * page's Done view; absent means both tabs. `open=true` keeps only alerts
+ * still open. `kind` keeps one kind's items, and with it `group` lists the
+ * members of one of its groups apart, the key a collapsed row carries. A group
+ * of a kind's live items is otherwise one row, with its count.
+ *
+ * `done` is deprecated: `done=true` is the older spelling of `tab=done`, still
+ * read so a caller written for it keeps working, and it may be removed at 1.0.
+ * Ask for the Done view with `tab=done`.
  *
  * The person is ALWAYS the signed-in user, never a parameter, so nobody can
  * read or mark another person's notices however the request is written. An API
@@ -71,7 +71,7 @@ const markIdsBody = z
 const tabName = z.enum(NOTICE_TABS);
 
 /** The ids a mark-read names, or every unread notice, in both tabs or one. */
-// `open` (experimental) is the view shown, the open alerts: a row of it reads
+// `open` is the view shown, the open alerts: a row of it reads
 // only the open members it stands for, and "Mark all read" only open alerts.
 const markReadBody = z.union([
   markIdsBody.extend({ open: z.boolean().optional() }).strict(),
@@ -93,8 +93,8 @@ const LIST_VIEWS = [...NOTICE_TABS, "done"] as const;
 
 /**
  * The view a list asks for, as the service's filter says it: one of the
- * Inbox's tabs, or the Done view (`tab=done`, or the older `done=true`), or a
- * refusal. Absent means both tabs.
+ * Inbox's tabs, or the Done view (`tab=done`, or `done=true`, its deprecated
+ * spelling), or a refusal. Absent means both tabs.
  */
 function viewParams(params: URLSearchParams): {
   tab?: NoticeTab;
@@ -177,6 +177,12 @@ function wholeParam(params: URLSearchParams, key: string): number | undefined {
   return n;
 }
 
+/**
+ * A page of the person's notices, the most recently written first: both tabs,
+ * one (`tab=for-you` or `tab=alerts`), or the Done view (`tab=done`), as the
+ * module comment above describes. `done=true` is deprecated in favour of
+ * `tab=done`.
+ */
 export const getNotices = withErrorHandler(async (req: Request) => {
   const auth = await signedInPerson(req, "have notices");
   const params = new URL(req.url).searchParams;
@@ -212,8 +218,6 @@ export const getNotices = withErrorHandler(async (req: Request) => {
  * Alerts tab's number); and `critical`, the open alerts of a critical kind,
  * which mark the Inbox button. The button and both tabs read this one
  * response, so they cannot disagree.
- *
- * @experimental `forYou`, `alerts` and `critical`.
  */
 export const getNoticeCount = withErrorHandler(async (req: Request) => {
   const auth = await signedInPerson(req, "have notices");
@@ -227,8 +231,6 @@ export const getNoticeCount = withErrorHandler(async (req: Request) => {
  * view its items are listed in: what the Inbox page's kind filter offers.
  * Decided by the rule every notices read follows, so a kind the person would
  * not be shown is never offered.
- *
- * @experimental
  */
 export const getNoticeKinds = withErrorHandler(async (req: Request) => {
   const auth = await signedInPerson(req, "have notices");
@@ -270,8 +272,6 @@ export const markNoticesRead = withErrorHandler(async (req: Request) => {
 /**
  * "Mark as unread": the named notices of the signed-in person become unread
  * again. Only by id, since nobody asks for everything to be unread.
- *
- * @experimental
  */
 export const markNoticesUnread = withErrorHandler(async (req: Request) => {
   const auth = await signedInPerson(req, "have notices");
@@ -297,8 +297,6 @@ async function markIdsOf(req: Request): Promise<string[]> {
  * "Done": the named notices of the signed-in person are filed away. An alert
  * still open is refused, and the whole request with it: it stays until it is
  * fixed.
- *
- * @experimental
  */
 export const markNoticesDone = withErrorHandler(async (req: Request) => {
   const auth = await signedInPerson(req, "have notices");
@@ -310,8 +308,6 @@ export const markNoticesDone = withErrorHandler(async (req: Request) => {
 /**
  * "Move back to Inbox": the named Done notices of the signed-in person go
  * back to their tab.
- *
- * @experimental
  */
 export const markNoticesUndone = withErrorHandler(async (req: Request) => {
   const auth = await signedInPerson(req, "have notices");
@@ -333,8 +329,6 @@ const settingChangeBody = z
  *
  * `meta.emailSetUp` says whether the site can send email at all, so a screen
  * says so rather than offering Email switches that would send nothing.
- *
- * @experimental `meta.emailSetUp`, with the rest of the route.
  */
 export const getNoticeSettings = withErrorHandler(async (req: Request) => {
   const auth = await signedInPerson(req, "have notices");
@@ -355,8 +349,6 @@ export const getNoticeSettings = withErrorHandler(async (req: Request) => {
  * Change one kind's switches for the signed-in person. Refused for a kind
  * they may not receive, Email on a kind that can't be emailed, and both off
  * on a critical kind.
- *
- * @experimental
  */
 export const updateNoticeSetting = withErrorHandler(async (req: Request) => {
   const auth = await signedInPerson(req, "have notices");
@@ -378,8 +370,6 @@ export const updateNoticeSetting = withErrorHandler(async (req: Request) => {
 /**
  * "Reset to defaults": every kind back at its defaults for the signed-in
  * person.
- *
- * @experimental
  */
 export const resetNoticeSettings = withErrorHandler(async (req: Request) => {
   const auth = await signedInPerson(req, "have notices");

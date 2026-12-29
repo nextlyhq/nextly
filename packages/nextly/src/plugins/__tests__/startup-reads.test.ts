@@ -62,6 +62,13 @@ describe("the plugin pages' startup reads in the prebuilt page", () => {
     );
   });
 
+  it("names a page nobody may frame at the address kept for such pages", () => {
+    const screens = adminStartupScreens([
+      pluginWith("@acme/seo", [{ ...OVERVIEW, forbidsFraming: true }]),
+    ]);
+    expect(Object.keys(screens)).toEqual(["/admin/alone/acme-seo/overview"]);
+  });
+
   it("names a page declared with a leading slash at the same address", () => {
     const screens = adminStartupScreens([
       pluginWith("@acme/seo", [{ ...OVERVIEW, path: "/overview" }]),

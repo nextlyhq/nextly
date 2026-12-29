@@ -1,5 +1,18 @@
 # @nextlyhq/adapter-mysql
 
+## 0.0.2-alpha.106.7
+
+### Patch Changes
+
+- [#6690](https://github.com/nextlyhq/nextly/pull/6690) [`d19ce72`](https://github.com/nextlyhq/nextly/commit/d19ce7231905316ae3ca6e11f38839a3bb519041) Thanks [@mobeenabdullah](https://github.com/mobeenabdullah)! - An entry or a Single with a waiting change opens in the editor when a link that may name several collections was saved with its whole entry.
+
+- [#6691](https://github.com/nextlyhq/nextly/pull/6691) [`9be785c`](https://github.com/nextlyhq/nextly/commit/9be785c0d2d85eec03c8704829e51bf5a617c220) Thanks [@mobeenabdullah](https://github.com/mobeenabdullah)! - On the pages of a collection's entries, a structured data detail that is mapped to a link in a field group is named by the entry it links to. One mapped to a date in a field group is stated as the day alone where the field keeps no time, as a date outside a field group is.
+
+  The link field in the admin stores the picked entry's id, whatever fields the entry has.
+
+- Updated dependencies [[`d19ce72`](https://github.com/nextlyhq/nextly/commit/d19ce7231905316ae3ca6e11f38839a3bb519041), [`9be785c`](https://github.com/nextlyhq/nextly/commit/9be785c0d2d85eec03c8704829e51bf5a617c220)]:
+  - @nextlyhq/adapter-drizzle@0.0.2-alpha.106.7
+
 ## 0.0.2-alpha.106.6
 
 ### Patch Changes
