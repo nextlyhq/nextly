@@ -137,6 +137,39 @@ describe("nextly upgrade", () => {
     ]);
   });
 
+  it("names Next.js and React moved with the release in the result, as standard output", async () => {
+    work.answer = raw => {
+      const args = raw as UpgradePackagesArgs;
+      if (args.dryRun) {
+        args.report({
+          changes: [{ action: "move", target: "nextly from 1.0.0 to 1.1.0" }],
+        });
+        return Promise.resolve(undefined);
+      }
+      return Promise.resolve({
+        moved: true,
+        version: "1.1.0",
+        packages: [
+          { name: "nextly", from: "1.0.0", to: "1.1.0" },
+          { name: "next", from: "15.0.0", to: "16.1.0" },
+          { name: "react", from: "18.0.0", to: "19.2.0" },
+        ],
+        notes: [],
+        releaseNotes: null,
+      });
+    };
+    const run = await runProgram(["upgrade"]);
+
+    expect(run.code, run.stderr).toBe(0);
+    expect(run.stdout.split("\n")).toEqual([
+      "Every Nextly package is at 1.1.0.",
+      "next: 15.0.0 → 16.1.0",
+      "react: 18.0.0 → 19.2.0",
+      expect.stringMatching(/^Next: run `nextly migrate:create`/),
+      "",
+    ]);
+  });
+
   it("says why where there was nothing to move: exit 0", async () => {
     work.answer = raw => {
       const args = raw as UpgradePackagesArgs;

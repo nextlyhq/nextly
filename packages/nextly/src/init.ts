@@ -281,6 +281,7 @@ function buildNextlyInstance(
     contentEvents: directAPI.contentEvents,
     // Deleted entries (@experimental), forwarded for the same reason.
     trash: directAPI.trash,
+    fields: directAPI.fields,
     // A collection's private files, the checked download, for the same reason.
     files: directAPI.files,
     // A person's own notices, forwarded for the same reason.

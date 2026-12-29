@@ -70,6 +70,17 @@ const RENAME_TABLE: readonly {
     operation: `plugins.${verb}`,
   })),
   { today: "upgrade", becomes: "upgrade", operation: "upgrade" },
+  // New with the list, with no older name to answer to.
+  ...["list", "get", "describe"].map(verb => ({
+    today: `content ${verb}`,
+    becomes: `content ${verb}`,
+    operation: `content.${verb}`,
+  })),
+  ...["get", "status", "waiting"].map(verb => ({
+    today: `workflows ${verb}`,
+    becomes: `workflows ${verb}`,
+    operation: `workflows.${verb}`,
+  })),
 ];
 
 /** The command `words` names under `program`, by name only, never by an alias. */

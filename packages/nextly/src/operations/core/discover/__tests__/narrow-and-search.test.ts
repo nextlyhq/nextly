@@ -128,13 +128,14 @@ describe("nextly commands <words>", () => {
   });
 });
 
+/** The fixture's own commands among `found`, in its order: core's describe publishing too. */
+const pagesIn = (found: ReturnType<typeof searchCommands>) =>
+  wordsOf({ commands: [...found] }).filter(words => words.startsWith("pages "));
+
 describe("nextly commands --search", () => {
   it("finds a command by its summary and one by its description, the summary's first", async () => {
     const found = searchCommands((await fixture()).commands, "publish");
-    expect(found.map(entry => entry.command.join(" "))).toEqual([
-      "pages schedule",
-      "pages restore",
-    ]);
+    expect(pagesIn(found)).toEqual(["pages schedule", "pages restore"]);
   });
 
   it("puts a match in the command's own words above one in its summary", async () => {
@@ -161,10 +162,7 @@ describe("nextly commands --search", () => {
       hand: [],
     });
     const found = searchCommands(commands, "publish");
-    expect(found.map(entry => entry.command.join(" "))).toEqual([
-      "pages schedule",
-      "pages recent",
-    ]);
+    expect(pagesIn(found)).toEqual(["pages schedule", "pages recent"]);
   });
 
   it("finds only commands that match every word searched for", async () => {

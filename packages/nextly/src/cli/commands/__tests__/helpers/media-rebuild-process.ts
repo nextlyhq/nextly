@@ -47,6 +47,7 @@ process.stdout.write("beginning\n");
 try {
   await reindexMediaUsage({
     adapter,
+    heldLanguages: async () => [],
     collections: {
       slugs: async () => ["held"],
       rebuild: async () => {

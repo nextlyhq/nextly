@@ -50,10 +50,13 @@ export interface WellKnownRouteOptions {
   path?: string;
 }
 
-/** What a route file exports. */
+/**
+ * What a route file exports. Functions, not methods: a route file takes them
+ * apart, and neither reads `this`.
+ */
 export interface WellKnownRoute {
-  GET(request: Request): Promise<Response>;
-  OPTIONS(): Response;
+  GET: (request: Request) => Promise<Response>;
+  OPTIONS: () => Response;
 }
 
 /**
