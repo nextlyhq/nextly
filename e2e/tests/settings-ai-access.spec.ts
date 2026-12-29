@@ -27,10 +27,8 @@ const WIDTHS = [390, 1024, 1440] as const;
 const READ_ONLY = "Only people who manage AI access can change this.";
 
 // One level for the whole site, set and read here; users of the site's roles.
-test.describe.configure({
-  mode: "serial",
-  lock: [LOCK.aiAccess, LOCK.usersRoles],
-});
+// Each test sets the level it starts from, so one that fails skips no other.
+test.describe.configure({ lock: [LOCK.aiAccess, LOCK.usersRoles] });
 
 let admin: APIRequestContext;
 const readers: LimitedUser[] = [];
@@ -163,8 +161,16 @@ test("from the keyboard, saves the level Space is pressed on and none passed on 
   await page.keyboard.press("ArrowDown");
   await expect(level(page, "Drafts")).toBeFocused();
   await expect(level(page, "Off")).toBeChecked();
+  // Every owner is emailed about a change, and by now the suite has made many:
+  // the answer can wait behind the emails of the change before it.
+  const answered = page.waitForResponse(
+    response =>
+      response.request().method() === "PATCH" && response.url().endsWith(ROUTE),
+    { timeout: 30_000 }
+  );
   await page.keyboard.press("Space");
 
+  expect((await answered).ok()).toBe(true);
   await expect(page.getByText("AI access set to Drafts")).toBeVisible();
   await expect(level(page, "Drafts")).toBeChecked();
   await expect(level(page, "Drafts")).toBeFocused();

@@ -17,15 +17,14 @@ import {
   readClientId,
   type ClientIdRefusal,
 } from "../client-id";
-import { SIGN_IN_REQUEST_BUDGET } from "../limits";
 import {
   readRedirectUri,
   REDIRECT_URI_REFUSALS,
   type RedirectUriRefusal,
 } from "../redirect-uri";
-import { hasAddressCharacters } from "../url-text";
 
 import type { AccessLevel } from "./ceiling";
+import { canBeKept } from "./kept-request";
 import { parameter } from "./parameters";
 import { levelAsked, scopeOfLevel } from "./scopes";
 
@@ -71,6 +70,9 @@ export type AuthorizeReading =
       /** The same, in words for the person. */
       readonly message: string;
     };
+
+/** What `state` may hold (RFC 6749 Appendix A.5): printable ASCII and spaces. */
+const STATE = /^[\x20-\x7e]+$/;
 
 /** A PKCE S256 challenge: a SHA-256 in base64url, always 43 characters. */
 const S256_CHALLENGE = /^[A-Za-z0-9_-]{43}$/;
@@ -121,30 +123,25 @@ export function readAuthorizeRequest(
   }
 
   const state = parameter(params, "state");
-  if (state.sent ? !isCarriedState(state.value) : state.repeated) {
+  const request: AuthorizeRequest = {
+    clientId: client.clientId,
+    redirectUri: target.uri,
+    state: state.sent ? state.value : null,
+    asked: readAsked(params, site.resource),
+  };
+  if (
+    state.sent
+      ? !STATE.test(state.value) || !canBeKept(request)
+      : state.repeated
+  ) {
     return {
       ok: false,
       reason: "state",
-      message: `The app's state value was sent more than once, is longer than ${SIGN_IN_REQUEST_BUDGET.state} characters, or holds a space, a quote, a backslash or a character outside plain ASCII.`,
+      message:
+        "Part of the app's request is too long, or can't be read. Whoever makes the app can fix that.",
     };
   }
-
-  return {
-    ok: true,
-    request: {
-      clientId: client.clientId,
-      redirectUri: target.uri,
-      state: state.sent ? state.value : null,
-      asked: readAsked(params, site.resource),
-    },
-  };
-}
-
-/** Whether `state` can be carried with the request and given back unchanged. */
-function isCarriedState(state: string): boolean {
-  return (
-    state.length <= SIGN_IN_REQUEST_BUDGET.state && hasAddressCharacters(state)
-  );
+  return { ok: true, request };
 }
 
 /**

@@ -124,6 +124,11 @@ export interface PromotionAccessInput {
    */
   pending?: Record<string, unknown>;
   /**
+   * Whether what the caller sends is judged as the publish writes it too: a value they may not
+   * change that a group sent as nothing, or a list sent without its row, takes away is refused.
+   */
+  judgesSent?: boolean;
+  /**
    * Applies the field rules to the document it is given, in place, removing
    * what this caller may not write.
    *
@@ -287,10 +292,27 @@ export async function resolvePromotedDocument(
         valueAt(judged.live, path)
       )) &&
     !pathExists(keyedCredited, path);
+  // What the caller sends, as it is written, over live: every other field as it stands.
+  const asSent: PromotionAccessInput | undefined = input.judgesSent
+    ? {
+        ...judged,
+        pending: keyed({
+          ...input.live,
+          ...Object.fromEntries(
+            Object.entries(persisted).filter(([name]) =>
+              hasOwn(input.callerSupplied ?? {}, name)
+            )
+          ),
+        }),
+      }
+    : undefined;
   const refusals = [...denied]
     .flatMap(path => [
       ...refusedLeaves(judged, path, keyedCredited, replaced),
       ...(changedWhole(path) ? [path] : []),
+      ...(asSent
+        ? refusedLeaves(asSent, path, keyedCredited, NONE_REPLACED)
+        : []),
     ])
     .map(path =>
       placedPath(
@@ -1199,6 +1221,12 @@ function refusedLeaves(
       : isRefusal(input, leaf, credited)
   );
 }
+
+/** No instance put in place of another. */
+const NONE_REPLACED: Replacements = {
+  at: new Set(),
+  deniedBy: () => ({ promoted: false, live: false }),
+};
 
 /**
  * Every path the rules deny (`collectDenied`), each side's kept apart as well as together, and where

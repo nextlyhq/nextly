@@ -51,6 +51,15 @@ export const FIRST_LINE_ARGUMENTS: Readonly<Record<string, readonly string[]>> =
     commands: [],
     // A shell's script: it reads nothing, so any shell names it.
     completion: ["bash"],
+    content: [],
+    "content describe": ["--collection", "posts"],
+    // An entry's ID and its collection: the run is stopped before anything reads either.
+    "content get": [
+      "0b6f1c2e-6d0a-4c3e-9a51-2f1e8d7c4b39",
+      "--collection",
+      "posts",
+    ],
+    "content list": ["--collection", "posts"],
     "db:sync": [],
     events: [],
     "events abandon": [],
@@ -74,11 +83,16 @@ export const FIRST_LINE_ARGUMENTS: Readonly<Record<string, readonly string[]>> =
     // Stopped at its first line, before the server would read standard input.
     mcp: [],
     media: [],
+    // An item's ID and a file's name: the run is stopped before anything reads either.
+    "media delete": ["0b6f1c2e-6d0a-4c3e-9a51-2f1e8d7c4b39"],
+    "media get": ["0b6f1c2e-6d0a-4c3e-9a51-2f1e8d7c4b39"],
+    "media list": [],
     "media make-thumbnails": [],
     "media move-uploads": [],
     "media orphans": [],
     "media reindex-usage": [],
     "media remove-sizes": [],
+    "media upload": ["photo.jpg"],
     migrate: [],
     "migrate:baseline": [],
     "migrate:check": [],
@@ -133,6 +147,14 @@ export const FIRST_LINE_ARGUMENTS: Readonly<Record<string, readonly string[]>> =
       "timing",
     ],
     "workflow:stranded": [],
+    workflows: [],
+    "workflows get": ["--collection", "posts"],
+    "workflows status": [
+      "0b6f1c2e-6d0a-4c3e-9a51-2f1e8d7c4b39",
+      "--collection",
+      "posts",
+    ],
+    "workflows waiting": [],
   };
 
 /**

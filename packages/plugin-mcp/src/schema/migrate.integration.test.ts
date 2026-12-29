@@ -28,7 +28,7 @@ import { describe, expect, it } from "vitest";
 const run = promisify(execFile);
 const packageRoot = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 
-/** What the migrations must create: each table's columns, as SQL names them. */
+/** What the migration must create: each table's columns, as SQL names them. */
 const APPS_COLUMNS = [
   "client_id",
   "client_key",
@@ -56,12 +56,16 @@ const CONNECTIONS_COLUMNS = [
   "created_at",
   "details_hash",
   "ended_at",
+  "ended_because",
   "ended_by_block",
   "ends_at",
   "id",
   "level",
+  "on_this_computer",
   "picked_up_at",
+  "renewed_at",
   "resource",
+  "unused_ends_at",
   "user_id",
 ];
 
@@ -254,7 +258,7 @@ describe.each(getConfiguredTestDialects())(
           ["migrate"],
           { cwd: scratch, env: environment, timeout: 120_000 }
         );
-        expect(stdout).toContain("Plugin migrations: 4 applied");
+        expect(stdout).toContain("Plugin migrations: 1 applied");
 
         // Read what the command wrote, through an adapter of this test's own.
         const adapter = await createAdapter({

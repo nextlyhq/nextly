@@ -47,6 +47,7 @@ import type { DirectAPIConfig, UserContext } from "../types/shared";
 
 import type { NextlyContext } from "./context";
 import {
+  anotherKeyNamed,
   checkedCaller,
   checkedScope,
   mergeConfig,
@@ -275,14 +276,11 @@ export function createAINamespace(ctx: NextlyContext): AINamespace {
       checkedScope(ctx.defaultConfig, accessOf(args))
     );
     if (madeFrom !== parsed.data) {
-      throw NextlyError.authRequired({
-        logContext: {
-          reason: "ai-key-scope-not-from-named-key",
-          cause: "key-mismatch",
-          userId: caller.userId,
-          apiKeyId: parsed.data,
-          ...(madeFrom === undefined ? {} : { scopeKeyId: madeFrom }),
-        },
+      throw anotherKeyNamed({
+        reason: "ai-key-scope-not-from-named-key",
+        userId: caller.userId,
+        named: parsed.data,
+        madeFor: madeFrom,
       });
     }
     const keyed = { ...caller, apiKeyId: parsed.data };

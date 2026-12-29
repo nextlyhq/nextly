@@ -29,7 +29,12 @@ export interface Offer {
   readonly content: readonly Readable[];
 }
 
-/** Whether the person asking may write drafts in any of `content`. */
+/**
+ * Whether the person asking may write drafts in any of `content`.
+ *
+ * @throws where their permissions can't be read: they are never told their
+ *   role can't, on the strength of a question nobody answered
+ */
 async function mayWriteDrafts(
   ctx: PluginRouteContext,
   content: readonly Readable[]
@@ -39,7 +44,8 @@ async function mayWriteDrafts(
     for (const action of kind === "single"
       ? ["update"]
       : ["create", "update"]) {
-      if (await ctx.caller?.can(action, slug, { anyEntry: true })) return true;
+      const asked = { anyEntry: true, orThrow: true };
+      if (await ctx.caller?.can(action, slug, asked)) return true;
     }
   }
   return false;
@@ -48,8 +54,9 @@ async function mayWriteDrafts(
 /**
  * What the person asking may allow now, on a site that leaves `highestLevel`.
  *
- * @throws `MCP_SIGN_IN_TRY_AGAIN` where the site can't say all they can read:
- *   a part must never be shown, or allowed, as "all"
+ * @throws `MCP_SIGN_IN_TRY_AGAIN` where the site can't say all they can read,
+ *   since a part must never be shown, or allowed, as "all", or whether they may
+ *   write drafts
  */
 export async function offerTo(
   ctx: PluginRouteContext,
@@ -60,11 +67,17 @@ export async function offerTo(
       ? { entities: [], complete: false }
       : await readableContent({ user: ctx.user });
   if (!complete) throw signInError("MCP_SIGN_IN_TRY_AGAIN", "content-unread");
-  const draftsWithheld = !isWithinLevel("draft", highestLevel)
-    ? "site"
-    : (await mayWriteDrafts(ctx, content))
-      ? null
-      : "role";
+  let draftsWithheld: Offer["draftsWithheld"] = "site";
+  if (isWithinLevel("draft", highestLevel)) {
+    try {
+      draftsWithheld = (await mayWriteDrafts(ctx, content)) ? null : "role";
+    } catch (error) {
+      ctx.logger.warn("Whether a person may write drafts can't be read", {
+        error: error instanceof Error ? error.message : String(error),
+      });
+      throw signInError("MCP_SIGN_IN_TRY_AGAIN", "drafts-unread");
+    }
+  }
   return {
     levels: LEVELS.filter(
       level => level !== "draft" || draftsWithheld === null
