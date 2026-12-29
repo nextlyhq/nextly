@@ -23,6 +23,7 @@ import { InvalidArgumentError, Option, type Command } from "commander";
 
 import { mayRefuseForProductionStamp } from "../../domains/agent-access/policy/policy";
 import type { OperationDefinition } from "../../operations/definition";
+import { commandLists } from "../../operations/list-commands";
 import { mayWrite } from "../../operations/start-up-checks";
 import { withDryRun } from "../dry-run";
 
@@ -120,10 +121,11 @@ export function addOperationFlags(
   // question to answer, so `--yes` there is refused as unknown rather than taken and ignored. On a
   // command that can, run on this machine with no site, the run path refuses it (`yesWithoutSite`).
   if (writesOnSite(operation)) command.option("--yes", FLAG_HELP.yes);
-  if (verb === "list" || verb === "get") {
+  const lists = commandLists(operation.command);
+  if (lists || verb === "get") {
     command.option("--fields <a,b>", FLAG_HELP.fields);
   }
-  if (verb === "list") {
+  if (lists) {
     command
       .option("--limit <n>", FLAG_HELP.limit, wholeFromOne)
       .option("--after <cursor>", FLAG_HELP.after)
