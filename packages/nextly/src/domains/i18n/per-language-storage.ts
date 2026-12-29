@@ -12,10 +12,7 @@
 import { isFieldGroupFieldType } from "../field-groups/storage/field-group-field-type";
 import { fieldsStoredOnRow } from "../schema/services/field-column-descriptor";
 
-import {
-  isFieldLocalized,
-  resolveLocalizedFieldNames,
-} from "./classify-fields";
+import { isFieldLocalized } from "./classify-fields";
 
 // Stored on `globalThis`, as the webhook audit gate is: Next.js and Turbopack can evaluate this
 // module in more than one server module graph, and HMR evaluates it again, so a module-local value
@@ -101,20 +98,39 @@ export function storesPerLanguage(
 /**
  * The fields whose columns belong on an entity's main table: every one, or for an entity whose
  * translatable values live in its companion (`storesPerLanguage`), its shared ones only, so a
- * column top-up never puts a translatable column back on the main table.
+ * column top-up never puts a translatable column back on the main table. A group with no name is
+ * kept where it sits, with its translatable fields left out at any depth, as the translations
+ * table holds their columns (`fieldsStoredOnRow`).
  */
 export function mainTableFields<F extends { name?: string; type: string }>(
   entity: { localized?: unknown },
   fields: F[]
 ): F[] {
   if (!storesPerLanguage(entity)) return fields;
-  const translatable = new Set(
-    resolveLocalizedFieldNames(
-      fields as Parameters<typeof resolveLocalizedFieldNames>[0],
-      true
-    )
-  );
-  return fields.filter(field => !field.name || !translatable.has(field.name));
+  return sharedOnly(fields);
+}
+
+/** `fields` without their translatable ones, through every group with no name. */
+function sharedOnly<F extends { name?: string; type: string }>(
+  fields: readonly F[]
+): F[] {
+  return fields.flatMap(field => {
+    if (field.name) {
+      return isFieldLocalized(
+        field as Parameters<typeof isFieldLocalized>[0],
+        true
+      )
+        ? []
+        : [field];
+    }
+    const children = (field as { fields?: unknown }).fields;
+    if (!Array.isArray(children)) return [field];
+    const kept = sharedOnly(children as F[]);
+    const same =
+      kept.length === children.length &&
+      kept.every((child, index) => child === children[index]);
+    return [same ? field : { ...field, fields: kept }];
+  });
 }
 
 /**
