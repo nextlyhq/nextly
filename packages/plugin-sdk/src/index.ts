@@ -524,21 +524,26 @@ export type {
  *   one-use code by the app it is bound to, check an access token for that
  *   audience, renew for that client, revoke by token, end a connection),
  *   what its calls
- *   answer (`AiAppPassResult`, `AiAppPassRefusal`, `AiAppConsent`,
- *   `AiAppPassTokens`), the pass a checked token belongs to
+ *   answer (`AiAppPassResult`, `AiAppPassRefusal`, `AiAppPassHold` for a
+ *   refusal that ends nothing, `AiAppConsent`, `AiAppPassTokens`), the pass a checked token belongs to
  *   (`CheckedAiAppPass`) and what its person allowed (`AiAppCeiling`: a level
- *   and, when they named any, the collections). Core keeps every token and stores only hashes; the
- *   plugin holds none. Held experimental until the AI apps' door is complete
+ *   and, when they named any, the collections). Core keeps every token and
+ *   stores only hashes; the plugin holds none. Beside it, `ctx.auth.aiAccess`
+ *   answers how the site's AI access stands (`PluginAiAccess`, its level an
+ *   `AIAccessLevel`). Held experimental until the AI apps' door is complete
  *   (see STABILITY.md).
  */
 export type {
+  AIAccessLevel,
   AiAppCeiling,
   AiAppConsent,
   AiAppPasses,
+  AiAppPassHold,
   AiAppPassRefusal,
   AiAppPassResult,
   AiAppPassTokens,
   CheckedAiAppPass,
+  PluginAiAccess,
 } from "nextly";
 
 /**

@@ -669,6 +669,7 @@ exports[`plugin-sdk public export surface > \`./widgets\` surface is unchanged 1
 
 exports[`plugin-sdk public export surface > \`.\` (index) surface is unchanged 1`] = `
 [
+  "AIAccessLevel (type)",
   "AITaskAbilities (type)",
   "AITaskContentReader (type)",
   "AITaskContext (type)",
@@ -697,6 +698,7 @@ exports[`plugin-sdk public export surface > \`.\` (index) surface is unchanged 1
   "AdvisoryNotice (type)",
   "AiAppCeiling (type)",
   "AiAppConsent (type)",
+  "AiAppPassHold (type)",
   "AiAppPassRefusal (type)",
   "AiAppPassResult (type)",
   "AiAppPassTokens (type)",
@@ -886,6 +888,7 @@ exports[`plugin-sdk public export surface > \`.\` (index) surface is unchanged 1
   "PluginAdminPanel (type)",
   "PluginAdminPlaceDeclaration (type)",
   "PluginAdminSetup (type)",
+  "PluginAiAccess (type)",
   "PluginArchiveBatch (type)",
   "PluginArchiveDeclaration (type)",
   "PluginArchiveEntity (type)",

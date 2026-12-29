@@ -13,6 +13,9 @@
  *   refused, and nothing is recorded.
  * - A session ended on another instance founds no pass, though the session
  *   check, cached for a few seconds, still admits it.
+ * - While the site's stored AI access level is Off, `ctx.auth.aiAccess` says
+ *   so and the consent, the exchange, the check and the renewal are refused;
+ *   the same code and tokens work once the level is raised again.
  * - The boot ends audience registration once every `init` has run.
  * - The app lists the plugin in `auth.aiAppPassPlugins` (here, the
  *   `pluginConsent` option), or the boot refuses.
@@ -24,6 +27,9 @@ process.env.NEXTLY_SECRET = "test-secret-must-be-at-least-32-characters-long!!";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { generateSqliteCoreTableStatements } from "../../../database/sqlite-core-tables";
+import type { AIAccessLevel } from "../../../domains/ai/ai-contract";
+import { AI_ACCESS_META_KEY } from "../../../domains/command-door/ai-access-level";
+import { MetaService } from "../../../domains/meta/services/meta-service";
 import { NextlyError } from "../../../errors/nextly-error";
 import type {
   PluginContext,
@@ -38,13 +44,14 @@ import {
 import { CLI_CREDENTIALS_TABLE } from "../../../schemas/cli-credentials";
 import { ServiceContainer } from "../../../services/index";
 import { _resetEnvCache } from "../../../shared/lib/env";
+import { consoleLogger } from "../../../shared/types";
 import { COOKIE_NAMES } from "../../cookies/cookie-config";
 import { handleCsrf } from "../../handlers/csrf";
 import { buildAuthRouterDeps } from "../../handlers/deps-bridge";
 import { handleLogin } from "../../handlers/login";
 import { resetSessionStandingForTests } from "../../session/session-standing";
 
-import { CEILING, CLIENT } from "./ai-app-client";
+import { CEILING, CLIENT, EXCHANGE, RENEWAL } from "./ai-app-client";
 
 const ORIGIN = "http://localhost:3000";
 const CONSENT_URL = `${ORIGIN}/admin/api/plugins/ai-door/consent`;
@@ -68,6 +75,22 @@ const door: PluginDefinition = {
 };
 
 let current: TestNextly | undefined;
+
+/** Store `level` as the site's AI access setting, as Settings would. */
+async function storeLevel(level: AIAccessLevel): Promise<void> {
+  if (!current) throw new Error("not booted");
+  await new MetaService(current.adapter, consoleLogger).upsert(
+    AI_ACCESS_META_KEY,
+    {
+      changeId: `test-${level}`,
+      level,
+      changedAt: new Date().toISOString(),
+      changedBy: null,
+      via: "settings",
+    }
+  );
+}
+
 // The site's configured address, which the door's path is joined to at boot.
 beforeEach(() => {
   vi.stubEnv("NEXT_PUBLIC_APP_URL", ORIGIN);
@@ -126,6 +149,7 @@ describe.each(getConfiguredTestDialects())(
         isActive: true,
         emailVerification: "admin-vouched",
       });
+      await storeLevel("full");
       const deps = buildAuthRouterDeps(
         current.getService as unknown as (name: string) => unknown
       );
@@ -215,6 +239,40 @@ describe.each(getConfiguredTestDialects())(
           ? new TextDecoder().decode(issuedBy)
           : issuedBy
       ).toBe(door.name);
+    });
+
+    it("begins, issues, accepts and renews nothing while the stored level is Off, and the same code and token work once it is raised", async () => {
+      const browser = await signedIn();
+      const off = { ok: false, reason: "ai-access-off" };
+      const auth = captured?.auth;
+
+      await storeLevel("off");
+      expect(await auth?.aiAccess?.()).toEqual({ level: "off", paused: false });
+      expect(await consentTo(consentRequest(browser), "at-off")).toEqual(off);
+      expect(await storedPasses()).toBe(0);
+
+      await storeLevel("read-only");
+      expect(await auth?.aiAccess?.()).toEqual({
+        level: "read-only",
+        paused: false,
+      });
+      const consent = await consentTo(consentRequest(browser), "at-off");
+      if (!consent.ok) throw new Error(`consent refused: ${consent.reason}`);
+      await storeLevel("off");
+      expect(await passes().issue(consent.grantCode, EXCHANGE)).toEqual(off);
+      await storeLevel("drafts");
+      const issued = await passes().issue(consent.grantCode, EXCHANGE);
+      if (!issued.ok) throw new Error(`exchange refused: ${issued.reason}`);
+      await storeLevel("off");
+      const check = () =>
+        passes().check(issued.accessToken, { audience: AUDIENCE });
+      expect(await check()).toEqual(off);
+      expect(await passes().rotate(issued.refreshToken, RENEWAL)).toEqual(off);
+      await storeLevel("full");
+      expect((await check()).ok).toBe(true);
+      expect((await passes().rotate(issued.refreshToken, RENEWAL)).ok).toBe(
+        true
+      );
     });
 
     it("refuses a POST without the CSRF token, and records nothing", async () => {

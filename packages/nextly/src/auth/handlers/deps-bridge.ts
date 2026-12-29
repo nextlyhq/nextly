@@ -62,6 +62,7 @@ import { AuthHookRegistry } from "../pipeline/hooks";
 import { createPasswordStrategy } from "../pipeline/password-strategy";
 import { databaseSpentChallenges } from "../pipeline/spent-challenges";
 import type { AuthHooks, ChallengeDefinition } from "../pipeline/types";
+import { readPluginAiAccess, type PluginAiAccess } from "../plugin-ai-access";
 import type { AccountState } from "../session/account-state";
 import { readSessionRoles } from "../session/read-session-roles";
 import type { SessionRoles } from "../session/session-roles";
@@ -87,6 +88,8 @@ export type BridgedAuthRouterDeps = AuthRouterDeps &
      * and the site's secret, so a rotated secret applies at once.
      */
     aiAppCredentials: () => CliCredentialService;
+    /** The site's AI access setting as it is now, for `ctx.auth.aiAccess`. */
+    aiAccess: () => Promise<PluginAiAccess>;
   };
 
 /**
@@ -110,6 +113,7 @@ export function buildAuthRouterDeps(
     | "maxChallengeAttempts"
     | "authUi"
     | "aiAppCredentials"
+    | "aiAccess"
   > = {
     // The password sign-in's lookup, attempt counting and limits — shared
     // with the Direct API's `login`, so the two count and refuse alike.
@@ -654,6 +658,7 @@ export function buildAuthRouterDeps(
         store: cliCredentialStore(getService("adapter")),
         secret: env.NEXTLY_SECRET || "",
       }),
+    aiAccess: () => readPluginAiAccess(getService("metaService")),
   };
 }
 

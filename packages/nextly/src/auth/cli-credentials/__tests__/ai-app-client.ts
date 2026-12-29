@@ -8,7 +8,7 @@
 import { createHash } from "node:crypto";
 
 import type { AiAppCeiling } from "../ai-app-ceiling";
-import type { AiAppPassAsker } from "../service";
+import type { AiAppTokensAsker } from "../service";
 
 /** The app's own PKCE verifier, 43 unreserved characters, and its challenge. */
 export const CODE_VERIFIER = "fixture-verifier-".repeat(3).slice(0, 43);
@@ -28,11 +28,15 @@ export const CEILING: AiAppCeiling = {
   collections: ["pages", "posts"],
 };
 
-/** The plugin asking the token service, holding `audience`. */
+/** The plugin asking the token service, holding `audience`, held back by nothing. */
 export const askedBy = (
   audience: string,
   plugin: string = PLUGIN
-): AiAppPassAsker => ({ plugin, audiences: [audience] });
+): AiAppTokensAsker => ({
+  plugin,
+  audiences: [audience],
+  heldBack: async () => null,
+});
 
 /** What a consent names about the app, beside the connection and audience. */
 export const CLIENT = {

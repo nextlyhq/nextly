@@ -4,9 +4,11 @@
  * in a type position makes the compiler error if any is missing.
  */
 import type {
+  AIAccessLevel,
   AiAppCeiling,
   AiAppConsent,
   AiAppPasses,
+  AiAppPassHold,
   AiAppPassRefusal,
   AiAppPassResult,
   AiAppPassTokens,
@@ -19,6 +21,7 @@ import type {
   ChallengeDefinition,
   AuthHooks,
   AuthHookName,
+  PluginAiAccess,
   PluginAuthApi,
 } from "@nextlyhq/plugin-sdk";
 
@@ -75,6 +78,14 @@ const _refused: AiAppPassResult<{ pass: CheckedAiAppPass }> = {
   ok: false,
   reason: "revoked",
 };
+// A refusal that ends nothing has a reason of its own, which a door answers
+// as "try again later" rather than as an invalid token.
+const _held: AiAppPassHold = "ai-access-off";
+const _heldBack: AiAppPassResult<{ pass: CheckedAiAppPass }> = {
+  ok: false,
+  reason: _held,
+};
+void _heldBack;
 const _checked: AiAppPassResult<{ pass: CheckedAiAppPass }> = {
   ok: true,
   pass: {
@@ -124,6 +135,20 @@ type RequiredKey<T, K extends keyof T> =
 const _ceilingIsRequired: RequiredKey<_ConsentInput, "ceiling"> = true;
 const _ceilingIsTheExportedShape: AiAppCeiling = {} as _ConsentInput["ceiling"];
 void _ceilingIsRequired;
+// The AI access answer: two keys, both readonly, the level in core's own
+// words. `Same` compares the two shapes exactly, a `readonly` included, so a
+// key added, dropped or made writable fails here.
+type Same<A, B> =
+  (<T>() => T extends A ? 1 : 2) extends <T>() => T extends B ? 1 : 2
+    ? true
+    : false;
+const _aiAccessShape: Same<
+  PluginAiAccess,
+  { readonly level: AIAccessLevel; readonly paused: boolean }
+> = true;
+const _aiAccess: Promise<PluginAiAccess> | undefined = _auth.aiAccess?.();
+void _aiAccessShape;
+void _aiAccess;
 void _ceilingIsTheExportedShape;
 void _refused;
 void _checked;
