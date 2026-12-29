@@ -170,6 +170,16 @@ export interface AiAppPassAsker {
   audiences: readonly string[];
 }
 
+/** The plugin asking for tokens, and whether the site serves any for now. */
+export interface AiAppTokensAsker extends AiAppPassAsker {
+  /**
+   * Why the site serves the pass's person nothing for now, or null. Asked at
+   * each exchange and renewal, once the code or token has proved good and
+   * before it is spent.
+   */
+  heldBack: (userId: string) => Promise<AiAppPassHold | null>;
+}
+
 /** One credential a person holds, as the list of their devices shows it. */
 export interface HeldCliCredential {
   credentialId: string;
@@ -185,9 +195,30 @@ export interface HeldCliCredential {
   endsAt: Date;
 }
 
-export type CliCredentialResult<T> =
+/**
+ * Why a site serves an AI-app pass nothing for now, though the pass, its code
+ * or its refresh token is good. Not a refusal of what was presented: nothing
+ * is spent or ended, the connection stands, and the same code or token works
+ * once the reason is gone. A door answers it as "try again later" (503), never
+ * as an invalid credential, or the app throws away a token that is still good.
+ * Given only once everything else about the token has held, so it says nothing
+ * of an unknown, foreign, expired or ended one.
+ *
+ * @experimental
+ */
+export type AiAppPassHold =
+  /**
+   * The site's AI access is off or paused, or cannot be read. The connection
+   * stands, and the same code or token works once AI access is back on.
+   */
+  "ai-access-off";
+
+export type CliCredentialResult<T, Held extends string = never> =
   | ({ ok: true } & T)
-  | { ok: false; reason: CliCredentialRefusal };
+  | { ok: false; reason: CliCredentialRefusal | Held };
+
+/** What an AI-app pass's exchange or renewal answers. */
+type AiAppTokensResult = CliCredentialResult<AiAppPassTokens, AiAppPassHold>;
 
 export interface CliCredentialService {
   /**
@@ -334,9 +365,10 @@ export interface CliCredentialService {
     /**
      * The calling plugin: a code for a pass it did not issue, or of an
      * audience it did not register, is refused as unknown, and ends nothing.
+     * What it holds back is refused last, spending and ending nothing.
      */
-    asker: AiAppPassAsker
-  ): Promise<CliCredentialResult<AiAppPassTokens>>;
+    asker: AiAppTokensAsker
+  ): Promise<AiAppTokensResult>;
   /**
    * Replace an AI-app pass's refresh token and issue a new access token, for
    * the client it was issued to. A refresh token presented again, or by
@@ -346,8 +378,8 @@ export interface CliCredentialService {
     refreshToken: string,
     binding: { clientId: string },
     /** As for {@link CliCredentialService.issueAiAppPass}. */
-    asker: AiAppPassAsker
-  ): Promise<CliCredentialResult<AiAppPassTokens>>;
+    asker: AiAppTokensAsker
+  ): Promise<AiAppTokensResult>;
   /**
    * End every credential issued for an AI-app connection now, recording
    * `reason`: from its next call, each is refused. Only a pass the calling
@@ -941,8 +973,8 @@ export function createCliCredentialService(
       clientId?: unknown;
       redirectUri?: unknown;
     },
-    asker: AiAppPassAsker
-  ): Promise<CliCredentialResult<AiAppPassTokens>> {
+    asker: AiAppTokensAsker
+  ): Promise<AiAppTokensResult> {
     const parsed =
       typeof token === "string"
         ? parseRefreshToken(token, "ai-app-pass")
@@ -990,6 +1022,10 @@ export function createCliCredentialService(
     }
     const roles = await roleRefusal(row);
     if (roles) return refused(roles);
+    // Last of all, so only a good code or token learns of it, and before the
+    // write that spends it: the same one works once the hold is gone.
+    const held = await asker.heldBack(row.userId);
+    if (held) return { ok: false, reason: held };
     const rotated = await rotate(row, now);
     if (!rotated.ok) return rotated;
     return {

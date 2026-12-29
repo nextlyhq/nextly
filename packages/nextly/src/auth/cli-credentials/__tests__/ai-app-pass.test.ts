@@ -20,6 +20,10 @@
  * - A pass answers only to the plugin that issued it, even once another
  *   plugin serves its audience, and one that records no issuer or no ceiling
  *   answers to nobody, though its connection can still be ended.
+ * - While the site's AI access is off, or cannot be read, no pass is begun,
+ *   issued, accepted or renewed, with a reason of its own given only to a
+ *   code or token that is good; nothing is spent or ended by that, and the
+ *   same one works once it is back on. Ending and revoking always work.
  * - The audience registry closes, and refuses a registration after.
  *
  * The database store, the account events and the replays are tested on
@@ -32,6 +36,7 @@ import {
   setNextlyLogger,
 } from "../../../observability/logger";
 import { signAccessToken } from "../../jwt/sign";
+import type { PluginAiAccess } from "../../plugin-ai-access";
 import { aiAppAudiences, createAiAppPasses } from "../ai-app-passes";
 import { createCliCredentialService } from "../service";
 
@@ -76,8 +81,11 @@ function setup(
   store.roles.set("u1", ["role-editor"]);
   const service = createCliCredentialService({ store, secret: SECRET });
   const audiences = aiAppAudiences();
+  // How the site's AI access answers, for a test to change between calls.
+  const site = { aiAccess: aiOn };
   const passes = createAiAppPasses({
     plugin: PLUGIN,
+    aiAccess: () => site.aiAccess(),
     credentials: () => service,
     currentSession: async () =>
       signedInAs === null
@@ -88,8 +96,14 @@ function setup(
     siteOrigin: () => SITE,
   });
   passes.registerAudience("/admin/api/mcp");
-  return { store, service, passes, audiences };
+  return { store, service, passes, audiences, site };
 }
+
+/** The site's AI access setting on and unpaused, as the passes ask for it. */
+const aiOn = async (): Promise<PluginAiAccess> => ({
+  level: "full",
+  paused: false,
+});
 
 /**
  * Another plugin with the capability, over the same token service and
@@ -98,6 +112,7 @@ function setup(
 function otherPlugin(setUp: ReturnType<typeof setup>) {
   const passes = createAiAppPasses({
     plugin: "@other/ai-door",
+    aiAccess: aiOn,
     credentials: () => setUp.service,
     currentSession: async () => ({ id: "u1", sessionEpoch: 0 }),
     verifyCsrf: async () => ({ valid: true }),
@@ -117,6 +132,7 @@ function laterHolder(setUp: ReturnType<typeof setup>, plugin: string) {
   const audiences = aiAppAudiences();
   const passes = createAiAppPasses({
     plugin,
+    aiAccess: aiOn,
     credentials: () => setUp.service,
     currentSession: async () => ({ id: "u1", sessionEpoch: 0 }),
     verifyCsrf: async () => ({ valid: true }),
@@ -899,6 +915,250 @@ describe("a plugin's name on a pass", () => {
   });
 });
 
+describe("while the site's AI access is off", () => {
+  const OFF = { ok: false, reason: "ai-access-off" };
+  /** How the setting answers when no AI app may be served. */
+  const CLOSED: [name: string, answer: () => Promise<PluginAiAccess>][] = [
+    ["is off", async () => ({ level: "off", paused: false })],
+    ["is paused", async () => ({ level: "off", paused: true })],
+    [
+      "cannot be read",
+      async () => {
+        throw new Error("the database is away");
+      },
+    ],
+  ];
+  let warn: ReturnType<typeof vi.fn<(payload: object) => void>>;
+  let before: ReturnType<typeof getNextlyLogger>;
+  beforeEach(() => {
+    before = getNextlyLogger();
+    warn = vi.fn<(payload: object) => void>();
+    setNextlyLogger({ error: vi.fn(), warn, info: vi.fn(), debug: vi.fn() });
+  });
+  afterEach(() => setNextlyLogger(before));
+
+  const begin = (passes: ReturnType<typeof setup>["passes"]) =>
+    passes.beginConsent(consentPost(), {
+      connectionId: "connection-1",
+      audience: AUDIENCE,
+      ...CLIENT,
+    });
+
+  it.each(CLOSED)(
+    "begins no pass and records nothing when it %s, and begins one once it is back on",
+    async (_name, answer) => {
+      const { passes, store, site } = setup();
+      site.aiAccess = answer;
+      expect(await begin(passes)).toEqual(OFF);
+      expect(store.rows.size).toBe(0);
+      site.aiAccess = aiOn;
+      expect((await begin(passes)).ok).toBe(true);
+    }
+  );
+
+  it.each(CLOSED)(
+    "issues nothing for a good code when it %s, and the same code works once it is back on",
+    async (_name, answer) => {
+      const { passes, store, site } = setup();
+      const consent = await begin(passes);
+      if (!consent.ok) throw new Error(`consent refused: ${consent.reason}`);
+      const stored = { ...store.rows.get(consent.credentialId) };
+      site.aiAccess = answer;
+      expect(await passes.issue(consent.grantCode, EXCHANGE)).toEqual(OFF);
+      expect(store.rows.get(consent.credentialId)).toEqual(stored);
+      site.aiAccess = aiOn;
+      expect((await passes.issue(consent.grantCode, EXCHANGE)).ok).toBe(true);
+    }
+  );
+
+  it.each(CLOSED)(
+    "renews and accepts nothing when it %s, and the same tokens work once it is back on",
+    async (_name, answer) => {
+      const { passes, store, site } = setup();
+      const { issued, consent } = await connect(passes);
+      const stored = { ...store.rows.get(consent.credentialId) };
+      const check = () =>
+        passes.check(issued.accessToken, { audience: AUDIENCE });
+      site.aiAccess = answer;
+      expect(await check()).toEqual(OFF);
+      expect(await passes.rotate(issued.refreshToken, RENEWAL)).toEqual(OFF);
+      expect(store.rows.get(consent.credentialId)).toEqual(stored);
+      site.aiAccess = aiOn;
+      expect((await check()).ok).toBe(true);
+      expect((await passes.rotate(issued.refreshToken, RENEWAL)).ok).toBe(true);
+    }
+  );
+
+  it("answers an unknown, foreign, expired, lost or ended token as at any level, and never asks for the setting", async () => {
+    /** Each way a token is refused for itself, on a site of its own. */
+    const refusals = async (closed: boolean) => {
+      const answers: unknown[] = [];
+      const site = async () => {
+        const setUp = setup();
+        const made = await connect(setUp.passes);
+        const asked = vi.fn(closed ? CLOSED[0][1] : aiOn);
+        setUp.site.aiAccess = asked;
+        return { ...setUp, ...made, asked };
+      };
+      const at = { audience: AUDIENCE };
+      const evil = { clientId: "https://evil.example/client.json" };
+
+      const unknown = await site();
+      answers.push(
+        await unknown.passes.check("not-a-token", at),
+        await unknown.passes.rotate("not-a-token", RENEWAL),
+        await unknown.passes.issue("not-a-code", EXCHANGE),
+        // Of the pass's shape and id, but not one the site made.
+        await unknown.passes.rotate(
+          `nxapp_${unknown.consent.credentialId}.1.${"a".repeat(43)}.${"b".repeat(43)}`,
+          RENEWAL
+        )
+      );
+      const foreign = await site();
+      const row = foreign.store.rows.get(foreign.consent.credentialId);
+      if (!row) throw new Error("the pass was not stored");
+      row.issuedBy = "@other/ai-door";
+      answers.push(
+        await foreign.passes.check(foreign.issued.accessToken, at),
+        await foreign.passes.rotate(foreign.issued.refreshToken, RENEWAL)
+      );
+      const stolen = await site();
+      answers.push(
+        await stolen.passes.rotate(stolen.issued.refreshToken, evil),
+        stolen.store.rows.get(stolen.consent.credentialId)?.revokedReason
+      );
+      const spent = await site();
+      answers.push(
+        await spent.passes.issue(spent.consent.grantCode, EXCHANGE),
+        spent.store.rows.get(spent.consent.credentialId)?.revokedReason
+      );
+      const ended = await site();
+      await ended.passes.end({ connectionId: "connection-1" });
+      answers.push(
+        await ended.passes.check(ended.issued.accessToken, at),
+        await ended.passes.rotate(ended.issued.refreshToken, RENEWAL)
+      );
+      const roleLost = await site();
+      roleLost.store.roles.set("u1", []);
+      answers.push(
+        await roleLost.passes.rotate(roleLost.issued.refreshToken, RENEWAL),
+        roleLost.store.rows.get(roleLost.consent.credentialId)?.revokedReason
+      );
+      const inactive = await site();
+      inactive.store.accounts.set("u1", { isActive: false, sessionEpoch: 0 });
+      answers.push(
+        await inactive.passes.check(inactive.issued.accessToken, at)
+      );
+      const expired = await site();
+      vi.setSystemTime(START.getTime() + 15 * MINUTE);
+      answers.push(await expired.passes.check(expired.issued.accessToken, at));
+      vi.setSystemTime(START);
+      for (const { asked } of [
+        unknown,
+        foreign,
+        stolen,
+        spent,
+        ended,
+        roleLost,
+        inactive,
+        expired,
+      ]) {
+        expect(asked).not.toHaveBeenCalled();
+      }
+      return answers;
+    };
+
+    const open = await refusals(false);
+    expect(await refusals(true)).toEqual(open);
+    // The refusals themselves, so "the same" is not "the same nothing".
+    const invalid = { ok: false, reason: "invalid" };
+    const revoked = { ok: false, reason: "revoked" };
+    expect(open).toEqual([
+      invalid,
+      invalid,
+      invalid,
+      invalid,
+      invalid,
+      invalid,
+      invalid,
+      "binding-mismatch",
+      { ok: false, reason: "reused" },
+      "refresh-reused",
+      revoked,
+      revoked,
+      { ok: false, reason: "account" },
+      "role-lost",
+      { ok: false, reason: "account" },
+      { ok: false, reason: "expired" },
+    ]);
+  });
+
+  it.each(CLOSED)(
+    "still ends a connection by its id and by its token when it %s",
+    async (_name, answer) => {
+      const { passes, store, site } = setup();
+      const first = await connect(passes);
+      const second = await connect(passes, "connection-2");
+      site.aiAccess = answer;
+      await passes.end({ connectionId: "connection-1" });
+      await passes.revoke(second.issued.refreshToken);
+      for (const { consent } of [first, second]) {
+        expect(store.rows.get(consent.credentialId)?.revokedReason).toBe(
+          "connection-revoked"
+        );
+      }
+    }
+  );
+
+  it("asks for the setting at every call, keeping no answer", async () => {
+    const { passes, site } = setup();
+    const asked = vi.fn(aiOn);
+    site.aiAccess = asked;
+    const { issued } = await connect(passes);
+    await passes.check(issued.accessToken, { audience: AUDIENCE });
+    await passes.rotate(issued.refreshToken, RENEWAL);
+    // Begin, issue, check and renewal: once each.
+    expect(asked).toHaveBeenCalledTimes(4);
+  });
+
+  it("says in the log that the setting could not be read, and nothing when it is off", async () => {
+    const { passes, site } = setup();
+    site.aiAccess = CLOSED[0][1];
+    await begin(passes);
+    expect(warn).not.toHaveBeenCalled();
+    site.aiAccess = CLOSED[2][1];
+    await begin(passes);
+    expect(warn).toHaveBeenCalledWith(
+      expect.objectContaining({ kind: "ai-access-unreadable", plugin: PLUGIN })
+    );
+  });
+
+  it("refuses a forged or signed-out consent as it does while it is on, not naming the setting", async () => {
+    const forged = setup({ csrfValid: false });
+    forged.site.aiAccess = CLOSED[0][1];
+    expect(await begin(forged.passes)).toEqual({
+      ok: false,
+      reason: "invalid",
+    });
+    const signedOut = setup({ signedInAs: null });
+    signedOut.site.aiAccess = CLOSED[0][1];
+    expect(await begin(signedOut.passes)).toEqual({
+      ok: false,
+      reason: "account",
+    });
+  });
+
+  it.each(["read-only", "drafts", "full"] as const)(
+    "is open at %s (control)",
+    async level => {
+      const { passes, site } = setup();
+      site.aiAccess = async () => ({ level, paused: false });
+      const { issued } = await connect(passes);
+      expect((await passes.rotate(issued.refreshToken, RENEWAL)).ok).toBe(true);
+    }
+  );
+});
+
 describe("a consent is begun only on the consent page's own request", () => {
   it("refuses a GET, and records nothing", async () => {
     const { passes, store } = setup();
@@ -1003,6 +1263,7 @@ describe("registering a door's address", () => {
     const audiences = aiAppAudiences();
     return createAiAppPasses({
       plugin: PLUGIN,
+      aiAccess: aiOn,
       credentials: () => service,
       currentSession: async () => ({ id: "u1", sessionEpoch: 0 }),
       verifyCsrf: async () => ({ valid: true }),
