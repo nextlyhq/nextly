@@ -250,6 +250,20 @@ describe("an answer made of entries", () => {
     expect(detailed.text).not.toContain("This is the concise answer");
   });
 
+  it("keeps what is said of an entry's draft in the concise answer", async () => {
+    const { call } = await connect([{ ...POST, _draft: "waiting" }]);
+    const { data } = await call("find_entries", FIND);
+    expect(data.items).toEqual([
+      {
+        id: "p1",
+        title: "Spring",
+        slug: "spring",
+        status: "published",
+        _draft: "waiting",
+      },
+    ]);
+  });
+
   it("gives exactly the fields a list call chose, in either format", async () => {
     const { call } = await connect();
     for (const format of ["concise", "detailed"]) {

@@ -656,6 +656,7 @@ exports[`plugin-sdk public export surface > \`./testing\` surface is unchanged 1
   "runWidgetLoad (value)",
   "takeAbortedTransactionSightings (value)",
   "undeclaredPluginRoutes (value)",
+  "untilSomeoneWaitsOnALock (value)",
 ]
 `;
 
@@ -781,6 +782,7 @@ exports[`plugin-sdk public export surface > \`.\` (index) surface is unchanged 1
   "FRAMEWORK_CRAWL_EXCLUSIONS (value)",
   "FieldAdminOptions (type)",
   "FieldConfig (type)",
+  "FieldPartsCheck (type)",
   "FieldRewriteCopy (type)",
   "FieldRewriteRequest (type)",
   "FieldRewriteResult (type)",
@@ -1197,6 +1199,7 @@ exports[`plugin-sdk public export surface > \`.\` (index) surface is unchanged 1
   "entryIdTag (value)",
   "extractFieldGroupReferences (value)",
   "failRenderWhenUnavailable (value)",
+  "fieldPartsHaveEditRules (value)",
   "firstFreeCopyValue (value)",
   "formatWidgetChange (value)",
   "formatWidgetNumber (value)",

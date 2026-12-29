@@ -328,6 +328,7 @@ import {
   setPaletteOpen,
 } from "@admin/components/shared/command-palette/palette-store";
 
+import { useDashboardPins } from "@admin/hooks/queries/useDashboardPins";
 import { useRecentItems } from "@admin/hooks/queries/useRecentItems";
 
 import { ContentPanel } from "../ContentPanel";
@@ -485,10 +486,11 @@ describe("ContentPanel — Waiting for my review", () => {
   it("holds its headings back while the review scope is on its way, then draws the link above them in one go", async () => {
     // The headings first and the link a moment later moved every heading down
     // by the link's height: the panel keeps its neutral rows until both are known.
-    // The preferences and the recent items are known before the panel draws,
-    // so its neutral rows here wait on the review scope alone.
+    // The preferences, the recent items and the pins are known before the
+    // panel draws, so its neutral rows here wait on the review scope alone.
     await preferencesKnown();
     await recentKnown();
+    await pinsKnown();
     scope.reviews = true;
     scope.pending = true;
     const { rerender } = render(<Panel />);
@@ -1066,7 +1068,65 @@ function pinsRead(
   );
 }
 
+/** Settle the person's pins read, with none, before the panel draws. */
+async function pinsKnown(): Promise<void> {
+  pinsRead([]);
+  const { result, unmount } = renderHook(() => useDashboardPins(), {
+    wrapper: ({ children }: { children: React.ReactNode }) => (
+      <QueryClientProvider client={client}>{children}</QueryClientProvider>
+    ),
+  });
+  await waitFor(() => expect(result.current.isPending).toBe(false));
+  unmount();
+}
+
 describe("ContentPanel — Pinned", () => {
+  it("holds its headings back while the pins are on their way, then draws Pinned above them in one go", async () => {
+    // The headings first and Pinned a moment later moved every heading down,
+    // and took the pinned rows out of the groups the reader was looking at.
+    await preferencesKnown();
+    await recentKnown();
+    pinsRead([{ targetType: "collection-list", targetSlug: "posts" }]);
+    const answered = api.get.getMockImplementation();
+    let letThePinsCome = () => {};
+    const held = new Promise<void>(resolve => {
+      letThePinsCome = resolve;
+    });
+    api.get.mockImplementation(async path => {
+      if (path === "/dashboard/pins") await held;
+      return answered?.(path);
+    });
+    const drawn: string[][] = [];
+    render(<Panel />);
+    const watcher = new MutationObserver(() => drawn.push(outline()));
+    watcher.observe(document.body, { childList: true, subtree: true });
+
+    await waitFor(() =>
+      expect(api.get).toHaveBeenCalledWith("/dashboard/pins")
+    );
+    await act(async () => {
+      await new Promise(resolve => setTimeout(resolve, 20));
+    });
+    expect(outline()).toEqual([]);
+    expect(ghostRows().length).toBeGreaterThan(0);
+
+    await act(async () => letThePinsCome());
+    const settled = [
+      "Posts",
+      "Collections 1",
+      "Authors",
+      "Singles 2",
+      "Footer Single",
+      "Homepage Single",
+    ];
+    await waitFor(() => expect(outline()).toEqual(settled));
+    watcher.disconnect();
+    // Nothing was drawn on the way but the neutral rows and the whole panel.
+    expect(drawn.filter(rows => rows.length > 0)).toEqual(
+      drawn.filter(rows => rows.length > 0).map(() => settled)
+    );
+  });
+
   it("draws Pinned in the order the person pinned, and each pinned item not again in its group", async () => {
     // Newest first, as the server answers: Homepage was pinned after Posts.
     pinsRead([

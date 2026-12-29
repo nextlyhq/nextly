@@ -67,13 +67,13 @@ const MENU: RememberedMenu = {
 };
 
 /** Drawn as a fresh tab draws it: a new query cache, nothing answered yet. */
-function draw(menu: RememberedMenu = MENU) {
+function draw(menu: RememberedMenu = MENU, pathname = "/admin") {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   });
   return render(
     <QueryClientProvider client={client}>
-      <RememberedContentBody menu={menu} pathname="/admin" />
+      <RememberedContentBody menu={menu} pathname={pathname} />
     </QueryClientProvider>
   );
 }
@@ -191,6 +191,21 @@ describe("RememberedContentBody", () => {
       "aria-expanded",
       "false"
     );
+  });
+
+  it.each([
+    ["a document's editor", "/admin/collections/posts/e1", 1],
+    // Before the site's plugins are known, so the view itself isn't yet.
+    [
+      "a document's view of a plugin's",
+      "/admin/collections/pages/e1/builder",
+      1,
+    ],
+    ["a list", "/admin/collections/posts", 0],
+  ])("holds Recent's room for %s, on a first visit", (_, pathname, rows) => {
+    draw(MENU, pathname);
+
+    expect(screen.queryAllByTestId("panel-ghost-row")).toHaveLength(rows);
   });
 
   it("draws no heading for a kind the panel did not show", () => {

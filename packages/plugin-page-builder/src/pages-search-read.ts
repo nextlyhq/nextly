@@ -655,9 +655,8 @@ async function withStates(
  * publish after now. Only ids are selected, and the ids already bound the read.
  *
  * Nothing is kept when the read fails: the state is a label, never worth the
- * list. Core refuses `_inRelease` to a caller who may not read releases, and
- * that refusal is an answer, not a fault: such a caller is told nothing about
- * a release. Any other failure is told to the operator.
+ * list. A refusal is core's answer, which the shared read takes as "none";
+ * any other failure is told to the operator.
  */
 async function idsMatching(
   source: PageCollection,
@@ -666,7 +665,8 @@ async function idsMatching(
   reads: PagesSearchReads
 ): Promise<ReadonlySet<string>> {
   try {
-    // The shared read, which the template preview's list asks too.
+    // The shared read, which the Layout choices and the template preview's
+    // list ask too.
     return await idsKeptByWorkflowKey(
       async args => await reads.find(args),
       source.slug,
@@ -674,17 +674,12 @@ async function idsMatching(
       key
     );
   } catch (error) {
-    const refused =
-      key === IN_RELEASE_KEY &&
-      (NextlyError.isValidation(error) || NextlyError.isForbidden(error));
-    if (!refused) {
-      reads.warn("[page-builder] A pages search left out where pages stand.", {
-        collection: source.slug,
-        filter: key,
-        code: NextlyError.is(error) ? error.code : undefined,
-        error: error instanceof Error ? error.message : String(error),
-      });
-    }
+    reads.warn("[page-builder] A pages search left out where pages stand.", {
+      collection: source.slug,
+      filter: key,
+      code: NextlyError.is(error) ? error.code : undefined,
+      error: error instanceof Error ? error.message : String(error),
+    });
     return new Set();
   }
 }

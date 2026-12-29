@@ -19,7 +19,7 @@ import {
   type TestDialect,
   type TestNextly,
 } from "../../../plugins/test-nextly";
-import { untilSomeoneWaitsOnALock } from "./helpers/lock-wait";
+import { untilSomeoneWaitsOnALock } from "../../../plugins/lock-wait";
 import {
   pinnedVersionNos,
   registerVersionPinHolder,
@@ -251,7 +251,7 @@ describe.each(getConfiguredTestDialects())(
           });
 
         try {
-          await untilSomeoneWaitsOnALock(current!.adapter, dialect);
+          await untilSomeoneWaitsOnALock(current!);
         } finally {
           release();
         }
@@ -303,7 +303,7 @@ describe.each(getConfiguredTestDialects())(
           });
 
         try {
-          await untilSomeoneWaitsOnALock(current!.adapter, dialect);
+          await untilSomeoneWaitsOnALock(current!);
         } finally {
           finish();
         }
@@ -353,7 +353,7 @@ describe.each(getConfiguredTestDialects())(
           );
 
         try {
-          await untilSomeoneWaitsOnALock(current!.adapter, dialect);
+          await untilSomeoneWaitsOnALock(current!);
         } finally {
           finish();
         }
@@ -405,7 +405,7 @@ describe.each(getConfiguredTestDialects())(
           );
 
         try {
-          await untilSomeoneWaitsOnALock(current!.adapter, dialect);
+          await untilSomeoneWaitsOnALock(current!);
         } finally {
           finish();
         }
@@ -476,7 +476,7 @@ describe.each(getConfiguredTestDialects())(
         .getService("collectionRegistryService")
         .deleteCollection("notes", { force: true });
       try {
-        await untilSomeoneWaitsOnALock(current!.adapter, dialect);
+        await untilSomeoneWaitsOnALock(current!);
       } finally {
         finish();
       }
