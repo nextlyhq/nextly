@@ -1205,7 +1205,9 @@ export type {
  * For a page the plugin declares with `frame: "solo"`, which is drawn outside
  * the admin's rail, panel and top bar. The frame draws the page's `main`, so
  * inside the admin's own frame the page would have two. It draws no heading:
- * the page draws its own `h1` first in the card.
+ * the page draws its own `h1` first in the card. `children` may be a function,
+ * told the site's name and the person's display name. With `nextPersonOpens`,
+ * a path inside the admin, the bar lets another person sign in and begin there.
  */
 export { ApprovalFrame } from "@nextlyhq/admin/kit/plugin-parts";
 export type { ApprovalFrameProps } from "@nextlyhq/admin/kit/plugin-parts";

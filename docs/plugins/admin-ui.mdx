@@ -535,6 +535,12 @@ export function AllowPage() {
 
 - The page is still signed in, and still asks its `requiredPermission`. A visitor who isn't
   signed in signs in first and comes back to it.
+- To say the site's name or the person's in your own words, give `ApprovalFrame` a function:
+  `{({ site, personName }) => <h1>Allow this app on {site}?</h1>}`. `personName` is `null` for
+  someone without a name, and until it is known.
+- `nextPersonOpens` takes a path inside the admin, such as your page's own address. The bar then
+  asks "Not Sara?" beside who is signed in, which signs them out and opens that path for the next
+  person.
 - `ApprovalFrame` draws the page's `main`, so use it only on a page declared `frame: "solo"`.
   It draws no heading: put the page's own `h1` first.
 - `frame` is for a plugin's own pages. A page hosted in Settings is always drawn there.
