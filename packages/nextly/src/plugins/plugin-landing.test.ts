@@ -77,10 +77,10 @@ describe("resolvePluginLanding", () => {
       href: own,
     });
     expect(
-      resolvePluginSettingsPage(
-        { ...plugin, admin: { settingsPage: own } } as PluginDefinition,
-        undefined
-      )
+      resolvePluginSettingsPage({
+        ...plugin,
+        admin: { settingsPage: own },
+      } as PluginDefinition)
     ).toEqual({ kind: "resolved", href: own });
     // Neither address answers for the other's pages.
     for (const wrong of [
