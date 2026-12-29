@@ -56,6 +56,8 @@ nextly posts list --where '{"title":{"contains":"menu"}}' --sort title
 nextly posts list --status draft --fields id,title
 ```
 
+An entry with a draft waiting that you can read is marked `published, draft waiting`; `content get` with `--draft` shows it. Each entry with a draft waiting is read once more, so where many have one, `--all` takes longer: up to 1,000 more reads, five at a time.
+
 Go on while there is a next page: a page can hold fewer entries than its limit, or none, before the list ends. A page over 64 KB stops early, after a whole entry, and says so. An entry added or removed between two pages moves those after it by one.
 
 With `--json`, `result` is `{ items, meta }`. `meta.next` is the cursor for the next page, or `null` on the last, and `meta.total` the count, or `null` where not everything could be counted.
