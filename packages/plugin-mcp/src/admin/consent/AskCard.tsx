@@ -37,6 +37,39 @@ const CantAllow = (): JSX.Element => (
   </Warning>
 );
 
+/** "Allow", never focused for the person. */
+function Allow({
+  waits,
+  problemId,
+  sending,
+  onAllow,
+}: {
+  /** Whether a choice is missing. */
+  waits: boolean;
+  /** Names the line that says which one. */
+  problemId: string;
+  sending: Decision | null;
+  onAllow: () => void;
+}): JSX.Element {
+  return (
+    <Button
+      type="button"
+      className={`${BUTTON} aria-disabled:opacity-50`}
+      disabled={sending !== null}
+      aria-busy={sending?.allow === true}
+      // Not disabled while a choice is missing: it stays reachable, and says
+      // what it waits for.
+      aria-disabled={waits || undefined}
+      aria-describedby={waits ? problemId : undefined}
+      onClick={() => {
+        if (!waits) onAllow();
+      }}
+    >
+      Allow
+    </Button>
+  );
+}
+
 export function AskCard({
   answer,
   choice,
@@ -119,7 +152,6 @@ export function AskCard({
       </>
     );
   }
-  const waits = contentProblem(chosen, mostContent) !== null;
   return (
     <>
       {asks}
@@ -144,26 +176,18 @@ export function AskCard({
         >
           {deny("Don’t allow")}
           {mayAllow ? (
-            <Button
-              type="button"
-              className={`${BUTTON} aria-disabled:opacity-50`}
-              disabled={sending !== null}
-              aria-busy={sending?.allow === true}
-              // Not disabled while a choice is missing: it stays reachable, and
-              // says what it waits for.
-              aria-disabled={waits || undefined}
-              aria-describedby={waits ? problemId : undefined}
-              onClick={() => {
-                if (waits) return;
+            <Allow
+              waits={contentProblem(chosen, mostContent) !== null}
+              problemId={problemId}
+              sending={sending}
+              onAllow={() => {
                 // In the order they were shown.
                 const collections = content
                   .map(({ slug }) => slug)
                   .filter(slug => chosen.has(slug));
                 onDecide({ allow: true, ceiling: { level, collections } });
               }}
-            >
-              Allow
-            </Button>
+            />
           ) : null}
         </div>
         <p className={QUIET}>{words.LASTS}</p>

@@ -15,7 +15,7 @@ export const FRAMING_DOCS =
  * A name in quotation marks. Double marks of its own become single ones, so it
  * can't close the pair and go on in the page's voice.
  */
-export const quoted = (name: string): string =>
+const quoted = (name: string): string =>
   `“${name.replace(/["“”„‟«»＂″‶〝〞〟❝❞]/g, "’")}”`;
 
 export const wantsToConnect = (app: string, site: string): string =>

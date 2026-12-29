@@ -47,7 +47,7 @@ function allowNoOther(sources: readonly string[]): boolean {
 }
 
 /** Whether a page sent with `headers` can be framed by this site alone. */
-export function shutsOtherSitesOut(headers: Headers): boolean {
+function shutsOtherSitesOut(headers: Headers): boolean {
   const ancestors = (headers.get("content-security-policy") ?? "")
     .split(",")
     .map(frameAncestorsOf)

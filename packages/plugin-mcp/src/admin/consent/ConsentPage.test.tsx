@@ -6,7 +6,14 @@
  * answers are the server's own shapes, and its bar and card stand in for
  * core's, which has tests of its own.
  */
-import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -108,11 +115,19 @@ afterEach(() => {
   sdk.person = "Sara Malik";
 });
 
-/** Open the page with the site answering `answer`, and wait for its heading. */
+/** Wait until a card is open: its heading is there, and has taken focus. */
+const cardOpened = () =>
+  waitFor(() =>
+    expect(document.activeElement).toBe(
+      screen.getByRole("heading", { level: 1 })
+    )
+  );
+
+/** Open the page with the site answering `answer`, and wait for its card. */
 async function open(answer: AskAnswer | ReturnAnswer = asks()): Promise<void> {
   sdk.read.mockResolvedValue(answer);
   render(<ConsentPage />);
-  await screen.findByRole("heading", { level: 1 });
+  await cardOpened();
 }
 
 const button = (name: string) => screen.getByRole("button", { name });
@@ -329,7 +344,7 @@ describe("what it may do", () => {
       const only = { levels: ["read"], draftsWithheld } as const;
       sdk.read.mockResolvedValue(asks(only));
       const first = render(<ConsentPage />);
-      await screen.findByRole("heading", { level: 1 });
+      await cardOpened();
       expect(screen.queryByRole("radio")).toBeNull();
       expect(
         screen.getByRole("group", { name: "What Claude may do" })
@@ -821,7 +836,7 @@ describe("a request that can't go on", () => {
   async function openRefused(error: unknown): Promise<void> {
     sdk.read.mockRejectedValue(error);
     render(<ConsentPage />);
-    await screen.findByRole("heading", { level: 1 });
+    await cardOpened();
   }
 
   const CLOSED = "MCP_SIGN_IN_CLOSED";
