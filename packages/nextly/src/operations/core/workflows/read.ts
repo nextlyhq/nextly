@@ -80,21 +80,27 @@ export async function getWorkflow(
   return asJson(found);
 }
 
+/** The document `input` names, by either of its two ways: its schema lets no other through. */
+function documentOf(
+  input: WorkflowStatusInput
+): NonNullable<WorkflowStatusInput["document"]> {
+  if (input.document !== undefined) return input.document;
+  const { collection = "", single, id = "" } = input;
+  return single === undefined ? { collection, id } : { single };
+}
+
 /** Reads where the entry or Single `input` names stands in review. */
 export async function getReviewState(
   context: OperationContext,
   input: WorkflowStatusInput
 ): Promise<WorkflowStatusOutput> {
   const workflows = workflowsOf(context);
-  const { collection = "", single, id = "" } = input;
+  const document = documentOf(input);
   const found = await orNotFound(
-    single === undefined
-      ? `\`${collection}\` has no entry with this ID that you may read.`
-      : `There is no Single \`${single}\` that you may read.`,
-    () =>
-      workflows.reviewState({
-        document: single === undefined ? { collection, id } : { single },
-      })
+    "single" in document
+      ? `There is no Single \`${document.single}\` that you may read.`
+      : `\`${document.collection}\` has no entry with this ID that you may read.`,
+    () => workflows.reviewState({ document })
   );
   return asJson(found);
 }

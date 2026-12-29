@@ -449,6 +449,10 @@ describe.each(getConfiguredTestDialects())(
             await run(rae, "workflows.status", document)
           );
           expect(read.parts[0].stage).toBe("legal");
+          // Handed over whole, as the list gave it, it is the same document.
+          expect(
+            answered(await run(rae, "workflows.status", { document }))
+          ).toEqual(read);
         }
       });
 

@@ -19,43 +19,82 @@ const WAITING_PAGE_MOST = 100;
 
 const SLUG = z.string().min(1).max(200);
 
-/** A collection or a Single, by its slug. */
-const ENTITY = {
-  collection: SLUG.optional().describe("The collection, by its slug"),
-  single: SLUG.optional().describe("The Single, by its slug"),
-};
-
-/** Refuses an input that names no collection or Single, or both. */
-function namesOne(
+/** Refuses an input that names both a collection and a Single. */
+function namesNotBoth(
   input: { collection?: string; single?: string },
   issues: z.RefinementCtx
 ): void {
-  if ((input.collection === undefined) !== (input.single === undefined)) return;
+  if (input.collection === undefined || input.single === undefined) return;
   issues.addIssue({
     code: "custom",
-    path: [input.collection === undefined ? "collection" : "single"],
-    message:
-      input.collection === undefined
-        ? "is needed, unless single names a Single"
-        : "can't be given with collection: name one of the two",
+    path: ["single"],
+    message: "can't be given with collection: name one of the two",
   });
 }
 
 export const WORKFLOW_GET_INPUT = z
-  .object(ENTITY)
-  .strict()
-  .superRefine(namesOne);
-
-export type WorkflowGetInput = z.infer<typeof WORKFLOW_GET_INPUT>;
-
-export const WORKFLOW_STATUS_INPUT = z
   .object({
-    ...ENTITY,
-    id: SLUG.optional().describe("The entry's ID, for a collection"),
+    collection: SLUG.optional().describe("A collection's slug"),
+    single: SLUG.optional().describe("A Single's slug"),
   })
   .strict()
   .superRefine((input, issues) => {
-    namesOne(input, issues);
+    namesNotBoth(input, issues);
+    if (input.collection === undefined && input.single === undefined) {
+      issues.addIssue({
+        code: "custom",
+        path: ["collection"],
+        message: "is needed, unless single names a Single",
+      });
+    }
+  });
+
+export type WorkflowGetInput = z.infer<typeof WORKFLOW_GET_INPUT>;
+
+/** A document in one value, as the waiting list names each: an entry, or a Single. */
+const DOCUMENT = z
+  .union([
+    z
+      .object({
+        collection: SLUG.describe("The collection's slug"),
+        id: SLUG.describe("The entry's id"),
+      })
+      .strict(),
+    z.object({ single: SLUG.describe("The Single's slug") }).strict(),
+  ])
+  .describe(
+    "The document: `{ collection, id }` for an entry, `{ single }` for a Single"
+  );
+
+/**
+ * The document asked about, named one of two ways: by `collection` and `id`, or `single`, as a
+ * command types it; or whole, as `document`, as the waiting list hands it over.
+ */
+export const WORKFLOW_STATUS_INPUT = z
+  .object({
+    collection: SLUG.optional().describe("The collection, by its slug"),
+    single: SLUG.optional().describe("The Single, by its slug"),
+    id: SLUG.optional().describe("The entry's ID, for a collection"),
+    document: DOCUMENT.optional(),
+  })
+  .strict()
+  .superRefine((input, issues) => {
+    const words = (["collection", "single", "id"] as const).filter(
+      name => input[name] !== undefined
+    );
+    if (input.document !== undefined || words.length === 0) {
+      if (input.document !== undefined && words.length === 0) return;
+      issues.addIssue({
+        code: "custom",
+        path: ["document"],
+        message:
+          words.length === 0
+            ? "is not named: give an entry's collection and ID, or a Single"
+            : "can't be given with collection, single or id: name the document once",
+      });
+      return;
+    }
+    namesNotBoth(input, issues);
     if (input.collection !== undefined && input.id === undefined) {
       issues.addIssue({
         code: "custom",
@@ -119,10 +158,21 @@ export type WorkflowGetOutput = z.infer<typeof WORKFLOW_GET_OUTPUT>;
 
 /** Whom a part waits for: a person, or everyone holding one of some roles. */
 const WAITING_FOR = z
+  .union([
+    z.looseObject({ kind: z.literal("user"), name: z.string().nullable() }),
+    z.looseObject({
+      kind: z.literal("roles"),
+      roles: z.array(z.looseObject({ name: z.string().nullable() })),
+    }),
+  ])
+  .nullable();
+
+/** A part's latest move: its kind, when, the stage it moved into, and more where it is told. */
+const LAST_MOVE = z
   .looseObject({
     kind: z.string(),
-    name: z.string().nullish(),
-    roles: z.array(z.looseObject({ name: z.string().nullable() })).optional(),
+    at: z.string(),
+    to: z.string().nullable(),
   })
   .nullable();
 
@@ -147,11 +197,15 @@ export const WORKFLOW_STATUS_OUTPUT = z.looseObject({
           z.looseObject({
             name: z.string(),
             label: z.string(),
+            kind: z.string(),
+            to: z.string(),
+            commentRequired: z.boolean(),
             mayTake: z.boolean(),
           })
         ),
         waitingFor: WAITING_FOR,
         dueAt: z.string().nullable(),
+        lastMove: LAST_MOVE,
       })
     )
     .describe("Each part you may read, where it stands"),
@@ -174,6 +228,7 @@ export const WAITING_LIST_OUTPUT = z.object({
       waitingFor: WAITING_FOR,
       enteredAt: z.string(),
       dueAt: z.string().nullable(),
+      lastMove: LAST_MOVE,
     })
   ),
   meta: LIST_PAGE_META,

@@ -29,11 +29,12 @@ function partName(part: string | null, alone: boolean): string {
 
 /** Whom a part waits for, or undefined where it waits for no one with a name. */
 function waitsFor(waiting: Part["waitingFor"]): string | undefined {
+  if (waiting === null) return undefined;
   const names =
-    waiting?.roles === undefined
-      ? [waiting?.name]
+    waiting.kind === "user"
+      ? [waiting.name]
       : waiting.roles.map(role => role.name);
-  const known = names.filter(name => typeof name === "string");
+  const known = names.filter(name => name !== null);
   return known.length === 0 ? undefined : printable(known.join(", "));
 }
 

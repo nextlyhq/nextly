@@ -213,6 +213,12 @@ describe("what a read of review state takes", () => {
     [{ collection: "posts" }, false],
     [{ single: "banner", id: "p1" }, false],
     [{ id: "p1" }, false],
+    [{}, false],
+    [{ document: { collection: "posts", id: "p1" } }, true],
+    [{ document: { single: "banner" } }, true],
+    [{ document: { collection: "posts" } }, false],
+    [{ document: { single: "banner" }, single: "banner" }, false],
+    [{ document: { single: "banner", overrideAccess: true } }, false],
   ])("status: %j is taken: %s", (input, taken) => {
     expect(WORKFLOW_STATUS_INPUT.safeParse(input).success).toBe(taken);
   });
