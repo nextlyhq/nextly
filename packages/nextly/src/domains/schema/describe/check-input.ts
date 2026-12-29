@@ -40,6 +40,11 @@ import { isValidLocale } from "../../i18n/resolve-locale";
 import { singleEditable } from "../../singles/services/single-document-access";
 
 import { openedSource } from "./describe-source";
+import {
+  readTexts,
+  type ChangedText,
+  type RichTextToChange,
+} from "./given-texts";
 import type { EntryChanged, LinkGiven } from "./input-judging";
 import { MEDIA } from "./input-links";
 import type { InputProblem } from "./input-places";
@@ -57,6 +62,8 @@ export type CheckedInput =
        */
       readonly data: Record<string, unknown>;
       readonly problems: readonly InputProblem[];
+      /** What became of each rich text that was given as Markdown or changed in part. */
+      readonly texts: readonly ChangedText[];
     }
   /** No such source, or one the caller may read nothing of. */
   | { readonly kind: "no-such-source" }
@@ -74,6 +81,8 @@ export interface InputToCheck {
   readonly id?: string;
   readonly locale?: string;
   readonly removeRows?: readonly string[];
+  /** Changes of rich texts, by the path of each. */
+  readonly richText?: Readonly<Record<string, RichTextToChange>>;
 }
 
 /** How many links one lookup asks about. */
@@ -260,12 +269,21 @@ export async function checkInput(input: InputToCheck): Promise<CheckedInput> {
       ...(input.id === undefined ? {} : { entryId: input.id }),
     }));
   // Judged against the fields the caller is told of, which are those shown in every language.
+  const read = await inReadLanguage(undefined, () =>
+    readTexts({
+      fields: input.data,
+      richText: input.richText ?? {},
+      entry: entry?.seen ?? {},
+      top: opened.top,
+      readable: opened.asked.readable,
+    })
+  );
   const { data, links, problems } = await inReadLanguage(undefined, () =>
     judgeInput({
       ...source,
       top: opened.top,
       asked: opened.asked,
-      given: input.data,
+      given: read.fields,
       locale,
       removeRows: input.removeRows ?? [],
       keepsDraft,
@@ -274,11 +292,15 @@ export async function checkInput(input: InputToCheck): Promise<CheckedInput> {
     })
   );
   const dead = await deadLinks(links, input);
+  // A text that can't be used was left out, and is not missing besides.
+  const unread = new Set(read.problems.map(({ path }) => path));
   return {
     kind: "checked",
     data,
+    texts: read.texts,
     problems: [
-      ...problems,
+      ...read.problems,
+      ...read.placesGiven(problems.filter(({ path }) => !unread.has(path))),
       ...dead.map(({ path, id, needs }) => ({
         path,
         code: "LINK_NOT_FOUND",

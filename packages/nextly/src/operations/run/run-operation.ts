@@ -80,6 +80,7 @@ import type {
   ApprovalRequestRef,
 } from "./approval";
 import { makePlan } from "./plan";
+import { isRefusal } from "./refusal";
 import { boundedSite } from "./site-boundary";
 import {
   RUN_EXIT_CODES,
@@ -205,6 +206,13 @@ function requestProblem(
   return undefined;
 }
 
+/** How a run ends that its operation's own code ended with `error`: refused where that says so. */
+const endedBy = (
+  error: unknown,
+  plan: OperationPlan | null = null
+): OperationRunOutcome =>
+  ended(isRefusal(error) ? "refused" : "failed", { error, ...withPlan(plan) });
+
 /**
  * The plan for this run, or null for an operation that makes none (a plain
  * read); or the failure that stopped planning.
@@ -220,13 +228,13 @@ async function planFor(
   try {
     // Inside the `try`: a door's handle that can't be read ends the plan as
     // a failure, never as a throw out of the run.
-    phase = inPhase(context, "plan");
+    phase = inPhase(context, "plan", op);
     const draft = await op.plan(phase.context, input);
     const plan = makePlan(op, input, draft);
     made.latest = plan;
     return { plan };
   } catch (error) {
-    return { outcome: ended("failed", { error }) };
+    return { outcome: endedBy(error) };
   } finally {
     await phase?.close();
   }
@@ -388,7 +396,8 @@ const NOTHING_HELD = (): Promise<undefined> => Promise.resolve(undefined);
  */
 function inPhase<C extends OperationContext>(
   given: C,
-  phase: "plan" | "run"
+  phase: "plan" | "run",
+  op: Pick<RunnableOperation, "savesDraftsOnly">
 ): Phase<C> {
   // A plan reads only: the runs and approval requests it is given can be read, never steered or
   // withdrawn.
@@ -402,6 +411,7 @@ function inPhase<C extends OperationContext>(
     phase,
     access: context.access,
     ...(plan?.version === undefined ? {} : { version: plan.version }),
+    ...(op.savesDraftsOnly === true ? { savesDraftsOnly: true } : {}),
   });
   return { context: { ...context, site: handle.site }, close: handle.close };
 }
@@ -905,7 +915,7 @@ async function ranToEnd(
   try {
     // Inside the `try`, as for the plan: a handle that can't be read ends
     // the run as a failure, with its plan.
-    phase = inPhase(withHandOver(op, context, sink), "run");
+    phase = inPhase(withHandOver(op, context, sink), "run", op);
     ran = { threw: false, result: await op.run(phase.context, input) };
   } catch (error) {
     ran = { threw: true, error };
@@ -921,9 +931,7 @@ async function ranToEnd(
       made
     );
   }
-  if (ran.threw) {
-    return ended("failed", { error: ran.error, ...withPlan(context.plan) });
-  }
+  if (ran.threw) return endedBy(ran.error, context.plan);
   if (op.long) {
     return startedRun(op, context, ran.result, dependencies);
   }

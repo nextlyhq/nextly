@@ -388,6 +388,16 @@ export type ConnectionsEndingPublicData = {
   failed: string[];
 };
 
+/**
+ * Beside what an error of a site's command door tells: the run ended as refused, with nothing
+ * changed, where its code alone (a stale entry) could be a run's that failed.
+ *
+ * @experimental
+ */
+export interface RunRefusedPublicData {
+  readonly runRefused: true;
+}
+
 export type PublicData =
   | ValidationPublicData
   | StartFailurePublicData
@@ -413,4 +423,5 @@ export type PublicData =
   | ProtocolVersionPublicData
   | ApprovalBlockedPublicData
   | PlanItemsPublicData
+  | RunRefusedPublicData
   | undefined;

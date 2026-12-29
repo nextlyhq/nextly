@@ -323,6 +323,13 @@ async function signedInTo(
   }
 }
 
+/** Whether a site's error says that the run ended as refused (`RunRefusedPublicData`). */
+function saysRunRefused(answer: SiteAnswer): boolean {
+  const { error } = answer.body as { error?: { data?: unknown } | null };
+  const data = error?.data as { runRefused?: unknown } | null | undefined;
+  return data?.runRefused === true;
+}
+
 /** The code of the error a site's answer carries, or null where it carries none. */
 function errorCodeOf(answer: SiteAnswer): string | null {
   const error = answer.body.error;
@@ -359,6 +366,7 @@ export function doorRefusal(saved: SavedSite, answer: SiteAnswer): CliError {
   return siteCallFailed(saved.url, answer.status, {
     code: code === null ? null : terminalText(code).slice(0, 64),
     message,
+    runRefused: saysRunRefused(answer),
   });
 }
 
@@ -619,13 +627,15 @@ export type SiteRunAnswer = z.output<typeof RunAnswerSchema>;
  * The exit code a refusal ending a run on a site ends with: 2 where
  * something named must be fixed or allowed first (a site not saved, not
  * signed in, AI access off, an operation not offered, no shared protocol
- * version, or the site's own refusal, its approval policy's included), 1
+ * version, or the site's own refusal, its approval policy's and one of the
+ * operation's own included), 1
  * where the run could not run.
  *
  * @experimental
  */
 export function siteRefusalExitCode(error: unknown): 1 | 2 {
   if (!(error instanceof CliError)) return 1;
+  if (error.logContext?.runRefused === true) return 2;
   return [
     "SITE_NOT_SAVED",
     "SITE_NOT_SIGNED_IN",

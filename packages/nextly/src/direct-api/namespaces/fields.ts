@@ -11,6 +11,7 @@
  */
 import type { CheckedInput } from "../../domains/schema/describe/check-input";
 import type { SourceDescription } from "../../domains/schema/describe/describe-source";
+import type { RichTextToChange } from "../../domains/schema/describe/given-texts";
 import { NextlyError } from "../../errors/nextly-error";
 import type { SourceEntity } from "../../runtime/routing/declared-fields";
 import type { FieldsCaller } from "../../runtime/routing/visitor-fields";
@@ -42,11 +43,19 @@ export type CheckFieldsArgs = DirectAPIConfig &
   ) & {
     /**
      * The fields to save, by name, and no others. A group takes the parts that change. A list
-     * takes its rows as they should be, a row it has as its `id` and the parts that change.
+     * takes its rows as they should be, a row it has as its `id` and the parts that change. A rich
+     * text is given as it is stored, or as text, which is read as Markdown.
      */
     data: Record<string, unknown>;
     /** The rows to remove, by their `id`: one left out of its list without this is a problem. */
     removeRows?: readonly string[];
+    /**
+     * Changes of rich texts that aren't among `data`, by the path of each as a read gives the entry
+     * (`body`, `rows[0].text`): the whole of one as `markdown`, or `edits` of its parts, and in
+     * `removeBlocks` the numbers of the blocks (a video, a gallery) it loses. Where `data` gives a
+     * list, a path counts its rows.
+     */
+    richText?: Readonly<Record<string, RichTextToChange>>;
   };
 
 /** @experimental */
@@ -67,7 +76,8 @@ export interface FieldsNamespace {
    * show it or hand it to an app.
    *
    * A field is judged against what `describe` tells the caller of, so one kept from them is
-   * answered as one that isn't there. Somebody who may read the entry and not save it is answered
+   * answered as one that isn't there. What a change of a rich text doesn't touch stays as it is
+   * stored, and `texts` in the answer names the looks a text lost. Somebody who may read the entry and not save it is answered
    * `not-allowed`. The save has the last word: hooks, a field's own `validate`, a value that is
    * taken already, the revision, a workflow's steps, and whether a value every language shares can
    * wait while another language is published, are asked there alone.
@@ -134,7 +144,7 @@ export function createFieldsNamespace(ctx: NextlyContext): FieldsNamespace {
       const source = namedSource(args);
       const caller = callerOf(args);
       if (caller === null) return { kind: "no-such-source" };
-      const { id, data, removeRows } = args;
+      const { id, data, removeRows, richText } = args;
       const { locale } = mergeConfig(ctx.defaultConfig, args);
       const { checkInput } = await import(
         "../../domains/schema/describe/check-input"
@@ -146,6 +156,7 @@ export function createFieldsNamespace(ctx: NextlyContext): FieldsNamespace {
         ...(id === undefined ? {} : { id }),
         ...(typeof locale === "string" ? { locale } : {}),
         ...(removeRows === undefined ? {} : { removeRows }),
+        ...(richText === undefined ? {} : { richText }),
       });
     },
   };

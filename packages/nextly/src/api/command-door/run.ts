@@ -530,13 +530,27 @@ export async function commandDoorCallOf(
  * names one, else as a refusal of the caller (`FORBIDDEN`'s status), its
  * code and message kept. A run refused before anything was changed asks the
  * caller to fix something named, which is what a 403 says; the command
- * line's own refusal codes name no HTTP status of their own.
+ * line's own refusal codes name no HTTP status of their own. One with a
+ * status says in its data that the run was refused, since a run that failed
+ * can end with the same code, and the command line ends with another exit code.
  *
  * @experimental
  */
 export function refusalOf(error: unknown): NextlyError {
   if (!NextlyError.is(error)) return NextlyError.forbidden();
-  if (Object.hasOwn(NEXTLY_ERROR_STATUS, error.code)) return error;
+  if (Object.hasOwn(NEXTLY_ERROR_STATUS, error.code)) {
+    return new NextlyError({
+      code: error.code,
+      publicMessage: error.publicMessage,
+      publicData: { ...error.publicData, runRefused: true },
+      statusCode: error.statusCode,
+      ...(error.messageKey === undefined
+        ? {}
+        : { messageKey: error.messageKey }),
+      logContext: error.logContext,
+      cause: error,
+    });
+  }
   return new NextlyError({
     code: error.code,
     publicMessage: error.publicMessage,

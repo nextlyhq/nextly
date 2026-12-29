@@ -226,7 +226,12 @@ export function siteOperationNotOffered(
 export function siteCallFailed(
   url: string,
   status: number | null,
-  answered: { code: string | null; message: string | null }
+  answered: {
+    code: string | null;
+    message: string | null;
+    /** Whether the site says the run ended as refused, with nothing changed. */
+    runRefused?: boolean;
+  }
 ): CliError {
   const host = siteHost(url);
   return new CliError("SITE_CALL_FAILED", {
@@ -242,7 +247,11 @@ export function siteCallFailed(
       status === null
         ? "Check the site's Activity log for the run before running it again."
         : "Do what the site's message says, then run the command again.",
-    context: { status, code: answered.code },
+    context: {
+      status,
+      code: answered.code,
+      ...(answered.runRefused === true ? { runRefused: true } : {}),
+    },
   });
 }
 

@@ -18,12 +18,7 @@ import { callerAccessGrants } from "../../../shared/lib/field-level-registry";
 
 import { judgedEntity } from "./complete-input";
 import type { Asked, Level } from "./describe-source";
-import {
-  problem,
-  type EntryChanged,
-  type Judging,
-  type LinkGiven,
-} from "./input-judging";
+import type { EntryChanged, Judging, LinkGiven } from "./input-judging";
 import type { InputProblem, Item } from "./input-places";
 import { askTheRules } from "./input-rules";
 import { askTheFields } from "./input-values";
@@ -86,12 +81,11 @@ export async function judgeInput(input: InputToJudge): Promise<JudgedInput> {
   await askTheFields(refused, judging);
   for (const [at, id] of input.removeRows.entries()) {
     if (judging.removed.has(id)) continue;
-    problem(
-      judging,
-      `removeRows[${at}]`,
-      "UNKNOWN_ROW",
-      `No list that was given has a row with the ID ${id} to remove. Give the list too, with the rows it keeps.`
-    );
+    judging.problems.push({
+      path: `removeRows[${at}]`,
+      code: "UNKNOWN_ROW",
+      message: `No list that was given has a row with the ID ${id} to remove. Give the list too, with the rows it keeps.`,
+    });
   }
   return { data, links: judging.links, problems: judging.problems };
 }

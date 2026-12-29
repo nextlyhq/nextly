@@ -1,22 +1,23 @@
 /**
  * The texts of an input, read into the fields to save.
  *
- * - Markdown becomes rich text wherever a rich text stands: a field of the entry, of a group, of a
- *   row and of an item of a field group; a row is read over the stored row of its ID, not its place;
+ * - text becomes rich text wherever a rich text stands: a field of the entry, of a group, of a row
+ *   and of an item of a field group; a row is read over the stored row of its ID, not its place;
+ * - a text is changed under its path as well, whole or in parts, all or none, and put among the
+ *   fields: among the rows that are given, or with every stored row by its ID;
  * - what a change doesn't touch stays the stored node, and what Markdown can't say is told;
- * - parts of a text are changed all or none, and put among the fields with every other row of the
- *   list by its ID;
- * - a block goes where it is named, by the field and its number;
- * - every problem is told at the place in the input it comes from, the row or the edit included,
- *   and so is one that a later check finds in what was put among the fields here;
+ * - a block goes only by its number;
+ * - a text has one way: given twice, whole and in part, or in no way is a problem;
+ * - every problem is told at the place in the input it comes from, and so is one that a later check
+ *   finds in what was put among the fields here;
  * - a field the person isn't told of is left as it was given, with no word about its text.
  */
 import { describe, expect, it } from "vitest";
 
-import type { Level } from "../../../../domains/schema/describe/describe-source";
 import { convertRichTextToMarkdown } from "../../../../shared/lib/rich-text-markdown";
+import type { Level } from "../describe-source";
 import { readTexts, type GivenTexts } from "../given-texts";
-import type { ContentItem } from "../input";
+import type { Item } from "../input-places";
 
 const text = (value: string, more: object = {}) => ({
   type: "text",
@@ -61,6 +62,16 @@ const RED = paragraph(text("See us", { style: "color: red" }));
 
 const body = { name: "body", type: "richText" };
 const quote = { name: "quote", type: "richText" };
+/** A field that takes one item, of either of two field groups. */
+const EITHER = {
+  name: "either",
+  type: "component",
+  components: ["card", "pull"],
+  fields: [
+    { name: "#card", type: "group", fields: [body] },
+    { name: "#pull", type: "group", fields: [quote] },
+  ],
+};
 const FIELDS = [
   { name: "title", type: "text" },
   body,
@@ -72,19 +83,10 @@ const FIELDS = [
     type: "repeater",
     fields: [body, { name: "n", type: "text" }],
   },
-  {
-    name: "zone",
-    type: "component",
-    components: ["card", "pull"],
-    repeatable: true,
-    fields: [
-      { name: "#card", type: "group", fields: [body] },
-      { name: "#pull", type: "group", fields: [quote] },
-    ],
-  },
+  { ...EITHER, name: "zone", repeatable: true },
 ];
 
-const ENTRY: ContentItem = {
+const ENTRY: Item = {
   id: "1",
   title: "Spring",
   body: document(paragraph(text("On Munday.")), VIDEO, RED),
@@ -110,9 +112,7 @@ const top: Level = {
 const read = (given: Partial<GivenTexts>) =>
   readTexts({
     fields: {},
-    edits: [],
-    removeBlocks: [],
-    asStored: false,
+    richText: {},
     entry: ENTRY,
     top,
     readable: path => Promise.resolve(path[0] !== "secret"),
@@ -122,11 +122,11 @@ const read = (given: Partial<GivenTexts>) =>
 const markdown = (value: unknown) => convertRichTextToMarkdown(value as never);
 const told = async (given: Partial<GivenTexts>) =>
   (await read(given)).problems.map(({ path, code }) => [path, code]);
-const edit = (field: string, find: string, replace: string) => ({
-  field,
-  find,
-  replace,
+const edits = (...pairs: [string, string][]) => ({
+  edits: pairs.map(([find, replace]) => ({ find, replace })),
 });
+/** Where the change of the text at `path` stands in the input. */
+const at = (path: string, part = "") => `richText["${path}"]${part}`;
 
 describe("a whole text among the fields", () => {
   it("is read wherever a rich text stands, over what is stored there", async () => {
@@ -151,19 +151,18 @@ describe("a whole text among the fields", () => {
     });
     // The stored nodes themselves, the colour Markdown can't say among them.
     expect(root.children.slice(1)).toEqual([VIDEO, RED]);
-    expect(markdown((fields.seo as ContentItem).intro)).toBe("**Warm.**");
-    const rows = fields.rows as ContentItem[];
+    expect(markdown((fields.seo as Item).intro)).toBe("**Warm.**");
+    const rows = fields.rows as Item[];
     expect(rows.map(row => markdown(row.body))).toEqual(["Second!", "New."]);
     expect(rows[0].id).toBe("r2");
-    const [pull, card] = fields.zone as ContentItem[];
+    const [pull, card] = fields.zone as Item[];
     expect(markdown(pull.quote)).toBe("Pulled.");
     expect(markdown(card.body)).toBe("Fresh.");
   });
 
   it("is told with what the change could not keep", async () => {
     const { texts } = await read({
-      fields: { body: "On Monday." },
-      removeBlocks: [{ field: "body", number: 1 }],
+      richText: { body: { markdown: "On Monday.", removeBlocks: [1] } },
     });
     expect(texts).toMatchObject([
       {
@@ -181,10 +180,7 @@ describe("a whole text among the fields", () => {
       body: null,
     });
     const stored = words("As it is.");
-    const { fields, problems } = await read({
-      fields: { body: stored },
-      asStored: true,
-    });
+    const { fields, problems } = await read({ fields: { body: stored } });
     expect(fields.body).toBe(stored);
     expect(problems).toEqual([]);
   });
@@ -193,20 +189,20 @@ describe("a whole text among the fields", () => {
     const { fields, problems } = await read({
       fields: {
         body: "no video",
+        // No text of any kind: the check of the fields says so.
         seo: { intro: 7 },
         rows: [{ id: "r1" }, { id: "r2", n: "x", body: "a\n\n<b>" }],
       },
     });
     expect(problems.map(({ path, code }) => [path, code])).toEqual([
-      ["fields.body", "TEXT_PLACEHOLDER"],
-      ["fields.seo.intro", "INVALID_TYPE"],
-      ["fields.rows[1].body", "TEXT_TAG"],
+      ["body", "TEXT_PLACEHOLDER"],
+      ["rows[1].body", "TEXT_TAG"],
     ]);
     expect(problems[0].message).toContain("Launch film");
-    expect(problems[0].needs).toContain('"field": "body"');
-    expect(problems[2].message).toMatch(/^Line 3: /);
+    expect(problems[0].needs).toContain('richText: {"body"');
+    expect(problems[1].message).toMatch(/^Line 3: /);
     expect(fields).toEqual({
-      seo: {},
+      seo: { intro: 7 },
       rows: [{ id: "r1" }, { id: "r2", n: "x" }],
     });
   });
@@ -222,33 +218,30 @@ describe("a whole text among the fields", () => {
           rows: [{ body: long }],
         },
       })
-    ).toEqual([["fields.rows[0].body", "TEXT_LIMIT"]]);
+    ).toEqual([["rows[0].body", "TEXT_LIMIT"]]);
   });
 
   it("is left as it was given where the person isn't told of the field", async () => {
+    const change = edits(["hush", "x"]);
     const { fields, problems, texts } = await read({
       fields: { secret: "<b>", nosuch: "<b>", extra: 1 },
-      edits: [edit("secret", "hush", "x"), edit("nosuch", "hush", "x")],
     });
     expect(fields).toEqual({ secret: "<b>", nosuch: "<b>", extra: 1 });
-    expect(texts).toEqual([]);
-    // Both alike: given twice, whatever stands there.
-    expect(new Set(problems.map(({ code }) => code)).size).toBe(1);
-    const alone = await read({
-      edits: [edit("secret", "hush", "x"), edit("nosuch", "hush", "x")],
-    });
+    expect([problems, texts]).toEqual([[], []]);
+    // By its path it is answered as one that isn't there, whatever stands there.
+    const alone = await read({ richText: { secret: change, nosuch: change } });
     const [kept, none] = alone.problems;
+    expect(kept.code).toBe("UNKNOWN_FIELD");
     expect({ ...kept, path: "" }).toEqual({ ...none, path: "" });
   });
 });
 
-describe("parts of a text", () => {
-  it("change it alone, one after another, and leave the rest the stored nodes", async () => {
+describe("a text by its path", () => {
+  it("is changed in parts alone, one after another, and the rest stays the stored nodes", async () => {
     const { fields, problems } = await read({
-      edits: [
-        edit("body", "Munday", "Monday"),
-        edit("body", "On Monday", "Come on Monday"),
-      ],
+      richText: {
+        body: edits(["Munday", "Monday"], ["On Monday", "Come on Monday"]),
+      },
     });
     expect(problems).toEqual([]);
     expect(Object.keys(fields)).toEqual(["body"]);
@@ -259,86 +252,153 @@ describe("parts of a text", () => {
     expect(root.children.slice(1)).toEqual([VIDEO, RED]);
   });
 
-  it("are put where the text stands, with every other row by its ID", async () => {
+  it("is put where it stands, with every other row by its ID", async () => {
     const { fields, problems } = await read({
-      edits: [
-        edit("seo.intro", "Hot", "Cold"),
-        edit("rows[1].body", "Second", "2nd"),
-        edit("rows[0].body", "First", "1st"),
-        edit("zone[1].quote", "Pull", "Push"),
-      ],
+      richText: {
+        "seo.intro": edits(["Hot", "Cold"]),
+        "rows[1].body": { markdown: "2nd." },
+        "rows[0].body": edits(["First", "1st"]),
+        "zone[1].quote": edits(["Pull", "Push"]),
+      },
     });
     expect(problems).toEqual([]);
-    expect(markdown((fields.seo as ContentItem).intro)).toBe("Cold.");
-    const rows = fields.rows as ContentItem[];
+    expect(markdown((fields.seo as Item).intro)).toBe("Cold.");
+    const rows = fields.rows as Item[];
     expect(rows.map(({ id }) => id)).toEqual(["r1", "r2"]);
     expect(rows.map(row => markdown(row.body))).toEqual(["1st.", "2nd."]);
     expect(rows[0]).not.toHaveProperty("n");
-    const zone = fields.zone as ContentItem[];
+    const zone = fields.zone as Item[];
     expect(zone[0]).toEqual({ id: "z1" });
     expect(markdown(zone[1].quote)).toBe("Push.");
   });
 
-  it("are all left undone where one can't be, each problem at its own edit", async () => {
+  it("is of the rows that are given, where they are, a new one among them", async () => {
+    const given = { rows: [{ id: "r2", n: "x" }, { n: "new" }] };
     const { fields, problems } = await read({
-      edits: [
-        edit("seo.intro", "Hot", "Cold"),
-        edit("body", "Munday", "Monday"),
-        edit("body", "nowhere", "x"),
-        edit("rows[0].body", "First.", "<b>"),
-      ],
+      fields: given,
+      richText: {
+        "rows[0].body": edits(["Second", "2nd"]),
+        "rows[1].body": { markdown: "Fresh." },
+      },
+    });
+    expect(problems).toEqual([]);
+    expect(
+      (fields.rows as Item[]).map(({ body: made, ...row }) => [
+        row,
+        markdown(made),
+      ])
+    ).toEqual([
+      [{ id: "r2", n: "x" }, "2nd."],
+      [{ n: "new" }, "Fresh."],
+    ]);
+    // What was given is left as it was.
+    expect(given).toEqual({ rows: [{ id: "r2", n: "x" }, { n: "new" }] });
+  });
+
+  it("is of the one item of a field that takes several, which a read gives as a list", async () => {
+    const { fields, problems } = await read({
+      top: { ...top, fields: [EITHER] },
+      entry: {
+        either: [{ id: "e1", _componentType: "pull", quote: words("Pull.") }],
+      },
+      richText: { "either[0].quote": edits(["Pull", "Push"]) },
+    });
+    expect(problems).toEqual([]);
+    expect(markdown((fields.either as Item).quote)).toBe("Push.");
+  });
+
+  it("is left undone where one part of it can't be made, told at that part", async () => {
+    const { fields, problems } = await read({
+      richText: {
+        "seo.intro": edits(["Hot", "Cold"]),
+        body: edits(["Munday", "Monday"], ["nowhere", "x"]),
+        "rows[0].body": edits(["First.", "<b>"]),
+        "rows[1].body": { markdown: "<b>" },
+      },
     });
     expect(problems.map(({ path, code }) => [path, code])).toEqual([
-      ["text_edits[2].find", "TEXT_FIND"],
-      ["text_edits[3]", "TEXT_TAG"],
+      [at("body", ".edits[1].find"), "TEXT_FIND"],
+      [at("rows[0].body"), "TEXT_TAG"],
+      [at("rows[1].body", ".markdown"), "TEXT_TAG"],
     ]);
-    expect(Object.keys(fields)).toEqual(["seo"]);
+    expect(fields).not.toHaveProperty("body");
   });
 
   it.each([
     ["title", "a field that is no rich text"],
     ["rows[7].body", "a row that isn't there"],
     ["rows.body", "a list without the row"],
+    ["seo[1].intro", "a row of what is no list"],
     ["body.x", "something in a text"],
     ["body[", "no path"],
     ["", "nothing"],
-  ])("are refused for %j, %s", async field => {
-    expect(await told({ edits: [edit(field, "a", "b")] })).toEqual([
-      ["text_edits[0].field", "UNKNOWN_FIELD"],
+  ])("is refused for %j, %s", async path => {
+    expect(await told({ richText: { [path]: edits(["a", "b"]) } })).toEqual([
+      [at(path), "UNKNOWN_FIELD"],
     ]);
   });
 
-  it("are refused where there is no text yet, and beside the same field given whole", async () => {
-    expect(await told({ edits: [edit("notes", "a", "b")] })).toEqual([
-      ["text_edits[0]", "TEXT_EMPTY"],
-    ]);
-    expect(
-      await told({
-        fields: { rows: [{ id: "r1" }, { id: "r2" }] },
-        edits: [edit("rows[0].body", "First", "1st")],
-      })
-    ).toEqual([["text_edits[0].field", "FIELD_GIVEN_TWICE"]]);
+  it("has one way: not among the fields too, nor in what they clear", async () => {
+    const body = edits(["Munday", "Monday"]);
+    const row = edits(["First", "1st"]);
+    const cases: [Item, string, object, [string, string][]][] = [
+      [{ body: words("New.") }, "body", body, []],
+      [{ body: null }, "body", body, []],
+      // Refused there, it is given all the same.
+      [{ body: "<b>" }, "body", body, [["body", "TEXT_TAG"]]],
+      [{ rows: [{ id: "r1", body: "x" }] }, "rows[0].body", row, []],
+      [{ seo: null }, "seo.intro", edits(["Hot", "x"]), []],
+    ];
+    for (const [fields, path, change, also] of cases) {
+      const answers = await told({
+        fields,
+        richText: { [path]: change } as never,
+      });
+      expect(answers).toEqual([...also, [at(path), "FIELD_GIVEN_TWICE"]]);
+    }
   });
 
-  it("are refused in a list whose rows have no IDs", async () => {
+  it("has one way: whole or in part, whatever comes from outside", async () => {
+    for (const change of [
+      { markdown: "x", edits: [] },
+      {},
+      null,
+      "x",
+      { markdown: 7 },
+      { edits: "x" },
+      { edits: [{ find: "x" }] },
+      { removeBlocks: ["1"] },
+    ]) {
+      expect(await told({ richText: { body: change } as never })).toEqual([
+        [at("body"), "INVALID_TYPE"],
+      ]);
+    }
+  });
+
+  it("can't be changed in part where there is none yet, nor in a list whose rows have no IDs", async () => {
+    expect(await told({ richText: { notes: edits(["a", "b"]) } })).toEqual([
+      [at("notes"), "TEXT_EMPTY"],
+    ]);
     expect(
       await told({
         entry: { ...ENTRY, rows: [{ body: words("First.") }] },
-        edits: [edit("rows[0].body", "First", "1st")],
+        richText: { "rows[0].body": edits(["First", "1st"]) },
       })
-    ).toEqual([["text_edits[0].field", "FIELD_NOT_SET_HERE"]]);
+    ).toEqual([[at("rows[0].body"), "FIELD_NOT_SET_HERE"]]);
   });
 });
 
 describe("a block to remove", () => {
-  const removeBlocks = [{ field: "body", number: 1 }];
-  const kinds = (fields: ContentItem) =>
+  const removeBlocks = [1];
+  const kinds = (fields: Item) =>
     (
       fields.body as { root: { children: { type: string }[] } }
     ).root.children.map(({ type }) => type);
 
   it("goes by its number alone, its line with it", async () => {
-    const { fields, problems, texts } = await read({ removeBlocks });
+    const { fields, problems, texts } = await read({
+      richText: { body: { removeBlocks } },
+    });
     expect(problems).toEqual([]);
     expect(kinds(fields)).toEqual(["paragraph", "paragraph"]);
     expect(texts[0].change.removed).toMatchObject([{ kind: "video" }]);
@@ -346,40 +406,26 @@ describe("a block to remove", () => {
 
   it("goes beside other changes, whether or not one of them takes its line out", async () => {
     const line = String(markdown(ENTRY.body)).split("\n\n")[1];
-    for (const edits of [
-      [edit("body", "Munday", "Monday")],
-      [edit("body", `${line}\n\n`, "")],
+    for (const change of [
+      edits(["Munday", "Monday"]),
+      edits([`${line}\n\n`, ""]),
     ]) {
-      const { fields, problems } = await read({ edits, removeBlocks });
+      const { fields, problems } = await read({
+        richText: { body: { ...change, removeBlocks } },
+      });
       expect(problems).toEqual([]);
       expect(kinds(fields)).toEqual(["paragraph", "paragraph"]);
     }
     // Taken out and not named, it is refused.
-    expect(await told({ edits: [edit("body", line, "")] })).toEqual([
-      ["text_edits[0]", "TEXT_PLACEHOLDER"],
+    expect(await told({ richText: { body: edits([line, ""]) } })).toEqual([
+      [at("body"), "TEXT_PLACEHOLDER"],
     ]);
   });
 
-  it("is refused at its own place where there is none", async () => {
+  it("is refused where there is none", async () => {
     expect(
-      await told({
-        removeBlocks: [
-          { field: "body", number: 1 },
-          { field: "body", number: 9 },
-          { field: "title", number: 1 },
-        ],
-      })
-    ).toEqual([
-      ["remove_blocks[2].field", "UNKNOWN_FIELD"],
-      ["remove_blocks[1].number", "TEXT_PLACEHOLDER"],
-    ]);
-    // Of a field that is given, and whose text isn't.
-    expect(
-      await told({
-        fields: { seo: {} },
-        removeBlocks: [{ field: "seo.intro", number: 1 }],
-      })
-    ).toEqual([["remove_blocks[0].field", "FIELD_GIVEN_TWICE"]]);
+      await told({ richText: { body: { removeBlocks: [1, 9] } } })
+    ).toEqual([[at("body"), "TEXT_PLACEHOLDER"]]);
   });
 });
 
@@ -387,23 +433,26 @@ describe("a problem a later check finds", () => {
   it("is told at the place in the input it comes from", async () => {
     const { placesGiven } = await read({
       fields: { title: "x", seo: { intro: "y" } },
-      edits: [
-        edit("body", "Munday", "Monday"),
-        edit("rows[1].body", "Second", "2nd"),
-      ],
+      richText: {
+        body: edits(["Munday", "Monday"]),
+        "rows[1].body": edits(["Second", "2nd"]),
+      },
     });
-    const at = (path: string) =>
+    const placed = (path: string) =>
       placesGiven([{ path, code: "X", message: "m", needs: "n" }])[0];
-    expect(at("title")).toEqual({
-      path: "fields.title",
+    expect(placed("title")).toEqual({
+      path: "title",
       code: "X",
       message: "m",
       needs: "n",
     });
-    expect(at("seo.intro").path).toBe("fields.seo.intro");
-    expect(at("body").path).toBe("text_edits[0].field");
-    expect(at("rows[1].body").path).toBe("text_edits[1].field");
-    expect(at("rows").path).toBe("text_edits[1].field");
-    expect(at("removeRows[0]").path).toBe("remove_rows[0]");
+    for (const path of ["seo.intro", "removeRows[0]", ""]) {
+      expect(placed(path).path).toBe(path);
+    }
+    for (const path of ["body", "rows[1].body"]) {
+      expect(placed(path).path).toBe(at(path));
+    }
+    // A list that is only there to hold a text.
+    expect(placed("rows").path).toBe(at("rows[1].body"));
   });
 });

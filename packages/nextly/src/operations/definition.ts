@@ -779,6 +779,15 @@ export interface OperationDefinition<
    */
   readonly content?: "read" | "write";
   /**
+   * Set on an operation whose every save stays a draft: its run may create and update entries and
+   * Singles and write nothing else, and a save that would change what visitors see is refused by
+   * the service that makes it, with nothing written. Held by the handle its run is given, so its
+   * own code can't leave it out. Only core's operations may declare it, on the `draft` level.
+   *
+   * @experimental
+   */
+  readonly savesDraftsOnly?: true;
+  /**
    * Fields of the input its command takes as words after its own, in this
    * order: `["name", "url"]` makes `nextly sites add <name> <url>`. Each names
    * a text field of the input, which then takes no flag of its own, and each

@@ -797,7 +797,7 @@ describe.each(getConfiguredTestDialects())(
             kind: "blog",
             seo: {
               stars: "four",
-              body: "words",
+              body: 7,
               tags: tag,
               tag: [tag],
               nosuch: 1,

@@ -11,21 +11,13 @@
 import { printable } from "../../../cli/render/printable";
 import { readFieldGroupType } from "../../../domains/field-groups/storage/field-group-type-key";
 import type { RichTextChange } from "../../../domains/rich-text/change-rich-text";
+import type { ChangedText } from "../../../domains/schema/describe/given-texts";
 import type { SensitiveFieldSource } from "../../../domains/webhooks/sensitive-fields";
 import { canonicalJson } from "../../../shared/lib/canonical-json";
 
 import type { ContentItem } from "./input";
 
 type Fields = readonly SensitiveFieldSource[];
-
-/** One rich text that was changed: its field, by its path (`seo.intro`), and what the change did. */
-export interface ChangedText {
-  readonly field: string;
-  readonly change: Pick<
-    Extract<RichTextChange, { ok: true }>,
-    "lost" | "removed"
-  >;
-}
 
 /** A look that was in a stored text and is not in the new one. */
 export type LostFormatting = { readonly field: string } & Extract<

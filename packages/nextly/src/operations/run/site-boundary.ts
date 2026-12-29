@@ -24,6 +24,9 @@
  *   owning service refuses it inside its own transaction when the target
  *   changed since; a write of it that can't be handed that version is
  *   refused;
+ * - an operation that saves drafts only (`savesDraftsOnly`) may create and
+ *   update and write nothing else, and each of its saves asks the owning
+ *   service to refuse it where it would change what visitors see;
  * - once the owning service refused a write of the target as stale, the
  *   handle writes nothing more, and the run ends stopped even where the
  *   operation's code caught that refusal (`closeHandle`);
@@ -37,6 +40,7 @@
  * @experimental
  */
 import { CALLER_OPTION_KEYS } from "../../direct-api/namespaces/helpers";
+import { stayingDraft } from "../../domains/versions/stays-draft";
 import { NextlyError } from "../../errors/nextly-error";
 import type {
   OperationAccess,
@@ -145,6 +149,8 @@ interface Bounds {
   readonly phase: "plan" | "run";
   readonly access: Exclude<OperationAccess, { kind: "project" }>;
   readonly version?: OperationPlanVersion;
+  /** Whether every save made through it stays a draft (`OperationDefinition.savesDraftsOnly`). */
+  readonly savesDraftsOnly?: boolean;
   /** The plan's target as this handle last knew it (`TargetVersion`); made by `boundedSite`. */
   readonly target?: TargetVersion;
 }
@@ -462,6 +468,24 @@ function optionsRefusal(
   return targetRefusal(bounds, call, args, read);
 }
 
+/** The saves that can be held to a draft. */
+const DRAFT_SAVES: ReadonlySet<string> = new Set([
+  "create",
+  "update",
+  "updateSingle",
+]);
+
+/** Why a call that is no save held to a draft is refused where only those are made, or undefined. */
+function draftRefusal(
+  bounds: Bounds,
+  call: string,
+  read: boolean
+): string | undefined {
+  return bounds.savesDraftsOnly === true && !read && !DRAFT_SAVES.has(call)
+    ? "an operation that saves drafts only creates and updates, and writes nothing else"
+    : undefined;
+}
+
 /** Why the call (`name`, at `call`) with `args` is refused under `bounds`, or undefined. */
 function refusalOf(
   bounds: Bounds,
@@ -473,6 +497,8 @@ function refusalOf(
   const planWhy =
     bounds.phase === "plan" ? planRefusal(name, args, read) : undefined;
   if (planWhy !== undefined) return planWhy;
+  const draftWhy = draftRefusal(bounds, call, read);
+  if (draftWhy !== undefined) return draftWhy;
   return isRecord(args) ? optionsRefusal(bounds, call, args, read) : undefined;
 }
 
@@ -706,8 +732,12 @@ function boundedCall(
     // A read is handed on as asked, and kept only until it settles: it is no
     // write of the target, to stamp or to confirm a version by.
     if (checked.read) return tracked(fn.apply(on, args), held.ledger);
+    const asked = versioned(held.bounds, call, args[0]);
     const result: unknown = fn.apply(on, [
-      versioned(held.bounds, call, args[0]),
+      // Asked here, after the copy: the key that asks it is none a call's own options can carry.
+      held.bounds.savesDraftsOnly === true && isRecord(asked)
+        ? stayingDraft(asked)
+        : asked,
       ...args.slice(1),
     ]);
     return keptResult(held, call, args[0], result);

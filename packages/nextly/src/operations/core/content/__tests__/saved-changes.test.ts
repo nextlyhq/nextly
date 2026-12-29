@@ -11,13 +11,13 @@
  */
 import { describe, expect, it } from "vitest";
 
+import type { ChangedText } from "../../../../domains/schema/describe/given-texts";
 import type { SensitiveFieldSource } from "../../../../domains/webhooks/sensitive-fields";
 import {
   changedFields,
   changeLines,
   lostFormatting,
   removedBlocks,
-  type ChangedText,
 } from "../saved-changes";
 
 const FIELDS: SensitiveFieldSource[] = [

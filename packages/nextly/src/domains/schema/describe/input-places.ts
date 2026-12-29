@@ -66,7 +66,7 @@ const PLAIN_NEEDS: Readonly<Record<string, string>> = {
   email: "an email address as text",
   json: "any JSON value",
   richText:
-    'rich text as it is stored: {"root":{"type":"root","children":[...]}}',
+    'Markdown, as text, or rich text as it is stored: {"root":{"type":"root","children":[...]}}',
 };
 
 /** What `field` takes, in words. */
