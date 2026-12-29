@@ -54,6 +54,14 @@ export interface KnownApp {
   /** Who published its details: the client ID's hostname, or null when added by hand. */
   readonly host: string | null;
   readonly redirectUris: readonly string[];
+  /**
+   * The SHA-256 of what consent shows from the app's document (its name and
+   * return addresses), or null for an app added by hand, whose details never
+   * change. A person's answer names the one they were shown, and the
+   * connection records it, so details that changed are never agreed to
+   * unseen.
+   */
+  readonly detailsHash: string | null;
 }
 
 /** A condition a read or write is narrowed by. */
@@ -93,6 +101,7 @@ function knownAppOf(row: {
   name: string;
   host: string | null;
   redirectUris: string;
+  metadataHash: string | null;
 }): KnownApp {
   return {
     id: row.id,
@@ -101,6 +110,7 @@ function knownAppOf(row: {
     name: row.name,
     host: row.host,
     redirectUris: storedRedirectUris(row.redirectUris),
+    detailsHash: row.metadataHash,
   };
 }
 
@@ -349,6 +359,7 @@ async function refreshDocument(
       name: values.name,
       host: values.host,
       redirectUris: fetched.document.redirectUris,
+      detailsHash: fetched.document.hash,
     },
     from: "fetched",
     detailsChanged:

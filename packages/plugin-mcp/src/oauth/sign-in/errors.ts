@@ -1,0 +1,67 @@
+/**
+ * What the consent page is told when a sign-in request can't go on. Each code
+ * has one status and one message, the site's own words, so nothing an app
+ * sent and nothing the site learned while fetching reaches the page; why
+ * exactly goes to the log.
+ *
+ * @module oauth/sign-in/errors
+ */
+import { NextlyError } from "@nextlyhq/plugin-sdk";
+
+/** The codes. */
+export type SignInErrorCode =
+  | "MCP_SIGN_IN_EXPIRED"
+  | "MCP_SIGN_IN_APP_UNKNOWN"
+  | "MCP_SIGN_IN_APP_NOT_CHECKED"
+  | "MCP_SIGN_IN_RETURN_REFUSED"
+  | "MCP_SIGN_IN_DETAILS_CHANGED"
+  | "MCP_SIGN_IN_LEVEL_NOT_OFFERED"
+  | "MCP_SIGN_IN_CLOSED";
+
+/** Each code's status and message. */
+const CODES: Readonly<Record<SignInErrorCode, readonly [number, string]>> = {
+  /** Used, run out, never made, or another person's: told apart to nobody. */
+  MCP_SIGN_IN_EXPIRED: [
+    410,
+    "This request has expired. Start again from the app.",
+  ],
+  MCP_SIGN_IN_APP_UNKNOWN: [
+    400,
+    "This site doesn't know the app. Someone who manages AI access can add it.",
+  ],
+  /** Whatever went wrong while fetching or reading the app's details. */
+  MCP_SIGN_IN_APP_NOT_CHECKED: [
+    502,
+    "The app's details couldn't be checked. Try again in a few minutes.",
+  ],
+  MCP_SIGN_IN_RETURN_REFUSED: [
+    400,
+    "The app asked to return to an address it may not use.",
+  ],
+  MCP_SIGN_IN_DETAILS_CHANGED: [
+    409,
+    "The app's details have changed. Look at them again before you decide.",
+  ],
+  MCP_SIGN_IN_LEVEL_NOT_OFFERED: [
+    403,
+    "On this site you can't give an app that much access.",
+  ],
+  /** `data.reason` says `off` or `paused`. */
+  MCP_SIGN_IN_CLOSED: [403, "AI apps can't connect right now."],
+};
+
+/** The error for `code`; `reason` is for the log, `data` for the page. */
+export function signInError(
+  code: SignInErrorCode,
+  reason: string,
+  data?: Record<string, unknown>
+): NextlyError {
+  const [statusCode, publicMessage] = CODES[code];
+  return new NextlyError({
+    code,
+    statusCode,
+    publicMessage,
+    ...(data === undefined ? {} : { publicData: data }),
+    logContext: { reason: `mcp-sign-in-${reason}` },
+  });
+}
