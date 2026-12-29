@@ -128,8 +128,9 @@ export interface ReconcileCoreDeps {
    */
   leaveRows?: (found: readonly string[]) => void;
   /**
-   * Runs the work that fills in rows, in one transaction whose handle it gives it, for a caller
-   * that bounds how long that work waits for a row another session holds. Absent, it runs on `db`.
+   * Runs the work that fills in rows, or counts them for `leaveRows`, in one transaction whose
+   * handle it gives it, for a caller that bounds how long that work waits for another session. Absent, it
+   * runs on `db`.
    */
   inDataTransaction?: <T>(work: (db: unknown) => Promise<T>) => Promise<T>;
   /**
@@ -991,7 +992,11 @@ function withRetainedSizesColumn(
 async function fillCoreData(deps: ReconcileCoreDeps): Promise<boolean> {
   const { inDataTransaction, leaveRows } = deps;
   if (leaveRows !== undefined) {
-    leaveRows(await rowsToFill(deps));
+    leaveRows(
+      inDataTransaction === undefined
+        ? await rowsToFill(deps)
+        : await inDataTransaction(db => rowsToFill({ ...deps, db }))
+    );
     return false;
   }
   return inDataTransaction === undefined

@@ -721,11 +721,10 @@ describe.each(LOCK_DIALECTS)("a development start on %s", dialect => {
     vi.stubEnv("NEXTLY_LOCK_TIMEOUT_TOTAL", "1");
     const silent = await world.connect();
     // Every read of this connection stays unanswered from here on, as behind a held lock.
+    const never = () => new Promise<never>(() => undefined);
+    vi.spyOn(silent, "transaction").mockImplementation(never);
     vi.spyOn(silent, "getDrizzle").mockReturnValue(
-      new Proxy(
-        {},
-        { get: () => () => new Promise<never>(() => undefined) }
-      ) as never
+      new Proxy({}, { get: () => never }) as never
     );
     const began = Date.now();
 
@@ -734,10 +733,64 @@ describe.each(LOCK_DIALECTS)("a development start on %s", dialect => {
     // `NEXTLY_LOCK_TIMEOUT_TOTAL` for this step, then the two seconds of the check after it.
     expect(Date.now() - began).toBeLessThan(15_000);
     expect(said.infos).toEqual([]);
+    expect(said.warnings).toEqual([
+      expect.stringMatching(/could not be brought up to date: .*did not say/),
+    ]);
+    vi.mocked(silent.transaction).mockRestore();
     vi.mocked(silent.getDrizzle).mockRestore();
     expect(await laterOnesMissing(silent)).toEqual(ALL_LATER_ONES);
     await silent.disconnect();
   }, 60_000);
+
+  it.skipIf(dialect === "sqlite")(
+    "stops waiting for the stamp of a database whose stamp another session holds, and serves",
+    async () => {
+      vi.stubEnv("NEXTLY_LOCK_TIMEOUT", "1");
+      vi.stubEnv("NEXTLY_LOCK_TIMEOUT_TOTAL", "2");
+      let free = () => {};
+      let held = () => {};
+      const isHeld = new Promise<void>(resolve => (held = resolve));
+      const freed = new Promise<void>(resolve => (free = resolve));
+      // As an ALTER of the table not yet committed holds it: nobody reads it, and the catalog
+      // still answers.
+      const holding = beside.transaction(async tx => {
+        await tx.execute(
+          dialect === "mysql"
+            ? `LOCK TABLES nextly_meta WRITE`
+            : `LOCK TABLE nextly_meta IN ACCESS EXCLUSIVE MODE`
+        );
+        held();
+        await freed;
+        if (dialect === "mysql") await tx.execute(`UNLOCK TABLES`);
+      });
+      await isHeld;
+      // The one connection of its pool: the read given up must have let it go.
+      const adapter = await world.connect({ poolMax: 1 });
+      try {
+        const began = Date.now();
+        const said = await firstRunOn(adapter);
+        expect(Date.now() - began).toBeLessThan(15_000);
+        expect(said.infos).toEqual([]);
+        expect(said.warnings).toEqual([
+          expect.stringMatching(
+            dialect === "mysql"
+              ? /could not be brought up to date: .*which environment it is stamped with/
+              : // PostgreSQL reads a held table's columns no more than its rows.
+                /could not be brought up to date: .*what its tables hold/
+          ),
+        ]);
+        // Asked while the other session still holds the table.
+        const asked = Date.now();
+        expect(await laterOnesMissing(adapter)).toEqual(ALL_LATER_ONES);
+        expect(Date.now() - asked).toBeLessThan(2_000);
+      } finally {
+        free();
+        await holding;
+        await adapter.disconnect();
+      }
+    },
+    60_000
+  );
 
   // SQLite holds the whole database, which the test above covers.
   it.skipIf(dialect === "sqlite")(

@@ -44,6 +44,11 @@ import type { NextlySchemaSnapshot } from "../pipeline/diff/types";
 import { freshPushSchema } from "../pipeline/fresh-push";
 
 import {
+  answeredWithin,
+  inBoundedTransaction,
+  readWithin,
+} from "./bounded-database-work";
+import {
   columnChangesBetween,
   reconcileCore,
   riskyChangesBetween,
@@ -127,16 +132,8 @@ export function boundedReconcileCore(
           : {
               leaveRows: found => sayRowsLeft(adapter, because, found, notify),
             }),
-        // SQLite's connection bounds each wait itself.
-        ...(adapter.dialect === "sqlite"
-          ? {}
-          : {
-              inDataTransaction: work =>
-                adapter.withTransactionBounds(
-                  { lockWaitMs: bounds.tryMs },
-                  () => adapter.transaction(tx => work(tx.getDrizzle()))
-                ),
-            }),
+        inDataTransaction: work =>
+          inBoundedTransaction(adapter, bounds.tryMs, work),
       });
     } catch (error) {
       // Its other refusals are in its own words.
@@ -178,65 +175,48 @@ async function readCore(
   read: typeof introspectLiveColumns,
   deadlineMs?: number
 ): Promise<{ live: NextlySchemaSnapshot; desired: NextlySchemaSnapshot }> {
-  const reading = (async () => {
-    const options = {
-      fieldGroupRegistryTable: await resolveRegistryNameFromCatalog(adapter),
-    };
-    return {
-      desired: getCoreSchema(adapter.dialect, options),
-      live: await read(
-        adapter.getDrizzle(),
-        adapter.dialect,
-        getCoreTableNames(options)
-      ),
-    };
-  })();
-  return deadlineMs === undefined ? reading : before(deadlineMs, reading);
-}
-
-/**
- * `reading`'s answer, or a failure once `ms` have passed: a catalog another session keeps locked
- * is not waited for without end. It only reads, so one that answers late changes nothing.
- */
-async function before<T>(ms: number, reading: Promise<T>): Promise<T> {
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const late = new Promise<never>((_resolve, reject) => {
-    timer = setTimeout(
-      () =>
-        reject(
-          new NextlyError({
-            code: "NEXTLY_TABLE_BUSY",
-            publicMessage: `The database did not say what its tables hold within ${Math.round(ms / 1000)} seconds. Another session may hold one of them.`,
-          })
-        ),
-      ms
-    );
-  });
-  try {
-    return await Promise.race([reading, late]);
-  } finally {
-    clearTimeout(timer);
-  }
+  const what = "what its tables hold";
+  const naming = resolveRegistryNameFromCatalog(adapter);
+  const options = {
+    fieldGroupRegistryTable: await (deadlineMs === undefined
+      ? naming
+      : answeredWithin(deadlineMs, what, naming)),
+  };
+  const live = (db: unknown) =>
+    read(db, adapter.dialect, getCoreTableNames(options));
+  return {
+    desired: getCoreSchema(adapter.dialect, options),
+    live: await (deadlineMs === undefined
+      ? live(adapter.getDrizzle())
+      : readWithin(adapter, deadlineMs, what, live)),
+  };
 }
 
 /**
  * Why a site running an earlier version may be on this database: its stamp says staging or
- * production, or may say it. `undefined` where its stamp says local, or it has none.
+ * production, or may say it. `undefined` where its stamp says local, or it has none. Fails where
+ * the database does not answer in time: a stamp that was not read is never taken for none.
  */
 async function keptByItsStamp(
-  adapter: DrizzleAdapter
+  adapter: DrizzleAdapter,
+  deadlineMs: number
 ): Promise<string | undefined> {
   const { readThisDatabaseEnvironment } = await import(
     "../../environments/this-database"
   );
   const quiet = () => undefined;
   const { environment, held, stampUnreadable } =
-    await readThisDatabaseEnvironment(adapter, {
-      debug: quiet,
-      info: quiet,
-      warn: quiet,
-      error: quiet,
-    });
+    await readThisDatabaseEnvironment(
+      adapter,
+      { debug: quiet, info: quiet, warn: quiet, error: quiet },
+      read =>
+        readWithin(
+          adapter,
+          deadlineMs,
+          "which environment it is stamped with",
+          read
+        )
+    );
   if (environment === "production" || environment === "staging") {
     return `this database is stamped ${environment}`;
   }
@@ -296,7 +276,7 @@ export function startReconcileCore(
   warn: (line: string) => void
 ): typeof reconcileCore {
   return async deps => {
-    const because = await keptByItsStamp(adapter);
+    const because = await keptByItsStamp(adapter, bounds.totalMs);
     const reconcile = boundedReconcileCore(adapter, bounds, warn, because);
     const left =
       because === undefined
@@ -323,7 +303,9 @@ export async function updateCoreTables(args: UpdateArgs): Promise<CoreUpdate> {
   const { totalMs } = args.bounds;
   const earlier = await readMissingCore(adapter, totalMs);
   const because =
-    args.changeStamped === true ? undefined : await keptByItsStamp(adapter);
+    args.changeStamped === true
+      ? undefined
+      : await keptByItsStamp(adapter, totalMs);
   const leftAlone =
     because === undefined
       ? undefined
@@ -392,7 +374,12 @@ async function reconcile(
     keptElements:
       configured === undefined
         ? []
-        : await readKeptPluginElements(db, dialect, configured),
+        : await readWithin(
+            adapter,
+            bounds.totalMs,
+            "which plugin added what to them",
+            within => readKeptPluginElements(within, dialect, configured)
+          ),
     logger: { info: debug, warn: debug },
     allowDestructive: true,
     ensureLedger: () => ensureSchemaEventsTable(adapter),

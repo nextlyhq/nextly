@@ -811,15 +811,17 @@ async function runCoreSchemaChecks(
  * Bring the core tables of an existing database up to date, where this start
  * may (`updateCoreTables`), and say in one line what was added or in one
  * warning what could not be done. Answers whether it compared the tables, so
- * the check after it does not report them again.
+ * the check after it does not report them again, or that another session kept
+ * the database from answering: that check would only ask the same again, and
+ * keep one of the pool's connections waiting after it has given up itself.
  *
  * Compared again under the schema lock: another start may have added it
  * meanwhile. Not cut off as that check is. Never throws: the start serves.
  */
 async function bringCoreTablesUpToDate(
   args: EnsureFirstRunSetupArgs
-): Promise<boolean> {
-  if (args.updateCoreTables !== true) return false;
+): Promise<"compared" | "not-compared" | "kept-waiting"> {
+  if (args.updateCoreTables !== true) return "not-compared";
   const { logger } = args;
   // The start's own adapter, as every caller that asks for this passes it.
   const adapter = args.adapter as unknown as DrizzleAdapter;
@@ -832,11 +834,18 @@ async function bringCoreTablesUpToDate(
   let missing: MissingCore;
   try {
     missing = await step.readMissingCore(adapter, bounds.totalMs);
-  } catch {
+  } catch (error) {
     // Not compared: the bounded check asks the same and reports its failure.
-    return false;
+    if (!NextlyError.isCode(error, "NEXTLY_TABLE_BUSY")) return "not-compared";
+    logger.warn(
+      words.formatCoreTablesNotUpdated(
+        { tables: [], columns: [], changes: [] },
+        describeError(error, { context: false })
+      )
+    );
+    return "kept-waiting";
   }
-  if (words.coreElementNames(missing).length === 0) return true;
+  if (words.coreElementNames(missing).length === 0) return "compared";
 
   let failure: unknown;
   try {
@@ -861,7 +870,7 @@ async function bringCoreTablesUpToDate(
       logger.warn(
         words.formatCoreTablesLeftAlone(update.leftAlone, update.missing)
       );
-      return true;
+      return "compared";
     }
     ({ missing, failure } = update);
   } catch (error) {
@@ -873,7 +882,9 @@ async function bringCoreTablesUpToDate(
     });
     logger.warn(words.formatCoreTablesNotUpdated(missing, reason));
   }
-  return true;
+  return NextlyError.isCode(failure, "NEXTLY_TABLE_BUSY")
+    ? "kept-waiting"
+    : "compared";
 }
 
 export async function ensureFirstRunSetup(
@@ -902,7 +913,10 @@ export async function ensureFirstRunSetup(
     // The database has been set up before, by a release that may have declared
     // less than this one. A development start adds what is missing; any other
     // reports it rather than let a downstream query fail far from the cause.
-    const coreCompared = await bringCoreTablesUpToDate(args);
+    const core = await bringCoreTablesUpToDate(args);
+    if (core === "kept-waiting") {
+      return { ranSetup: false, reason: "already_initialized" };
+    }
     // The same pass also reports the mirror case — something the database
     // still has that the running code no longer reads. Rules left in the
     // retired `access_rules` column look exactly as they did while they were
@@ -914,7 +928,12 @@ export async function ensureFirstRunSetup(
       logger,
       DRIFT_CHECK_TIMEOUT_MS,
       (a, l) =>
-        runCoreSchemaChecks(a, l, args.declaredSingles ?? [], coreCompared)
+        runCoreSchemaChecks(
+          a,
+          l,
+          args.declaredSingles ?? [],
+          core === "compared"
+        )
     );
     return { ranSetup: false, reason: "already_initialized" };
   }
