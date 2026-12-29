@@ -418,6 +418,9 @@ describe("the text of a statement", () => {
     ["a name past ASCII", "SELECT * FROM caf\u00e9for share"],
     ["a column named `for`", "SELECT t.for share"],
     ["a column named `for`, apart from its table", "SELECT t . for share"],
+    ["a column on the line after its table", "SELECT t.\nfor share"],
+    ["a comment between a table and its column", "SELECT t./* the */for share"],
+    ["a comment's line between them", "SELECT t. -- the\nfor share"],
     ["a space that is part of a name", "SELECT * FROM for\u00a0share"],
     ["a word that only ends like it", "SELECT 1 FROM before share"],
     ["a name that begins with a digit", "SELECT * FROM 1for share"],
@@ -432,6 +435,9 @@ describe("the text of a statement", () => {
       "a comment after a value that holds a quote",
       "SELECT 'it\\'s' -- for share",
     ],
+    ["a value that holds a comment and the words", "SELECT '-- x\nfor share'"],
+    ["a comment that is never closed", "SELECT 1 /* x\nfor share"],
+    ["a value that is never closed", "SELECT 'x\nfor share"],
     ["a lock that skips what is held", "SELECT 1 FOR SHARE SKIP LOCKED"],
     ["a lock that doesn't wait", "SELECT 1 FOR SHARE NOWAIT"],
     ["a lock inside brackets", "SELECT * FROM (SELECT 1 FOR SHARE) AS x"],
@@ -458,16 +464,56 @@ describe("the text of a statement", () => {
     ],
     ["after a value over two lines", "SELECT 'a\n# b' ", "FOR SHARE", ""],
     ["after two minus signs", "SELECT 5--1 ", "FOR SHARE", ""],
+    ["after a number that ends in its point", "SELECT 1. ", "FOR SHARE", ""],
+    ["before a comment's line", "SELECT 1 ", "FOR SHARE", " -- and wait"],
+    ["before a comment in brackets", "SELECT 1 ", "FOR SHARE", "/* x */;"],
+    ["with a comment inside it", "SELECT 1 ", "FOR /* x */ SHARE", ""],
   ])("has its lock changed %s", (_case, before, lock, after) => {
     expect(withSharedLock(before + lock + after, "FOR UPDATE")).toBe(
       `${before}FOR UPDATE${after}`
     );
   });
 
-  it("is read once however long it is", () => {
-    const text = `SELECT 1 FOR SHARE${" ".repeat(200_000)}x`;
+  // What a comment, a value or a quoted name ends in is no piece of the statement.
+  describe.each([".", "t.", "@", "$", "`", "'", '"', "/*", "--", "#", ";"])(
+    "ending in %s",
+    end => {
+      it.each([
+        ["a comment to the end of its line", `-- lock this row${end}\n`],
+        ["a comment after a number sign", `# lock this row${end}\n`],
+        ["a comment in brackets", `/* lock this row${end} */`],
+        ["a comment beside the words", `/*${end}*/`],
+        ["two comments", `/* it's${end}*/ -- a \`row${end}\n`],
+      ])("has its lock changed after %s", (_case, comment) => {
+        const before = `SELECT * FROM posts ${comment}`;
+        expect(withSharedLock(`${before}FOR SHARE`, "FOR UPDATE")).toBe(
+          `${before}FOR UPDATE`
+        );
+      });
+
+      it.each(["'", '"', "`"])("has its lock changed after %s", quote => {
+        // A quote inside its own kind is written twice.
+        const held = end === quote ? quote + quote : end;
+        const before = `SELECT ${quote}row${held}${quote} `;
+        expect(withSharedLock(`${before}FOR SHARE`, "FOR UPDATE")).toBe(
+          `${before}FOR UPDATE`
+        );
+      });
+    }
+  );
+
+  it.each([
+    ["blanks", " "],
+    ["comments never closed", "/*"],
+    ["comments", "/**/"],
+    ["quotes", "'"],
+    ["backslashes", "'\\"],
+    ["digits", "1"],
+    ["points", "1."],
+  ])("is read once however long it is: %s", (_case, piece) => {
+    const text = `SELECT 1 FOR SHARE ${piece.repeat(200_000)}x`;
     const started = performance.now();
-    expect(withSharedLock(text, "FOR UPDATE")).toBe(text);
+    withSharedLock(text, "FOR UPDATE");
     expect(performance.now() - started).toBeLessThan(1_000);
   });
 });

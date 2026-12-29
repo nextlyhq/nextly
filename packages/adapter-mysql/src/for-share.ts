@@ -11,51 +11,53 @@
  * can't come to differ. On a server that takes `FOR SHARE` there is no view.
  * The driver's own objects are left as they are.
  *
- * Only a statement that ENDS in `FOR SHARE` is changed: not one that goes on
- * after it (`SKIP LOCKED`, `NOWAIT`), nor a lock inside brackets. The words are
- * read as the server reads them: `@for share` and `t.for share` name a variable
- * and a column, `foo$for` is one name, and a comment to the end of its line
- * asks for nothing. They can't end a value or a quoted name, which close with
- * their quote.
+ * Only a statement whose last words are `FOR SHARE` is changed: not one that
+ * goes on after them (`SKIP LOCKED`, `NOWAIT`), nor a lock inside brackets. The
+ * statement is read in the pieces the server reads (`PIECE`), so a comment
+ * says nothing wherever it stands and whatever it ends in, and a value or a
+ * quoted name is one piece whatever it holds.
  *
  * @module for-share
  */
 import type { SharedLockClause } from "@nextlyhq/adapter-drizzle/version-check";
 
 /**
- * `FOR SHARE` as the last words of a statement. `for` is a word of its own:
- * nothing before it that a name goes on from (MySQL's names hold letters,
- * digits, `_`, `$` and every character past ASCII), no `@` of a variable, and
- * no `.` that would make it a column's name. The spaces are SQL's, so a
- * no-break space is part of a name.
+ * A statement's next piece. The first group holds one that says nothing:
+ * blanks, or a comment. Then a value or a quoted name, a number that ends in
+ * its point, a word, and any other single character.
+ *
+ * As MySQL reads them: `--` opens a comment only before a blank; a name holds
+ * letters, digits, `_`, `$` and every character past ASCII, a no-break space
+ * among them; and what is never closed goes on to the end.
  */
-const ENDS_FOR_SHARE =
-  /(?<![\w$@\u0080-\uffff]|\.[ \t-\r]*)for[ \t-\r]+share(?=[ \t-\r]*(?:;[ \t-\r]*)?$)/i;
-
-/**
- * What a comment's mark is not read in, and the comments: a value, a quoted
- * name, a comment in brackets, then one to the end of its line. MySQL's `--`
- * opens one only before a space.
- */
-const QUOTED_OR_COMMENT =
-  /'[^'\\]*(?:\\[^][^'\\]*)*'|"[^"\\]*(?:\\[^][^"\\]*)*"|`[^`]*`|\/\*[^]*?\*\/|(?:--(?=[ \t-\r]|$)|#)[^\n]*/g;
-
-/** Whether the character at `index` of `sql` is in a comment that runs to the end of its line. */
-function inLineComment(sql: string, index: number): boolean {
-  const line = sql.slice(sql.lastIndexOf("\n", index) + 1, index);
-  // Almost every statement: no mark on the line, so nothing before it is read.
-  if (!/--|#/.test(line)) return false;
-  for (const { 0: text, index: start } of sql.matchAll(QUOTED_OR_COMMENT)) {
-    if (start > index) return false;
-    if (start + text.length > index) return true;
-  }
-  return false;
-}
+const PIECE =
+  /([ \t-\r]+|(?:--(?=[ \t-\r]|$)|#)[^\n]*|\/\*[^]*?(?:\*\/|$))|'[^'\\]*(?:\\[^][^'\\]*)*(?:'|\\?$)|"[^"\\]*(?:\\[^][^"\\]*)*(?:"|\\?$)|`[^`]*(?:`|$)|\d+\.\d*(?![\w$\u0080-\uffff])|[\w$\u0080-\uffff]+|[^]/g;
 
 /** `sql` with the shared lock it ends in, if any, written as `clause`. */
 export function withSharedLock(sql: string, clause: SharedLockClause): string {
-  return sql.replace(ENDS_FOR_SHARE, (asked, index: number) =>
-    inLineComment(sql, index) ? asked : clause
+  // Almost every statement: none of it is read.
+  if (!/share/i.test(sql)) return sql;
+  // The last pieces that say something: the clause's two words, what stands
+  // before them, and a `;` after.
+  const last: { readonly text: string; readonly at: number }[] = [];
+  for (const { 0: text, 1: blank, index: at } of sql.matchAll(PIECE)) {
+    if (blank !== undefined) continue;
+    last.push({ text, at });
+    if (last.length > 4) last.shift();
+  }
+  if (last.at(-1)?.text === ";") last.pop();
+  const [before, word, share] = last.slice(-3);
+  if (
+    word?.text.toLowerCase() !== "for" ||
+    share?.text.toLowerCase() !== "share" ||
+    // `t.for` is a column and `@for` a variable.
+    before?.text === "." ||
+    before?.text === "@"
+  ) {
+    return sql;
+  }
+  return (
+    sql.slice(0, word.at) + clause + sql.slice(share.at + share.text.length)
   );
 }
 
