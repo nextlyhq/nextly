@@ -37,6 +37,7 @@ const APPS_COLUMNS = [
   "host",
   "id",
   "kind",
+  "last_connected_at",
   "metadata_expires_at",
   "metadata_fetched_at",
   "metadata_hash",
@@ -253,7 +254,7 @@ describe.each(getConfiguredTestDialects())(
           ["migrate"],
           { cwd: scratch, env: environment, timeout: 120_000 }
         );
-        expect(stdout).toContain("Plugin migrations: 3 applied");
+        expect(stdout).toContain("Plugin migrations: 4 applied");
 
         // Read what the command wrote, through an adapter of this test's own.
         const adapter = await createAdapter({

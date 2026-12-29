@@ -22,6 +22,7 @@ import type { PluginContext } from "@nextlyhq/plugin-sdk";
 
 import { consentFacts, type ConsentFacts } from "../consent-facts";
 import type { ClientDocumentFetcher } from "../document-fetch";
+import { forgetAfterFetch } from "../document-rows";
 import { readRedirectUri } from "../redirect-uri";
 import { registrableDomainOf } from "../registrable-domain";
 import {
@@ -84,6 +85,8 @@ export async function checkClient(
       ? signInError("MCP_SIGN_IN_APP_UNKNOWN", "client-unknown")
       : signInError("MCP_SIGN_IN_APP_NOT_CHECKED", `client-${resolved.reason}`);
   }
+
+  if (resolved.from === "fetched") await forgetAfterFetch(ctx);
 
   // Facts exist only for an address on the app's own list.
   const facts = consentFacts(resolved.app, request.redirectUri);

@@ -30,7 +30,7 @@ export const SCHEMA_PREFIX = "mcp";
  * The schema version the database must have applied before the plugin starts.
  * It moves with every migration module.
  */
-export const SCHEMA_VERSION = 3;
+export const SCHEMA_VERSION = 4;
 
 /** A person's id, as core stores it. */
 const PERSON_ID = 36;
@@ -56,6 +56,7 @@ type AppsColumns = {
   readonly createdBy: ColumnBuilder<string, true, false>;
   readonly createdAt: ColumnBuilder<Date, false, false>;
   readonly removedAt: ColumnBuilder<Date, true, false>;
+  readonly lastConnectedAt: ColumnBuilder<Date, true, false>;
 };
 
 /**
@@ -85,6 +86,9 @@ type AppsColumns = {
  * - `createdBy` is the person who added an app by hand; null for a document.
  * - `removedAt` is set when an app added by hand is removed. The row stays,
  *   so its client ID is never given out again.
+ * - `lastConnectedAt` is when a person last connected the app, written before
+ *   the connection is given out. It keeps an app being connected from being
+ *   forgotten at the same moment (`oauth/document-rows.ts`).
  */
 export const apps: TableDefinition<"apps", AppsColumns> = defineTable<
   "apps",
@@ -106,6 +110,7 @@ export const apps: TableDefinition<"apps", AppsColumns> = defineTable<
     createdBy: col.varchar(PERSON_ID, { nullable: true }),
     createdAt: col.timestamp(),
     removedAt: col.timestamp({ nullable: true }),
+    lastConnectedAt: col.timestamp({ nullable: true }),
   },
   {
     indexes: [

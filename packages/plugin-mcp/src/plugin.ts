@@ -32,12 +32,14 @@
 import {
   definePlugin,
   routePathIsLiteral,
+  type PluginContext,
   type PluginDefinition,
   type PluginRoute,
 } from "@nextlyhq/plugin-sdk";
 
 import { BLOCKS_AUDIT, blockedAppsRoutes } from "./blocks/routes";
 import { APPS_AUDIT, appsByHandRoutes } from "./oauth/apps-by-hand";
+import { FORGET_SCHEDULE, forgetJob } from "./oauth/document-rows";
 import { CLIENT_DOCUMENT_LIMIT_RULES } from "./oauth/registry";
 import { signInAddress, type SignInAddress } from "./oauth/sign-in/address";
 import { SIGN_IN_AUDIT } from "./oauth/sign-in/audit";
@@ -202,8 +204,9 @@ interface AiApps {
 /**
  * What AI apps signing in need of a site: the tables, their migrations and the
  * version they reach, the routes of apps added by hand, blocked apps and
- * sign-in, what those record and reserve, and the passes asked of core. One
- * group, so a site has all of it or none.
+ * sign-in, what those record and reserve, the job that forgets apps nobody
+ * uses, and the passes asked of core. One group, so a site has all of it or
+ * none.
  *
  * A production start is refused while a plugin's migrations are behind the
  * version it declares. A site that serves the endpoint to API keys alone uses
@@ -219,6 +222,7 @@ function aiAppsOf(
   doorPath: string
 ): AiApps {
   let address: SignInAddress | null = null;
+  let started: PluginContext | null = null;
   const serving: SignInServing = {
     parts,
     allowedHosts,
@@ -232,6 +236,7 @@ function aiAppsOf(
       capabilities: { auth: { aiAppPasses: true } },
       init: ctx => {
         address = signInAddress(passesOf(ctx).registerAudience(doorPath));
+        started = ctx;
       },
     },
     routes: [
@@ -244,6 +249,9 @@ function aiAppsOf(
     ],
     contributes: {
       schema: mcpSchema,
+      // Only sign-in meets apps that publish their own details.
+      jobs: [forgetJob(() => started)],
+      schedules: [FORGET_SCHEDULE],
       // What a client metadata document fetch, and a token request, reserve on.
       limits: { ...CLIENT_DOCUMENT_LIMIT_RULES, ...TOKEN_LIMIT_RULES },
       audit: {

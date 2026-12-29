@@ -35,6 +35,9 @@ function standing(ctx: PluginRouteContext, ...which: Condition[]) {
     .all();
 }
 
+/** No connection outlasts this, as core ends each 90 days after its consent. */
+const LONGEST_MS = 90 * 24 * 60 * 60_000;
+
 /** The part of `ctx.db`'s query builder used here, as it is called. */
 interface Builder {
   select(fields: Record<string, unknown>): { from(source: unknown): Query };
@@ -47,6 +50,28 @@ interface Query extends SQLWrapper {
 
 /** What `ctx.db` itself has no words for: a count per group, a query in another. */
 const builderOf = (db: PluginContext["db"]) => db.raw as unknown as Builder;
+
+/**
+ * The client keys of every app with a connection that may still stand at
+ * `now`, as a query to put in another one's condition. A connection never
+ * noted as picked up may have been, so it counts for as long as any can last.
+ */
+export function clientsInUse(db: PluginContext["db"], now: Date): SQLWrapper {
+  const table = db.table(connections);
+  const lasting = or(
+    gt(table.endsAt, now),
+    allOf(
+      isNull(table.endsAt),
+      gt(table.createdAt, new Date(now.getTime() - LONGEST_MS))
+    )
+  );
+  return builderOf(db)
+    .select({ key: table.clientKey })
+    .from(table)
+    .where(
+      allOf(isNull(table.endedAt), ...(lasting === undefined ? [] : [lasting]))
+    );
+}
 
 /** Keeps the record of connections in the plugin's own table. */
 export const connectionRecorder: ConnectionRecorder = {
