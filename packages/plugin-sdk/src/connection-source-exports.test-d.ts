@@ -28,14 +28,16 @@ definePlugin({
 type Ask<K extends "list" | "standing" | "end"> = Parameters<
   PluginConnectionSource[K]
 >;
+/** An ask by its fields, however its type is put together. */
+type Fields<T> = { [K in keyof T]: T[K] };
 expectTypeOf<Ask<"list">[0]>().toEqualTypeOf<PluginContext>();
-expectTypeOf<Ask<"list">[1]>().toEqualTypeOf<{
+expectTypeOf<Fields<Ask<"list">[1]>>().toEqualTypeOf<{
   person: string | null;
   page: number;
   limit: number;
   signal: AbortSignal;
 }>();
-expectTypeOf<Ask<"end">[1]>().toEqualTypeOf<{
+expectTypeOf<Fields<Ask<"end">[1]>>().toEqualTypeOf<{
   ids: readonly string[];
   by: { userId: string };
   signal: AbortSignal;
