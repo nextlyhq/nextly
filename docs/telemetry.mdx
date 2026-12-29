@@ -84,7 +84,7 @@ Deploy builds:
 
 {/* telemetry-catalog:tools-off-rules end */}
 
-A run is an agent's when `AI_AGENT` is set, or when a known coding agent's own marker is found: a variable it sets, or Devin's marker file. `AI_AGENT` wins over any other marker when it names an agent on this list, in full or before its first `_`. The agent's name is sent only if it is one of these, and as `other` otherwise:
+A run is an agent's when `AI_AGENT` is set, or when a known coding agent's own marker is found: a variable it sets on the commands it runs, or Devin's marker file. A variable that also stands in a terminal you type in doesn't make a run an agent's by itself. An exported `COPILOT_GITHUB_TOKEN` never does. Cursor's `CURSOR_TRACE_ID` counts only with `PAGER` set to `head -n 10000 | cat`, as Cursor's agent sets it, and Replit's `REPL_ID` only with `REPLIT_MODE` set to `assistant`. `AI_AGENT` wins over any other marker when it names an agent on this list, in full or before its first `_`. The agent's name is sent only if it is one of these, and as `other` otherwise:
 
 {/* telemetry-catalog:agents start */}
 

@@ -538,6 +538,48 @@ exports[`each code, as a command ends with it > ADMIN_PASSWORDS_DIFFER 1`] = `
   Docs: https://nextlyhq.com/docs/cli/errors/admin-passwords-differ  (ADMIN_PASSWORDS_DIFFER)"
 `;
 
+exports[`each code, as a command ends with it > AGENTS_CONFIG_OUTSIDE_PROJECT 1`] = `
+"✗ The configuration file ../shared/nextly.config.ts is outside the project, so the coding tools were not set up. Nothing was changed.
+  Why:  Each coding tool starts \`nextly mcp\` from the project's root and names the configuration file from there, so it must be one of the project's own files, committed with it.
+  Next: Name a configuration file inside the project with \`--config\`, or move it into the project.
+  Docs: https://nextlyhq.com/docs/cli/errors/agents-config-outside-project  (AGENTS_CONFIG_OUTSIDE_PROJECT)"
+`;
+
+exports[`each code, as a command ends with it > AGENTS_FILE_NOT_WRITTEN 1`] = `
+"✗ .claude/settings.json could not be written, so setup stopped there. Written before it: .mcp.json.
+  Why:  Each coding tool's file is written in the project folder; the system refused this one, often for a folder that is not writable.
+  Next: Make .claude/settings.json writable, then run \`nextly agents setup\` again: it adds only what is still missing.
+  Docs: https://nextlyhq.com/docs/cli/errors/agents-file-not-written  (AGENTS_FILE_NOT_WRITTEN)"
+`;
+
+exports[`each code, as a command ends with it > AGENTS_INSTALL_FAILED 1`] = `
+"✗ \`pnpm add -D --save-exact @nextlyhq/plugin-mcp@0.0.2-alpha.95\` ended with exit code 1, so @nextlyhq/plugin-mcp was not added and no coding tool's file was written.
+  Why:  The package manager's own output, above, says why it failed.
+  Next: Fix what the package manager reported, then run \`nextly agents setup\` again.
+  Docs: https://nextlyhq.com/docs/cli/errors/agents-install-failed  (AGENTS_INSTALL_FAILED)"
+`;
+
+exports[`each code, as a command ends with it > AGENTS_NOT_A_PROJECT 1`] = `
+"✗ No \`nextly\` is installed for /home/sara/notes, so the coding tools were not set up. Nothing was changed.
+  Why:  The coding tools start the project's own \`nextly mcp\`, which needs @nextlyhq/plugin-mcp at exactly the project's version of \`nextly\`.
+  Next: Run \`nextly agents setup\` in your Nextly project's folder, or name it with \`--cwd\`, once its packages are installed.
+  Docs: https://nextlyhq.com/docs/cli/errors/agents-not-a-project  (AGENTS_NOT_A_PROJECT)"
+`;
+
+exports[`each code, as a command ends with it > AGENTS_SETUP_NEEDS_APPROVAL 1`] = `
+"✗ The plan was not applied: nobody approved it. Nothing was changed.
+  Why:  There is no terminal to ask at, or a coding tool is running the command. Setting up coding tools writes their files and adds a package, so it needs \`--yes\` to go on without a question.
+  Next: Read the plan, then run \`nextly agents setup --yes\` to apply it.
+  Docs: https://nextlyhq.com/docs/cli/errors/agents-setup-needs-approval  (AGENTS_SETUP_NEEDS_APPROVAL)"
+`;
+
+exports[`each code, as a command ends with it > AGENTS_TOOL_UNKNOWN 1`] = `
+"✗ Nextly does not set up "windsurf". Nothing was changed.
+  Why:  \`--tools\` takes the coding tools Nextly writes files for: claude-code, cursor, codex, or none.
+  Next: Run it again with \`--tools claude-code,cursor,codex\`, or fewer of them.
+  Docs: https://nextlyhq.com/docs/cli/errors/agents-tool-unknown  (AGENTS_TOOL_UNKNOWN)"
+`;
+
 exports[`each code, as a command ends with it > AI_ACCESS_LEVEL_EXCEEDED 1`] = `
 "✗ This site's AI access is Read only, which lets agents run reads, and this run of \`nextly media orphans\` is a change. Nothing was changed. Someone who manages AI access can change the level in Settings › AI › Access.
   Why:  The site's AI access level caps what agents may run through its command door, whatever the person they act for may do; the run's level counts what its input and target raise it to.

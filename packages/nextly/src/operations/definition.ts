@@ -649,6 +649,20 @@ export interface OperationDefinition<
   readonly level: RiskLevel;
   /** The cases that raise this run's level above `level`. */
   readonly raise?: readonly OperationRaise<SchemaOutput<In>>[];
+  /**
+   * Whether the answer of an operation that only reads shows what the site
+   * holds: content, media, people, settings, or what another operation's run
+   * answered. `false` where it shows only the project's own files and names
+   * from its schema. A coding tool set up with
+   * `nextly agents setup` runs a read marked `false` without asking its
+   * person, and asks before any other.
+   *
+   * Each of core's reads says which. A plugin's read that leaves it out counts
+   * as one that shows it. Not read on an operation that may write.
+   *
+   * @experimental
+   */
+  readonly showsSiteData?: boolean;
   readonly effects: OperationEffects;
   readonly doors: readonly Door[];
   /**

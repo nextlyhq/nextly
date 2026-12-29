@@ -109,8 +109,10 @@ export {
 
 // A plugin's own Inbox kinds, declared once and listed in its
 // `contributes.notices`: the declaration core's kinds use, typed for what a
-// plugin may declare. Re-exported by the plugin SDK as `defineNoticeKind`.
+// plugin may declare. Re-exported by the plugin SDK as `defineNoticeKind`, and
+// `AnyPluginNoticeKind`, any kind as that list holds it, as `AnyNoticeKind`.
 export {
+  type AnyPluginNoticeKind,
   definePluginNoticeKind,
   type NoticeEmailTiming,
   type NoticeIntent,

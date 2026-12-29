@@ -849,6 +849,12 @@ const LEDGER: Record<string, Entry> = {
     "machine-only",
     "Removes a site from the project's `nextly.sites.json` on this machine; the site's database is never opened."
   ),
+  // The upgrade moves the project's packages; `nextly migrate` is what brings
+  // the database after it.
+  upgrade: exempt(
+    "machine-only",
+    "Changes the project's package.json, lockfile and installed packages on this machine; the site's database is never opened."
+  ),
   // A background data run steered from the operation list, not a job of the
   // queue the Direct API's `jobs.*` reaches.
   "jobs.cancel": pending(

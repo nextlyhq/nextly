@@ -586,6 +586,9 @@ describeEachDialect(
       const ended = new Promise<{ code: number | null; said: string }>(
         resolve => proc.on("close", code => resolve({ code, said }))
       );
+      // One that ended on its own reads no more: a word written to it then is lost, and how it
+      // ended is told by `ended`, not by the pipe.
+      proc.stdin.on("error", () => {});
       const has = (word: string) => said.split("\n").includes(word);
       return {
         has,
