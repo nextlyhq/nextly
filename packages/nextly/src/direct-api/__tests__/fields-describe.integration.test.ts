@@ -56,6 +56,8 @@ perLanguageStorageSuite();
 const OPEN = "fd_open";
 const TAGS = "fd_tags";
 const CLOSED = "fd_closed";
+/** No collection the site has: a relation names it, and nothing else. */
+const GONE = "fd_gone";
 const LINKED = "fd_linked";
 const PAGES = "fd_pages";
 const LAID = "fd_laid";
@@ -272,7 +274,10 @@ describe.each(getConfiguredTestDialects())(
           {
             name: "more",
             type: "group",
-            fields: [manyToMany("topics", TAGS)],
+            fields: [
+              manyToMany("topics", TAGS),
+              manyToMany("lost", GONE, `Kept in ${GONE} once.`),
+            ],
           },
         ],
       });
@@ -354,7 +359,7 @@ describe.each(getConfiguredTestDialects())(
       });
       expect(named(all, "proofs")).toMatchObject({ linksTo: [CLOSED] });
       expect(named(all, "tags")).not.toHaveProperty("choices");
-      expect(named(all, "more")?.holds).toEqual(["topics"]);
+      expect(named(all, "more")?.holds).toEqual(["topics", "lost"]);
       const one = await told(LINKED, ada, "more.topics");
       expect(one.fields).toEqual([
         expect.objectContaining({ name: "topics", linksTo: [TAGS] }),
@@ -366,6 +371,10 @@ describe.each(getConfiguredTestDialects())(
       expect(named(mine, "proofs")).toMatchObject({ many: true });
       expect(named(mine, "proofs")).not.toHaveProperty("linksTo");
       expect(JSON.stringify(mine)).not.toContain(CLOSED);
+      // One in no registry and no configuration is known from the relation alone.
+      const inside = await told(LINKED, vi, "more");
+      expect(names(inside)).toEqual(["topics", "lost"]);
+      expect(JSON.stringify(inside)).not.toContain(GONE);
       expect(named(await told(LINKED, ada), "proofs")?.help).toContain(CLOSED);
     });
 
