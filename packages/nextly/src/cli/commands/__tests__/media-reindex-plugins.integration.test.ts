@@ -39,7 +39,7 @@ const PACKAGE = fileURLToPath(new URL("../../../../", import.meta.url));
 /** The site, with `posts` holding `field` beside what every version of its code has. */
 const configOf = (field: string) => `
 import { defineCollection, defineConfig, defineFieldGroup, defineSingle, fieldGroup, text, upload } from ${JSON.stringify(join(PACKAGE, "src", "config.ts"))};
-import { definePlugin } from ${JSON.stringify(join(PACKAGE, "src", "plugins", "plugin-context.ts"))};
+import { definePlugin } from ${JSON.stringify(join(PACKAGE, "src", "plugins", "define-plugin.ts"))};
 
 const extending = definePlugin({
   name: "extending",
