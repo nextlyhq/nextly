@@ -5,8 +5,6 @@
  * the three libraries pages are built from, and where the builder is used.
  *
  * Top to bottom:
- * - for those who manage the site, why the header & footer conversion has
- *   not finished, only while it has not (`carry-over-notice`);
  * - the missing fields, while there are any, as a warning that leads to the
  *   "Missing fields" page, or "All fields connected" once a check found none;
  *   its number is the report's own count for the reader, read through the
@@ -62,7 +60,6 @@ import {
   type PageBuilderOverview as Overview,
 } from "../../overview/contract";
 import { checkedNow, useBindingsToFix } from "../bindings-report/client";
-import { CarryOverNotice } from "../carry-over-notice";
 import {
   collectionListPath,
   entryCreatePath,
@@ -474,9 +471,6 @@ export function PageBuilderOverview(): JSX.Element {
         description="Build pages visually from blocks. Everything editors reuse lives here."
       />
       <div className="flex min-w-0 flex-col gap-8">
-        {/* For those who manage the site only, and only while the header &
-          footer conversion has not finished. */}
-        <CarryOverNotice />
         <BindingsNotice />
         {body}
       </div>

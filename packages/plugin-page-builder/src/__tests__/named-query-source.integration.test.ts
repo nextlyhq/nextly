@@ -526,7 +526,6 @@ describe.each(getConfiguredTestDialects())(
         ...AUTHOR,
         "read-patterns",
         "read-components",
-        "read-layouts",
       ]);
       const listed = await call("GET", cookie, ["named-queries"]);
       expect(listed.status).toBe(200);

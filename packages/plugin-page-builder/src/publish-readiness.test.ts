@@ -55,7 +55,6 @@ const component = (ids: readonly string[] = []): BlockDocument => ({
  */
 function reads(store: {
   components: Record<string, { live: boolean; places?: string[] }>;
-  layouts?: Record<string, { live: boolean; areas: string[] }>;
 }): ReadinessReads & { storedAsked: string[][] } {
   const storedAsked: string[][] = [];
   return {
@@ -77,12 +76,6 @@ function reads(store: {
       }
       return found;
     },
-    layout: async id => {
-      const entry = store.layouts?.[id];
-      return entry === undefined
-        ? null
-        : { published: entry.live, components: entry.areas };
-    },
     limits: LIMITS,
   };
 }
@@ -90,15 +83,15 @@ function reads(store: {
 describe("what a publish would leave unpublished", () => {
   it("names nothing when everything the page places is live", async () => {
     const plan = await planPublishReadiness(
-      { documents: [page(["hero"])], layout: null },
+      { documents: [page(["hero"])] },
       reads({ components: { hero: { live: true } } })
     );
-    expect(plan).toEqual({ components: [], layout: null, missing: 0 });
+    expect(plan).toEqual({ components: [], missing: 0 });
   });
 
   it("names a placed component that is not published", async () => {
     const plan = await planPublishReadiness(
-      { documents: [page(["hero", "card"])], layout: null },
+      { documents: [page(["hero", "card"])] },
       reads({
         components: { hero: { live: true }, card: { live: false } },
       })
@@ -108,7 +101,7 @@ describe("what a publish would leave unpublished", () => {
 
   it("names a component that a live component places", async () => {
     const plan = await planPublishReadiness(
-      { documents: [page(["hero"])], layout: null },
+      { documents: [page(["hero"])] },
       reads({
         components: {
           hero: { live: true, places: ["badge"] },
@@ -130,7 +123,7 @@ describe("what a publish would leave unpublished", () => {
       },
     });
     const plan = await planPublishReadiness(
-      { documents: [page(["card"])], layout: null },
+      { documents: [page(["card"])] },
       store
     );
     expect(plan.components).toEqual(["icon", "badge", "card"]);
@@ -140,44 +133,10 @@ describe("what a publish would leave unpublished", () => {
 
   it("counts a placed component that no longer exists, and offers nothing for it", async () => {
     const plan = await planPublishReadiness(
-      { documents: [page(["gone", "card"])], layout: null },
+      { documents: [page(["gone", "card"])] },
       reads({ components: { card: { live: false } } })
     );
-    expect(plan).toEqual({ components: ["card"], layout: null, missing: 1 });
-  });
-
-  it("names an unpublished Layout and the components its areas place", async () => {
-    const plan = await planPublishReadiness(
-      { documents: [page([])], layout: "landing" },
-      reads({
-        components: { header: { live: false }, footer: { live: true } },
-        layouts: { landing: { live: false, areas: ["header", "footer"] } },
-      })
-    );
-    expect(plan).toEqual({
-      components: ["header"],
-      layout: "landing",
-      missing: 0,
-    });
-  });
-
-  it("names the components a live Layout's areas place, and not the Layout", async () => {
-    const plan = await planPublishReadiness(
-      { documents: [], layout: "landing" },
-      reads({
-        components: { header: { live: false } },
-        layouts: { landing: { live: true, areas: ["header"] } },
-      })
-    );
-    expect(plan).toEqual({ components: ["header"], layout: null, missing: 0 });
-  });
-
-  it("says nothing about a Layout that no longer exists", async () => {
-    const plan = await planPublishReadiness(
-      { documents: [page([])], layout: "gone" },
-      reads({ components: {} })
-    );
-    expect(plan).toEqual({ components: [], layout: null, missing: 0 });
+    expect(plan).toEqual({ components: ["card"], missing: 1 });
   });
 
   it("puts a component after one it places, when both are found together", async () => {
@@ -185,7 +144,7 @@ describe("what a publish would leave unpublished", () => {
     // too: discovery meets them in one round, in the page's order, and only
     // the placements say which must go live first.
     const plan = await planPublishReadiness(
-      { documents: [page(["child", "parent"])], layout: null },
+      { documents: [page(["child", "parent"])] },
       reads({
         components: {
           child: { live: false },
@@ -196,7 +155,7 @@ describe("what a publish would leave unpublished", () => {
     expect(plan.components).toEqual(["child", "parent"]);
 
     const reversed = await planPublishReadiness(
-      { documents: [page(["parent", "child"])], layout: null },
+      { documents: [page(["parent", "child"])] },
       reads({
         components: {
           child: { live: false },
@@ -205,23 +164,6 @@ describe("what a publish would leave unpublished", () => {
       })
     );
     expect(reversed.components).toEqual(["child", "parent"]);
-  });
-
-  it("still answers the Layout when components are not judged", async () => {
-    // A localized component store: no component is named, but the page's
-    // unpublished Layout still is.
-    const plan = await planPublishReadiness(
-      {
-        documents: [page(["card"])],
-        layout: "landing",
-        judgeComponents: false,
-      },
-      reads({
-        components: { card: { live: false }, header: { live: false } },
-        layouts: { landing: { live: false, areas: ["header"] } },
-      })
-    );
-    expect(plan).toEqual({ components: [], layout: "landing", missing: 0 });
   });
 
   it("names a chain as deep as the render composes, and nothing past it", async () => {
@@ -239,7 +181,7 @@ describe("what a publish would leave unpublished", () => {
       ),
     });
     const plan = await planPublishReadiness(
-      { documents: [page(chain.slice(0, 1))], layout: null },
+      { documents: [page(chain.slice(0, 1))] },
       { ...store, limits: { ...LIMITS, maxDepth: 40 } }
     );
     expect(plan.components).toEqual(
@@ -249,7 +191,7 @@ describe("what a publish would leave unpublished", () => {
 
   it("names a component placed in two documents once", async () => {
     const plan = await planPublishReadiness(
-      { documents: [page(["card"]), page(["card"])], layout: null },
+      { documents: [page(["card"]), page(["card"])] },
       reads({ components: { card: { live: false } } })
     );
     expect(plan.components).toEqual(["card"]);
@@ -292,7 +234,6 @@ function settingsCase(input: {
         ids.filter(id => id === "card").map(id => [id, card(input.draft)])
       );
     },
-    layout: async () => null,
     limits: LIMITS,
   };
   const placed: BlockDocument = {
@@ -332,10 +273,7 @@ describe("a live component whose new setting the page uses", () => {
       draft: ["title"],
       used: { bound: "title" },
     });
-    const plan = await planPublishReadiness(
-      { documents: [placed], layout: null },
-      store
-    );
+    const plan = await planPublishReadiness({ documents: [placed] }, store);
     expect(plan.components).toEqual(["card"]);
     // Said apart from an unpublished one: visitors see it, without the setting.
     expect(plan.newSettings).toEqual(["card"]);
@@ -347,10 +285,7 @@ describe("a live component whose new setting the page uses", () => {
       draft: ["title"],
       used: { set: "title" },
     });
-    const plan = await planPublishReadiness(
-      { documents: [placed], layout: null },
-      store
-    );
+    const plan = await planPublishReadiness({ documents: [placed] }, store);
     expect(plan.components).toEqual(["card"]);
   });
 
@@ -360,11 +295,8 @@ describe("a live component whose new setting the page uses", () => {
       draft: ["title"],
       used: { bound: "title" },
     });
-    const plan = await planPublishReadiness(
-      { documents: [placed], layout: null },
-      store
-    );
-    expect(plan).toEqual({ components: [], layout: null, missing: 0 });
+    const plan = await planPublishReadiness({ documents: [placed] }, store);
+    expect(plan).toEqual({ components: [], missing: 0 });
     expect(draftsAsked).toEqual([]);
   });
 
@@ -418,11 +350,10 @@ describe("a live component whose new setting the page uses", () => {
               id === "b" ? [[id, withSettings(["title"])]] : []
             )
           ),
-        layout: async () => null,
         limits: LIMITS,
       };
       const plan = await planPublishReadiness(
-        { documents: [page(["a"])], layout: null },
+        { documents: [page(["a"])] },
         store
       );
       expect(plan.components).toEqual(aLive ? ["b"] : ["b", "a"]);
@@ -476,13 +407,9 @@ describe("a live component whose new setting the page uses", () => {
       stored: async () => new Map(),
       drafts: async ids =>
         new Map(ids.filter(id => id === "b").map(id => [id, live(["title"])])),
-      layout: async () => null,
       limits: LIMITS,
     };
-    const plan = await planPublishReadiness(
-      { documents: [placed], layout: null },
-      store
-    );
+    const plan = await planPublishReadiness({ documents: [placed] }, store);
     expect(plan.components).toEqual([]);
   });
 
@@ -493,10 +420,7 @@ describe("a live component whose new setting the page uses", () => {
       draft: [],
       used: { bound: "title" },
     });
-    const plan = await planPublishReadiness(
-      { documents: [placed], layout: null },
-      store
-    );
+    const plan = await planPublishReadiness({ documents: [placed] }, store);
     expect(plan.components).toEqual([]);
   });
 });
@@ -506,7 +430,6 @@ describe("the reads behind the answer", () => {
   const stores = {
     components: "components",
     componentField: "content",
-    layouts: "layouts",
   };
 
   /**
@@ -564,30 +487,6 @@ describe("the reads behind the answer", () => {
   });
 });
 
-describe("a page drawn inside the site's default Layout", () => {
-  it("names the components a live default's areas place, and not the default", async () => {
-    const plan = await planPublishReadiness(
-      { documents: [page([])], layout: "site", siteDefault: true },
-      reads({
-        components: { crest: { live: false } },
-        layouts: { site: { live: true, areas: ["crest"] } },
-      })
-    );
-    expect(plan).toEqual({ components: ["crest"], layout: null, missing: 0 });
-  });
-
-  it("names nothing for an unpublished default, which draws no regions", async () => {
-    const plan = await planPublishReadiness(
-      { documents: [page([])], layout: "site", siteDefault: true },
-      reads({
-        components: { crest: { live: false } },
-        layouts: { site: { live: false, areas: ["crest"] } },
-      })
-    );
-    expect(plan).toEqual({ components: [], layout: null, missing: 0 });
-  });
-});
-
 describe("the work one request may ask for", () => {
   const limits = { maxDepth: 12, maxNodes: 10, maxBytes: 1000 };
   const props = (text: string) => ({
@@ -611,7 +510,7 @@ describe("the work one request may ask for", () => {
 // The route reads nothing it publishes, so it has no version to send: each
 // write chooses to publish whatever the document holds, and says so.
 describe("publishing what a page needs", () => {
-  it("publishes each chosen document as an overwrite, as the caller", async () => {
+  it("publishes each chosen component as an overwrite, as the caller, and refuses a header & footer set", async () => {
     const updateEntry = vi.fn(async () => ({}));
     const route = publishDependenciesRoute({
       store: { field: "content" },
@@ -638,7 +537,14 @@ describe("publishing what a page needs", () => {
     expect(res.status).toBe(200);
     expect(updateEntry.mock.calls.map(call => call.slice(1, 3))).toEqual([
       ["c1", { status: "published", _overwrite: true }],
-      ["l1", { status: "published", _overwrite: true }],
+    ]);
+    // A set an editor opened before the sets were dropped may still ask
+    // for: there is none, so it is refused and nothing is written for it.
+    const body = (await res.json()) as {
+      item: { refused: { kind: string; id: string }[] };
+    };
+    expect(body.item.refused).toEqual([
+      expect.objectContaining({ kind: "layout", id: "l1" }),
     ]);
   });
 });

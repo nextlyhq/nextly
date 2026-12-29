@@ -14,7 +14,6 @@ import {
 
 import { registerClassUsageMaintenance } from "../class-usage-hook";
 import { COMPONENTS_SLUG } from "../collections/components";
-import { LAYOUTS_SLUG } from "../collections/layouts";
 import { PATTERNS_SLUG } from "../collections/patterns";
 import { TEMPLATES_SLUG } from "../collections/templates";
 import { componentUsageCount, componentUsageIndex } from "../component-usage";
@@ -201,7 +200,6 @@ export function usageParts(def: Definition): UsageParts {
         "components",
       ],
       [collections[PATTERNS_SLUG] ?? PATTERNS_SLUG, "patterns"],
-      [collections[LAYOUTS_SLUG] ?? LAYOUTS_SLUG, "layouts"],
     ]);
   const usageSourceOf = <TRow extends UsageSubject>(
     collections: Readonly<Record<string, string | undefined>>,

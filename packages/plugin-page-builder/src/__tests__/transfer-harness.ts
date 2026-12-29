@@ -16,7 +16,6 @@ import { createDynamicHandlers } from "nextly/runtime";
 import { expect } from "vitest";
 
 import { COMPONENTS_SLUG } from "../collections/components";
-import { LAYOUTS_SLUG } from "../collections/layouts";
 import { PATTERNS_SLUG } from "../collections/patterns";
 import { PAGE_BUILDER_PLUGIN_NAME } from "../library-contract";
 import { SITE_STYLE_SLUG } from "../site-style-storage";
@@ -34,7 +33,6 @@ export const PNG: Buffer = Buffer.from(
 export const READS_EVERYTHING: readonly string[] = [
   "read-components",
   "read-patterns",
-  "read-layouts",
   "read-site-style",
   "read-media",
 ];
@@ -193,7 +191,6 @@ export interface SourceSite {
   /** Wears the card style and places `inner`. */
   readonly outer: string;
   readonly pattern: string;
-  readonly layout: string;
 }
 
 /** The breakpoints a source site defines; `wide` is used by nothing. */
@@ -329,11 +326,5 @@ export async function sourceSite(
       ],
     },
   });
-  const layout = await created(t, LAYOUTS_SLUG, {
-    title: "Marketing",
-    slug: unique("marketing"),
-    status: "published",
-    areas: [{ area: "header", component: outer }],
-  });
-  return { mediaId: media.id, inner, outer, pattern, layout };
+  return { mediaId: media.id, inner, outer, pattern };
 }

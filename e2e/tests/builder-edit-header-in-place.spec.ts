@@ -741,7 +741,6 @@ test.describe("with a second session or fewer rights", () => {
       ...PAGE_EDITOR_PERMISSIONS,
       "read-components",
       "update-components",
-      "read-layouts",
     ]);
   });
 

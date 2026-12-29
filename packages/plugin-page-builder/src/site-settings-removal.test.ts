@@ -18,7 +18,6 @@ import type { RemovalDryRun } from "./breakpoint-removal/dry-run";
 import type { BreakpointRun } from "./breakpoint-removal/run-store";
 import type { BreakpointRemovalService } from "./breakpoint-removal/service";
 import type { RewriteReport } from "./host-rewrite/contract";
-import { LAYOUTS_SLUG } from "./collections/layouts";
 import {
   writeSiteBreakpoints,
   type BreakpointRemoval,
@@ -26,6 +25,9 @@ import {
   type VersionedSiteStyle,
 } from "./site-settings";
 import { SITE_STYLE_SLUG } from "./site-style-storage";
+
+/** The name the header & footer sets were kept under, before they were dropped. */
+const LAYOUTS_SLUG = "layouts";
 
 const DESKTOP = { id: "desktop", label: "Desktop" };
 const TABLET = { id: "tablet", label: "Tablet", maxWidth: 1024 };

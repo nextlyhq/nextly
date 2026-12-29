@@ -271,7 +271,7 @@ describe("the words an author reads", () => {
       expect.arrayContaining([
         "overview/admin-panel.ts",
         "admin/overview/PageBuilderOverview.tsx",
-        "collections/layouts.ts",
+        "collections/components.ts",
         "admin/SavePatternDialog.tsx",
       ])
     );

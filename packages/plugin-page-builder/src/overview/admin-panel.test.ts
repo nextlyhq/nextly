@@ -15,12 +15,14 @@
 import { describe, expect, it } from "vitest";
 
 import { COMPONENTS_SLUG } from "../collections/components";
-import { LAYOUTS_SLUG } from "../collections/layouts";
 import { PATTERNS_SLUG } from "../collections/patterns";
 import { TEMPLATES_SLUG } from "../collections/templates";
 import { pageBuilder } from "../plugin";
 
 import { OVERVIEW_ROUTE_PATH } from "./contract";
+
+/** The name the header & footer sets were kept under, before they were dropped. */
+const LAYOUTS_SLUG = "layouts";
 
 /**
  * Where the form builder places Forms in the rail (`admin.after` and

@@ -9,7 +9,7 @@
  *
  * 1. That the caller may also update and publish components: the site's
  *    default is drawn on every page that follows it, so choosing it puts a
- *    component live site-wide, as make-default asks of a Layout.
+ *    component live site-wide.
  * 2. That a part named by a component names one that exists and is
  *    published now: a draft would draw nothing there. None is always
  *    accepted.
@@ -44,7 +44,6 @@ import {
 import { z } from "nextly/zod";
 
 import { COMPONENTS_SLUG } from "../collections/components";
-import { LAYOUTS_SLUG } from "../collections/layouts";
 import { readableBy } from "../component-used-on-route";
 import {
   SITE_PARTS_ROUTE_PATH,
@@ -112,7 +111,6 @@ function slugsOf(
   store: ComponentStore
 ): PartsSlugs {
   return {
-    layouts: ctx.self.collections[LAYOUTS_SLUG] ?? LAYOUTS_SLUG,
     components:
       hostStoreOf(store) ??
       ctx.self.collections[COMPONENTS_SLUG] ??
@@ -128,8 +126,8 @@ function storedChoice(
   settings: LayoutSettings,
   part: PagePart
 ): SitePartChoice | null {
-  // Read by the rule the live site draws with, with no set to fall back to:
-  // what the site itself chose for the part.
+  // Read by the rule the live site draws with: what the site itself chose
+  // for the part.
   const chosen = sitePartDefaults(settings.parts, null)[part];
   if (chosen === null) return null;
   return chosen.kind === "none"

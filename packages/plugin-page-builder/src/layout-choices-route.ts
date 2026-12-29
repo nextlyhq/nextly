@@ -18,26 +18,19 @@ import {
   componentIdsIn,
   DEFAULT_LIMITS,
   regionDocument,
-  regionsOf,
   type BlockDocument,
   type DocumentLimits,
   type LayoutRegion,
   type PagePart,
   type StoredSiteParts,
 } from "@nextlyhq/blocks-engine";
-import {
-  NextlyError,
-  PENDING_CHANGE_KEY,
-  type PluginRouteContext,
-} from "@nextlyhq/plugin-sdk";
+import { NextlyError, type PluginRouteContext } from "@nextlyhq/plugin-sdk";
 import { z } from "nextly/zod";
 
 import { COMPONENTS_SLUG } from "./collections/components";
-import { LAYOUTS_SLUG } from "./collections/layouts";
 import { PAGES_SLUG } from "./collections/pages";
 import { TEMPLATES_SLUG } from "./collections/templates";
 import { AS_THE_SYSTEM, type SystemReading } from "./component-store-source";
-import { SETS_READ_CONTEXT } from "./default-layout/sets-retirement";
 import { PAGE_BUILDER_SETTINGS_SLUG } from "./default-layout/settings-single";
 import {
   starterRecordStore,
@@ -48,7 +41,6 @@ import {
   readLayoutSettings,
   type DefaultLayoutDirectApi,
 } from "./default-layout/store";
-import { idsKeptByWorkflowKey } from "./entry-reads";
 import {
   LAYOUT_CHOICES_DRAFTS_PARAM,
   LAYOUT_CHOICES_LOCALE_PARAM,
@@ -61,18 +53,11 @@ import {
   LAYOUT_LOCALE_MAX,
   LAYOUT_SEARCH_MAX,
   PAGE_COLLECTION_ROUTE_PATH,
-  type LayoutChoice,
   type LayoutChoicesResponse,
   type PageCollectionResponse,
   type PartComponentFacts,
   type RegionComponentFacts,
 } from "./layout-choices-contract";
-import { fencedStateOf } from "./layout-removal/page-reference-guard";
-import {
-  layoutRemovalStore,
-  type LayoutRemovalStore,
-} from "./layout-removal/store";
-import type { FencedLayoutState } from "./layout-removal/words";
 import {
   DEFAULT_COMPONENT_STORE,
   readingAsUser,
@@ -85,13 +70,6 @@ import {
   type SiteStyleRouteContext,
 } from "./site-style-route";
 
-/**
- * How many Layouts one answer lists. A site has a handful; the bound is there
- * so a store that grew without one cannot hold the editor's first paint. The
- * page's selected Layout and the default are answered for past it.
- */
-const MAX_LAYOUT_CHOICES = 200;
-
 /** The Direct API surface the read uses, picked from the real type. */
 export type LayoutChoicesDirectApi = Pick<
   DefaultLayoutDirectApi,
@@ -101,21 +79,18 @@ export type LayoutChoicesDirectApi = Pick<
 /** The route context the read uses. */
 export type LayoutChoicesContext = Pick<PluginRouteContext, "caller" | "self">;
 
+/**
+ * The name the header & footer sets were kept under. The sets were dropped;
+ * the answer still names it, so an editor opened before the upgrade reads it.
+ */
+const LAYOUTS_COLLECTION = "layouts";
+
 /** What the editor asked about, and how the published renderer reads. */
 export interface LayoutChoicesRequest {
   /** The Layout the page has selected, by id, or null for none. */
   readonly selected: string | null;
   /** The components the page chooses for its parts, by id. */
   readonly parts?: Readonly<Partial<Record<PagePart, string>>>;
-  /**
-   * Where each listed Layout stands with Remove Layout's fence, asked once for
-   * the whole list. Absent, no Layout is marked.
-   */
-  readonly fence?: {
-    removalStates(
-      layoutIds: readonly string[]
-    ): Promise<ReadonlyMap<string, FencedLayoutState>>;
-  };
   /** Where component definitions are stored, as the plugin was told. */
   readonly store: ComponentStore;
   /**
@@ -216,23 +191,24 @@ function hasPendingDraft(row: unknown): boolean {
 }
 
 /**
- * Read the Layout choices for the caller.
+ * Read the page's and the site's header and footer for the caller.
  *
- * A FIXED number of reads, whatever the number of Layouts: the list, the
- * selected and default Layouts when the list's bound cut them, the draft
- * facts of those two and their region components, and the definitions in
- * batches. Draft facts need a read by id, since only that read overlays a
- * working draft, so they are asked only of the two Layouts a page can be drawn
- * inside and their components. Each is read as this author: the service shows
- * a working draft only to a caller who may update or publish that row, so the
- * read tells anyone else nothing.
+ * A FIXED number of reads: the settings, the components chosen per part, the
+ * draft facts of those components, and their definitions in batches. Draft
+ * facts need a read by id, since only that read overlays a working draft.
+ * Each is read as this author: the service shows a working draft only to a
+ * caller who may update or publish that row, so the read tells anyone else
+ * nothing.
+ *
+ * The header & footer sets were dropped, so the list of sets is always empty
+ * and no set is the default. The set fields of the answer stay, empty, so an
+ * editor opened before the upgrade still reads it.
  */
 export async function readLayoutChoices(
   ctx: LayoutChoicesContext,
   nextly: LayoutChoicesDirectApi,
   request: LayoutChoicesRequest
 ): Promise<LayoutChoicesResponse> {
-  const layouts = ctx.self.collections[LAYOUTS_SLUG] ?? LAYOUTS_SLUG;
   const components =
     request.store.collection ??
     ctx.self.collections[COMPONENTS_SLUG] ??
@@ -240,83 +216,15 @@ export async function readLayoutChoices(
   const settings =
     ctx.self.singles[PAGE_BUILDER_SETTINGS_SLUG] ?? PAGE_BUILDER_SETTINGS_SLUG;
   // AS THE CALLER, every read below: a route reading as the instance would
-  // answer every author with every Layout, whatever their rights say.
+  // answer every author with every component, whatever their rights say.
   const posture = await postureFor(ctx, request);
   const asUser = posture.reading;
-
-  // In the language being edited: a Layout's regions are region content.
+  // In the language being edited: a region is region content.
   const inLocale =
     request.locale === undefined ? {} : { locale: request.locale };
-  const listing = await nextly.find({
-    collection: layouts,
-    ...asUser,
-    // The plugin's own read: once the sets are retired it answers none
-    // rather than "not found".
-    context: { ...SETS_READ_CONTEXT },
-    ...inLocale,
-    ...(request.search === undefined
-      ? {}
-      : { where: { title: { contains: request.search } } }),
-    // Every lifecycle state the caller may read: an unpublished Layout is a
-    // choice the picker offers, marked as such.
-    status: posture.status,
-    sort: "title",
-    limit: MAX_LAYOUT_CHOICES,
-    depth: 0,
+  const { parts: storedSiteParts } = await readLayoutSettings(nextly, {
+    settings,
   });
-  const listed = rowsOf(listing);
-  const { defaultLayout, parts: storedSiteParts } = await readLayoutSettings(
-    nextly,
-    { layouts, settings }
-  );
-  // The two Layouts the page can be drawn inside, in that order.
-  const focus = [
-    ...new Set(
-      [request.selected, defaultLayout].filter(
-        (id): id is string => id !== null
-      )
-    ),
-  ];
-  const rows = [
-    ...listed,
-    ...(await rowsPastTheBound(nextly, layouts, focus, listed, {
-      ...asUser,
-      ...inLocale,
-      status: posture.status,
-    })),
-  ];
-  const items = rows
-    .map(choiceOf)
-    .filter((item): item is LayoutChoice => item !== null);
-  // The default, named only when the caller's own reads returned it: one
-  // they cannot read is hidden from them or gone, and either way its id is
-  // not theirs to learn. That one is set is all they are told.
-  const defaultReadable =
-    defaultLayout !== null && items.some(item => item.id === defaultLayout);
-
-  const canUpdateLayouts = (await ctx.caller?.can("update", layouts)) === true;
-  const canCreateLayouts = (await ctx.caller?.can("create", layouts)) === true;
-  // Asked of any row, so a rule that lets an author update only some sets
-  // still offers Rename; which ones is the write's to judge.
-  const canUpdateAnyLayout =
-    (await ctx.caller?.can("update", layouts, { anyEntry: true })) === true;
-  const canDeleteAnyLayout =
-    (await ctx.caller?.can("delete", layouts, { anyEntry: true })) === true;
-  const focused = items.filter(item => focus.includes(item.id));
-  // Asked of each focused row as this author, whatever the collection-wide
-  // answer: a rule may let them update this Layout and not others, and only
-  // a read of the row can apply it. The service overlays a working draft only
-  // for a caller who may update or publish that row, the one rule for who sees
-  // a draft, so one who may do neither learns nothing.
-  const drafts = await pendingDrafts(
-    nextly,
-    layouts,
-    draftsAskedOf(
-      posture,
-      focused.filter(item => item.published).map(item => item.id)
-    ),
-    { ...asUser, ...inLocale }
-  );
   // The components chosen per part, by the page and by the site, read as
   // this author: what the per-part rule asks of each, and its title. None
   // is read for a page and a site that choose no part on their own.
@@ -328,19 +236,8 @@ export async function readLayoutChoices(
   );
   const partRegions = partRegionsOf(request.parts, storedSiteParts, partFacts);
   const focusedComponents = [
-    ...new Set([
-      ...focused.flatMap(item => item.regions.map(r => r.componentId)),
-      ...partRegions.map(region => region.componentId),
-    ]),
+    ...new Set(partRegions.map(region => region.componentId)),
   ];
-  // Only the Layouts a page can be drawn inside: the canvas draws no other,
-  // and every other Layout's graph would only grow the answer. The menu's
-  // pictures draw every listed set, so asked for them, every one's is sent,
-  // the two the page is drawn inside first. An unpublished set lists no
-  // regions, so nothing of it is read.
-  // Each picture is one set's own drawing, so each is discovered under its own
-  // node bound: one bound across the whole menu would leave the sets past it
-  // with no definitions, and their pictures drawn as broken.
   const regionDefinitions = await publishedDefinitions(
     nextly,
     {
@@ -348,15 +245,7 @@ export async function readLayoutChoices(
       field: request.store.field,
       locale: request.locale,
     },
-    [
-      focused.flatMap(item => item.regions),
-      partRegions,
-      ...(request.pictures === true
-        ? items
-            .filter(item => !focus.includes(item.id))
-            .map(item => item.regions)
-        : []),
-    ],
+    [partRegions],
     { reading: asUser, limits: request.limits }
   );
   const reachable = reachableComponents(
@@ -364,77 +253,30 @@ export async function readLayoutChoices(
     regionDefinitions,
     request.limits
   );
-  // Asked as this author of each component, for the reason the Layouts are.
+  // Asked as this author of each component, each region's own component
+  // first, so a deep header cannot crowd the footer's out of the bound.
   const componentDrafts = await pendingDrafts(
     nextly,
     components,
-    // Each region's own component first, so a deep header cannot crowd the
-    // footer's out of the bound.
     draftsAskedOf(posture, [
       ...new Set([...focusedComponents, ...[...reachable.values()].flat()]),
     ]).slice(0, MAX_NESTED_DRAFT_READS),
     { ...asUser, ...inLocale }
   );
-
-  // Asked for every listed set: one read of core's workflow filter, the
-  // versions domain's one statement of a working draft with changes not yet
-  // published, read as the caller, rather than a read by id per set.
-  // Only for a caller who may update sets: a working draft is overlaid for
-  // one who may change it, so one who may not learns nothing of a draft.
-  const listedDrafts =
-    request.drafts === true && canUpdateLayouts
-      ? await idsKeptByWorkflowKey(
-          async args => {
-            const found = await nextly.find({
-              collection: args.collection,
-              ...(args.where === undefined ? {} : { where: args.where }),
-              select: args.select,
-              limit: args.limit,
-              ...asUser,
-              ...inLocale,
-            });
-            return { items: rowsOf(found), meta: found.meta };
-          },
-          layouts,
-          items.filter(item => item.published).map(item => item.id),
-          PENDING_CHANGE_KEY
-        )
-      : new Set<string>();
-
-  const fenced =
-    (await request.fence?.removalStates(items.map(item => item.id))) ??
-    new Map<string, FencedLayoutState>();
   const starter =
     focusedComponents.length === 0
       ? null
       : ((await request.starter?.()) ?? null);
 
   return {
-    items: items.map(item => {
-      const removal = fenced.get(item.id);
-      return {
-        ...item,
-        draftChangesNotLive: drafts.has(item.id) || listedDrafts.has(item.id),
-        ...(removal === undefined ? {} : { removal }),
-      };
-    }),
+    items: [],
     meta: {
-      defaultLayout: defaultReadable ? defaultLayout : null,
-      defaultUnreadable: defaultLayout !== null && !defaultReadable,
-      layoutsCollection: layouts,
-      canUpdateLayouts,
-      canCreateLayouts,
-      canUpdateAnyLayout,
-      canDeleteAnyLayout,
-      more:
-        (listing as { meta?: { hasNext?: unknown } }).meta?.hasNext === true,
-      // The rows the list read itself returned, which for a search are the
-      // ones its query matched by the database's own collation. The page's
-      // Layout and the default, added whatever the query, are not among them.
-      matched: listed.flatMap(row => {
-        const id = rowId(row);
-        return id === null ? [] : [id];
-      }),
+      defaultLayout: null,
+      defaultUnreadable: false,
+      layoutsCollection: LAYOUTS_COLLECTION,
+      canUpdateLayouts: false,
+      more: false,
+      matched: [],
       // A region has edits not live when ANY component it draws does: the
       // one it names, or one that component places, however deep.
       regionComponents: Object.fromEntries(
@@ -614,62 +456,11 @@ function reachableComponents(
   return reached;
 }
 
-/**
- * The selected and default Layouts the list's bound left out, in one read.
- *
- * Without them a page whose Layout sorts past the bound would be drawn inside
- * the default in the editor while the published route draws its own Layout.
- */
-async function rowsPastTheBound(
-  nextly: LayoutChoicesDirectApi,
-  layouts: string,
-  focus: readonly string[],
-  listed: readonly Row[],
-  reading: AsUser & { locale?: string; status: ReadingPosture["status"] }
-): Promise<Row[]> {
-  const have = new Set(listed.map(rowId));
-  const missing = focus.filter(id => !have.has(id));
-  if (missing.length === 0) return [];
-  return rowsOf(
-    await nextly.find({
-      collection: layouts,
-      where: { id: { in: missing } },
-      ...reading,
-      context: { ...SETS_READ_CONTEXT },
-      limit: missing.length,
-      depth: 0,
-    })
-  );
-}
-
 /** A row id is a string or a number, by dialect; anything else is no row. */
 function rowId(row: Row): string | null {
   if (typeof row.id === "string" && row.id !== "") return row.id;
   if (typeof row.id === "number") return String(row.id);
   return null;
-}
-
-/**
- * One listed Layout as a choice, or null for a row with no id. Its draft fact
- * is filled in afterwards, for the Layouts it is asked of.
- */
-function choiceOf(row: Row): LayoutChoice | null {
-  const id = rowId(row);
-  if (id === null) return null;
-  const published = row.status === "published";
-  // The main row of a published Layout IS its published version; a pending
-  // edit lives in the working draft, which this read did not ask for. The
-  // main row of one never published holds its own areas.
-  const stored = regionsOf(row);
-  return {
-    id,
-    title:
-      typeof row.title === "string" && row.title.trim() !== "" ? row.title : id,
-    published,
-    draftChangesNotLive: false,
-    regions: published ? stored : [],
-    areasFilled: stored.map(region => region.area),
-  };
 }
 
 /**
@@ -817,41 +608,29 @@ function partsOfQuery(
   };
 }
 
-/** Where each of some Layouts stands with the fence, from one read of it. */
-export function fenceStates(
-  store: Pick<LayoutRemovalStore, "removalsOf">
-): NonNullable<LayoutChoicesRequest["fence"]> {
-  return {
-    removalStates: async ids =>
-      new Map(
-        (await store.removalsOf(ids)).map(removal => [
-          removal.layoutId,
-          fencedStateOf(removal),
-        ])
-      ),
-  };
-}
-
 /**
- * How the Layout choices answer the caller: as themselves, for whoever may
- * read the Layouts collection (under the host's rename); the published
- * Layouts and components alone, for someone who may only read a document
- * the builder opens, so the page they look at is drawn inside its header
- * and footer as on the site (`mayReadForBuilderDrawing`); or not at all.
+ * How the choices answer the caller: as themselves, for whoever may read the
+ * components the parts name (under the host's rename); the published
+ * components alone, for someone who may only read a document the builder
+ * opens, so the page they look at is drawn inside its header and footer as
+ * on the site (`mayReadForBuilderDrawing`); or not at all.
  */
 async function layoutChoicesAdmission(
   ctx: SiteStyleRouteContext,
   store: ComponentStore
 ): Promise<"own" | "drawing" | null> {
   if (ctx.caller === null) return null;
-  const layouts = ctx.self.collections[LAYOUTS_SLUG] ?? LAYOUTS_SLUG;
-  if (await ctx.caller.can("read", layouts)) return "own";
+  const components =
+    store.collection ??
+    ctx.self.collections[COMPONENTS_SLUG] ??
+    COMPONENTS_SLUG;
+  if (await ctx.caller.can("read", components)) return "own";
   return (await mayReadForBuilderDrawing(ctx, store)) ? "drawing" : null;
 }
 
 /**
- * The route declaration: `read` on the Layouts collection, as resolved, or
- * the drawing admission above, judged by the handler before anything is
+ * The route declaration: `read` on the components the parts name, as
+ * resolved, or the drawing admission above, judged by the handler before anything is
  * read, with component definitions read from the store the plugin was told
  * about, under the bounds the published renderer draws with.
  */
@@ -888,7 +667,6 @@ export function layoutChoicesRoute(
       return Response.json(
         await readLayoutChoices(ctx, await getCachedNextly(), {
           ...query,
-          fence: fenceStates(layoutRemovalStore(ctx.db, ctx.dialect)),
           starter: () => starterRecordStore(ctx.db, ctx.dialect).read(),
           store,
           // Asked per request, as the renderer asks, so both read one answer.
@@ -900,15 +678,15 @@ export function layoutChoicesRoute(
 }
 
 /**
- * Which collections hold the plugin's pages, Layouts and templates, as this
- * site resolved them.
+ * Which collections hold the plugin's pages and templates, as this site
+ * resolved them, and the name the header & footer sets were kept under.
  */
 export function readPageCollection(
   ctx: Pick<PluginRouteContext, "self">
 ): PageCollectionResponse {
   return {
     pagesCollection: ctx.self.collections[PAGES_SLUG] ?? PAGES_SLUG,
-    layoutsCollection: ctx.self.collections[LAYOUTS_SLUG] ?? LAYOUTS_SLUG,
+    layoutsCollection: LAYOUTS_COLLECTION,
     templatesCollection: ctx.self.collections[TEMPLATES_SLUG] ?? TEMPLATES_SLUG,
   };
 }

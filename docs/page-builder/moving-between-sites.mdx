@@ -81,7 +81,7 @@ The import never makes a header or footer the site's default.
 ### A file made from a header & footer set
 
 Earlier releases also exported header & footer sets, which named a header and a footer together.
-Sets are retired: a page chooses its header and its footer separately (see
+Sets were dropped: a page chooses its header and its footer separately (see
 [Header & footer](/docs/page-builder/layouts#sites-that-used-header--footer-sets)). Importing such
 a file adds its header and footer as components, and no set; the preview names the header (or the
 footer, for a set with no header) as what the file was made from. Give a page one of them in its
@@ -93,7 +93,8 @@ Both are plugin routes under `/admin/api/plugins/@nextlyhq/plugin-page-builder`,
 the caller with the same checks as the admin.
 
 - `POST /transfer/components/:id/export` and `/transfer/patterns/:id/export` answer with
-  the file. `/transfer/layouts/:id/export` finds no set once a site's sets are carried over.
+  the file. A header & footer set is no longer exported: `/transfer/layouts/:id/export`
+  answers "not found".
 - `POST /transfer/import` takes `{ file, choices, dryRun, expect }`:
   - with `dryRun: true` it answers with the preview and writes nothing;
   - `choices.conflicts` maps a clash's key (`component:<id>`, `class:<id>`,

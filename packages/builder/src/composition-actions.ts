@@ -145,16 +145,6 @@ export type PageAction =
       readonly keep?: UnbindKeep;
     }
   /**
-   * Choose the page's Layout: a Layout's id, or `null` for the site's default.
-   * `noHeaderFooter: true` switches the Layout off for this page; absent, it
-   * is turned back on, as choosing a Layout in the editor does.
-   */
-  | {
-      readonly kind: "set-layout";
-      readonly layout: string | null;
-      readonly noHeaderFooter?: boolean;
-    }
-  /**
    * Place an Entry content block on a template, where the entry's own blocks
    * content is drawn: `field` names the top-level blocks field of the
    * template's collection it draws. Absent, the collection's one blocks
@@ -479,11 +469,6 @@ const pageActionOptions = [
     nodeId: id,
     prop: id,
     keep: unbindKeepSchema.optional(),
-  }),
-  z.strictObject({
-    kind: z.literal("set-layout"),
-    layout: id.nullable(),
-    noHeaderFooter: z.boolean().optional(),
   }),
   // A field is named by its name; whether the template's collection has it
   // as a top-level blocks field is the blocks field's to judge on the write.

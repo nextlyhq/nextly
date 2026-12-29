@@ -29,16 +29,14 @@ import {
   blocksFieldReach,
   type FieldGroupDefinitions,
 } from "../class-usage-blocks-fields";
+import {
+  readsSingles,
+  type LayoutGuardDirectApi,
+} from "../component-hook-reads";
 import { partsTheSiteDrawsWith } from "../default-layout/part-default-guard";
 import { SITE_PART_FIELDS } from "../default-layout/part-fields";
 import { readLayoutSettings } from "../default-layout/store";
 import { documentVersionOf, withVersionFrom } from "../document-version";
-import {
-  layoutPageReader,
-  readsSingles,
-  type LayoutGuardDirectApi,
-} from "../layout-component-guard";
-import { layoutReferencesOf } from "../layout-component-usage";
 import { GONE, unlessGone } from "../unless-gone";
 
 import {
@@ -130,8 +128,6 @@ export interface RewriteSite {
   readonly locales: () => readonly string[];
   /** The site's default language. */
   readonly defaultLocale: () => string | undefined;
-  /** The RESOLVED slug Layouts are stored under. */
-  readonly layouts: string;
   /**
    * The RESOLVED slug of the Page Builder's settings Single, where the site's
    * default header and footer are stored. Absent, no site default is checked.
@@ -150,7 +146,7 @@ export interface RewriteSite {
   readonly hints: () => Promise<
     readonly { readonly slug: string; readonly id: string }[]
   >;
-  /** The component being converted, for the Layout scan. */
+  /** The component being converted, for the site defaults check. */
   readonly componentId: string;
   /**
    * Who the writes are made as: resolved from the caller's own request, or the
@@ -307,16 +303,13 @@ export function siteHostSource(given: RewriteSite): HostSource {
   return {
     ...walkWith(site, collection),
     hinted: () => hintedDocuments(site, collection),
-    outside: async () => [
-      ...(await layoutsNaming(site)),
-      ...(await siteDefaultsNaming(site)),
-    ],
+    outside: async () => siteDefaultsNaming(site),
   };
 }
 
 /**
  * Every document on the site, for a run that has no component to hint at and
- * nothing outside the walk: a Layout is a document like any other to it.
+ * nothing outside the walk.
  */
 export function siteWalkSource(given: DocumentSite): HostSource {
   const site = withGroupsOnce(given);
@@ -593,33 +586,6 @@ function inLanguage(locale: string | undefined): { locale?: string } {
   return locale === undefined ? {} : { locale };
 }
 
-/** The Layouts naming the component, each reported as left. */
-async function layoutsNaming(site: RewriteSite): Promise<LeftHost[]> {
-  const nextly = await site.nextly();
-  const usage = await layoutReferencesOf({
-    componentId: site.componentId,
-    read: layoutPageReader(nextly, site.layouts),
-  });
-  const left: LeftHost[] = usage.references.map(reference => ({
-    host: {
-      kind: "collection",
-      slug: site.layouts,
-      id: reference.layoutId,
-      path: ["areas"],
-    },
-    reason: "layout",
-    detail: reference.title,
-  }));
-  if (!usage.complete) {
-    left.push({
-      host: { kind: "collection", slug: site.layouts, path: ["areas"] },
-      reason: "unreadable",
-      detail: "There are too many headers & footers to check them all.",
-    });
-  }
-  return left;
-}
-
 /**
  * The site's settings, reported as left while they name the component as the
  * site's default header or footer.
@@ -643,7 +609,6 @@ async function siteDefaultsNaming(site: RewriteSite): Promise<LeftHost[]> {
   let parts: Awaited<ReturnType<typeof readLayoutSettings>>["parts"];
   try {
     ({ parts } = await readLayoutSettings(nextly, {
-      layouts: site.layouts,
       settings: site.settings,
     }));
   } catch {

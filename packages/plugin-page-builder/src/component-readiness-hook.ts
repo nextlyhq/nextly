@@ -49,7 +49,6 @@ import {
   asDocument,
   publishedStoreSource,
 } from "./component-store-source";
-import { areaComponentIds, layoutAreasDocument } from "./layout-areas-document";
 import {
   requestContextFor,
   writeTargetOf,
@@ -63,7 +62,7 @@ const PUBLISHING_PHASES = ["afterCreate", "afterUpdate"] as const;
 export const COMPONENTS_NOT_PUBLISHED_CODE = "COMPONENTS_NOT_PUBLISHED";
 
 /** The reads this notice makes on its own behalf. */
-export interface ReadinessDirectApi {
+interface ReadinessDirectApi {
   find(args: {
     collection: string;
     where?: Record<string, unknown>;
@@ -138,12 +137,6 @@ export function registerComponentReadinessNotice(args: {
    * and report a page as holed when it draws correctly.
    */
   componentField: string;
-  /**
-   * The RESOLVED slug Layouts are stored under, when a host has them. A Layout
-   * names its area components in a repeater rather than a blocks field, so its
-   * writes are read through that repeater; unset, Layouts are not examined.
-   */
-  layoutCollection?: string;
   /** The bounds documents are read under, asked per call. */
   limits: () => DocumentLimits;
 }): void {
@@ -274,16 +267,13 @@ async function subjectOf(
   );
   if (!leavesDocumentPublished(context, collection)) return null;
 
-  const documents =
-    target.slug === args.layoutCollection
-      ? layoutDocuments(context)
-      : writtenDocuments(
-          context,
-          renderedFields(
-            blocksFieldsOf(collection as never),
-            fieldFor(args, target.slug)
-          )
-        );
+  const documents = writtenDocuments(
+    context,
+    renderedFields(
+      blocksFieldsOf(collection as never),
+      fieldFor(args, target.slug)
+    )
+  );
   return documents.length === 0 ? null : { target, documents };
 }
 
@@ -320,9 +310,7 @@ function withinRenderedScope(
 ): boolean {
   if (args.renderedCollections === undefined) return true;
   return (
-    args.renderedCollections.includes(slug) ||
-    slug === args.componentCollection ||
-    slug === args.layoutCollection
+    args.renderedCollections.includes(slug) || slug === args.componentCollection
   );
 }
 
@@ -407,25 +395,12 @@ function writtenDocuments(
   return documents;
 }
 
-/**
- * A written Layout's areas, as the one document of placements they are.
- * None when its areas name no component.
- */
-function layoutDocuments(context: HookContext<unknown>): BlockDocument[] {
-  const data = (context as unknown as Record<string, unknown>).data as
-    | Record<string, unknown>
-    | undefined;
-  const components = areaComponentIds(data?.areas);
-  return components.length === 0 ? [] : [layoutAreasDocument(components)];
-}
-
 /** What the written document is, in the sentence's words. */
 function subjectNoun(
   args: Parameters<typeof registerComponentReadinessNotice>[0],
   slug: string
-): "page" | "component" | "header & footer" {
+): "page" | "component" {
   if (slug === args.componentCollection) return "component";
-  if (slug === args.layoutCollection) return "header & footer";
   return "page";
 }
 
@@ -436,10 +411,7 @@ function subjectNoun(
  * by the editor and the form BEFORE a publish; this is said after it, to every
  * writer, the API's included, so it names no action only one of them has.
  */
-function describe(
-  count: number,
-  subject: "page" | "component" | "header & footer"
-): string {
+function describe(count: number, subject: "page" | "component"): string {
   const noun = count === 1 ? "1 component" : `${String(count)} components`;
   const tail =
     count === 1

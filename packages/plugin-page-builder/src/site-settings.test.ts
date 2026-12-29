@@ -10,7 +10,6 @@ import { BUILT_IN_BREAKPOINTS } from "@nextlyhq/blocks-engine";
 
 import type { BreakpointRun, HoldingRun } from "./breakpoint-removal/run-store";
 import type { BreakpointRemovalService } from "./breakpoint-removal/service";
-import { LAYOUTS_SLUG } from "./collections/layouts";
 import {
   MANAGE_SITE_PERMISSION,
   siteBreakpointRemovalStatusRoute,
@@ -27,6 +26,9 @@ import {
   SITE_SETTINGS_WRITE_CONTEXT,
   SITE_STYLE_SLUG,
 } from "./site-style-storage";
+
+/** The name the header & footer sets were kept under, before they were dropped. */
+const LAYOUTS_SLUG = "layouts";
 
 const SET = {
   viewport: [

@@ -43,12 +43,8 @@ import type {
   PluginDataImported,
   PluginTransaction,
 } from "@nextlyhq/plugin-sdk";
-import { and, eq, inArray, isNotNull, not } from "@nextlyhq/plugin-sdk/db";
+import { and, inArray, isNotNull, not } from "@nextlyhq/plugin-sdk/db";
 
-import {
-  SETS_CARRY_OVER_OPTION,
-  SETS_RETIRING,
-} from "../default-layout/carry-over";
 import type { DefinitionState } from "../plugin-definition/state";
 import {
   bindingIssues,
@@ -127,28 +123,18 @@ async function clearComponentDeletions(tx: PluginTransaction): Promise<void> {
 export async function rebuildPageBuilder(
   ctx: PluginContext,
   imported: PluginDataImported,
-  state: Pick<DefinitionState, "beginAddressStart" | "defaultLayoutSetup">
+  state: Pick<DefinitionState, "beginAddressStart">
 ): Promise<void> {
   await ctx.db.transaction(async tx => {
     for (const table of DERIVED) await clear(tx, table);
     await tx
       .delete(siteOptions)
       .where(inArray(tx.table(siteOptions).name, SETTLED_MARKERS));
-    // An archive may bring header & footer sets back, and pages naming them:
-    // the carry-over walks every page again on its next pass, by the same
-    // rule, with the default set's repair still standing down.
-    await tx
-      .update(siteOptions, { value: SETS_RETIRING })
-      .where(eq(tx.table(siteOptions).name, SETS_CARRY_OVER_OPTION));
     if (imported.kind === "restore") {
       await clearComponentDeletions(tx);
       await clear(tx, layoutRemovals);
     }
   });
-  // Until that pass, the sets are offered again in this process, so a page
-  // the archive put on a set draws by it.
-  const carryOver = state.defaultLayoutSetup?.carryOver;
-  if (carryOver !== undefined) carryOver.retirement.carried = false;
   // The start passes reconcile every page's and entry's claims with what it
   // holds now; their marker is gone, so they run whatever it said.
   const start = state.beginAddressStart?.();

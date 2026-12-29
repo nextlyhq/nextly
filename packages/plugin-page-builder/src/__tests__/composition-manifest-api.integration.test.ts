@@ -40,7 +40,6 @@ import { defineCollection, text } from "nextly/config";
 import { afterEach, describe, expect, it } from "vitest";
 
 import { COMPONENTS_SLUG } from "../collections/components";
-import { LAYOUTS_SLUG } from "../collections/layouts";
 import { PATTERNS_SLUG } from "../collections/patterns";
 import { entryDesignKey, TEMPLATES_SLUG } from "../collections/templates";
 import type {
@@ -55,12 +54,7 @@ import {
   COMPOSITION_SERVICE,
   type CompositionService,
 } from "../composition-service";
-import { PAGE_BUILDER_SETTINGS_SLUG } from "../default-layout/settings-single";
 import { BLOCKS_TYPE } from "../fields/blocksField";
-import {
-  readLayoutSettings,
-  writeLayoutSettings,
-} from "../default-layout/store";
 import { PAGE_BUILDER_PLUGIN_NAME } from "../library-contract";
 import { pageBuilder } from "../plugin";
 import type { TemplateActionResult } from "../templates/template-actions-contract";
@@ -76,7 +70,6 @@ const AUTHOR = [
   ...PAGE_EDITOR_PERMISSIONS,
   "read-patterns",
   "read-components",
-  "read-layouts",
 ];
 
 /**
@@ -254,7 +247,7 @@ describe.each(getConfiguredTestDialects())(
       return current;
     }
 
-    /** A page, a pattern, a card with a field and a variant, and a default Layout. */
+    /** A page, a pattern, a card with a field and a variant, and a header. */
     async function site(t: TestNextly) {
       const page = await created(t, "pages", {
         title: "Home",
@@ -309,24 +302,7 @@ describe.each(getConfiguredTestDialects())(
           nodes: [heading("x", "Site")],
         },
       });
-      const main = await created(t, LAYOUTS_SLUG, {
-        title: "Main",
-        slug: unique("main"),
-        areas: [{ area: "header", component: header }],
-        status: "published",
-      });
-      const slugs = {
-        layouts: LAYOUTS_SLUG,
-        settings: PAGE_BUILDER_SETTINGS_SLUG,
-      };
-      // Written against the settings as read, as every settings writer is.
-      await writeLayoutSettings(
-        t.nextly,
-        slugs,
-        await readLayoutSettings(t.nextly, slugs),
-        { defaultLayout: main }
-      );
-      return { page, pattern, card, header, main };
+      return { page, pattern, card, header };
     }
 
     async function stored(t: TestNextly, collection: string, id: string) {
@@ -354,9 +330,9 @@ describe.each(getConfiguredTestDialects())(
       return compositionManifestSchema.parse(read.body);
     };
 
-    it("describes patterns, components with their fields and variants, and Layouts, in its schema", async () => {
+    it("describes patterns and components with their fields and variants, in its schema", async () => {
       const t = await boot();
-      const { pattern, card, header, main } = await site(t);
+      const { pattern, card, header } = await site(t);
       const { cookie } = await holding(t, AUTHOR);
 
       const manifest = await manifestOf(cookie);
@@ -366,7 +342,6 @@ describe.each(getConfiguredTestDialects())(
         patterns: PATTERNS_SLUG,
         components: COMPONENTS_SLUG,
         componentField: "content",
-        layouts: LAYOUTS_SLUG,
         templates: TEMPLATES_SLUG,
       });
       expect(manifest.patterns.readable).toBe(true);
@@ -389,14 +364,6 @@ describe.each(getConfiguredTestDialects())(
       expect(
         manifest.components.items.find(item => item.id === header)?.variants
       ).toEqual([]);
-      expect(manifest.layouts.defaultLayout).toBe(main);
-      expect(manifest.layouts.items).toContainEqual({
-        id: main,
-        title: "Main",
-        published: true,
-        isDefault: true,
-        regions: [{ area: "header", componentId: header }],
-      });
       expect(manifest.actions.map(action => action.name)).toEqual([
         "pageAction",
         "definitionAction",
@@ -584,7 +551,7 @@ describe.each(getConfiguredTestDialects())(
 
     it("answers every kind it lists: a valid dry run of each is judged by its handler", async () => {
       const t = await boot();
-      const { pattern, card, main } = await site(t);
+      const { pattern, card } = await site(t);
       const { cookie } = await holding(t, EVERY_ROUTE);
       const { page, first, second, stories, notices, panel, featured } =
         await probed(t, card, cookie);
@@ -671,11 +638,6 @@ describe.each(getConfiguredTestDialects())(
             prop: "text",
             keep: { value: "Kept title" },
           },
-        },
-        {
-          route: "pageAction",
-          page: onPage,
-          action: { kind: "set-layout", layout: main },
         },
         {
           route: "pageAction",
@@ -962,12 +924,6 @@ describe.each(getConfiguredTestDialects())(
 
       expect(manifest.components.readable).toBe(true);
       expect(manifest.components.items).not.toEqual([]);
-      expect(manifest.layouts).toEqual({
-        readable: false,
-        items: [],
-        truncated: false,
-        defaultLayout: null,
-      });
       expect(manifest.patterns).toEqual({
         readable: false,
         items: [],
@@ -1023,11 +979,7 @@ describe.each(getConfiguredTestDialects())(
       const t = await boot();
       const { page, card } = await site(t);
       // May read everything and change nothing.
-      const { cookie } = await holding(t, [
-        "read-pages",
-        "read-components",
-        "read-layouts",
-      ]);
+      const { cookie } = await holding(t, ["read-pages", "read-components"]);
       const before = await stored(t, COMPONENTS_SLUG, card);
 
       const placed = await call("POST", cookie, ["page"], {

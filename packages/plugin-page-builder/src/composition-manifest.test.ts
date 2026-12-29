@@ -37,12 +37,10 @@ function manifestWith(
       patterns: "patterns",
       components: "components",
       componentField: "content",
-      layouts: "layouts",
       templates: "templates",
     },
     patterns: tier,
     components: { ...tier, items: [component] },
-    layouts: { ...tier, defaultLayout: null },
     actions: manifestActions(),
     namedQueries: [],
   } satisfies Record<keyof CompositionManifest, unknown>;

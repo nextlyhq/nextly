@@ -30,7 +30,7 @@ describe("a write to the site default that bypasses the route", () => {
     expect(guards()).toHaveLength(2);
     for (const guard of guards()) {
       expect(() => guard({})).toThrow(
-        "The site default is set from the Header & footer list, with Make site default."
+        "The site's default header and footer are set in the page builder's Settings, on the General tab."
       );
     }
   });

@@ -4,27 +4,22 @@
  *
  * The RULE is the engine's `resolvePageParts`, which every reader shares; this
  * only reads what the rule asks about: the page's own choice for each part,
- * the site's default for each part, the header & footer set the page or the
- * site still names (a part nobody has chosen on its own keeps drawing what
- * the set draws), and which of the components in question are published now.
+ * the site's default for each part, and which of the components in question
+ * are published now.
  *
- * It reads and never writes, as `effectiveLayoutFor` does: a published route
- * may call it per visitor request.
+ * It reads and never writes: a published route may call it per visitor
+ * request.
  *
  * @module default-layout/effective-parts
  */
 import {
   layoutRelationId,
-  PAGE_PARTS,
   pagePartChoices,
   partComponentIds,
-  regionsOf,
   resolvePageParts,
   sitePartDefaults,
-  type LayoutRegion,
   type PagePart,
   type PartResolution,
-  type SetParts,
   type StoredPageParts,
 } from "@nextlyhq/blocks-engine";
 
@@ -45,6 +40,13 @@ import {
  */
 export interface PartsSlugs extends DefaultLayoutSlugs {
   readonly components: string;
+  /**
+   * The header & footer sets' collection, which is no longer read: the sets
+   * were dropped. Still accepted, so a caller that passes it keeps compiling.
+   *
+   * @deprecated Ignored. Leave it out.
+   */
+  readonly layouts?: string;
 }
 
 /**
@@ -58,8 +60,7 @@ export interface EffectivePartsDeps {
 }
 
 /**
- * A stored page as read: each part's component an id or a populated row, and
- * the set it may still name.
+ * A stored page as read: each part's component an id or a populated row.
  *
  * @experimental As {@link effectivePartsFor}.
  */
@@ -82,10 +83,8 @@ export function storedPagePartsOf(page: StoredPage): StoredPageParts {
  * The header and the footer `page` is drawn with, by the shared rule, each
  * with its reason.
  *
- * Reads, in order and only as far as the answer needs: the settings; the sets
- * still in use, in one read, only for a part nobody has chosen on its own
- * (the page's set while its switch is off, the site's default set); then
- * which of the components named are published now, in one read.
+ * Reads the settings, then which of the components named are published now,
+ * in one read.
  *
  * @experimental May still change before headers and footers are marked
  * stable.
@@ -98,57 +97,8 @@ export async function effectivePartsFor(
   const stored = storedPagePartsOf(page);
   const settings = await readLayoutSettings(nextly, slugs);
 
-  const pageSetId = relationId(page.layout);
-  const switchedOff = page.noHeaderFooter === true;
-  // What the page answers before any set is read, asked of the same rule: a
-  // part the page names a component for beats the old switch, and a part
-  // left to the page's set reads as "default" until that set is read.
-  const early = pagePartChoices(
-    stored,
-    switchedOff ? { switchedOff: true } : null
-  );
-  const wanted = new Set<string>();
-  if (
-    !switchedOff &&
-    pageSetId !== null &&
-    PAGE_PARTS.some(part => early[part].kind === "default")
-  ) {
-    wanted.add(pageSetId);
-  }
-  // The site's default set only answers a part that may reach the site's
-  // default (one not None for this page) and that the site did not choose on
-  // its own. A component the page names may be unpublished, and then falls
-  // back to that default too.
-  // Whether the site chose a part is read off the same reading of the
-  // settings the rule draws from: a part it has not chosen is null there.
-  const siteOwn = sitePartDefaults(settings.parts, null);
-  if (
-    settings.defaultLayout !== null &&
-    PAGE_PARTS.some(
-      part => early[part].kind !== "none" && siteOwn[part] === null
-    )
-  ) {
-    wanted.add(settings.defaultLayout);
-  }
-  const sets = await publishedSetRegions(nextly, slugs.layouts, [...wanted]);
-
-  // A page whose set is not published follows the site, as it did when the
-  // rule answered per set.
-  const set: SetParts | null = switchedOff
-    ? { switchedOff: true }
-    : pageSetId !== null && sets.has(pageSetId)
-      ? { set: { id: pageSetId, regions: sets.get(pageSetId) ?? [] } }
-      : null;
-  const choices = pagePartChoices(stored, set);
-  const defaults = sitePartDefaults(
-    settings.parts,
-    settings.defaultLayout !== null && sets.has(settings.defaultLayout)
-      ? {
-          id: settings.defaultLayout,
-          regions: sets.get(settings.defaultLayout) ?? [],
-        }
-      : null
-  );
+  const choices = pagePartChoices(stored, null);
+  const defaults = sitePartDefaults(settings.parts, null);
 
   const published = await publishedComponentIds(
     nextly,
@@ -159,33 +109,6 @@ export async function effectivePartsFor(
     defaults,
     isPublished: id => published.has(id),
   });
-}
-
-/** The regions of each of `ids` that names a set published now. */
-async function publishedSetRegions(
-  nextly: Pick<DefaultLayoutDirectApi, "find">,
-  collection: string,
-  ids: readonly string[]
-): Promise<ReadonlyMap<string, readonly LayoutRegion[]>> {
-  const found = new Map<string, readonly LayoutRegion[]>();
-  // In batches: a collection query is clamped to its page size and returns a
-  // subset silently, so one read of many ids would drop some.
-  for (const batch of chunked([...ids].sort(), ID_BATCH_SIZE)) {
-    const rows = await nextly.find({
-      collection,
-      where: { id: { in: batch } },
-      status: "published",
-      limit: batch.length,
-      depth: 0,
-      select: { id: true, areas: true },
-      overrideAccess: true,
-    });
-    for (const row of rows.items) {
-      const id = relationId(row);
-      if (id !== null && batch.includes(id)) found.set(id, regionsOf(row));
-    }
-  }
-  return found;
 }
 
 /**

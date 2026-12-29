@@ -11,7 +11,6 @@ import { classUsageIndexCollection } from "../collections/class-usage-index";
 import { componentRetiredCollection } from "../collections/component-retired-exposures";
 import { componentUsageIndexCollection } from "../collections/component-usage-index";
 import { componentsCollection } from "../collections/components";
-import { layoutsCollection } from "../collections/layouts";
 import { pagesCollection } from "../collections/pages";
 import { patternsCollection } from "../collections/patterns";
 import {
@@ -21,7 +20,6 @@ import {
 import { usageBackfillStateCollection } from "../collections/usage-backfill-state";
 import { pageBuilderSettingsSingle } from "../default-layout/settings-single";
 import { hostFetchPolicy } from "../host-policy";
-import { layoutFenceFloor } from "../layout-removal/page-reference-guard";
 import { PAGE_TITLE_STORED_MAX } from "../pages-write-contract";
 import { siteCodeSingle } from "../site-code/storage";
 import { firstTokensOf } from "../site-style-starter";
@@ -52,13 +50,7 @@ export function pluginCollections(
   const { opts, state, configStyle } = def;
   const collections: NonNullable<PluginContributions["collections"]> = [
     pagesCollection({
-      ...pagesOptions(
-        opts,
-        configStyle,
-        // Read per write through the holder `init` fills: the field is
-        // declared before the plugin is installed.
-        layoutFenceFloor(() => state.defaultLayoutSetup?.removals)
-      ),
+      ...pagesOptions(opts, configStyle),
       // Read per write from the installed plugin's database: a code-first
       // text column is `varchar(255)` on MySQL, and unbounded elsewhere.
       titleColumnHolds: () =>
@@ -71,7 +63,6 @@ export function pluginCollections(
     componentsCollection({
       isStore: storeIsOwn(componentStoreOf(opts)),
     }),
-    layoutsCollection(),
     classUsageIndexCollection(),
     componentUsageIndexCollection(),
     // Who holds each served address, so no two documents share one.
@@ -139,9 +130,7 @@ export function pluginSingles(
       // A new site's record is first created with the starter values.
       firstTokensOf(state, configStyle)
     ),
-    // Where the site's default Layout is recorded. Contributed whether or
-    // not any Layout exists yet, because the repair writes it on a site
-    // that has none, and the make-default route writes it on every other.
+    // Where the site's default header and footer are recorded.
     pageBuilderSettingsSingle(),
     // The code every published page carries, written only by the site
     // code route, which judges it first.

@@ -18,12 +18,14 @@ import {
   DELETE_COMPONENT_REPLACEMENT_COMPONENT,
 } from "./builder-view";
 import { COMPONENTS_SLUG } from "./collections/components";
-import { LAYOUTS_SLUG } from "./collections/layouts";
 import { PAGES_SLUG } from "./collections/pages";
 import { PATTERNS_SLUG } from "./collections/patterns";
 import { TEMPLATES_SLUG } from "./collections/templates";
 import { pageBuilder } from "./plugin";
 import { TRANSFER_IMPORT_COMPONENT } from "./transfer/transfer-contract";
+
+/** The name the header & footer sets were kept under, before they were dropped. */
+const LAYOUTS_SLUG = "layouts";
 
 /** The plugin's own components collection's admin options. */
 function ownComponentsAdmin(plugin: ReturnType<typeof pageBuilder>) {

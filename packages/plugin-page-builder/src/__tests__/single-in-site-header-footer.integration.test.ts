@@ -2,12 +2,13 @@
  * A Single's route draws the site's default header and footer, through the
  * same provider and the same resolution as every page.
  *
- * A Single (a landing page, a one-off page with a fixed address) has no Layout
- * of its own to name: it wears the site default while there is one, and draws
- * exactly as before while there is none. Rendered through the real route
- * helper (`createPublicSinglePage` with the plugin's `pageBuilderLayouts()`),
- * against a real instance, with the cached-read function recording the tags
- * each read is handed, as `pages-in-their-layout` does for pages.
+ * A Single (a landing page, a one-off page with a fixed address) names no
+ * header or footer of its own: it wears the site's defaults while they are
+ * set, and draws exactly as before while there are none. Rendered through
+ * the real route helper (`createPublicSinglePage` with the plugin's
+ * `pageBuilderLayouts()`), against a real instance, with the cached-read
+ * function recording the tags each read is handed, as `page-parts` does for
+ * pages.
  *
  * @module __tests__/single-in-site-header-footer.integration.test
  */
@@ -39,7 +40,6 @@ import type { ReactElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
-import { LAYOUTS_SLUG } from "../collections/layouts";
 import { PAGE_BUILDER_SETTINGS_SLUG } from "../default-layout/settings-single";
 import {
   readLayoutSettings,
@@ -50,7 +50,6 @@ import { pageBuilderLayouts } from "../page-layouts";
 import { pageBuilder } from "../plugin";
 
 const SLUGS = {
-  layouts: LAYOUTS_SLUG,
   settings: PAGE_BUILDER_SETTINGS_SLUG,
 } as const;
 
@@ -59,7 +58,8 @@ const LANDING = "landing-page";
 
 /**
  * A second Single whose own fields happen to share the page fields' names. A
- * Single has no Layout picker, so neither may choose its header and footer.
+ * Single names no header or footer of its own, so neither may choose its
+ * parts, whatever its fields hold.
  */
 const LOOKALIKE = "promo-page";
 
@@ -96,7 +96,9 @@ describe.each(getConfiguredTestDialects())(
   "a Single draws the site's default header and footer (%s)",
   (dialect: TestDialect) => {
     let t: TestNextly;
+    /** The site's main header, its footer, and another header. */
     let main = "";
+    let siteFooter = "";
     let other = "";
 
     async function component(slug: string, words: string): Promise<string> {
@@ -118,34 +120,21 @@ describe.each(getConfiguredTestDialects())(
       );
     }
 
-    async function layout(
-      slug: string,
-      header: string,
-      footer: string
-    ): Promise<string> {
-      return idOf(
-        await t.nextly.create({
-          collection: LAYOUTS_SLUG,
-          data: {
-            title: slug,
-            slug,
-            areas: [
-              { area: "header", component: header },
-              { area: "footer", component: footer },
-            ],
-            status: "published",
-          },
-          overrideAccess: true,
-        })
-      );
-    }
-
-    async function setDefault(id: string | null): Promise<void> {
+    /** The site's default header and footer, as an author would choose them. */
+    async function setDefault(
+      header: string | null,
+      footer: string | null
+    ): Promise<void> {
       await writeLayoutSettings(
         t.nextly,
         SLUGS,
         await readLayoutSettings(t.nextly, SLUGS),
-        { defaultLayout: id }
+        {
+          defaultHeader: header,
+          noDefaultHeader: false,
+          defaultFooter: footer,
+          noDefaultFooter: false,
+        }
       );
     }
 
@@ -199,10 +188,12 @@ describe.each(getConfiguredTestDialects())(
             slug: LOOKALIKE,
             fields: [
               blocks({ name: "content" }),
-              // Same names as a page's Layout picker and its switch, holding
-              // what would choose another set, or none, on a page.
-              text({ name: "layout" }),
-              text({ name: "noHeaderFooter" }),
+              // Same names as a page's own part choices, holding what would
+              // choose another header, or none, on a page.
+              text({ name: "header" }),
+              text({ name: "footer" }),
+              text({ name: "noHeader" }),
+              text({ name: "noFooter" }),
             ],
           }),
         ],
@@ -210,9 +201,10 @@ describe.each(getConfiguredTestDialects())(
       const mainHeader = await component("main-header", "Main header");
       const mainFooter = await component("main-footer", "Main footer");
       const otherHeader = await component("other-header", "Other header");
-      // Not "main": a fresh site's own seed takes that slug at boot.
-      main = await layout("site-main", mainHeader, mainFooter);
-      other = await layout("other", otherHeader, mainFooter);
+      main = mainHeader;
+      siteFooter = mainFooter;
+      other = otherHeader;
+      await setDefault(mainHeader, mainFooter);
 
       await t.nextly.updateSingle({
         slug: LANDING,
@@ -223,8 +215,8 @@ describe.each(getConfiguredTestDialects())(
         slug: LOOKALIKE,
         data: {
           content: pageDoc("Promo body"),
-          layout: other,
-          noHeaderFooter: "true",
+          header: otherHeader,
+          noFooter: "true",
           _overwrite: true,
         },
         overrideAccess: true,
@@ -237,7 +229,7 @@ describe.each(getConfiguredTestDialects())(
     });
 
     it("draws the default's header, the Single, then its footer", async () => {
-      await setDefault(main);
+      await setDefault(main, siteFooter);
       const { html } = await render(LANDING);
 
       const header = html.indexOf('<header data-nextly-region="header">');
@@ -250,8 +242,8 @@ describe.each(getConfiguredTestDialects())(
       expect(html).toContain("Main footer");
     });
 
-    it("offers a Single no choice: its own fields never pick the set", async () => {
-      await setDefault(main);
+    it("offers a Single no choice: its own fields never pick its parts", async () => {
+      await setDefault(main, siteFooter);
       const { html } = await render(LOOKALIKE);
 
       expect(html).toContain("Main header");
@@ -261,7 +253,7 @@ describe.each(getConfiguredTestDialects())(
 
     it("draws the Single exactly as before while the site has no default", async () => {
       const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
-      await setDefault(null);
+      await setDefault(null, null);
       const drawn = await render(LANDING);
       const before = await render(LANDING, false);
       warn.mockRestore();
@@ -271,14 +263,14 @@ describe.each(getConfiguredTestDialects())(
     });
 
     it("a change of default rebuilds the Single", async () => {
-      await setDefault(main);
+      await setDefault(main, siteFooter);
       const { tags } = await render(LANDING);
       for (const tag of nextlySingleTags(PAGE_BUILDER_SETTINGS_SLUG)) {
         expect(tags).toContain(tag);
       }
 
       expired.length = 0;
-      await setDefault(other);
+      await setDefault(other, siteFooter);
       expect(expired.some(tag => tags.has(tag))).toBe(true);
       expect((await render(LANDING)).html).toContain("Other header");
     });

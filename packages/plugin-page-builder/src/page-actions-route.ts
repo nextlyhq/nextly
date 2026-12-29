@@ -7,7 +7,6 @@
  * - **place-component** places a component by reference, with a variant and
  *   values if given.
  * - **set-placement-values** and **choose-variant** change one placement.
- * - **set-layout** chooses the page's Layout, or switches it off.
  * - **set-list-query** changes a collection list's source, filters, sort,
  *   limit and offset, as the list's inspector does.
  * - **set-conditions** sets a block's visibility conditions, as the block's
@@ -73,7 +72,6 @@ import {
 } from "@nextlyhq/plugin-sdk";
 import { z } from "nextly/zod";
 
-import { PAGES_SLUG } from "./collections/pages";
 import { PATTERNS_SLUG } from "./collections/patterns";
 import {
   PAGE_ACTIONS_ROUTE_PATH,
@@ -97,7 +95,6 @@ import {
   type ActionAnswer,
   type CompositionRouteContext,
 } from "./composition-route-kit";
-import { relationId } from "./default-layout/store";
 import type { StoredForms } from "./fields/added-undefined-ids";
 import {
   newBindingIssues,
@@ -191,11 +188,9 @@ export type PageActionsContext = CompositionRouteContext & {
  */
 const VERSION_KEY = "_rev";
 
-/** The page as an action reads it: its blocks field and its Layout fields. */
+/** The page as an action reads it: its blocks field. */
 interface StoredPage {
   readonly document: BlockDocument | null;
-  readonly layout: string | null;
-  readonly noHeaderFooter: boolean;
 }
 
 /** The stored page, and the version it was read at. */
@@ -211,7 +206,6 @@ interface PlannedWrite {
   readonly data: Record<string, unknown>;
   readonly ops: readonly BuilderOp[];
   readonly document?: BlockDocument;
-  readonly layout?: { layout: string | null; noHeaderFooter: boolean };
   readonly insertedId?: string;
   /** For an unbind: what was kept in the prop's place, and why. */
   readonly unbound?: UnbindAnswer;
@@ -299,7 +293,6 @@ export async function runPageAction(
       page: { collection: page.collection, id: page.id },
       ops: planned.ops,
       ...(shown.document === undefined ? {} : { document: shown.document }),
-      ...(shown.layout === undefined ? {} : { layout: shown.layout }),
       ...(planned.insertedId === undefined
         ? {}
         : { insertedId: planned.insertedId }),
@@ -500,22 +493,20 @@ function storedPageOf(
 ): StoredPage {
   return {
     document: blocksDocumentOf(record, field),
-    layout: relationId(record.layout),
-    noHeaderFooter: record.noHeaderFooter === true,
   };
 }
 
 /**
  * What a judged write stored, in place of what was planned: the hooks a save
- * runs may change the blocks field or the Layout fields, and the answer shows
- * what an apply would keep. A field the write's answer leaves out (one the
+ * runs may change the blocks field, and the answer shows what an apply would
+ * keep. A field the write's answer leaves out (one the
  * caller may not read back) is shown as planned.
  */
 function asWritten(
   planned: PlannedWrite,
   written: unknown,
   field: string
-): Pick<PlannedWrite, "document" | "layout"> {
+): Pick<PlannedWrite, "document"> {
   if (typeof written !== "object" || written === null) return planned;
   const record = written as Record<string, unknown>;
   const stored = storedPageOf(record, field);
@@ -523,14 +514,6 @@ function asWritten(
     ...(planned.document === undefined
       ? {}
       : { document: stored.document ?? planned.document }),
-    ...(planned.layout === undefined
-      ? {}
-      : {
-          layout:
-            "layout" in record
-              ? { layout: stored.layout, noHeaderFooter: stored.noHeaderFooter }
-              : planned.layout,
-        }),
   };
 }
 
@@ -542,9 +525,6 @@ async function planAction(
   source: UnbindSource,
   setup: PageActionsSetup
 ): Promise<PlannedWrite> {
-  if (action.kind === "set-layout") {
-    return planLayout(ctx, action, source.collection);
-  }
   const document = stored.document;
   if (document === null) {
     throw refusedAction([`This entry has no "${field}" blocks to change.`]);
@@ -576,7 +556,7 @@ async function planAction(
 /** The ops one blocks action makes on the document. */
 async function opsFor(
   ctx: PageActionsContext,
-  action: Exclude<PageAction, { kind: "set-layout" }>,
+  action: PageAction,
   document: BlockDocument,
   components: string,
   source: UnbindSource
@@ -969,27 +949,6 @@ function valuesSet(
   if (Object.keys(overrides).length === 0) delete next.overrides;
   else next.overrides = overrides;
   return next;
-}
-
-function planLayout(
-  ctx: PageActionsContext,
-  action: Extract<PageAction, { kind: "set-layout" }>,
-  collection: string
-): PlannedWrite {
-  // Only the plugin's own pages hold a Layout; a host collection with a blocks
-  // field has no such fields to write.
-  if (collection !== (ctx.self.collections[PAGES_SLUG] ?? PAGES_SLUG)) {
-    throw refusedAction([
-      "Only the page builder's own pages choose a header & footer.",
-    ]);
-  }
-  const layout = {
-    layout: action.layout,
-    // Choosing a Layout, or the site default, turns the switch off unless the
-    // caller says otherwise, as the editor's one choice does.
-    noHeaderFooter: action.noHeaderFooter ?? false,
-  };
-  return { data: layout, ops: [], layout };
 }
 
 /** A refusal with the reasons the site, or the plan, gave. */

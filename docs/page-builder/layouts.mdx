@@ -109,93 +109,42 @@ its default header or footer can't be deleted or unpublished until another defau
 ## Sites that used header & footer sets
 
 Earlier releases gave a page one **Header & footer** set, which named a header and a footer
-together, and a site one default set. When a site upgrades, the page builder carries every set
-over to the per-part choices above, once, the first time the site starts, so every page draws
-exactly what it drew:
+together, and a site one default set. Release 0.0.2-alpha.91 carried every set over to the
+per-part choices above the first time a site started on it, so every page kept drawing what it
+drew.
 
-- the site's default header and footer are set from its default set, for each part the site has
-  not chosen itself;
-- a page on another set gets a choice for each part: a part equal to the site default's follows
-  the site default, so the page keeps following the site afterwards; a part that differs names
-  that component; a part the set leaves empty becomes None;
-- a page with **No header or footer** switched on gets None for both parts;
-- a page naming a set that is not published, or no longer exists, already draws the site default
-  for both parts, and keeps following it;
-- a part a set names with a component that was never published can't be drawn today (the page
-  shows that the component could not be loaded); the page names that component, and shows the
-  site's default for the part until it is published;
-- a published page's unsaved edit (its working draft) is carried over the same way, so
-  publishing it later draws what it would have drawn.
+The sets are now gone, storage included. The page builder declares no `layouts` collection, no
+`layout` field or `noHeaderFooter` switch on a page, and no `defaultLayout`, `seededLayout` or
+`defaultLayoutChangedBy` in its settings. So the next `nextly migrate:create` writes the drop of
+the sets' table (`dc_layouts` and its translations table) and of those columns, and `nextly
+migrate` asks you to confirm it before anything is dropped.
 
-Each page's history records the change, naming the Page Builder: "Headers and footers moved into
-components: this page now chooses its header and footer itself, drawing what it drew." Nothing is
-published, and a draft stays a draft. The same rule is what the editor applies when you change
-one row of a page that still uses a set.
+<Callout type="warning">
+  Run 0.0.2-alpha.91 or later first, and let the site start once, so its sets
+  are carried over before you upgrade to this release. A site that skips
+  straight here from 0.0.2-alpha.90 or older loses its old headers and footers
+  when the drop runs: rebuild them afterwards as components, and choose them in
+  **Settings** (the site's defaults) or on each page.
+</Callout>
 
-The sets' screens and their routes are gone: the builder's set view, Make site default, Remove
-header & footer, and the routes behind them (`/layouts/:id/make-default`, `/layouts/:id/remove`
-and the set view's own) are no longer part of the plugin, and answer "not found". From the
-carry-over's first pass on, every other write to a set through REST or the Direct API is refused
-the same way, so no set is chosen or changed while pages are being carried over. Once every page
-is carried over, the sets are retired:
-
-- the `layouts` collection's entries are removed;
-- its admin screens, its REST entries routes, and a Direct API call made for a person or an API
-  key answer "not found", and every write to it is refused the same way; server code reading it
-  with no user finds no entries;
-- a page's `layout` field and `noHeaderFooter` switch are no longer written, and a read made for
-  a person or an API key leaves them out. A write that still sends them keeps its meaning,
-  for each part neither the write nor the page chose itself: the switch gives None, and a set
-  that still exists gives the part it draws, by the rule above. This holds from the carry-over's
-  first pass, so a page put on a set while pages are being carried over loses nothing. A version
-  of a page restored from before the carry-over keeps its own part choices, and a part it left
-  to a set that is gone follows the site default.
-
-The collection, the two page fields and the settings' `defaultLayout` and `seededLayout` stay
-declared as storage, so no migration drops their table or columns. A site's own migrations can't
-tell whether that site has finished its carry-over, so dropping them in a release would take the
-sets from a site that upgrades straight from a release before the carry-over, before it could
-carry them over. They are dropped only once a release can hold the drop back on each site until
-its carry-over has finished.
-
-The carry-over runs at the start, after the boot, and on every run of the jobs runner until it
-has finished. If it stops part way (a page saved while it ran, or a database error), the sets
-and the site's default set stay in place, every page draws as before, and the start logs a
-warning:
-
-```text
-[page-builder] header & footer sets are not all carried over to each page's own header and footer yet. Every page draws as before, and the sets stay until it finishes; the next start or jobs sweep carries on.
-```
-
-The admin says so too, to people who may change the site's settings (the **Manage page builder
-site settings** permission, the one Settings asks): the Page Builder overview shows a warning, and
-the builder shows a notice they can dismiss, naming the reason in plain words:
-
-```text
-Header and footer conversion didn't finish: <reason>. Pages keep their current header and footer. It retries at the next start.
-```
-
-The reason is one of three: the database hasn't been updated for this release yet (run
-`nextly migrate`, or `nextly db:sync` in development), some pages or settings were being changed
-while it ran, or an unexpected error stopped it, with the details in the server log. The notice
-goes once a later pass finishes.
-
-It needs no migration and no command. A site restored from a backup, or importing an archive,
-made before the upgrade is carried over the same way on its next start or jobs run. A file
-exported from a set (see [Moving between sites](/docs/page-builder/moving-between-sites))
-imports its header and footer as components.
+A file exported from a set by an earlier release (see
+[Moving between sites](/docs/page-builder/moving-between-sites)) still imports: its header and
+footer arrive as components, and no set is added.
 
 ### What replaces the set exports and routes
 
 | Removed                                             | Use instead                                                                                                       |
 | --------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
 | `effectiveLayoutFor` (and `EffectiveLayoutDeps`)    | `effectivePartsFor`, which answers per part                                                                       |
+| The composition action `set-layout`                 | The page's `header`, `noHeader`, `footer` and `noFooter` fields                                                   |
+| The composition manifest's `layouts`                | The site's `defaultHeader` and `defaultFooter` settings, and each page's four fields                              |
 | The `layouts` collection's REST and Direct API      | A page's `header`, `noHeader`, `footer` and `noFooter` fields, and the site's defaults in `page-builder-settings` |
 | A page's `layout` field and `noHeaderFooter` switch | The same four page fields                                                                                         |
 | `/layouts/:id/make-default`, `/layouts/:id/remove`  | The site's `defaultHeader` and `defaultFooter` settings                                                           |
 
 `pageBuilderLayouts()` and `PAGE_BUILDER_SETTINGS_SLUG` stay: the first is the route's provider
-for the per-part choices, the second names the Single the site's defaults live in.
+for the per-part choices, the second names the Single the site's defaults live in. The
+provider's `readDefault` always answers `null` now, and its `layoutsCollection` option is ignored.
 
 ## Draw pages inside their header and footer
 

@@ -11,30 +11,16 @@ import type { FormAccess } from "@nextlyhq/plugin-sdk/blocks";
 
 import { singleLabelsOf } from "../bindings-report/route";
 import { COMPONENTS_SLUG } from "../collections/components";
-import { LAYOUTS_SLUG } from "../collections/layouts";
 import { componentUsageIndex } from "../component-usage";
-import { PAGE_BUILDER_SETTINGS_SLUG } from "../default-layout/settings-single";
-import { readLayoutSettings, relationId } from "../default-layout/store";
 import { titleFieldIn } from "../entries-route";
 import { entryOf } from "../entry-reads";
 import { formUsageIndex } from "../form-usage";
 import { chunked } from "../id-batches";
-import { layoutPageReader } from "../layout-component-guard";
-import {
-  componentsNamedBy,
-  MAX_LAYOUTS_SCANNED,
-  type LayoutRecord,
-} from "../layout-component-usage";
 import type { BackfillHost } from "../usage-backfill-wiring";
 import { usageHealthService } from "../usage-health-service";
 import { usageTableOf, usageTableRows } from "../usage-index-tables";
 
-import type {
-  LayoutSet,
-  LayoutSets,
-  PlacementReads,
-  ReadableEntry,
-} from "./placements";
+import type { PlacementReads, ReadableEntry } from "./placements";
 
 /** How many entries one read names. */
 const IDS_PER_READ = 100;
@@ -182,44 +168,11 @@ async function readableSingles(
   return entries;
 }
 
-/** The components a set's stored forms name: published, and any at all. */
-function layoutSetOf(record: LayoutRecord): LayoutSet | null {
-  const id = relationId(record.stored);
-  if (id === null) return null;
-  const stored = componentsNamedBy(record.stored);
-  const pending =
-    record.pending === null ? [] : componentsNamedBy(record.pending);
-  return {
-    id,
-    published: new Set(record.variant === "published" ? stored : []),
-    named: new Set([...stored, ...pending]),
-  };
-}
-
-/** Every header & footer set, read as the system, under the scan's bound. */
-async function readLayoutSets(collection: string): Promise<LayoutSets> {
-  const { requireNextly } = await import("nextly/runtime");
-  const read = layoutPageReader(requireNextly(), collection);
-  const sets: LayoutSet[] = [];
-  let scanned = 0;
-  for (let page = 1; ; page += 1) {
-    const answered = await read({ page });
-    for (const record of answered.items) {
-      scanned += 1;
-      if (scanned > MAX_LAYOUTS_SCANNED) return { sets, complete: false };
-      const set = layoutSetOf(record);
-      if (set !== null) sets.push(set);
-    }
-    if (!answered.hasNext) return { sets, complete: true };
-  }
-}
-
 /** The placements reads over the site `ctx` was started for. */
 export function placementReadsOf(
   ctx: Pick<PluginContext, "db" | "services" | "self">,
   requireInstalled: () => BackfillHost
 ): PlacementReads {
-  const layoutsSlug = () => ctx.self.collections[LAYOUTS_SLUG] ?? LAYOUTS_SLUG;
   const formRows = () => usageTableRows(ctx.db, usageTableOf(formUsageIndex));
   const componentRows = () =>
     usageTableRows(ctx.db, usageTableOf(componentUsageIndex));
@@ -232,22 +185,6 @@ export function placementReadsOf(
     componentHealth,
     componentsSlug: () =>
       ctx.self.collections[COMPONENTS_SLUG] ?? COMPONENTS_SLUG,
-    layoutSets: () => readLayoutSets(layoutsSlug()),
-    siteDefault: async () => {
-      const { requireNextly } = await import("nextly/runtime");
-      const settings = await readLayoutSettings(requireNextly(), {
-        layouts: layoutsSlug(),
-        settings:
-          ctx.self.singles[PAGE_BUILDER_SETTINGS_SLUG] ??
-          PAGE_BUILDER_SETTINGS_SLUG,
-      });
-      return settings.defaultLayout;
-    },
-    layoutsSlug,
-    // The set's own form: the builder no longer opens a set, and a set
-    // exists only until the carry-over to each page's own parts finishes.
-    layoutEditHref: id =>
-      `/admin/collections/${encodeURIComponent(layoutsSlug())}/${encodeURIComponent(id)}`,
     readable: (collection, ids, access) =>
       readableEntries(ctx, collection, ids, access),
     readableSingles: (slugs, access) => readableSingles(ctx, slugs, access),

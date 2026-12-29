@@ -8,11 +8,8 @@
  * component is the component index's to answer, a few levels deep for a
  * component inside a component.
  *
- * A header & footer set names its components in a relationship rather than
- * in blocks, so no index records it: the sets are read live, as the
- * component delete guard reads them, and a set naming a component the walk
- * reached is listed apart from the pages, since it shows the form on every
- * page it wraps.
+ * The answer's header & footer sets (`layouts`) are always empty: the sets
+ * were dropped, and the keys stay so a reader of the answer keeps its shape.
  *
  * Titles are read with the asker's rights, so a document they may not open
  * is counted and never named; a Single is named by its label. While the
@@ -23,7 +20,6 @@
  */
 import type {
   FormAccess,
-  FormLayoutPlacement,
   FormPlacement,
   FormPlacementCount,
   FormPlacements,
@@ -56,14 +52,6 @@ export interface PlacementReads {
   componentHealth: () => Promise<UsageIndexHealth>;
   /** The components collection, as this site installed it. */
   componentsSlug: () => string;
-  /** Every header & footer set, by the components it names, read as the system. */
-  layoutSets: () => Promise<LayoutSets>;
-  /** The set the site's default names, or `null` where none is set. */
-  siteDefault: () => Promise<string | null>;
-  /** The sets collection, as this site installed it. */
-  layoutsSlug: () => string;
-  /** Where an author edits set `id` in the admin. */
-  layoutEditHref: (id: string) => string;
   /** The Singles `slugs` the asker may read, by label (`id` is the slug). */
   readableSingles: (
     slugs: readonly string[],
@@ -77,31 +65,8 @@ export interface PlacementReads {
   ) => Promise<readonly ReadableEntry[]>;
 }
 
-/** One header & footer set, by the components its stored forms name. */
-export interface LayoutSet {
-  readonly id: string;
-  /** The components its published version names. */
-  readonly published: ReadonlySet<string>;
-  /** Every component any form of it names: a draft, or an unpublished edit. */
-  readonly named: ReadonlySet<string>;
-}
-
-/** The sets read, and whether every one was. */
-export interface LayoutSets {
-  readonly sets: readonly LayoutSet[];
-  readonly complete: boolean;
-}
-
-/** A set placing the form, and whether its published version does. */
-interface SetPlaced {
-  readonly id: string;
-  readonly published: boolean;
-}
-
-/** Where one form is placed: the documents, the sets, and whether that is all. */
 interface Placements {
   readonly placed: readonly Placed[];
-  readonly sets: readonly SetPlaced[];
   readonly complete: boolean;
 }
 
@@ -171,15 +136,6 @@ function file(following: Following, componentsSlug: string, document: Placed) {
   } else if (!following.seen.has(document.id)) {
     following.next.add(document.id);
   }
-}
-
-/** `rows`, narrowed to the rows of published content. */
-function publishedOnly(rows: UsageRowReader): UsageRowReader {
-  return args =>
-    rows({
-      ...args,
-      where: { ...args.where, variant: { equals: "published" } },
-    });
 }
 
 /** Where every form's walk goes next: the components any of them follows. */
@@ -260,24 +216,6 @@ async function walkAll(
   );
 }
 
-/**
- * The sets naming any of `components`, each once. A set is published only
- * where its published version names a component whose published content
- * holds the form (`live`), so a form only in a draft somewhere on the way is
- * not said to be on the site.
- */
-function setsNaming(
-  sets: readonly LayoutSet[],
-  components: ReadonlySet<string>,
-  live: ReadonlySet<string>
-): SetPlaced[] {
-  const names = (named: ReadonlySet<string>, among: ReadonlySet<string>) =>
-    [...named].some(id => among.has(id));
-  return sets
-    .filter(set => names(set.named, components))
-    .map(set => ({ id: set.id, published: names(set.published, live) }));
-}
-
 /** Each form's documents, read from `rows` of the form index, by ref. */
 async function directly(
   rows: UsageRowReader,
@@ -337,20 +275,15 @@ async function walked(
   return { direct, walks };
 }
 
-/**
- * Whether one form's answer is all of it: its direct read, its walk, and,
- * where the walk reached a component, the read of the sets.
- */
+/** Whether one form's answer is all of it: its direct read and its walk. */
 function isWhole(
   direct: { complete: boolean } | undefined,
-  walk: Walked,
-  sets: LayoutSets
+  walk: Walked
 ): boolean {
-  if (direct?.complete === false || !walk.complete) return false;
-  return walk.components.size === 0 || sets.complete;
+  return direct?.complete !== false && walk.complete;
 }
 
-/** The documents and sets placing each of `refs`, components followed through. */
+/** The documents placing each of `refs`, components followed through. */
 async function placedEach(
   reads: PlacementReads,
   provider: string,
@@ -362,33 +295,13 @@ async function placedEach(
     componentsSlug: reads.componentsSlug(),
   };
   const all = await walked(reads, indexes, rows => rows, provider, refs);
-  const reached = [...all.walks.values()].some(
-    walk => walk.components.size > 0
-  );
-  // The sets are read once, and only for a form inside a component; the
-  // published walk only where a set names one.
-  const read = reached
-    ? await reads.layoutSets()
-    : { sets: [], complete: true };
-  const live =
-    read.sets.length === 0
-      ? undefined
-      : (await walked(reads, indexes, publishedOnly, provider, refs)).walks;
   const answers = new Map<string, Placements>();
   for (const ref of refs) {
     const walk = all.walks.get(ref);
     if (walk === undefined) continue;
     answers.set(ref, {
       placed: walk.placed,
-      sets:
-        live === undefined
-          ? []
-          : setsNaming(
-              read.sets,
-              walk.components,
-              live.get(ref)?.components ?? new Set()
-            ),
-      complete: isWhole(all.direct.get(ref), walk, read),
+      complete: isWhole(all.direct.get(ref), walk),
     });
   }
   return answers;
@@ -405,14 +318,14 @@ export async function countPlacements(
   for (const [ref, answer] of each) {
     counts.set(ref, {
       count: answer.placed.length,
-      layouts: answer.sets.length,
+      layouts: 0,
       complete: answer.complete,
     });
   }
   return counts;
 }
 
-/** The documents and sets placing form `ref`, named as `access` may read them. */
+/** The documents placing form `ref`, named as `access` may read them. */
 export async function placementsOf(
   reads: PlacementReads,
   provider: string,
@@ -421,20 +334,17 @@ export async function placementsOf(
 ): Promise<FormPlacements> {
   const answer = (await placedEach(reads, provider, [ref])).get(ref) ?? {
     placed: [],
-    sets: [],
     complete: true,
   };
-  // The public never sees what an author's pages or sets are called.
+  // The public never sees what an author's pages are called.
   const pages =
     access.as === "user" ? await namedPages(reads, answer.placed, access) : [];
-  const layouts =
-    access.as === "user" ? await namedSets(reads, answer.sets, access) : [];
   const named = pages.slice(0, MOST_NAMED);
   return {
     pages: named,
-    layouts,
+    layouts: [],
     hidden: answer.placed.length - named.length,
-    hiddenLayouts: answer.sets.length - layouts.length,
+    hiddenLayouts: 0,
     complete: answer.complete,
   };
 }
@@ -479,33 +389,4 @@ async function namedPages(
     });
   }
   return pages.sort((a, b) => a.title.localeCompare(b.title));
-}
-
-/** The sets in `sets` the asker may open, in title order, the default said. */
-async function namedSets(
-  reads: PlacementReads,
-  sets: readonly SetPlaced[],
-  access: FormAccess
-): Promise<FormLayoutPlacement[]> {
-  if (sets.length === 0) return [];
-  const collection = reads.layoutsSlug();
-  const readable = await reads.readable(
-    collection,
-    sets.map(set => set.id),
-    access
-  );
-  const siteDefault = await reads.siteDefault();
-  const byId = new Map(sets.map(set => [set.id, set]));
-  return readable
-    .map(entry => ({
-      collection,
-      id: entry.id,
-      title: entry.title,
-      // Whether the set's published version places it, not the set's own
-      // status: a published set may hold the form only in an unpublished edit.
-      published: byId.get(entry.id)?.published === true,
-      ...(entry.id === siteDefault ? { siteDefault: true as const } : {}),
-      editHref: reads.layoutEditHref(entry.id),
-    }))
-    .sort((a, b) => a.title.localeCompare(b.title));
 }

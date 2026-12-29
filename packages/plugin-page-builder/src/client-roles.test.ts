@@ -28,7 +28,6 @@ function leavesOut(role: Role, resource: string, action: string): boolean {
 const DESIGN_PIECES = [
   "patterns",
   "components",
-  "layouts",
   "templates",
   "site-style",
   "page-builder-settings",

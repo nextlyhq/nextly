@@ -25,6 +25,7 @@ process.env.NEXTLY_SECRET =
 import {
   definePlugin,
   NextlyError,
+  type PluginContext,
   type PluginDefinition,
 } from "@nextlyhq/plugin-sdk";
 import type { PluginDatabase } from "@nextlyhq/plugin-sdk/schema";
@@ -37,22 +38,6 @@ import {
 } from "@nextlyhq/plugin-sdk/testing";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { LAYOUTS_SLUG } from "../collections/layouts";
-import { PAGES_SLUG } from "../collections/pages";
-import {
-  carryOverMark,
-  holdSetsCarryOverForTestHarness,
-  isCarriedRecord,
-  SETS_CARRY_OVER_CONTEXT_KEY,
-} from "../default-layout/carry-over";
-import {
-  carryOverNoticeRoute,
-  type CarryOverNoticeContext,
-} from "../default-layout/carry-over-notice-route";
-import { CARRY_OVER_PROBLEM_OPTION } from "../default-layout/carry-over-problem";
-import { CARRY_OVER_UNFINISHED } from "../default-layout/sets-pass";
-import { PAGE_BUILDER_SETTINGS_SLUG } from "../default-layout/settings-single";
-import { readLayoutSettings } from "../default-layout/store";
 import { PAGE_BUILDER_PLUGIN_NAME } from "../library-contract";
 import { pageBuilder } from "../plugin";
 import { readSiteOption } from "../site-option-read";
@@ -87,28 +72,13 @@ vi.mock("../address-claims/start-pass", async importOriginal => {
   };
 });
 
-/** The settings Single's table, where the site's default header is kept. */
-const SETTINGS_TABLE = "single_page_builder_settings";
-
-/** A caller the site permission admits. */
-const MANAGER = {
-  can: async (action: string, resource: string) =>
-    `${action}-${resource}` === "manage-page-builder-site",
-};
-
-/** A caller who edits pages but may not manage the site. */
-const AUTHOR = {
-  can: async (action: string, resource: string) =>
-    `${action}-${resource}` === "update-pages",
-};
-
 /** The warning a start gives when it could not read the stored addresses. */
 const NOT_CHECKED = "template addresses set in the admin were not checked";
 
 /** What the probe plugin hands the test: the plugin database. */
 interface Probe {
   db?: PluginDatabase;
-  dialect?: Parameters<typeof carryOverMark>[1];
+  dialect?: PluginContext["dialect"];
 }
 
 function probePlugin(probe: Probe): PluginDefinition {
@@ -151,18 +121,15 @@ describe.each(getConfiguredTestDialects())(
       await database?.drop();
       database = undefined;
       warnings = [];
-      holdSetsCarryOverForTestHarness(true);
       vi.unstubAllEnvs();
     });
 
     async function startOn(
       on: SiteDatabase,
-      carryOver: "held" | "released" = "held",
       options: Parameters<typeof pageBuilder>[0] = {}
     ): Promise<TestNextly> {
       await current?.destroy();
       current = undefined;
-      holdSetsCarryOverForTestHarness(carryOver === "held");
       current = await createTestNextly({
         adapter: await adapterOn(on),
         logger,
@@ -193,25 +160,6 @@ describe.each(getConfiguredTestDialects())(
     function siteOption(name: string): Promise<string | null> {
       if (probe.db === undefined) throw new Error("the probe did not boot");
       return readSiteOption(probe.db, name);
-    }
-
-    /** The carry-over notice route's answer to `caller`, as mounted. */
-    async function noticeFor(
-      caller: CarryOverNoticeContext["caller"]
-    ): Promise<unknown> {
-      if (probe.db === undefined) throw new Error("the probe did not boot");
-      const response = await carryOverNoticeRoute().handler(
-        new Request("http://localhost/default-layout/carry-over-notice"),
-        { caller, db: probe.db }
-      );
-      return response.json();
-    }
-
-    function mark() {
-      if (probe.db === undefined || probe.dialect === undefined) {
-        throw new Error("the probe did not boot");
-      }
-      return carryOverMark(probe.db, probe.dialect);
     }
 
     /** A site whose templates table lacks the column template alternates added. */
@@ -270,7 +218,7 @@ describe.each(getConfiguredTestDialects())(
 
     it("still refuses an address given in code that cannot be served while the templates are behind", async () => {
       const on = await siteBehindOnTemplates();
-      const refused = await startOn(on, "held", {
+      const refused = await startOn(on, {
         templates: { addresses: { ghosts: "/ghosts" } },
       }).then(
         () => undefined,
@@ -284,115 +232,6 @@ describe.each(getConfiguredTestDialects())(
       expect(String(context?.message)).toMatch(
         /There is no collection "ghosts"/
       );
-    });
-
-    it("starts without a page column the carry-over reads, keeps the sets, and carries them over at the next start", async () => {
-      database = await siteDatabase(dialect, "start_before_pages");
-      const t = await startOn(database, "held");
-      const settings = await readLayoutSettings(t.nextly, {
-        layouts: LAYOUTS_SLUG,
-        settings: PAGE_BUILDER_SETTINGS_SLUG,
-      });
-      if (settings.defaultLayout === null) {
-        throw new Error("the start seeded no default set");
-      }
-      // A page on the site's default set, as an upgrading site has them.
-      await t.nextly.create({
-        collection: PAGES_SLUG,
-        data: {
-          title: "Home",
-          slug: "home",
-          content: { formatVersion: 1, kind: "page", nodes: [] },
-          layout: settings.defaultLayout,
-          status: "published",
-        },
-        overrideAccess: true,
-        context: { [SETS_CARRY_OVER_CONTEXT_KEY]: true },
-      });
-      await current?.destroy();
-      current = undefined;
-
-      // The pages table as a site from before pages chose their own header.
-      await renameColumn(database, "dc_pages", "header", "header_later");
-      warnings = [];
-      await startOn(database, "released");
-      expect(
-        warnings.some(
-          line =>
-            line.startsWith(CARRY_OVER_UNFINISHED) && line.includes("header")
-        )
-      ).toBe(true);
-      expect(isCarriedRecord(await mark().read())).toBe(false);
-      // What the admin tells those who manage the site: the reason by its
-      // code, which the notice says in fixed words, never the failure's text.
-      expect(await noticeFor(MANAGER)).toEqual({ problem: "database-behind" });
-      const sets = await current!.nextly.find({
-        collection: LAYOUTS_SLUG,
-        status: "all",
-        depth: 0,
-        overrideAccess: true,
-        context: { [SETS_CARRY_OVER_CONTEXT_KEY]: true },
-      });
-      expect(sets.items.length).toBeGreaterThan(0);
-      await current?.destroy();
-      current = undefined;
-
-      await renameColumn(database, "dc_pages", "header_later", "header");
-      warnings = [];
-      await startOn(database, "released");
-      expect(
-        warnings.some(line => line.startsWith(CARRY_OVER_UNFINISHED))
-      ).toBe(false);
-      expect(isCarriedRecord(await mark().read())).toBe(true);
-      // The completed retry takes the notice away, and the reason with it.
-      expect(await noticeFor(MANAGER)).toEqual({ problem: null });
-      expect(await siteOption(CARRY_OVER_PROBLEM_OPTION)).toBeNull();
-    });
-
-    it("tells a site manager, and only them, why the conversion stopped while the settings Single is behind too", async () => {
-      database = await siteDatabase(dialect, "start_before_settings");
-      await startOn(database, "held");
-      await current?.destroy();
-      current = undefined;
-
-      // The settings Single as a site from before the site chose its own
-      // default header: every read of the Single is refused, the site's
-      // settings read among them, and the carry-over with it.
-      await renameColumn(
-        database,
-        SETTINGS_TABLE,
-        "default_header",
-        "default_header_later"
-      );
-      await startOn(database, "released");
-      expect(isCarriedRecord(await mark().read())).toBe(false);
-      const settingsRead = await readLayoutSettings(current!.nextly, {
-        layouts: LAYOUTS_SLUG,
-        settings: PAGE_BUILDER_SETTINGS_SLUG,
-      }).then(
-        () => undefined,
-        (error: unknown) => error
-      );
-      expect(NextlyError.isCode(settingsRead, "ENTITY_NOT_MIGRATED")).toBe(
-        true
-      );
-      // The notice's own route reads only the options table, so it answers.
-      expect(await noticeFor(MANAGER)).toEqual({ problem: "database-behind" });
-      // Anyone else is told what a manager is told on a healthy site.
-      expect(await noticeFor(AUTHOR)).toEqual({ problem: null });
-      expect(await noticeFor(null)).toEqual({ problem: null });
-      await current?.destroy();
-      current = undefined;
-
-      await renameColumn(
-        database,
-        SETTINGS_TABLE,
-        "default_header_later",
-        "default_header"
-      );
-      await startOn(database, "released");
-      expect(isCarriedRecord(await mark().read())).toBe(true);
-      expect(await noticeFor(MANAGER)).toEqual({ problem: null });
     });
   }
 );

@@ -18,7 +18,6 @@ import { patternCapabilityRoute } from "../capability-route";
 import { hostFieldReader } from "../class-usage-runtime";
 import { COMPONENT_RETIRED_SLUG } from "../collections/component-retired-exposures";
 import { COMPONENTS_SLUG } from "../collections/components";
-import { LAYOUTS_SLUG } from "../collections/layouts";
 import { PAGES_SLUG } from "../collections/pages";
 import { PATTERNS_SLUG } from "../collections/patterns";
 import { componentActionRoutes } from "../component-actions-route";
@@ -134,9 +133,6 @@ export function registerReadinessNotice(
     // document the page draws from rather than every blocks field the store
     // happens to have.
     componentField: componentStoreOf(opts).field,
-    // Layouts name their area components in a repeater; read through it, a
-    // Layout published with an unpublished header is reported as a page is.
-    layoutCollection: ctx.self.collections[LAYOUTS_SLUG] ?? LAYOUTS_SLUG,
     // The SAME bounds the renderer draws under, asked per call. A notice
     // derived under different ones names components inside a document the page
     // never renders.
@@ -610,7 +606,6 @@ function pageReachOf(
         sitePageReachSources({
           nextly: await getCachedNextly(),
           slugs: {
-            layouts: ctx.self.collections[LAYOUTS_SLUG] ?? LAYOUTS_SLUG,
             settings:
               ctx.self.singles[PAGE_BUILDER_SETTINGS_SLUG] ??
               PAGE_BUILDER_SETTINGS_SLUG,
@@ -622,7 +617,6 @@ function pageReachOf(
             COMPONENTS_SLUG,
           notPages: new Set([
             ctx.self.collections[PATTERNS_SLUG] ?? PATTERNS_SLUG,
-            ctx.self.collections[LAYOUTS_SLUG] ?? LAYOUTS_SLUG,
           ]),
           documentsUsingEach: componentIds =>
             listDocumentsUsingEach({

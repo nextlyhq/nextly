@@ -2,10 +2,9 @@
  * What a publish would leave unpublished, asked before it, and the offer to
  * publish those documents too.
  *
- * A page, its components and its Layout are separate documents with separate
- * lifecycles. Publishing the page says nothing about the others, so a visitor
- * meets a missing-component marker, or the site's default Layout, where the
- * author expected their work. The editor asks this route before a publish,
+ * A page and its components are separate documents with separate lifecycles.
+ * Publishing the page says nothing about the others, so a visitor meets a
+ * missing-component marker where the author expected their work. The editor asks this route before a publish,
  * warns, and offers to publish what the page needs. It never blocks: publishing
  * a page first is an ordinary order of work.
  *
@@ -62,7 +61,6 @@ import { requireNextly } from "nextly/runtime";
 import { z } from "nextly/zod";
 
 import { COMPONENTS_SLUG } from "./collections/components";
-import { LAYOUTS_SLUG } from "./collections/layouts";
 import { componentStoreShape } from "./component-facts-route";
 import {
   AS_THE_SYSTEM,
@@ -72,14 +70,9 @@ import {
   type SystemReading,
 } from "./component-store-source";
 import { asCaller, readOrNull } from "./composition-route-kit";
-import { PAGE_BUILDER_SETTINGS_SLUG } from "./default-layout/settings-single";
-import {
-  readLayoutSettings,
-  type DefaultLayoutDirectApi,
-} from "./default-layout/store";
+import type { DefaultLayoutDirectApi } from "./default-layout/store";
 import { asOverwrite } from "./document-version";
 import { chunked, ID_BATCH_SIZE } from "./id-batches";
-import { areaComponentIds, layoutAreasDocument } from "./layout-areas-document";
 import { readingAsUser, type ComponentStore } from "./library-route";
 import {
   MAX_PUBLISHED_DEPENDENCIES,
@@ -108,10 +101,6 @@ export interface ReadinessReads {
    * such component is named.
    */
   readonly drafts?: (ids: readonly string[]) => Promise<Map<string, unknown>>;
-  /** The Layout `id`: whether it is live and what its areas name; null if gone. */
-  readonly layout: (
-    id: string
-  ) => Promise<{ published: boolean; components: string[] } | null>;
   readonly limits: DocumentLimits;
 }
 
@@ -119,8 +108,6 @@ export interface ReadinessReads {
 export interface ReadinessPlan {
   /** Deepest first, so each goes live before anything that places it. */
   readonly components: readonly string[];
-  /** The Layout the page names, when it is not published. */
-  readonly layout: string | null;
   /** Placed components that no longer exist. */
   readonly missing: number;
   /**
@@ -130,61 +117,22 @@ export interface ReadinessPlan {
   readonly newSettings?: readonly string[];
 }
 
-/** The components and Layout a publish of `documents` would leave unpublished. */
+/** The components a publish of `documents` would leave unpublished. */
 export async function planPublishReadiness(
   request: {
     documents: readonly BlockDocument[];
-    layout: string | null;
-    /**
-     * Whether `layout` is the site's default, which the page names none of
-     * and falls to: drawn only while it is published, so an unpublished one
-     * puts no regions around the page, and a page's publish offers nothing
-     * for the Layout every page without one is drawn in.
-     */
-    siteDefault?: boolean;
     /**
      * False where components cannot be judged (a localized store publishes
-     * per language): the Layout's own state is still answered.
+     * per language): nothing is named then.
      */
     judgeComponents?: boolean;
   },
   reads: ReadinessReads
 ): Promise<ReadinessPlan> {
-  const named = await namedLayout(
-    request.layout,
-    request.siteDefault === true,
-    reads
-  );
   if (request.judgeComponents === false) {
-    return { components: [], layout: named.unpublished, missing: 0 };
+    return { components: [], missing: 0 };
   }
-  const documents = [...request.documents, ...named.documents];
-  const walk = await unpublishedComponents(documents, reads);
-  return { ...walk, layout: named.unpublished };
-}
-
-/**
- * The Layout a page names: its areas as a document, since they draw around
- * the page and a component they name is one the page needs as much as its
- * own, and its id when it is not published.
- */
-async function namedLayout(
-  id: string | null,
-  siteDefault: boolean,
-  reads: ReadinessReads
-): Promise<{ documents: BlockDocument[]; unpublished: string | null }> {
-  const named = id === null ? null : await reads.layout(id);
-  if (named === null) return { documents: [], unpublished: null };
-  if (siteDefault) {
-    return {
-      documents: named.published ? [layoutAreasDocument(named.components)] : [],
-      unpublished: null,
-    };
-  }
-  return {
-    documents: [layoutAreasDocument(named.components)],
-    unpublished: named.published ? null : id,
-  };
+  return unpublishedComponents(request.documents, reads);
 }
 
 /**
@@ -198,7 +146,7 @@ async function namedLayout(
 async function unpublishedComponents(
   documents: readonly BlockDocument[],
   reads: ReadinessReads
-): Promise<Omit<ReadinessPlan, "layout">> {
+): Promise<ReadinessPlan> {
   // Discovery order, kept, so the answer can be published deepest first.
   const planned = new Map<string, unknown>();
   const newSettings: string[] = [];
@@ -483,9 +431,6 @@ type FindReader = Pick<Reader, "find">;
 interface Stores {
   readonly components: string;
   readonly componentField: string;
-  readonly layouts: string;
-  /** The settings Single naming the site's default Layout. */
-  readonly settings: string;
 }
 
 function storesOf(
@@ -498,10 +443,6 @@ function storesOf(
       ctx.self.collections[COMPONENTS_SLUG] ??
       COMPONENTS_SLUG,
     componentField: store.field,
-    layouts: ctx.self.collections[LAYOUTS_SLUG] ?? LAYOUTS_SLUG,
-    settings:
-      ctx.self.singles[PAGE_BUILDER_SETTINGS_SLUG] ??
-      PAGE_BUILDER_SETTINGS_SLUG,
   };
 }
 
@@ -580,22 +521,6 @@ export function systemReads(
       }
       return byId;
     },
-    layout: async id => {
-      const found = await nextly.find({
-        ...AS_THE_SYSTEM,
-        collection: stores.layouts,
-        where: { id: { equals: id } },
-        limit: 1,
-        status: "all",
-        depth: 0,
-      });
-      const row = found.items[0] as Record<string, unknown> | undefined;
-      if (row === undefined) return null;
-      return {
-        published: row.status === "published",
-        components: areaComponentIds(row.areas),
-      };
-    },
     limits,
   };
 }
@@ -669,6 +594,11 @@ async function holds(
   return true;
 }
 
+/**
+ * A header & footer set a page or the site named, which an editor opened
+ * before the sets were dropped may still send. Accepted so such a request is
+ * not refused, and no longer read.
+ */
 const LAYOUT_ASKED = {
   layout: z.string().trim().min(1).max(256).nullable().optional(),
   siteDefault: z.boolean().optional(),
@@ -923,11 +853,10 @@ export function publishReadinessRoute(setup: PublishReadinessSetup): {
       const plan = await planPublishReadiness(
         {
           documents,
-          ...(await layoutAsked(body, nextly, stores)),
           // A localized store publishes per language, and a published read
           // answers for none in particular: components are not judged there,
           // as the readiness notice does not judge them, rather than named
-          // as missing while live. The Layout's own state still is.
+          // as missing while live.
           // Read through the store's one shape reader, which says whether it
           // is localized, as the component facts route reads it.
           judgeComponents: !(
@@ -943,23 +872,6 @@ export function publishReadinessRoute(setup: PublishReadinessSetup): {
       return Response.json(await describePlan(ctx, nextly, stores, plan));
     },
   };
-}
-
-/**
- * The Layout a request asks about: the one the page names, or, for a page
- * that names none and still draws its header and footer, the site's default,
- * read as the published page reads it.
- */
-async function layoutAsked(
-  body: { layout?: string | null; siteDefault?: boolean },
-  nextly: Reader,
-  stores: Stores
-): Promise<{ layout: string | null; siteDefault: boolean }> {
-  if (typeof body.layout === "string" || body.siteDefault !== true) {
-    return { layout: body.layout ?? null, siteDefault: false };
-  }
-  const { defaultLayout } = await readLayoutSettings(nextly, stores);
-  return { layout: defaultLayout, siteDefault: true };
 }
 
 /** The plan in the author's terms: titles they may read, and their rights. */
@@ -998,26 +910,6 @@ async function describePlan(
           ...(newSettings.has(id) ? { newSettings: true } : {}),
         };
   });
-  if (plan.layout !== null) {
-    const title =
-      (await titlesAsCaller(ctx, nextly, stores.layouts, [plan.layout])).get(
-        plan.layout
-      ) ?? null;
-    // A Layout wraps every page naming it, so offering to publish one asks
-    // for update as well as publish on Layouts, as choosing the default does.
-    const mayPublishLayouts = await holds(
-      ctx,
-      ["update", "publish"],
-      stores.layouts
-    );
-    dependencies.push({
-      kind: "layout",
-      // The page names this id itself, but its title is still the caller's.
-      id: title === null ? "hidden-layout" : plan.layout,
-      title,
-      mayPublish: mayPublishLayouts && title !== null,
-    });
-  }
   return { dependencies, missing: plan.missing };
 }
 
@@ -1066,9 +958,15 @@ export function publishDependenciesRoute(setup: PublishReadinessSetup): {
         const key = `${kind}:${id}`;
         if (seen.has(key)) continue;
         seen.add(key);
+        // A header & footer set, which an editor opened before the sets were
+        // dropped may still ask for: there is none to publish.
+        if (kind === "layout") {
+          refused.push({ kind, id, reason: "It no longer exists." });
+          continue;
+        }
         try {
           await ctx.services.collections.updateEntry(
-            kind === "component" ? stores.components : stores.layouts,
+            stores.components,
             id,
             asOverwrite({ status: "published" }),
             asCaller(ctx)

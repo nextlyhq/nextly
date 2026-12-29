@@ -128,7 +128,7 @@ export function usePartMenu(
       if (choices === undefined || view === undefined || value === view.value) {
         return;
       }
-      write(partsWriteFor(part, value, stored, choices));
+      write(partsWriteFor(part, value, stored));
     },
   };
 }

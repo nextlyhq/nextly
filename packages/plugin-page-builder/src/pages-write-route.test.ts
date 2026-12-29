@@ -286,6 +286,26 @@ describe("creating a page", () => {
     });
   });
 
+  it("keeps a page made with no header or footer as one with neither, in the per-part fields", async () => {
+    const writes = writesOver();
+
+    await createPage(
+      { collection: "pages", title: "Bare", noHeaderFooter: true },
+      writes
+    );
+
+    const data = writes.create.mock.calls[0]?.[1];
+    expect(data).toMatchObject({ noHeader: true, noFooter: true });
+    expect(data).not.toHaveProperty("noHeaderFooter");
+  });
+
+  it("refuses a create that names a header & footer set, which a page no longer holds", async () => {
+    const error = await refused(() =>
+      readCreateBody(json({ collection: "pages", title: "A", layout: "set-1" }))
+    );
+    expect(error.statusCode).toBe(400);
+  });
+
   it("stores the empty document at a field's form path, of a kind the field accepts", async () => {
     const landing: PageCollection = {
       slug: "landing",

@@ -40,7 +40,6 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { CONTENT_EDITOR_ROLE, PAGE_BUILDER_ROLE } from "../client-roles";
 import { COMPONENTS_SLUG } from "../collections/components";
-import { LAYOUTS_SLUG } from "../collections/layouts";
 import { PAGES_SLUG } from "../collections/pages";
 import { PATTERNS_SLUG } from "../collections/patterns";
 import { TEMPLATES_SLUG } from "../collections/templates";
@@ -537,9 +536,9 @@ describe.each(getConfiguredTestDialects())(
         expect(write).toContain('"code":"FORBIDDEN"');
       });
 
-      it("is refused making a template or a header & footer set, and changing the site's settings or code", async () => {
+      it("is refused making a template, and changing the site's settings or code", async () => {
         const refused: Record<string, boolean> = {};
-        for (const collection of [TEMPLATES_SLUG, LAYOUTS_SLUG]) {
+        for (const collection of [TEMPLATES_SLUG]) {
           refused[collection] = (
             await outcome(() =>
               t.nextly.create({
@@ -566,7 +565,6 @@ describe.each(getConfiguredTestDialects())(
         // Each refused for want of the permission, not for what was sent.
         expect(refused).toEqual({
           [TEMPLATES_SLUG]: true,
-          [LAYOUTS_SLUG]: true,
           [PAGE_BUILDER_SETTINGS_SLUG]: true,
           [SITE_CODE_SLUG]: true,
         });

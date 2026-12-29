@@ -26,14 +26,12 @@ import {
   DEFAULT_LIMITS,
   DOCUMENT_FORMAT_VERSION,
   findNode,
-  regionsOf,
   REGION_AREAS,
   regionDocument,
   resolveComponentInstances,
   type BlockDocument,
   type BlockNode,
   type DocumentLimits,
-  type RegionArea,
 } from "@nextlyhq/blocks-engine";
 import {
   definitionsFor,
@@ -55,7 +53,6 @@ import { readEntryDesign } from "../page-content";
 /** The document a post names as the one defining its form. */
 export type DefiningDocument =
   | { readonly kind: "page" | "template" | "component"; readonly id: string }
-  | { readonly kind: "layout"; readonly id: string; readonly area: RegionArea }
   | {
       /**
        * A collection's entry drawn by its design (its own, or its
@@ -72,9 +69,9 @@ const ID = /^[A-Za-z0-9_-]{1,128}$/;
 
 /**
  * Read the hidden field naming the defining document: `page:<id>`,
- * `template:<id>`, `component:<id>`, `layout:<id>:<area>` or
- * `entry:<collection>:<id>`. `null` for anything else, which the receiver
- * refuses.
+ * `template:<id>`, `component:<id>` or `entry:<collection>:<id>`. `null` for
+ * anything else, which the receiver refuses: a header & footer set's
+ * `layout:<id>:<area>` among them, since the sets were dropped.
  */
 export function parseDefiningDocument(
   raw: string | undefined
@@ -89,11 +86,6 @@ export function parseDefiningDocument(
       ? { kind, collection: id, id: area }
       : null;
   }
-  if (kind === "layout") {
-    if (parts.length !== 3) return null;
-    const known = REGION_AREAS.find(candidate => candidate === area);
-    return known === undefined ? null : { kind, id, area: known };
-  }
   if (parts.length !== 2) return null;
   if (kind === "page" || kind === "template" || kind === "component") {
     return { kind, id };
@@ -103,9 +95,6 @@ export function parseDefiningDocument(
 
 /** The hidden field's value naming `document`: the inverse of {@link parseDefiningDocument}. */
 export function definingDocumentValue(document: DefiningDocument): string {
-  if (document.kind === "layout") {
-    return `layout:${document.id}:${document.area}`;
-  }
   if (document.kind === "entry") {
     return `entry:${document.collection}:${document.id}`;
   }
@@ -123,7 +112,6 @@ export interface DefiningStores {
   readonly templates: string;
   /** Where entries' picks of an alternate template are kept. */
   readonly picks: string;
-  readonly layouts: string;
   /** The component store: its collection and the field holding a document. */
   readonly components: { readonly collection: string; readonly field: string };
 }
@@ -148,8 +136,8 @@ export async function publishedNode(
     findNode(nodes, nodeId) ??
     (await composedNode(api, stores, nodes, nodeId, locale, limits));
   if (found !== null || document.kind !== "component") return found;
-  // A component a Layout places in its header or footer is drawn through
-  // that region's placement, which gives its nodes ids of their own.
+  // A component drawn as a page's header or footer is drawn through that
+  // region's placement, which gives its nodes ids of their own.
   for (const area of REGION_AREAS) {
     const placed = await composedNode(
       api,
@@ -239,19 +227,6 @@ async function publishedNodes(
       return componentNodes(api, stores, document.id, locale);
     case "entry":
       return entryDrawnNodes(api, stores, document, locale, limits);
-    case "layout": {
-      const row = await onePublished(api, stores.layouts, document.id, {
-        ...AS_THE_SYSTEM,
-        ...language,
-      });
-      if (row === null) return null;
-      const region = regionsOf(row).find(
-        candidate => candidate.area === document.area
-      );
-      return region === undefined
-        ? null
-        : componentNodes(api, stores, region.componentId, locale);
-    }
   }
 }
 

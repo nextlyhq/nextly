@@ -6,10 +6,10 @@ description: Two roles for clients, Content editor and Page builder, built from 
 The Page Builder comes with two roles for the people a site is built for. Both are listed in
 **Security › Roles**, ready to assign. Neither is given to anyone until an admin assigns it.
 
-| Role               | Slug             | What it may do                                                                                                                                                                         |
-| ------------------ | ---------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Content editor** | `content-editor` | Change words, images and links on pages; pick the site's block styles and named values, its spacing steps included; edit entries of the site's collections; publish                       |
-| **Page builder**   | `page-builder`   | Everything a Content editor may, and add, move and remove blocks, place the site's sections and components, and make and delete pages                                                    |
+| Role               | Slug             | What it may do                                                                                                                                                      |
+| ------------------ | ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Content editor** | `content-editor` | Change words, images and links on pages; pick the site's block styles and named values, its spacing steps included; edit entries of the site's collections; publish |
+| **Page builder**   | `page-builder`   | Everything a Content editor may, and add, move and remove blocks, place the site's sections and components, and make and delete pages                               |
 
 Neither may change layout and spacing values, use custom values, edit the design system or
 edit code. Those stay with the designer. The server refuses such a change whichever way it is
@@ -24,7 +24,7 @@ collection the Editor reaches, including one opened to the Editor later. What is
 - From both:
   - the page editor permissions **Change layout and spacing**, **Use custom values**, **Edit
     the design system** and **Edit code**;
-  - every change to sections, components, header & footer sets, templates, and the site's
+  - every change to sections, components, templates, and the site's
     Design, settings and code. Both may still read them, which is what placing a section or
     picking one of the site's styles needs;
   - deleting media. Both may upload, choose and replace images, but a deleted image would

@@ -5,17 +5,22 @@
  * The walk reads every host as the system, since a host a person cannot see
  * still renders the component. What the person is TOLD is read again as
  * them, with their access enforced, so a document they may not read is never
- * named to them, only counted (spec R-10; the Layout removal's listing does
- * the same).
+ * named to them, only counted (spec R-10).
  *
  * @module component-delete/hosts
  */
 import type { Nextly } from "nextly";
 
 import { documentAddressOf } from "../host-rewrite/contract";
-import type { PersonReads } from "../layout-removal/layout-references";
 
 import type { DocumentList, NamedDocument } from "./contract";
+
+/** How the person reads: as themselves, never past their own access. */
+export interface PersonReads {
+  readonly overrideAccess: false;
+  readonly user?: Parameters<Nextly["find"]>[0]["user"];
+  readonly actor?: Parameters<Nextly["find"]>[0]["actor"];
+}
 
 /** How many documents one list names at most; the rest are counted. */
 export const MOST_NAMED = 50;

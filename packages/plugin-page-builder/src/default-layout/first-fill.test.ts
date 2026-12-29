@@ -1,12 +1,11 @@
 /**
  * The fill's own order, beyond what the integration suite drives: what it
- * does when the set write fails, when it is refused as stale, and when the
- * default moves while it holds the claim.
+ * does when the settings write fails, when it is refused as stale, and when
+ * the site's default is chosen while it holds the claim.
  *
- * A fill that kept its mark after a failed write would leave the area
- * unfillable for good; one that wrote the set from a stale read would drop
- * another fill's row; one that wrote after the default moved would change a
- * set the author no longer draws pages in.
+ * A fill that kept its mark after a failed write would leave the part
+ * unfillable for good; one that wrote from a stale read would drop another
+ * fill's choice; one that wrote after the author chose would undo it.
  */
 import { NextlyError } from "@nextlyhq/plugin-sdk";
 import { describe, expect, it, vi } from "vitest";
@@ -50,35 +49,28 @@ function memoryMarks(): FillMarkStore & { marks: Record<string, FillMark> } {
 }
 
 interface Stored {
-  settings: { defaultLayout: string; seededLayout: string };
-  seed: { areas: { area: string; component: string }[]; _rev: string };
+  settings: Record<string, unknown>;
 }
 
 function depsOver(
   stored: Stored,
-  update: (args: { data: Record<string, unknown> }) => Promise<unknown>
+  updateSingle: (args: { data: Record<string, unknown> }) => Promise<unknown>
 ): FirstFillDeps & { marks: ReturnType<typeof memoryMarks> } {
   const nextly = {
     findSingle: vi.fn(async () => ({ ...stored.settings })),
-    findByID: vi.fn(async () => ({
-      id: "main",
-      status: "published",
-      ...stored.seed,
-    })),
     find: vi.fn(async () => ({
       items: [{ id: "starter-h", content: STARTER_HEADER }],
     })),
-    update: vi.fn(update),
+    updateSingle: vi.fn(updateSingle),
   };
   return {
     nextly: nextly as never,
-    slugs: { layouts: "layouts", settings: "page-builder-settings" },
+    slugs: { settings: "page-builder-settings" },
     components: "components",
     componentField: "content",
     marks: memoryMarks(),
     starter: {
       read: async () => ({
-        set: "main",
         header: {
           id: "starter-h",
           fingerprint: starterFingerprint(STARTER_HEADER),
@@ -89,14 +81,12 @@ function depsOver(
   };
 }
 
+/** A fresh site: its starter chosen as both defaults. */
 function freshSite(): Stored {
   return {
-    settings: { defaultLayout: "main", seededLayout: "main" },
-    seed: {
-      areas: [
-        { area: "header", component: "starter-h" },
-        { area: "footer", component: "starter-f" },
-      ],
+    settings: {
+      defaultHeader: "starter-h",
+      defaultFooter: "starter-f",
       _rev: "r1",
     },
   };
@@ -105,63 +95,52 @@ function freshSite(): Stored {
 const NEW_HEADER = { id: "mine", area: "header", by: "u1" } as const;
 
 describe("the fill of the default by a first published header", () => {
-  it("writes the seed from the version it read, keeping the other area's row, published", async () => {
-    const stored = freshSite();
-    const deps = depsOver(stored, async () => ({}));
+  it("writes the site's default header from the version it read", async () => {
+    const deps = depsOver(freshSite(), async () => ({}));
     expect(await fillDefaultOnFirstPublish(deps, NEW_HEADER)).toBe(true);
-    expect(deps.nextly.update).toHaveBeenCalledWith(
+    expect(deps.nextly.updateSingle).toHaveBeenCalledWith(
       expect.objectContaining({
-        collection: "layouts",
-        id: "main",
-        data: {
-          areas: [
-            { area: "header", component: "mine" },
-            { area: "footer", component: "starter-f" },
-          ],
-          status: "published",
-          _rev: "r1",
-        },
+        slug: "page-builder-settings",
+        data: { defaultHeader: "mine", noDefaultHeader: false, _rev: "r1" },
       })
     );
     expect(deps.marks.marks.header).toEqual({ component: "mine", tell: "u1" });
   });
 
-  it("removes its mark and rethrows when the set write fails, so a later publish can still fill the area", async () => {
+  it("removes its mark and rethrows when the write fails, so a later publish can still fill the part", async () => {
     const deps = depsOver(freshSite(), async () => {
-      throw new Error("the set refused");
+      throw new Error("the settings refused");
     });
     await expect(fillDefaultOnFirstPublish(deps, NEW_HEADER)).rejects.toThrow(
-      "the set refused"
+      "the settings refused"
     );
     expect(deps.marks.marks.header).toBeUndefined();
   });
 
-  it("tells nobody while the set is being written, and still lets go of a claim whose write fails", async () => {
+  it("tells nobody while the settings are being written, and still lets go of a claim whose write fails", async () => {
     let asked: readonly unknown[] = ["not asked"];
     const deps = depsOver(freshSite(), async () => {
-      // The publisher's other tab asks while the set is being written.
+      // The publisher's other tab asks while the settings are written.
       asked = await deps.marks.take("u1");
-      throw new Error("the set refused");
+      throw new Error("the settings refused");
     });
     await expect(fillDefaultOnFirstPublish(deps, NEW_HEADER)).rejects.toThrow(
-      "the set refused"
+      "the settings refused"
     );
     expect(asked).toEqual([]);
     expect(deps.marks.marks.header).toBeUndefined();
   });
 
-  it("reads the seed again and writes on what is stored then, when its write is refused as stale", async () => {
+  it("reads the settings again and writes on what is stored then, when its write is refused as stale", async () => {
     const stored = freshSite();
     let writes = 0;
     const deps = depsOver(stored, async () => {
       writes += 1;
       if (writes === 1) {
         // A footer's fill landed in between.
-        stored.seed = {
-          areas: [
-            { area: "header", component: "starter-h" },
-            { area: "footer", component: "their-footer" },
-          ],
+        stored.settings = {
+          defaultHeader: "starter-h",
+          defaultFooter: "their-footer",
           _rev: "r2",
         };
         throw new NextlyError({
@@ -172,45 +151,51 @@ describe("the fill of the default by a first published header", () => {
       return {};
     });
     expect(await fillDefaultOnFirstPublish(deps, NEW_HEADER)).toBe(true);
-    expect(deps.nextly.update).toHaveBeenLastCalledWith(
+    expect(deps.nextly.updateSingle).toHaveBeenLastCalledWith(
       expect.objectContaining({
-        data: expect.objectContaining({
-          areas: [
-            { area: "header", component: "mine" },
-            { area: "footer", component: "their-footer" },
-          ],
-          _rev: "r2",
-        }),
+        data: { defaultHeader: "mine", noDefaultHeader: false, _rev: "r2" },
       })
     );
   });
 
-  it("lets go of its claim and writes nothing when the default moved after it claimed", async () => {
+  it("lets go of its claim and writes nothing when the author chose the default after it claimed", async () => {
     const stored = freshSite();
-    const deps = depsOver(stored, async () => ({}));
+    // The settings refuse a write from a version no longer stored, as the
+    // marked write does.
+    const deps = depsOver(stored, async ({ data }) => {
+      if (data._rev !== stored.settings._rev) {
+        throw new NextlyError({
+          code: "STALE_VERSION",
+          publicMessage: "stale",
+        });
+      }
+      return {};
+    });
     const claim = deps.marks.claim.bind(deps.marks);
     deps.marks.claim = async (area, component) => {
       const landed = await claim(area, component);
-      // A make-default lands right after the claim.
-      stored.settings = { defaultLayout: "own", seededLayout: "main" };
+      // The author chooses their own header right after the claim.
+      stored.settings = {
+        defaultHeader: "their-own",
+        defaultFooter: "starter-f",
+        _rev: "r2",
+      };
       return landed;
     };
     expect(await fillDefaultOnFirstPublish(deps, NEW_HEADER)).toBe(false);
-    expect(deps.nextly.update).not.toHaveBeenCalled();
+    // Its one write, from the read before the author's choice, was refused;
+    // judged again on the author's choice, it wrote nothing more.
+    expect(deps.nextly.updateSingle).toHaveBeenCalledTimes(1);
     expect(deps.marks.marks.header).toBeUndefined();
   });
 
-  it("leaves a seed holding an unpublished change alone: the author is choosing", async () => {
-    const stored = freshSite();
-    const deps = depsOver(stored, async () => ({}));
-    deps.nextly.findByID = vi.fn(async () => ({
-      id: "main",
-      status: "published",
-      _isWorkingDraft: true,
-      ...stored.seed,
-    })) as never;
+  it("leaves a default the author chose alone, None among them", async () => {
+    const deps = depsOver(
+      { settings: { noDefaultHeader: true, defaultFooter: "starter-f" } },
+      async () => ({})
+    );
     expect(await fillDefaultOnFirstPublish(deps, NEW_HEADER)).toBe(false);
-    expect(deps.nextly.update).not.toHaveBeenCalled();
+    expect(deps.nextly.updateSingle).not.toHaveBeenCalled();
     expect(deps.marks.marks.header).toBeUndefined();
   });
 
@@ -223,6 +208,6 @@ describe("the fill of the default by a first published header", () => {
         by: "u1",
       })
     ).toBe(false);
-    expect(deps.nextly.update).not.toHaveBeenCalled();
+    expect(deps.nextly.updateSingle).not.toHaveBeenCalled();
   });
 });

@@ -55,7 +55,6 @@ import {
 import { requireNextly } from "nextly/runtime";
 import { z } from "nextly/zod";
 
-import { LAYOUTS_SLUG } from "../collections/layouts";
 import { PATTERNS_SLUG } from "../collections/patterns";
 import {
   actingCaller,
@@ -175,13 +174,15 @@ async function importFile(
   if ("issues" in read) {
     throw NextlyError.validation({ errors: [...read.issues] });
   }
-  // A set in a file made before the sets were retired arrives as its
-  // header and footer components.
+  // A set in a file made before the sets were dropped arrives as its header
+  // and footer components; no set is written.
   const file = setsAsComponents(read.file);
   const slugs = collectionsOf(ctx, setup);
   // Before the site is read for clashes: only someone who may add the kind
-  // of item the file was made from learns what this site holds.
-  const by = await actingCaller(ctx, [["create", slugs[file.root.kind]]]);
+  // of item the file was made from learns what this site holds. A file made
+  // from a set naming no component it carries is judged as components are.
+  const rootKind = file.root.kind === "layout" ? "component" : file.root.kind;
+  const by = await actingCaller(ctx, [["create", slugs[rootKind]]]);
 
   let plan = planImport(
     file,
@@ -246,7 +247,6 @@ async function importFile(
 interface Collections {
   readonly component: string;
   readonly pattern: string;
-  readonly layout: string;
   readonly field: string;
   readonly siteStyle: string;
 }
@@ -259,7 +259,6 @@ function collectionsOf(
   return {
     component: store.collection,
     pattern: ctx.self.collections[PATTERNS_SLUG] ?? PATTERNS_SLUG,
-    layout: ctx.self.collections[LAYOUTS_SLUG] ?? LAYOUTS_SLUG,
     field: store.field,
     siteStyle: ctx.self.singles[SITE_STYLE_SLUG] ?? SITE_STYLE_SLUG,
   };
@@ -294,7 +293,9 @@ async function readSite(
     items: {
       component: await existingItems(ctx, slugs.component, file.components),
       pattern: await existingItems(ctx, slugs.pattern, file.patterns),
-      layout: await existingItems(ctx, slugs.layout, file.layouts),
+      // A file's sets are read as their components before this
+      // (`setsAsComponents`): no set is compared with or written.
+      layout: { bySlug: new Map(), taken: new Set() },
     },
     classes: readsStyle ? usableNamedClasses(style.classes ?? []) : [],
     tokens: readsStyle ? resolveSiteTokens(style.tokens).tokens : [],
@@ -472,7 +473,6 @@ async function grantProblems(
   const needs: [boolean, string, string, string][] = [
     [creates(plan, "component"), "create", slugs.component, "add components"],
     [creates(plan, "pattern"), "create", slugs.pattern, "add sections"],
-    [creates(plan, "layout"), "create", slugs.layout, "add headers & footers"],
     // An item the file holds published arrives published, which is a publish.
     [
       publishes(file, plan, "component"),
@@ -485,12 +485,6 @@ async function grantProblems(
       "publish",
       slugs.pattern,
       "publish sections",
-    ],
-    [
-      publishes(file, plan, "layout"),
-      "publish",
-      slugs.layout,
-      "publish headers & footers",
     ],
     [
       plan.classes.create.length > 0 || plan.tokens.create.length > 0,
@@ -618,7 +612,7 @@ interface Written {
 }
 
 /**
- * The file's components, patterns and Layouts written in one transaction,
+ * The file's components and patterns written in one transaction,
  * with every reference mapped. With no `commit`, the transaction is rolled
  * back once every write has answered (see {@link judgeWrites}).
  */
@@ -635,7 +629,6 @@ async function writeDocuments(
   const collections = ctx.services.collections;
   await collections.warmLocalizedReadiness(slugs.component);
   await collections.warmLocalizedReadiness(slugs.pattern);
-  await collections.warmLocalizedReadiness(slugs.layout);
   // Each component's image and block style exposures, so an image value and
   // the style a copy chooses are remapped to the destination's.
   const exposures = exposureLookups(file.components);
@@ -718,23 +711,6 @@ async function writeDocuments(
         })
       );
     }
-    for (const item of file.layouts) {
-      const fate = plan.items.layout.get(item.id);
-      if (fate?.action !== "create") continue;
-      written.layouts.set(
-        item.id,
-        await create(slugs.layout, {
-          title: fate.title,
-          slug: fate.slug,
-          ...optional("description", item.description),
-          areas: item.areas.map(area => ({
-            area: area.area,
-            component: componentIds.get(area.component) ?? area.component,
-          })),
-          status: item.status,
-        })
-      );
-    }
     if (!commit) throw new JudgedAndRolledBack();
     return written;
   });
@@ -795,10 +771,6 @@ async function applyPlan(
       })),
       ...[...written.patterns.values()].map(documentId => ({
         slug: slugs.pattern,
-        documentId,
-      })),
-      ...[...written.layouts.values()].map(documentId => ({
-        slug: slugs.layout,
         documentId,
       })),
     ]);

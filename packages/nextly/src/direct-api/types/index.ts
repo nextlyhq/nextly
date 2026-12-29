@@ -204,6 +204,7 @@ export type {
   DeleteRoleArgs,
   GetRolePermissionsArgs,
   SetRolePermissionsArgs,
+  AddRolePermissionArgs,
   FindPermissionsArgs,
   FindPermissionByIDArgs,
   CreatePermissionArgs,

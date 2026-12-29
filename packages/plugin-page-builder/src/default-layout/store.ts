@@ -1,10 +1,10 @@
 /**
- * The reads and the one write every default-Layout path shares.
+ * The read and the one write of the site's default header and footer, which
+ * every path shares.
  *
- * The route, the guards, the repair and the render helper all ask the same two
- * questions — what the settings Single names, and which of some Layouts are
- * published now — so each is answered once, here, and the paths cannot come to
- * disagree about what "published" or "the default" means.
+ * The parts route, the guards, the starter seed and the render helpers all ask
+ * what the settings Single names, so it is answered once, here, and the paths
+ * cannot come to disagree about what "the default" means.
  *
  * @module default-layout/store
  */
@@ -16,7 +16,6 @@ import {
 } from "@nextlyhq/blocks-engine";
 import type { Nextly } from "nextly";
 
-import type { ActionBy } from "../component-actions-contract";
 import {
   asOverwrite,
   documentVersionOf,
@@ -42,24 +41,13 @@ export type DefaultLayoutDirectApi = Pick<
   | "jobs"
 >;
 
-/** The RESOLVED slugs: a host may rename the Layouts collection or the Single. */
+/** The RESOLVED slug: a host may rename the Single. */
 export interface DefaultLayoutSlugs {
-  readonly layouts: string;
   readonly settings: string;
 }
 
 /** What the settings Single names, by id. */
 export interface LayoutSettings {
-  readonly defaultLayout: string | null;
-  readonly seededLayout: string | null;
-  /**
-   * Who made the current default, as {@link changedByOf} writes it:
-   * `user:<id>` for a person, `api-key:<id>` for an API key. A bare id is a
-   * person's, recorded before the kind was written. Null for a default the
-   * plugin set itself (the seed, or the repair) or one recorded before this
-   * existed.
-   */
-  readonly defaultLayoutChangedBy: string | null;
   /**
    * The site's default header and footer as stored, each a component id or
    * None; a part with neither has not been chosen yet. Read into the default
@@ -71,16 +59,6 @@ export interface LayoutSettings {
    * read sends back; absent when the document was never stored.
    */
   readonly rev: string | undefined;
-}
-
-/**
- * Who chose a default, as the settings record it: the API key itself for a
- * key, never its owner, so a key's choice is told apart from the person's.
- */
-export function changedByOf(by: ActionBy): string {
-  return by.kind === "api-key" && by.apiKeyId !== undefined
-    ? `api-key:${by.apiKeyId}`
-    : `user:${by.userId}`;
 }
 
 /**
@@ -97,12 +75,12 @@ export function relationId(value: unknown): string | null {
 }
 
 /**
- * The settings Single's two references, read as the system.
+ * The settings Single's part defaults, read as the system.
  *
  * Read WITHOUT creating the document (`createIfMissing: false`). A plain Single
  * read creates a missing document, which would make every reader here a
  * writer, a page render among them. A site whose settings were never stored
- * answers both references as `null`, which every caller already reads as "no
+ * answers every part as not chosen, which every caller already reads as "no
  * default". The one writer, `writeLayoutSettings`, still creates the document
  * when it is missing: a Single update does.
  */
@@ -124,13 +102,6 @@ export async function readLayoutSettings(
     req: undefined,
   });
   return {
-    defaultLayout: relationId(doc?.defaultLayout),
-    seededLayout: relationId(doc?.seededLayout),
-    defaultLayoutChangedBy:
-      typeof doc?.defaultLayoutChangedBy === "string" &&
-      doc.defaultLayoutChangedBy !== ""
-        ? doc.defaultLayoutChangedBy
-        : null,
     parts: storedSiteParts(doc),
     rev: documentVersionOf(doc),
   };
@@ -167,11 +138,7 @@ export async function writeLayoutSettings(
   nextly: Pick<DefaultLayoutDirectApi, "updateSingle">,
   slugs: DefaultLayoutSlugs,
   from: LayoutSettings | "overwrite",
-  data: {
-    defaultLayout?: string | null;
-    seededLayout?: string | null;
-    defaultLayoutChangedBy?: string | null;
-  } & Partial<Record<SitePartField, string | boolean | null>>
+  data: Partial<Record<SitePartField, string | boolean | null>>
 ): Promise<void> {
   await nextly.updateSingle({
     slug: slugs.settings,
@@ -186,14 +153,13 @@ export async function writeLayoutSettings(
 
 /**
  * The site's defaults as one string, for a cached judgement that depends on
- * what pages following the site draw: the default set and each part's own
- * default, read by `sitePartDefaults`, the reading the page route draws from,
- * so the string changes exactly when what a part's default names does.
+ * what pages following the site draw: each part's own default, read by
+ * `sitePartDefaults`, the reading the page route draws from, so the string
+ * changes exactly when what a part's default names does.
  */
 export function defaultsFingerprint(settings: LayoutSettings): string {
   const own = sitePartDefaults(settings.parts, null);
   return [
-    `default:${settings.defaultLayout ?? ""}`,
     ...PAGE_PARTS.map(part => {
       const chosen = own[part];
       return `${part}:${chosen === null ? "" : chosen.kind === "none" ? "none" : chosen.id}`;
@@ -209,7 +175,7 @@ export type SitePartValue =
 /**
  * The settings fields one part's default is stored in, for `value`: both
  * together, so a part never names a component and None at once. `null`
- * clears both, the part left to the default set.
+ * clears both, the part not chosen.
  */
 export function sitePartFields(
   part: PagePart,
@@ -238,82 +204,4 @@ export async function writeSitePartDefault(
   value: SitePartValue
 ): Promise<void> {
   await writeLayoutSettings(nextly, slugs, from, sitePartFields(part, value));
-}
-
-/**
- * Which of `ids` name a Layout whose main row is published now.
- *
- * One query for all of them. The MAIN row is what counts: a published Layout
- * holding an unpublished edit keeps its main row published, and is still what
- * the site serves. A missing id is simply absent from the answer.
- */
-export async function publishedLayoutIds(
-  nextly: Pick<DefaultLayoutDirectApi, "find">,
-  slugs: DefaultLayoutSlugs,
-  ids: readonly string[]
-): Promise<ReadonlySet<string>> {
-  const unique = [...new Set(ids)];
-  if (unique.length === 0) return new Set();
-  const found = await nextly.find({
-    collection: slugs.layouts,
-    where: { id: { in: unique } },
-    status: "published",
-    limit: unique.length,
-    depth: 0,
-    // Only the id is read from these rows, so only the id is fetched.
-    select: { id: true },
-    overrideAccess: true,
-  });
-  const published = new Set<string>();
-  for (const row of found.items) {
-    const id = relationId(row);
-    if (id !== null) published.add(id);
-  }
-  return published;
-}
-
-/**
- * Whether a Layout row exists at all, whatever its lifecycle state. The one
- * answer the repair and the make-default route both ask.
- */
-export async function layoutExists(
-  nextly: Pick<DefaultLayoutDirectApi, "find">,
-  // Only the Layouts slug: a page's publish asks this without the Single.
-  slugs: Pick<DefaultLayoutSlugs, "layouts">,
-  id: string
-): Promise<boolean> {
-  const found = await nextly.find({
-    collection: slugs.layouts,
-    where: { id: { equals: id } },
-    status: "all",
-    limit: 1,
-    depth: 0,
-    // Existence is the whole answer; no column of the row is read.
-    select: { id: true },
-    overrideAccess: true,
-  });
-  return found.items.length > 0;
-}
-
-/**
- * Whether Layout `id` can be a default: it is published now. The one test of
- * a usable default, for the Single's own default and for a Layout about to
- * become it.
- */
-export async function isUsableDefault(
-  nextly: Pick<DefaultLayoutDirectApi, "find">,
-  slugs: DefaultLayoutSlugs,
-  id: string
-): Promise<boolean> {
-  return (await publishedLayoutIds(nextly, slugs, [id])).has(id);
-}
-
-/** Whether the Single's default names a Layout that is published now. */
-export async function defaultIsUsable(
-  nextly: Pick<DefaultLayoutDirectApi, "find" | "findSingle">,
-  slugs: DefaultLayoutSlugs
-): Promise<boolean> {
-  const { defaultLayout } = await readLayoutSettings(nextly, slugs);
-  if (defaultLayout === null) return false;
-  return isUsableDefault(nextly, slugs, defaultLayout);
 }

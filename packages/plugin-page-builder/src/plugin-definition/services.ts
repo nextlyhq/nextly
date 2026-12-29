@@ -29,7 +29,7 @@ import {
   COMPOSITION_SERVICE,
   compositionService,
 } from "../composition-service";
-import { defaultLayoutJob } from "../default-layout/sets-pass";
+import { defaultLayoutJob } from "../default-layout/ensure-default";
 import { DESIGN_SEO_SERVICE, designSeoService } from "../design-seo";
 import { HOME_PAGE_SERVICE, homePageService } from "../home-page/service";
 import {
@@ -223,9 +223,9 @@ export function pluginJobs(
       forgetGone: (scopes, fenced, run) =>
         forgetGoneScopes(requireInstalled(), scopes, fenced, run),
     }),
-    // The default-Layout repair. A sweep, so the runner keeps one queued
-    // and every jobs pass confirms the site still has a published default,
-    // whatever path took it away; the guards also queue it directly.
+    // The fresh site's starter seed. A sweep, so the runner keeps one queued
+    // and a seed that could not run at start is tried again on the next
+    // jobs pass.
     defaultLayoutJob(defaultLayoutDeps),
     // The cleanup of retired field values, owed whenever a component's
     // retired ids hold more than its last walk was for. A pass with none

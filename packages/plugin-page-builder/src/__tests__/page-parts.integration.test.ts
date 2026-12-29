@@ -29,7 +29,6 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
 import { COMPONENTS_SLUG } from "../collections/components";
-import { LAYOUTS_SLUG } from "../collections/layouts";
 import { effectivePartsFor } from "../default-layout/effective-parts";
 import {
   PAGE_BUILDER_SETTINGS_SLUG,
@@ -45,7 +44,6 @@ import { pageBuilderLayouts } from "../page-layouts";
 import { pageBuilder } from "../plugin";
 
 const SLUGS = {
-  layouts: LAYOUTS_SLUG,
   settings: PAGE_BUILDER_SETTINGS_SLUG,
   components: COMPONENTS_SLUG,
 } as const;

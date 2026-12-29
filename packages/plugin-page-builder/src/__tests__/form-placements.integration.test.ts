@@ -12,8 +12,8 @@
  * - a page that stops placing the form stops being listed;
  * - a person who may not read the pages is told how many, never their names;
  * - a page is named as its collection names its entries (`useAsTitle`);
- * - a header & footer set placing the form through a component is listed as
- *   a set, apart from the pages, and the site's default is said to be it;
+ * - the answer's header & footer sets (`layouts`) stay in its shape, always
+ *   empty;
  * - a Single placing the form (a homepage, most often) is named by its label
  *   for someone who may read it, and counted for someone who may not.
  */
@@ -35,13 +35,6 @@ import {
 import { defineCollection, defineSingle, text } from "nextly/config";
 import { afterEach, describe, expect, it } from "vitest";
 
-import { LAYOUTS_SLUG } from "../collections/layouts";
-import { ensureDefaultLayout } from "../default-layout/ensure-default";
-import { PAGE_BUILDER_SETTINGS_SLUG } from "../default-layout/settings-single";
-import {
-  readLayoutSettings,
-  writeLayoutSettings,
-} from "../default-layout/store";
 import { BLOCKS_TYPE } from "../fields/blocksField";
 import { formUsageIndex } from "../form-usage";
 import { FORM_SERVICE } from "../forms/providers";
@@ -121,11 +114,6 @@ const home = defineSingle({
   label: { singular: "Homepage" },
   fields: [{ name: "content", type: BLOCKS_TYPE } as never],
 });
-
-const SLUGS = {
-  layouts: LAYOUTS_SLUG,
-  settings: PAGE_BUILDER_SETTINGS_SLUG,
-} as const;
 
 const idOf = (created: unknown) =>
   String((created as { item: { id: string | number } }).item.id);
@@ -276,7 +264,7 @@ describe.each(getConfiguredTestDialects())(
       ]);
     });
 
-    it("names a page as its collection does, and lists the sets placing the form", async () => {
+    it("names a page as its collection does", async () => {
       const plugin = pageBuilder();
       current = await createTestNextly({
         dialect,
@@ -285,13 +273,6 @@ describe.each(getConfiguredTestDialects())(
         seedPublic: true,
       });
       const t = current;
-      // The boot waited for its own seed, so the default is settled here
-      // and the case begins from it rather than racing it.
-      await ensureDefaultLayout({
-        nextly: t.nextly,
-        slugs: SLUGS,
-        warn: () => {},
-      });
       const owner = await person(t, "owner");
       const nobody = await person(t, "nobody");
       const create = async (
@@ -308,56 +289,12 @@ describe.each(getConfiguredTestDialects())(
           nodes: [formBlock("a", "acme", "form-9")],
         },
       });
-      const signup = await create("components", {
-        title: "Signup strip",
-        slug: "signup-strip",
-        content: {
-          formatVersion: 1,
-          kind: "component",
-          nodes: [formBlock("c", "acme", "form-9")],
-        },
-        status: "published",
-      });
-      // Unrelated: a set whose header places no form.
-      const plain = await create("components", {
-        title: "Plain",
-        slug: "plain",
-        content: { formatVersion: 1, kind: "component", nodes: [] },
-        status: "published",
-      });
-      const set = (slug: string, component: string, status: string) =>
-        create(LAYOUTS_SLUG, {
-          title: slug,
-          slug,
-          areas: [{ area: "footer", component }],
-          status,
-        });
-      const everywhere = await set("Everywhere", signup, "published");
-      await set("Unfinished", signup, "draft");
-      await set("Quiet", plain, "published");
-      await writeLayoutSettings(
-        t.nextly,
-        SLUGS,
-        await readLayoutSettings(t.nextly, SLUGS),
-        { defaultLayout: everywhere }
-      );
       await indexSettled(plugin);
 
       const placed = await service!.placementsOf("acme", "form-9", {
         access: owner,
       });
       expect(placed.pages.map(entry => entry.title)).toEqual(["Launch notes"]);
-      expect(
-        placed.layouts.map(({ title, published, siteDefault }) => ({
-          title,
-          published,
-          siteDefault: siteDefault === true,
-        }))
-      ).toEqual([
-        { title: "Everywhere", published: true, siteDefault: true },
-        { title: "Unfinished", published: false, siteDefault: false },
-      ]);
-      expect(placed.layouts[0]?.editHref).toContain(everywhere);
       expect(placed).toMatchObject({
         hidden: 0,
         hiddenLayouts: 0,
@@ -365,9 +302,9 @@ describe.each(getConfiguredTestDialects())(
       });
       expect(
         (await service!.countPlacements("acme", ["form-9"])).get("form-9")
-      ).toEqual({ count: 1, layouts: 2, complete: true });
+      ).toEqual({ count: 1, layouts: 0, complete: true });
 
-      // Someone who may open neither: counted, not named.
+      // Someone who may not read the collection: counted, not named.
       const unseen = await service!.placementsOf("acme", "form-9", {
         access: nobody,
       });
@@ -375,7 +312,7 @@ describe.each(getConfiguredTestDialects())(
         pages: [],
         layouts: [],
         hidden: 1,
-        hiddenLayouts: 2,
+        hiddenLayouts: 0,
       });
     });
 

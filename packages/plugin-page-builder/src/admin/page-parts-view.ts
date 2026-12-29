@@ -33,7 +33,6 @@ import {
   type StoredPageParts as EngineStoredParts,
 } from "@nextlyhq/blocks-engine";
 
-import { keptPartChoice } from "../default-layout/carry-over-rule";
 import type { AreaComponent } from "../layout-area-contract";
 import type { LayoutChoicesResponse } from "../layout-choices-contract";
 
@@ -378,33 +377,15 @@ function whyOf(
 
 /** The six stored values a choice in a row writes, together. */
 export interface PartsWrite {
-  readonly layout: null;
-  readonly noHeaderFooter: false;
   readonly header: string | null;
   readonly noHeader: boolean;
   readonly footer: string | null;
   readonly noFooter: boolean;
 }
 
-/**
- * What the other part keeps when a row moves the page off its set or its
- * switch: the shared rule a carry-over of every set uses too
- * (`keptPartChoice`), so a page moved here and a page moved by the
- * carry-over store the same choices.
- */
-function keptValueOf(
-  part: PagePart,
-  stored: StoredPageParts,
-  choices: LayoutChoicesResponse
-): string {
-  return valueOf(
-    keptPartChoice(
-      part,
-      storedPartsOf(stored),
-      setPartsOf(stored, choices),
-      partsSiteOf(choices)
-    )
-  );
+/** What the other part keeps when a row changes one: what it shows now. */
+function keptValueOf(part: PagePart, stored: StoredPageParts): string {
+  return valueOf(pagePartChoices(storedPartsOf(stored), null)[part]);
 }
 
 /**
@@ -415,19 +396,16 @@ function keptValueOf(
 export function partsWriteFor(
   part: PagePart,
   value: string,
-  stored: StoredPageParts,
-  choices: LayoutChoicesResponse
+  stored: StoredPageParts
 ): PartsWrite {
   const values: Record<PagePart, string> = {
     header: "",
     footer: "",
   };
   for (const each of PAGE_PARTS) {
-    values[each] = each === part ? value : keptValueOf(each, stored, choices);
+    values[each] = each === part ? value : keptValueOf(each, stored);
   }
   return {
-    layout: null,
-    noHeaderFooter: false,
     header: componentOfValue(values.header),
     noHeader: values.header === PART_NONE,
     footer: componentOfValue(values.footer),

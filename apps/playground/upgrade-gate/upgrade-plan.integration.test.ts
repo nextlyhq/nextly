@@ -138,8 +138,19 @@ describe.each(dialects())(
     /** This checkout's `nextly`, on the playground's config, in the scratch site. */
     const nextly = (...args: string[]): Promise<Outcome> =>
       run(
-        join(playground, "node_modules/.bin/nextly"),
-        [...args, "--config", join(playground, "nextly.config.ts")],
+        // Windows has no shebang to answer the .bin shim with, so the CLI is
+        // launched through node on its entry directly.
+        process.platform === "win32"
+          ? process.execPath
+          : join(playground, "node_modules/.bin/nextly"),
+        [
+          ...(process.platform === "win32"
+            ? [join(playground, "node_modules/nextly/dist/cli/nextly.mjs")]
+            : []),
+          ...args,
+          "--config",
+          join(playground, "nextly.config.ts"),
+        ],
         {
           cwd: scratch,
           env: environment,

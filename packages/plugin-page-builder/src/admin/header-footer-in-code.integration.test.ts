@@ -1,8 +1,9 @@
 /**
  * Switching a site to draw its header and footer in code, and back, keeps
  * what it stored: the editor only stops showing the header & footer tools
- * (`header-footer-in-code.ts`), so the sets and each page's choice are there,
- * unchanged, when the site switches back to the Page Builder's.
+ * (`header-footer-in-code.ts`), so the site's default header and footer and
+ * each page's own choice are there, unchanged, when the site switches back
+ * to the Page Builder's.
  *
  * The site is started three times on one database: the Page Builder's header
  * and footer, then code, then the Page Builder's again. Not on SQLite: a start
@@ -21,10 +22,16 @@ import {
   siteDatabase,
   type SiteDatabase,
 } from "../__tests__/site-database-harness";
-import { LAYOUTS_SLUG } from "../collections/layouts";
 import { PAGES_SLUG } from "../collections/pages";
-import { relationId } from "../default-layout/store";
+import { PAGE_BUILDER_SETTINGS_SLUG } from "../default-layout/settings-single";
+import {
+  readLayoutSettings,
+  relationId,
+  writeSitePartDefault,
+} from "../default-layout/store";
 import { pageBuilder } from "../plugin";
+
+const SLUGS = { settings: PAGE_BUILDER_SETTINGS_SLUG } as const;
 
 describe.each(getConfiguredTestDialects())(
   "a site switching its header and footer to code and back (%s)",
@@ -54,16 +61,8 @@ describe.each(getConfiguredTestDialects())(
       return current;
     }
 
-    /** The set's areas and the page's choice, as stored. */
-    async function stored(t: TestNextly, setId: string, pageId: string) {
-      const set = await t.nextly.find({
-        collection: LAYOUTS_SLUG,
-        where: { id: { equals: setId } },
-        status: "all",
-        limit: 1,
-        depth: 0,
-        overrideAccess: true,
-      });
+    /** The page's own choice and the site's defaults, as stored. */
+    async function stored(t: TestNextly, pageId: string) {
       const page = await t.nextly.find({
         collection: PAGES_SLUG,
         where: { id: { equals: pageId } },
@@ -72,74 +71,88 @@ describe.each(getConfiguredTestDialects())(
         depth: 0,
         overrideAccess: true,
       });
-      const areas = (set.items[0] as { areas?: unknown } | undefined)?.areas;
-      const choice = (page.items[0] as { layout?: unknown } | undefined)
-        ?.layout;
+      const row = page.items[0] as Record<string, unknown> | undefined;
+      const { parts } = await readLayoutSettings(t.nextly, SLUGS);
       return {
-        areas: (Array.isArray(areas) ? areas : []).map(area => ({
-          area: (area as { area?: unknown }).area,
-          component: relationId((area as { component?: unknown }).component),
-        })),
-        layout: relationId(choice),
+        header: relationId(row?.header),
+        noHeader: row?.noHeader === true,
+        footer: relationId(row?.footer),
+        noFooter: row?.noFooter === true,
+        defaults: parts,
       };
     }
 
     it.skipIf(dialect === "sqlite")(
-      "keeps every set and each page's choice through code and back",
+      "keeps the site's defaults and each page's own choice through code and back",
       async () => {
         database = await siteDatabase(dialect, "pb_hf_in_code");
         let t = await startOn(database, "page-builder");
-        const header = await t.nextly.create({
-          collection: "components",
-          data: {
-            title: "Site header",
-            slug: "site-header",
-            status: "published",
-            content: {
-              formatVersion: 1,
-              kind: "component",
-              nodes: [
-                {
-                  id: "h",
-                  type: "core/heading",
-                  version: 1,
-                  props: { text: "Site", level: "h2" },
-                },
-              ],
+        const component = async (title: string, text: string) =>
+          t.nextly.create({
+            collection: "components",
+            data: {
+              title,
+              slug: title.toLowerCase().replace(/\s+/g, "-"),
+              status: "published",
+              content: {
+                formatVersion: 1,
+                kind: "component",
+                nodes: [
+                  {
+                    id: `${title.toLowerCase().replace(/\s+/g, "-")}-h`,
+                    type: "core/heading",
+                    version: 1,
+                    props: { text, level: "h2" },
+                  },
+                ],
+              },
             },
-          },
-          overrideAccess: true,
-        });
-        // Not "main": the start's own seed of the site's default Layout,
-        // settled before the case acts, holds that address already.
-        const set = await t.nextly.create({
-          collection: LAYOUTS_SLUG,
-          data: {
-            title: "Landing",
-            slug: "landing",
-            status: "published",
-            areas: [{ area: "header", component: String(header.item.id) }],
-          },
-          overrideAccess: true,
-        });
+            overrideAccess: true,
+          });
+        const header = await component("Site header", "Site");
+        const footer = await component("Site footer", "Site");
+        // The start's own seed has chosen its starter as the site's defaults;
+        // the site chooses its own, as an author would.
+        for (const part of ["header", "footer"] as const) {
+          const made = part === "header" ? header : footer;
+          await writeSitePartDefault(
+            t.nextly,
+            SLUGS,
+            await readLayoutSettings(t.nextly, SLUGS),
+            part,
+            { kind: "component", id: String(made.item.id) }
+          );
+        }
         const page = await t.nextly.create({
           collection: PAGES_SLUG,
-          data: { title: "About", slug: "about", layout: String(set.item.id) },
+          data: {
+            title: "About",
+            slug: "about",
+            header: String(header.item.id),
+            noFooter: true,
+          },
           overrideAccess: true,
         });
-        const setId = String(set.item.id);
         const pageId = String(page.item.id);
-        const before = await stored(t, setId, pageId);
+        const before = await stored(t, pageId);
         expect(before).toEqual({
-          areas: [{ area: "header", component: String(header.item.id) }],
-          layout: setId,
+          header: String(header.item.id),
+          noHeader: false,
+          footer: null,
+          noFooter: true,
+          defaults: {
+            defaultHeader: String(header.item.id),
+            noDefaultHeader: false,
+            defaultFooter: String(footer.item.id),
+            noDefaultFooter: false,
+          },
         });
 
         t = await startOn(database, "code");
-        expect(await stored(t, setId, pageId)).toEqual(before);
+        expect(await stored(t, pageId)).toEqual(before);
 
         t = await startOn(database, "page-builder");
-        expect(await stored(t, setId, pageId)).toEqual(before);
+        expect(await stored(t, pageId)).toEqual(before);
       }
     );
   }

@@ -238,15 +238,18 @@ describe("where a published page is served", () => {
   });
 });
 
-describe("pages keeps its Layout choice to the one picker", () => {
-  it("hides the Layout reference and the switch from every form", () => {
-    // The Layout picker writes both together; a form drawing either raw would
-    // let an author set one without the other.
+describe("pages keep their header and footer to their own choices", () => {
+  it("holds no header & footer set and no switch, and hides each part's choice", () => {
+    // The parts' rows write the four fields together; a form drawing one raw
+    // would let an author set a part's component and its None apart.
     const fields = pagesCollection().fields as {
       name?: string;
       admin?: { hidden?: boolean };
     }[];
-    for (const name of ["layout", "noHeaderFooter"]) {
+    const names = fields.map(field => field.name);
+    expect(names).not.toContain("layout");
+    expect(names).not.toContain("noHeaderFooter");
+    for (const name of ["header", "noHeader", "footer", "noFooter"]) {
       expect(fields.find(field => field.name === name)?.admin?.hidden).toBe(
         true
       );
@@ -257,7 +260,7 @@ describe("pages keeps its Layout choice to the one picker", () => {
 /**
  * Pages are the site's own content, so a plugin extending every content type
  * (an SEO plugin adding its fields) reaches them; the plugin's other
- * collections, such as its layouts, are not marked and are left alone.
+ * collections, such as its components, are not marked and are left alone.
  */
 describe("pages are marked as the site's content", () => {
   it("marks pages, and only pages, among the collections the plugin adds", () => {
