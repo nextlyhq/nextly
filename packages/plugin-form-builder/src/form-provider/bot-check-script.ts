@@ -23,6 +23,7 @@
 import type { PluginRoute } from "nextly";
 
 import { CHOICE_SCRIPT } from "./choice-script";
+import { CONDITION_SCRIPT } from "./condition-script";
 import { PREFILL_SCRIPT } from "./prefill-script";
 import { UPLOAD_SCRIPT } from "./upload-script";
 
@@ -360,7 +361,9 @@ new MutationObserver(ready).observe(document.documentElement, { childList: true,
  * The public route serving the plugin's one page module: the bot check and
  * browser token ({@link BOT_CHECK_SCRIPT}), then the file uploads
  * (`upload-script`), then the choices' order and count (`choice-script`),
- * then the hidden fields filled from the page (`prefill-script`). Each part
+ * then the hidden fields filled from the page (`prefill-script`), then the
+ * conditional fields shown, hidden and required as the visitor answers
+ * (`condition-script`), last so it judges the answers filled. Each part
  * readies only the inputs it is for, so one
  * module serves every form that needs any of them.
  */
@@ -371,7 +374,7 @@ export function botCheckScriptRoute(): PluginRoute {
     public: true,
     handler: () =>
       new Response(
-        `${BOT_CHECK_SCRIPT}${UPLOAD_SCRIPT}${CHOICE_SCRIPT}${PREFILL_SCRIPT}`,
+        `${BOT_CHECK_SCRIPT}${UPLOAD_SCRIPT}${CHOICE_SCRIPT}${PREFILL_SCRIPT}${CONDITION_SCRIPT}`,
         {
           status: 200,
           headers: {
