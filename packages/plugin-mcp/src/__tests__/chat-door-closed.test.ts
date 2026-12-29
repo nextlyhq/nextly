@@ -19,11 +19,13 @@ import { readdirSync, readFileSync } from "node:fs";
 import { join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { Client } from "@modelcontextprotocol/client";
+import { InMemoryTransport, Server } from "@modelcontextprotocol/server";
 import type { PluginRouteContext } from "@nextlyhq/plugin-sdk";
 import { describe, expect, it } from "vitest";
+import { z } from "zod";
 
-import { TOOL_TABLE } from "../engine";
-import { connectedClient, fixtureToolSet } from "../engine/__tests__/fixtures";
+import { buildToolSet, TOOL_TABLE } from "../engine";
 import { mcpPlugin } from "../plugin";
 
 const A_PERSON_DECIDES =
@@ -51,6 +53,36 @@ const builtByAdapter = (listed: readonly ListedTool[]): string[] =>
   listed
     .filter(tool => tool.inputSchema.properties?.[ADAPTER_INPUT] !== undefined)
     .map(tool => tool.name);
+
+/** The adapter's own tools for the chat door, over one operation its table names. */
+const adapterToolSet = () =>
+  buildToolSet<null>(
+    {
+      operations: [
+        {
+          id: "content.get",
+          summary: "Show one entry",
+          description: "Shows one entry.",
+          input: z
+            .object({ id: z.string(), richText: z.string().optional() })
+            .strict(),
+          output: z.object({ id: z.string() }),
+          level: "read",
+          effects: {
+            destroys: false,
+            idempotent: true,
+            outside: false,
+            spendsAi: false,
+          },
+          doors: ["chat"],
+          chatExposed: true,
+        },
+      ],
+      toolNameOf: () => "get_entry",
+      run: () => Promise.reject(new Error("no call here reaches a run")),
+    },
+    { door: "chat" }
+  );
 
 /** What the endpoint answers `method`, as a connected app sends it. */
 async function ask(method: string, params: object = {}) {
@@ -103,12 +135,21 @@ describe("the chat door", () => {
   it("tells a tool the adapter built from any other, by its definition and by what it answers", async () => {
     // The control of the two checks below: were the adapter's tools ever to lose the mark, they
     // would pass an endpoint that serves them.
-    const toolSet = fixtureToolSet();
-    const { client, close } = await connectedClient(toolSet);
+    const server = new Server(
+      { name: "adapter", version: "0.0.0" },
+      { capabilities: {} }
+    );
+    adapterToolSet().serve(server, {
+      caller: null,
+      logger: { error: () => {} },
+    });
+    const [near, far] = InMemoryTransport.createLinkedPair();
+    const client = new Client({ name: "reader", version: "0.0.0" });
+    await Promise.all([server.connect(far), client.connect(near)]);
     try {
       const { tools } = await client.listTools();
-      expect(tools.length).toBeGreaterThan(0);
-      expect(builtByAdapter(tools)).toEqual(tools.map(tool => tool.name));
+      expect(tools.map(tool => tool.name)).toEqual(["get_entry"]);
+      expect(builtByAdapter(tools)).toEqual(["get_entry"]);
       for (const { name } of tools) {
         const answer = await client.callTool({
           name,
@@ -117,7 +158,7 @@ describe("the chat door", () => {
         expect(JSON.stringify(answer), name).toContain(ADAPTER_SAYS);
       }
     } finally {
-      await close();
+      await client.close();
     }
   });
 
@@ -146,7 +187,7 @@ describe("the chat door", () => {
       // other is no tool here.
       expect(called, A_PERSON_DECIDES).toMatch(
         own.includes(name)
-          ? /unrecognized key[^"]*\\"format/i
+          ? /unrecognized keys?:.*\\"format\\"/i
           : /not found|unknown tool/i
       );
     }
