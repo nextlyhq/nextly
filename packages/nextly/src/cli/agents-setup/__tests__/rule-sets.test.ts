@@ -168,6 +168,9 @@ describe("the rules' sets, from the operation list", () => {
       "content.list",
       "jobs.get",
       "jobs.list",
+      "workflows.get",
+      "workflows.status",
+      "workflows.waiting",
     ]);
     const rules = [
       ...claudeRules(sets).allow,

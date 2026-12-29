@@ -54,6 +54,8 @@ const workflowsGetOperation = defineOperation({
   input: WORKFLOW_GET_INPUT,
   output: WORKFLOW_GET_OUTPUT,
   level: "read",
+  // Review states, names and comments are the site's own.
+  showsSiteData: true,
   effects: READS,
   doors: ["local", "site", "chat"],
   chatExposed: true,
@@ -92,6 +94,8 @@ const workflowsStatusOperation = defineOperation({
   input: WORKFLOW_STATUS_INPUT,
   output: WORKFLOW_STATUS_OUTPUT,
   level: "read",
+  // Review states, names and comments are the site's own.
+  showsSiteData: true,
   effects: READS,
   doors: ["local", "site", "chat"],
   chatExposed: true,
@@ -134,6 +138,8 @@ const workflowsWaitingOperation = defineOperation({
   input: WAITING_LIST_INPUT,
   output: WAITING_LIST_OUTPUT,
   level: "read",
+  // Review states, names and comments are the site's own.
+  showsSiteData: true,
   effects: READS,
   doors: ["local", "site", "chat"],
   chatExposed: true,
