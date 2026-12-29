@@ -63,6 +63,57 @@ function decodedValue(raw: string | null | undefined): unknown {
   }
 }
 
+/** The rows a read of one `nextly_meta` key gives, awaited plain or locked for update. */
+type MetaRowsQuery = PromiseLike<{ value: unknown }[]> & {
+  for(strength: "update"): PromiseLike<{ value: unknown }[]>;
+};
+
+/** What of a Drizzle handle the read of one key needs, on any dialect. */
+interface MetaReadHandle {
+  select(): {
+    from(table: unknown): {
+      where(condition: SQL): { limit(count: number): MetaRowsQuery };
+    };
+  };
+}
+
+/**
+ * Read a key of `nextly_meta` on the Drizzle handle `db` of `dialect`, together with whether a row
+ * for it exists at all (`MetaService.getEntry`): the one read and decoding of a row, for the service
+ * and for a caller that holds a handle and no adapter. With `lock`, the row is read locked for
+ * update on PostgreSQL and MySQL (SQLite has one writer).
+ */
+export async function readMetaEntryOn<T = unknown>(
+  db: unknown,
+  dialect: SupportedDialect,
+  key: string,
+  options: { lock?: boolean } = {}
+): Promise<MetaEntry<T>> {
+  // The loaded dialect's own table, so only that dialect's file is imported; `createAdapter`
+  // loads it.
+  const table = loadedDialect(dialect).tables.nextlyMeta as unknown as {
+    key: Column;
+  };
+  const query = (db as MetaReadHandle)
+    .select()
+    .from(table)
+    .where(eq(table.key, key))
+    .limit(1);
+  const rows =
+    options.lock === true && dialect !== "sqlite"
+      ? await query.for("update")
+      : await query;
+  if (rows.length === 0) return { present: false };
+  const raw = rows[0].value as string | null;
+  if (raw === null || raw === undefined) return { present: true, value: null };
+  try {
+    return { present: true, value: JSON.parse(raw) as T };
+  } catch {
+    // Stored as a non-JSON string somehow — return as-is
+    return { present: true, value: raw as T };
+  }
+}
+
 export class MetaService extends BaseService {
   constructor(adapter: DrizzleAdapter, logger: Logger) {
     super(adapter, logger);
@@ -113,25 +164,7 @@ export class MetaService extends BaseService {
     executor?: unknown,
     options: { lock?: boolean } = {}
   ): Promise<MetaEntry<T>> {
-    const query = this.on(executor)
-      .select()
-      .from(this.table)
-      .where(eq(this.table.key, key))
-      .limit(1);
-    const rows =
-      options.lock === true && this.dialect !== "sqlite"
-        ? await query.for("update")
-        : await query;
-    if (rows.length === 0) return { present: false };
-    const raw = rows[0].value as string | null;
-    if (raw === null || raw === undefined)
-      return { present: true, value: null };
-    try {
-      return { present: true, value: JSON.parse(raw) as T };
-    } catch {
-      // Stored as a non-JSON string somehow — return as-is
-      return { present: true, value: raw as T };
-    }
+    return readMetaEntryOn<T>(this.on(executor), this.dialect, key, options);
   }
 
   // Delegates so there is one query and one decoding path; an absent row and a

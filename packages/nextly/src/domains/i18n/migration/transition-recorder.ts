@@ -14,10 +14,9 @@
  */
 
 import type { DrizzleAdapter } from "@nextlyhq/adapter-drizzle";
-import type { Column } from "drizzle-orm";
+import type { SupportedDialect } from "@nextlyhq/adapter-drizzle/types";
 
 import type { Logger } from "../../../services/shared/types";
-import type { MetaEntry } from "../../meta/services/meta-service";
 import {
   IMPLICIT_LANGUAGE,
   localizationFromStoredLanguages,
@@ -93,44 +92,11 @@ export async function resolveTransitionStore(
  */
 export async function transitionReaderOn(
   db: unknown,
-  dialect: string
+  dialect: SupportedDialect
 ): Promise<Pick<TransitionStateStore, "getEntry">> {
-  const [{ loadedDialect }, { eq }] = await Promise.all([
-    import("../../../database/dialect-tables"),
-    import("drizzle-orm"),
-  ]);
-  // The loaded dialect's own table, as `MetaService` reads it.
-  const table = loadedDialect(dialect).tables.nextlyMeta as unknown as {
-    key: Column;
-  };
-  return {
-    getEntry: async <T>(key: string): Promise<MetaEntry<T>> => {
-      const rows = (await (
-        db as {
-          select(): {
-            from(t: unknown): {
-              where(c: unknown): { limit(n: number): Promise<unknown[]> };
-            };
-          };
-        }
-      )
-        .select()
-        .from(table)
-        .where(eq(table.key, key))
-        .limit(1)) as { value?: unknown }[];
-      if (rows.length === 0) return { present: false };
-      const raw = rows[0].value;
-      if (raw === null || raw === undefined) {
-        return { present: true, value: null };
-      }
-      if (typeof raw !== "string") return { present: true, value: raw as T };
-      try {
-        return { present: true, value: JSON.parse(raw) as T };
-      } catch {
-        return { present: true, value: raw as T };
-      }
-    },
-  };
+  // The one read of a row, as `MetaService.getEntry` reads it.
+  const { readMetaEntryOn } = await import("../../meta/services/meta-service");
+  return { getEntry: key => readMetaEntryOn(db, dialect, key) };
 }
 
 /**
