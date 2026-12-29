@@ -29,4 +29,6 @@
 "@nextlyhq/module-specifiers": patch
 ---
 
-Renaming a collection or Single (`updateCollectionMetadata` or `updateSingle` with a new `slug`) inside a database transaction of your own is refused, with nothing changed. On PostgreSQL and MySQL such a rename ended with "not found" after its work was done; on SQLite it went through, so code that relied on that must make the call outside the transaction. A Single's choice to record webhook events, saved inside a transaction that rolls back, no longer takes effect.
+Renaming a collection or Single (`updateCollectionMetadata` or `updateSingle` with a new `slug`) inside a database transaction of your own is refused, with nothing changed. On PostgreSQL and MySQL such a rename ended with "not found" after its work was done; on SQLite it went through, so code that relied on that must make the call outside the transaction.
+
+A Single's choice to record webhook events or not, saved inside a transaction that then rolls back, no longer takes effect in the running app: writes to the Single record events as they did before. A collection's already behaved so.
