@@ -41,7 +41,10 @@ export type BuiltOperation = Pick<
   "id" | "version" | "command" | "summary" | "doors" | "exitCodes"
 > &
   FlaggedOperation &
-  Partial<Pick<OperationDefinition, "aliases" | "permission" | "effects">>;
+  Partial<Pick<OperationDefinition, "aliases" | "permission" | "effects">> & {
+    /** The help line of its group, where the group is made for it and core gives it none. */
+    readonly groupSummary?: string;
+  };
 
 /**
  * The first line a built command starts with, from its operation's permission: project work opens
@@ -225,6 +228,9 @@ export function addOperationCommands<Op extends BuiltOperation>(
     if (verb === undefined) continue;
     // Called with two arguments only: `reduce` would pass its index as `forOldName`.
     const parent = groups.reduce((at, word) => groupUnder(at, word), program);
+    if (operation.groupSummary !== undefined && parent.description() === "") {
+      parent.description(operation.groupSummary);
+    }
     const holder = childNamed(parent, verb);
     if (holder !== undefined) {
       taken.push(

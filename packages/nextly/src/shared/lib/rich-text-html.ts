@@ -26,6 +26,8 @@ import {
 } from "../../services/security/css-validator";
 import { consoleLogger } from "../types";
 
+import { isUrlSafe } from "./rich-text-address";
+
 // ============================================================
 // Types
 // ============================================================
@@ -239,31 +241,6 @@ function escapeUrl(url: string): string {
   } catch {
     return url;
   }
-}
-
-/**
- * Validates that a URL uses a safe protocol (allowlist approach).
- * Blocks javascript:, vbscript:, data:, and any other non-standard protocol.
- * Normalizes control characters (tab, newline, CR, null byte) before checking
- * to prevent bypass via whitespace insertion.
- */
-function isUrlSafe(url: string): boolean {
-  if (!url || typeof url !== "string") return false;
-  const normalized = url
-    .replace(/[\t\n\r\0]/g, "")
-    .trim()
-    .toLowerCase();
-  if (!normalized) return false;
-  // Allow relative URLs, anchors, query strings
-  if (/^[/#?]/.test(normalized)) return true;
-  // Allow safe protocols
-  if (/^https?:\/\//.test(normalized)) return true;
-  if (normalized.startsWith("mailto:")) return true;
-  if (normalized.startsWith("tel:")) return true;
-  // Block anything with a colon (unknown/dangerous protocol)
-  if (normalized.includes(":")) return false;
-  // Allow bare paths (no protocol — treated as relative by browsers)
-  return true;
 }
 
 // ============================================================

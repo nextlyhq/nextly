@@ -4,7 +4,8 @@
  * reading, so the listing, the overview and the document can't disagree.
  *
  * The commands come from three places, each read where it is declared and nothing started: core's
- * operations, the operations of the project's plugins (from their declarations, with the
+ * operations, with each collection's and Single's own form of the content ones
+ * (`../content/views`), the operations of the project's plugins (from their declarations, with the
  * project's configuration loaded and no database opened), and the commands the program still
  * registers by hand (`cli/render/program-commands`). Outside a project, core's alone.
  *
@@ -22,6 +23,7 @@ import type { PluginDefinition } from "../../../plugins/plugin-context";
 import { findConfigFile } from "../../../shared/lib/config-file";
 import { onCommandLine } from "../../doors";
 import type { ListedOperation } from "../../list";
+import type { ContentEntity, ContentView } from "../content/views";
 
 import {
   COMMANDS_DOCUMENT_SCHEMA,
@@ -184,12 +186,17 @@ export async function loadProjectConfig(
   | {
       readonly facts: ProjectConfigFacts;
       readonly plugins: readonly PluginDefinition[];
+      /** Its collections and Singles, each with its own content commands. */
+      readonly entities: readonly ContentEntity[];
     }
   | undefined
 > {
   const found = configPath ?? findConfigFile(folder);
   if (found === undefined) return undefined;
-  const { loadConfig } = await import("../../../cli/utils/config-loader");
+  const [{ loadConfig }, { contentEntities }] = await Promise.all([
+    import("../../../cli/utils/config-loader"),
+    import("../content/views"),
+  ]);
   const loaded = await loadConfig({ cwd: folder, configPath: found });
   const plugins = loaded.config.plugins ?? [];
   const file = loaded.configPath ?? found;
@@ -204,7 +211,14 @@ export async function loadProjectConfig(
       singles: loaded.config.singles.length,
     },
     plugins,
+    entities: contentEntities(loaded.config),
   };
+}
+
+/** A collection's own command as the listing holds it: its facts, without its code. */
+function listedView(view: ContentView): ListedOperation {
+  const { plan: _plan, run: _run, ...facts } = view;
+  return { ...facts, chatExposed: view.chatExposed === true };
 }
 
 /** What the discovery commands read of the folder they run in. */
@@ -261,18 +275,25 @@ export async function projectCatalogue(
       groupAliases,
     };
   }
-  const { pluginOperationSources } = await import(
-    "../../../plugins/plugin-operations"
+  const [{ pluginOperationSources }, { contentViews }, { takenNouns }] =
+    await Promise.all([
+      import("../../../plugins/plugin-operations"),
+      import("../content/views"),
+      import("../content/taken-nouns"),
+    ]);
+  const plugins = pluginOperationSources(project.plugins);
+  const list = await assembleOperationList({ core: CORE_OPERATIONS, plugins });
+  // Once the list is refused or made: the views read the plugins' words as it checked them.
+  const views = contentViews(
+    project.entities,
+    CORE_OPERATIONS,
+    takenNouns(CORE_OPERATIONS, plugins)
   );
-  const list = await assembleOperationList({
-    core: CORE_OPERATIONS,
-    plugins: pluginOperationSources(project.plugins),
-  });
   return {
     document: catalogueDocument({
       version,
       scope: { kind: "project", folder, config: project.facts.file },
-      operations: list.operations,
+      operations: [...list.operations, ...views.map(listedView)],
       hand,
     }),
     topLevel,

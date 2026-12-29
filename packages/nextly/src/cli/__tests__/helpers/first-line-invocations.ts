@@ -51,6 +51,14 @@ export const FIRST_LINE_ARGUMENTS: Readonly<Record<string, readonly string[]>> =
     commands: [],
     // A shell's script: it reads nothing, so any shell names it.
     completion: ["bash"],
+    content: [],
+    // An entry's ID and its collection: the run is stopped before anything reads either.
+    "content get": [
+      "0b6f1c2e-6d0a-4c3e-9a51-2f1e8d7c4b39",
+      "--collection",
+      "posts",
+    ],
+    "content list": ["--collection", "posts"],
     "db:sync": [],
     events: [],
     "events abandon": [],
