@@ -1,14 +1,18 @@
 /**
  * What sign-in refuses, through the dispatcher that serves the routes, on
  * every configured dialect: requests that are used, expired or another
- * person's; callers who may not answer; and apps that can't be checked or may
- * not return where they ask.
+ * person's; callers who may not answer; apps that can't be checked or may not
+ * return where they ask; and codes and tokens presented wrongly or twice.
+ *
+ * Tokens are compared inside a case and asserted on by the answer, so none is
+ * printed by a failure.
  */
 import { getConfiguredTestDialects } from "@nextlyhq/plugin-sdk/testing";
 import { eq } from "@nextlyhq/plugin-sdk/db";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { clientKeyOf } from "../../oauth/registry";
+import { MAX_TOKEN_REQUEST_BYTES } from "../../oauth/sign-in/token-request";
 import { apps } from "../../schema/tables";
 import { bearer, keyGranting } from "../helpers";
 
@@ -17,17 +21,24 @@ import {
   anotherPerson,
   APP_DOCUMENT,
   appAnswer,
+  auditRows,
   authorizeParams,
   begin,
   bootSignIn,
   call,
   CLIENT_ID,
   codeOf,
+  connected,
   decide,
   endInstall,
+  exchange,
   ISSUER,
   look,
   REDIRECT,
+  refresh,
+  standing,
+  tellAddresses,
+  tokenRequest,
   type SignInInstall,
   VERIFIER,
 } from "./sign-in-install";
@@ -49,7 +60,7 @@ describe.each(getConfiguredTestDialects())(
      */
     function coreAnswers(
       install: SignInInstall,
-      call: "beginConsent",
+      call: "beginConsent" | "issue" | "rotate",
       reason: string
     ): () => void {
       const refused = async () => ({ ok: false, reason });
@@ -116,6 +127,11 @@ describe.each(getConfiguredTestDialects())(
       vi.spyOn(limits, "reserve").mockResolvedValue({
         status: "admitted",
       } as Awaited<ReturnType<typeof limits.reserve>>);
+    }
+
+    /** A code an app was given, not yet exchanged. */
+    async function codeFor(install: SignInInstall): Promise<string> {
+      return appAnswer(await allow(install, await begin(install))).code ?? "";
     }
 
     describe("a request", () => {
@@ -581,22 +597,378 @@ describe.each(getConfiguredTestDialects())(
       });
     });
 
-    it("while AI apps can't connect: nothing begins and nothing is allowed", async () => {
-      const install = await bootSignIn(dialect);
-      const waiting = await begin(install);
+    describe("while AI apps can't connect", () => {
+      it("nothing begins, nothing is allowed, and a code or token waits unspent", async () => {
+        const install = await bootSignIn(dialect);
+        const { refreshToken } = await connected(install);
+        const code = await codeFor(install);
+        const waiting = await begin(install);
 
-      // As core answers it while agents are paused.
-      install.site.aiAccess = { level: "off", paused: true };
-      const page = await call(install, "GET", "/oauth/authorize", {
-        credential: install.owner,
-        search: authorizeParams(),
+        // As core answers it while agents are paused.
+        install.site.aiAccess = { level: "off", paused: true };
+        const page = await call(install, "GET", "/oauth/authorize", {
+          credential: install.owner,
+          search: authorizeParams(),
+        });
+        expect(page.status).toBe(403);
+        expect(page.headers.get("location")).toBeNull();
+        const shown = await look(install, waiting);
+        expect(shown.json.error).toMatchObject({
+          code: "MCP_SIGN_IN_CLOSED",
+          data: { reason: "paused" },
+        });
+        for (const answer of [
+          await exchange(install, code),
+          await refresh(install, refreshToken),
+        ]) {
+          expect(answer).toMatchObject({
+            status: 503,
+            json: { error: "temporarily_unavailable" },
+          });
+          expect(answer.headers.get("retry-after")).toBe("60");
+        }
+
+        install.site.aiAccess = { level: "drafts", paused: false };
+        expect((await exchange(install, code)).status).toBe(200);
       });
-      expect(page.status).toBe(403);
-      expect(page.headers.get("location")).toBeNull();
-      const shown = await look(install, waiting);
-      expect(shown.json.error).toMatchObject({
-        code: "MCP_SIGN_IN_CLOSED",
-        data: { reason: "paused" },
+    });
+
+    // Core refuses both for now alone, and spends nothing.
+    it.each(["ai-access-off", "person-not-allowed"])(
+      "refused by core as %s, a code or token is told to wait, not that it is over",
+      async reason => {
+        const install = await bootSignIn(dialect);
+        const { refreshToken } = await connected(install);
+        /** `attempt` while core refuses `call`, then once it doesn't. */
+        const refusedThenTaken = async (
+          call: "issue" | "rotate",
+          attempt: () => ReturnType<typeof exchange>
+        ) => {
+          const coreAgain = coreAnswers(install, call, reason);
+          const answer = await attempt();
+          expect(answer).toMatchObject({
+            status: 503,
+            json: { error: "temporarily_unavailable" },
+          });
+          expect(answer.headers.get("retry-after")).toBe("60");
+          coreAgain();
+          expect((await attempt()).status).toBe(200);
+        };
+        await refusedThenTaken("rotate", () => refresh(install, refreshToken));
+        // A new code replaces that connection, so it comes second.
+        const code = await codeFor(install);
+        await refusedThenTaken("issue", () => exchange(install, code));
+      }
+    );
+
+    describe("a code", () => {
+      it("without its verifier or return address, which leaves it to be used", async () => {
+        const install = await bootSignIn(dialect);
+        const code = await codeFor(install);
+        for (const missing of ["code_verifier", "redirect_uri"]) {
+          expect(
+            await exchange(install, code, { [missing]: undefined })
+          ).toMatchObject({ status: 400, json: { error: "invalid_request" } });
+        }
+        expect((await exchange(install, code)).status).toBe(200);
+      });
+
+      it.each([
+        ["a wrong verifier", { code_verifier: "w".repeat(43) }],
+        ["another return address", { redirect_uri: `${REDIRECT}/` }],
+      ])("with %s, which ends it", async (_what, changes) => {
+        const install = await bootSignIn(dialect);
+        const code = await codeFor(install);
+        expect(await exchange(install, code, changes)).toMatchObject({
+          status: 400,
+          json: { error: "invalid_grant" },
+        });
+        // The right holder can't use it either: it was in the wrong hands.
+        expect(await exchange(install, code)).toMatchObject({
+          json: { error: "invalid_grant" },
+        });
+      });
+
+      it("for another resource, which ends it", async () => {
+        const install = await bootSignIn(dialect);
+        const code = await codeFor(install);
+        expect(
+          await exchange(install, code, {
+            resource: "https://other.example.com/admin/api/mcp",
+          })
+        ).toMatchObject({ status: 400, json: { error: "invalid_target" } });
+        expect(await exchange(install, code)).toMatchObject({
+          json: { error: "invalid_grant" },
+        });
+      });
+
+      it("used twice, which ends the connection and is recorded without the code", async () => {
+        const install = await bootSignIn(dialect);
+        const code = await codeFor(install);
+        const first = await exchange(install, code);
+        const accessToken = String(first.json.access_token);
+        expect(await standing(install, accessToken)).toBe("stands");
+
+        expect(await exchange(install, code)).toMatchObject({
+          status: 400,
+          json: { error: "invalid_grant" },
+        });
+        expect(await standing(install, accessToken)).toBe("revoked");
+        const rows = await auditRows(
+          install,
+          "nextlyhq-plugin-mcp.ai-app.code-replayed"
+        );
+        expect(rows).toEqual([
+          {
+            appId: expect.any(String),
+            appName: "Chat Helper",
+            appNameSha256: expect.any(String),
+          },
+        ]);
+      });
+    });
+
+    describe("a refresh token", () => {
+      it("of another client, which ends the connection", async () => {
+        const install = await bootSignIn(dialect);
+        const { accessToken, refreshToken } = await connected(install);
+        const added = await call(install, "POST", "/apps", {
+          credential: install.owner,
+          type: "application/json",
+          body: JSON.stringify({ name: "Other", redirectUris: [REDIRECT] }),
+        });
+        const { item } = (await added.json()) as { item: { clientId: string } };
+        expect(
+          await refresh(install, refreshToken, { client_id: item.clientId })
+        ).toMatchObject({ status: 400, json: { error: "invalid_grant" } });
+        expect(await standing(install, accessToken)).toBe("revoked");
+      });
+
+      it("used twice at once, which gives tokens at most once and ends the connection", async () => {
+        const install = await bootSignIn(dialect);
+        const { accessToken, refreshToken } = await connected(install);
+        const answers = await Promise.all([
+          refresh(install, refreshToken),
+          refresh(install, refreshToken),
+        ]);
+        const given = answers.filter(answer => answer.status === 200);
+        expect(given.length).toBeLessThanOrEqual(1);
+        expect(await standing(install, accessToken)).toBe("revoked");
+        const rows = await auditRows(
+          install,
+          "nextlyhq-plugin-mcp.ai-app.refresh-token-reused"
+        );
+        expect(rows).toHaveLength(1);
+      });
+
+      it("asking for a scope there is none of, which leaves it to be used; and never gets more than was allowed", async () => {
+        const install = await bootSignIn(dialect);
+        const { refreshToken } = await connected(install, { level: "read" });
+        expect(
+          await refresh(install, refreshToken, { scope: "read publish" })
+        ).toMatchObject({ status: 400, json: { error: "invalid_scope" } });
+        expect(
+          await refresh(install, refreshToken, { scope: "read drafts" })
+        ).toMatchObject({ status: 200, json: { scope: "read" } });
+      });
+    });
+
+    describe("a token request", () => {
+      it("that isn't a form, is too long, or names no client", async () => {
+        const install = await bootSignIn(dialect);
+        const form = "application/x-www-form-urlencoded";
+        for (const [type, body] of [
+          ["application/json", JSON.stringify({ grant_type: "refresh_token" })],
+          [form, `grant_type=${"x".repeat(MAX_TOKEN_REQUEST_BYTES)}`],
+          [form, "grant_type=refresh_token"],
+          [form, `grant_type=a&grant_type=b&client_id=${CLIENT_ID}`],
+        ] as const) {
+          const answer = await call(install, "POST", "/oauth/token", {
+            type,
+            body,
+          });
+          expect(answer.status).toBe(400);
+          expect(await answer.json()).toMatchObject({
+            error: "invalid_request",
+          });
+          expect(answer.headers.get("cache-control")).toBe("no-store");
+          expect(answer.headers.get("pragma")).toBe("no-cache");
+          expect(answer.headers.get("access-control-allow-origin")).toBe("*");
+        }
+      });
+
+      it("from a client this site doesn't know, or one that sends a secret", async () => {
+        const install = await bootSignIn(dialect);
+        const { refreshToken } = await connected(install);
+        for (const changes of [
+          { client_id: "https://unseen.example.net/client.json" },
+          { client_secret: "not-one-of-ours" },
+        ]) {
+          expect(await refresh(install, refreshToken, changes)).toMatchObject({
+            status: 401,
+            json: { error: "invalid_client" },
+          });
+        }
+        const basic = await call(install, "POST", "/oauth/token", {
+          credential: { authorization: "Basic YTpi" },
+          type: "application/x-www-form-urlencoded",
+          body: "grant_type=refresh_token",
+        });
+        expect(basic.status).toBe(401);
+        // Told the scheme it used, as RFC 6749 §5.2 asks.
+        expect(basic.headers.get("www-authenticate")).toMatch(/^Basic /);
+        // Neither reached the token, which still works.
+        expect((await refresh(install, refreshToken)).status).toBe(200);
+      });
+
+      it("for a grant there is none of", async () => {
+        const install = await bootSignIn(dialect);
+        expect(
+          await tokenRequest(install, {
+            grant_type: "password",
+            client_id: CLIENT_ID,
+          })
+        ).toMatchObject({
+          status: 400,
+          json: { error: "unsupported_grant_type" },
+        });
+      });
+    });
+
+    it("never writes a code or token to a log line or an error", async () => {
+      const install = await bootSignIn(dialect);
+      const written: unknown[] = [];
+      const keep = (...line: unknown[]) => void written.push(line);
+      const { logger } = install.ctx;
+      for (const method of ["debug", "info", "warn", "error"] as const) {
+        vi.spyOn(logger, method).mockImplementation(keep);
+        vi.spyOn(console, method).mockImplementation(keep);
+      }
+      // The control: a line written by the plugin is one this sees.
+      logger.warn("a line of the plugin's own");
+      expect(JSON.stringify(written)).toContain("a line of the plugin's own");
+
+      const code = await codeFor(install);
+      const first = await exchange(install, code);
+      const refreshToken = String(first.json.refresh_token);
+      const answers = [
+        await exchange(install, code),
+        await refresh(install, refreshToken),
+        await refresh(install, refreshToken, { client_id: "nobody" }),
+        await refresh(install, refreshToken, { scope: "publish" }),
+      ];
+      for (let index = 0; index < 5; index += 1) {
+        answers.push(await refresh(install, refreshToken));
+      }
+      expect(answers.at(-1)?.status).toBe(429);
+      install.site.aiAccess = { level: "off", paused: false };
+      answers.push(await refresh(install, refreshToken));
+
+      const seen = JSON.stringify([written, answers.map(({ json }) => json)]);
+      // Compared here, so a failure prints none of them.
+      for (const secret of [
+        code,
+        refreshToken,
+        String(first.json.access_token),
+      ]) {
+        expect(secret.length).toBeGreaterThan(20);
+        expect(seen.includes(secret)).toBe(false);
+      }
+    });
+
+    describe("too many attempts", () => {
+      /**
+       * Exchanges that fail, from `address`, each with a code of its own; two
+       * calls for two clients name codes of their own too.
+       */
+      async function junk(
+        install: SignInInstall,
+        count: number,
+        address: string,
+        changes: Record<string, string> = {}
+      ): Promise<Awaited<ReturnType<typeof exchange>>[]> {
+        const answers = [];
+        for (let index = 0; index < count; index += 1) {
+          answers.push(
+            await exchange(
+              install,
+              `nxapp_junk-${index}-${changes.client_id ?? ""}`,
+              changes,
+              address
+            )
+          );
+        }
+        return answers;
+      }
+
+      it("with one credential are refused, and stop no other", async () => {
+        const install = await bootSignIn(dialect);
+        const { refreshToken } = await connected(install);
+        for (let index = 0; index < 5; index += 1) {
+          expect((await refresh(install, "nxapp_same")).json.error).toBe(
+            "invalid_grant"
+          );
+        }
+        const sixth = await refresh(install, "nxapp_same");
+        expect(sixth).toMatchObject({
+          status: 429,
+          json: { error: "too_many_requests" },
+        });
+        expect(Number(sixth.headers.get("retry-after"))).toBeGreaterThan(0);
+        expect((await refresh(install, refreshToken)).status).toBe(200);
+      });
+
+      it("failing as one client from one address are told to wait, and nobody's valid app is stopped", async () => {
+        const install = await bootSignIn(dialect);
+        const { refreshToken } = await connected(install);
+        tellAddresses(install);
+
+        const failures = await junk(install, 31, "192.0.2.1");
+        expect(
+          failures.slice(0, 30).every(a => a.json.error === "invalid_grant")
+        ).toBe(true);
+        expect(failures[30]).toMatchObject({
+          status: 429,
+          json: { error: "too_many_requests" },
+        });
+        // The same client from elsewhere is told what is wrong.
+        const [elsewhere] = await junk(install, 1, "192.0.2.2");
+        expect(elsewhere?.json.error).toBe("invalid_grant");
+        // And the app itself works, even from the address the junk came from,
+        // as when both people use one hosted app.
+        expect(
+          (await refresh(install, refreshToken, {}, "192.0.2.1")).status
+        ).toBe(200);
+      });
+
+      it("failing as many clients from one address are told to wait too", async () => {
+        const install = await bootSignIn(dialect);
+        tellAddresses(install);
+        const answers: string[] = [];
+        for (let client = 0; client < 61; client += 1) {
+          const [answer] = await junk(install, 1, "192.0.2.1", {
+            client_id: `https://c${client}.example.net/client.json`,
+          });
+          answers.push(String(answer?.json.error));
+        }
+        expect(new Set(answers.slice(0, 60))).toEqual(
+          new Set(["invalid_client"])
+        );
+        expect(answers[60]).toBe("too_many_requests");
+      });
+
+      it("that work count for nothing", async () => {
+        const install = await bootSignIn(dialect);
+        let { refreshToken } = await connected(install);
+        tellAddresses(install);
+        // More than the failures one client is allowed at an address.
+        for (let index = 0; index < 31; index += 1) {
+          const renewed = await refresh(install, refreshToken, {}, "192.0.2.1");
+          expect(renewed.status).toBe(200);
+          refreshToken = String(renewed.json.refresh_token);
+        }
+        const [failure] = await junk(install, 1, "192.0.2.1");
+        expect(failure?.json.error).toBe("invalid_grant");
       });
     });
 

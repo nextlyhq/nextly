@@ -85,10 +85,11 @@ The answer names the server and says it offers tools.
 - **Limits.** A request body may be up to 4 MiB; a larger one gets `413`. One tool call's
   arguments may hold up to 10,000 array elements and object members, counted together at every
   depth.
-- **AI apps signing in: not served yet.** The package holds the first parts of the OAuth
-  sign-in to come: how an app is identified, and apps added by hand. A site gets none of it before
-  sign-in is served, so the plugin adds no table and no migration to your database, and no address
-  beside the endpoint. The MCP docs say how it will work.
+- **AI apps signing in: not served yet.** The package holds parts of the OAuth sign-in to come: how
+  an app is identified, apps added by hand, and the authorization server. A site gets none of it
+  before sign-in is served, so the plugin adds no table and no migration to your database, and no
+  address beside the endpoint. The MCP docs say how it will work, with the two route files
+  (`@nextlyhq/plugin-mcp/next`) sign-in will need.
 
 ## Documentation
 
