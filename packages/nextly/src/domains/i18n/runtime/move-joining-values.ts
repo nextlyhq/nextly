@@ -18,7 +18,10 @@ import type {
   I18nTransitionKind,
   TransitionStateStore,
 } from "../migration/transition-state";
-import { readI18nSeedPending } from "../migration/transition-state";
+import {
+  readI18nSeededFromMain,
+  readI18nSeedPending,
+} from "../migration/transition-state";
 
 import {
   companionHasColumn,
@@ -113,9 +116,10 @@ export async function moveValuesOfFieldsJoiningTranslation(
 }
 
 /**
- * The columns of `args`' entity that an earlier pass already copied and marked seeded: the
- * companion is authoritative for them, a deliberate `null` the author saved included, so the
- * move's copy leaves them alone.
+ * The columns of `args`' entity that an earlier pass already copied from the main table: the
+ * ones a finished copy recorded (`readI18nSeededFromMain`), and a copy whose pending record was
+ * marked seeded and not yet cleared. The companion is authoritative for them, a deliberate
+ * `null` the author saved included, so the move's copy leaves them alone.
  */
 async function alreadySeededColumns(args: {
   transitionStore?: TransitionStateStore;
@@ -128,5 +132,12 @@ async function alreadySeededColumns(args: {
     args.kind,
     args.slug
   );
-  return pending?.seeded === true ? new Set(pending.columns) : new Set();
+  return new Set([
+    ...(await readI18nSeededFromMain(
+      args.transitionStore,
+      args.kind,
+      args.slug
+    )),
+    ...(pending?.seeded === true ? pending.columns : []),
+  ]);
 }

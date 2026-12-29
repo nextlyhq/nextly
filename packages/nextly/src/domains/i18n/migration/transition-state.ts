@@ -802,6 +802,78 @@ export async function markI18nSeedPendingSeeded(
   });
 }
 
+/**
+ * The key for the columns an unattended reconcile copied from the entity's main table into its
+ * companion, kept while the main column still stands (`readI18nSeededFromMain`).
+ */
+function seededFromMainKey(kind: I18nTransitionKind, slug: string): string {
+  // The same rules as the pending record's key, which this sits beside.
+  seedPendingKey(kind, slug);
+  return `${KEY_PREFIX}.seededFromMain.${kind}.${slug}`;
+}
+
+/**
+ * The columns of an entity whose default language's values an unattended reconcile copied from
+ * the main table into the companion, while that main column still stands beside it. The
+ * companion is authoritative for them from the copy on, a deliberate `null` saved since
+ * included: the move that later drops the main column must not copy it again, as its guarded
+ * copy cannot tell a cleared cell from an unfilled one and would bring the stale main value
+ * back. None where nothing is recorded; a row that cannot be read is refused rather than taken
+ * as none, as `readI18nSeedPending` refuses, since none would re-copy over cleared values.
+ */
+export async function readI18nSeededFromMain(
+  store: Pick<TransitionStateStore, "getEntry">,
+  kind: I18nTransitionKind,
+  slug: string
+): Promise<string[]> {
+  const entry = await store.getEntry<unknown>(seededFromMainKey(kind, slug));
+  if (!entry.present || entry.value === null || entry.value === undefined) {
+    return [];
+  }
+  if (!isRecord(entry.value) || !Array.isArray(entry.value.columns)) {
+    throw NextlyError.internal({
+      logContext: { reason: "unreadable seeded-from-main record", kind, slug },
+    });
+  }
+  return entry.value.columns.filter((c): c is string => typeof c === "string");
+}
+
+/** Record `columns` as copied from the main table (`readI18nSeededFromMain`), joining the rest. */
+export async function recordI18nSeededFromMain(
+  store: TransitionStateStore,
+  kind: I18nTransitionKind,
+  slug: string,
+  columns: readonly string[]
+): Promise<void> {
+  if (columns.length === 0) return;
+  const known = await readI18nSeededFromMain(store, kind, slug);
+  const merged = new Set([...known, ...columns]);
+  if (merged.size === known.length) return;
+  await store.set(seededFromMainKey(kind, slug), { columns: [...merged] });
+}
+
+/**
+ * Take `columns` off the copied-from-main record (`readI18nSeededFromMain`): each one whose main
+ * column is gone, so nothing is left to copy again. The record is deleted when it names none.
+ */
+export async function forgetI18nSeededFromMain(
+  store: TransitionStateStore,
+  kind: I18nTransitionKind,
+  slug: string,
+  columns: readonly string[]
+): Promise<void> {
+  if (columns.length === 0) return;
+  const known = await readI18nSeededFromMain(store, kind, slug);
+  const left = known.filter(c => !columns.includes(c));
+  if (left.length === known.length) return;
+  const key = seededFromMainKey(kind, slug);
+  if (left.length === 0) {
+    await store.delete(key);
+    return;
+  }
+  await store.set(key, { columns: left });
+}
+
 /** Take `columns` off the pending record, deleting it when nothing is pending any more. */
 export async function clearI18nSeedPending(
   store: TransitionStateStore,

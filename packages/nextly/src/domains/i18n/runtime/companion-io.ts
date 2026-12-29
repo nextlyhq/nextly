@@ -60,8 +60,11 @@ import {
 import {
   claimGuardCondition,
   clearI18nSeedPending,
+  forgetI18nSeededFromMain,
   markI18nSeedPendingSeeded,
+  readI18nSeededFromMain,
   readI18nSeedPending,
+  recordI18nSeededFromMain,
   recordI18nSeedPending,
 } from "../migration/transition-state";
 import type {
@@ -964,6 +967,51 @@ export function versionScopeForEntityKind(
   return kind === "collection" ? "collection" : undefined;
 }
 
+/** The entity a seed's records are kept under. */
+interface SeedRecordOwner {
+  slug: string;
+  kind?: I18nTransitionKind;
+  transitionStore?: TransitionStateStore;
+}
+
+/**
+ * Forgets each copy from a main column that the main table no longer has
+ * (`forgetI18nSeededFromMain`): once the column is gone, no move is left to copy it again.
+ */
+async function forgetCopiesOfDroppedColumns(
+  owner: SeedRecordOwner,
+  liveMain: readonly ColumnSpec[]
+): Promise<void> {
+  if (!owner.transitionStore || !owner.kind) return;
+  const standing = new Set(liveMain.map(c => c.name));
+  const copied = await readI18nSeededFromMain(
+    owner.transitionStore,
+    owner.kind,
+    owner.slug
+  );
+  await forgetI18nSeededFromMain(
+    owner.transitionStore,
+    owner.kind,
+    owner.slug,
+    copied.filter(column => !standing.has(column))
+  );
+}
+
+/** Records the copied `columns` the main table still has (`recordI18nSeededFromMain`). */
+async function recordCopiesStillOnMain(
+  owner: Required<SeedRecordOwner>,
+  columns: readonly string[],
+  liveMain: readonly ColumnSpec[]
+): Promise<void> {
+  const standing = new Set(liveMain.map(c => c.name));
+  await recordI18nSeededFromMain(
+    owner.transitionStore,
+    owner.kind,
+    owner.slug,
+    columns.filter(column => standing.has(column))
+  );
+}
+
 /**
  * Brings an existing companion's translated columns in step with the entity's fields, additively.
  * Resolves false when it reported a failure through `onError`, a refused column among them, so
@@ -1170,6 +1218,7 @@ export async function reconcileCompanionColumns(
             )
           : undefined;
       liveMain = await liveColumnsOf(adapter, args.tableName);
+      await forgetCopiesOfDroppedColumns(args, liveMain);
     } catch (error) {
       fail(error);
       return !failed;
@@ -1180,6 +1229,12 @@ export async function reconcileCompanionColumns(
     ) {
       if (pending?.seeded === true) {
         if (args.transitionStore && args.kind) {
+          // The copy ran: its columns still on the main table are the companion's from now on.
+          await recordCopiesStillOnMain(
+            { ...args, transitionStore: args.transitionStore, kind: args.kind },
+            pending.columns,
+            liveMain
+          );
           await clearI18nSeedPending(
             args.transitionStore,
             args.kind,
@@ -1247,6 +1302,13 @@ export async function reconcileCompanionColumns(
               args.transitionStore,
               args.kind,
               args.slug
+            );
+            // Copied from main columns that still stand: the companion's from now on.
+            await recordI18nSeededFromMain(
+              args.transitionStore,
+              args.kind,
+              args.slug,
+              interrupted
             );
             await clearI18nSeedPending(
               args.transitionStore,
@@ -1350,6 +1412,14 @@ export async function reconcileCompanionColumns(
               args.transitionStore,
               args.kind,
               args.slug
+            );
+            // The main columns stand beside the copy: the record keeps the move that drops them
+            // from copying them again over what the author writes, or clears, meanwhile.
+            await recordI18nSeededFromMain(
+              args.transitionStore,
+              args.kind,
+              args.slug,
+              seeded
             );
             await clearI18nSeedPending(
               args.transitionStore,

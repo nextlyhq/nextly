@@ -42,6 +42,7 @@ import { buildOverlaySeedStatements } from "../migration/generate-up";
 import { resolveTransitionStore } from "../migration/transition-recorder";
 import {
   markI18nSeedPendingSeeded,
+  readI18nSeededFromMain,
   readI18nSeedPending,
   recordI18nSeedPending,
 } from "../migration/transition-state";
@@ -464,23 +465,9 @@ describeEachDialect(
         const { resolveTransitionStore } = await import(
           "../../i18n/migration/transition-recorder"
         );
-        const { markI18nSeedPendingSeeded, recordI18nSeedPending } =
-          await import("../../i18n/migration/transition-state");
+        // The record of the copy is the one the start left, as it left it.
         const transitionStore = await resolveTransitionStore(
           adapter() as unknown as Parameters<typeof resolveTransitionStore>[0]
-        );
-        // The boot's own copy, recorded: the column's seed ran before the edit and the save.
-        await recordI18nSeedPending(
-          transitionStore,
-          fieldGroup ? "fieldGroup" : "collection",
-          fieldGroup ? "lug_parts" : "posts",
-          ["subtitle"],
-          "en"
-        );
-        await markI18nSeedPendingSeeded(
-          transitionStore,
-          fieldGroup ? "fieldGroup" : "collection",
-          fieldGroup ? "lug_parts" : "posts"
         );
         const moved = await moveValuesOfFieldsJoiningTranslation(
           adapter() as unknown as Parameters<
@@ -556,6 +543,117 @@ describeEachDialect(
         expect(await onMain(layout)).toBe("Kept");
       });
     }
+
+    // The start's copy leaves the companion authoritative while the main column still stands
+    // beside it, so a value the author clears afterwards is a write to keep: a move that later
+    // drops the main column must not read the null as a cell its copy still owes and bring the
+    // stale main value back. Nothing is recorded by hand: the start leaves its own state. Both
+    // moves that copy such a column are run as they run: the apply's planner, which a push runs
+    // before its drops (`planJoiningMovesForApply`), and the one a Single's or a field group's
+    // save runs (`moveValuesOfFieldsJoiningTranslation`).
+    it("a collection: a value cleared after the start stays cleared through the moves that drop the main column", async () => {
+      const layout = await seedCollection();
+      expect(await developmentStart(layout)).toBe(true);
+      expect(await subtitleRead(layout.row, false)).toBe("Kept");
+
+      // The author clears the field in English, after the start.
+      const cleared = await handler().getEntryService().updateEntry(
+        {
+          collectionName: "posts",
+          entryId: layout.row,
+          overrideAccess: true,
+          locale: "en",
+        },
+        { subtitle: null, _overwrite: true }
+      );
+      expect(cleared.success, JSON.stringify(cleared)).toBe(true);
+      expect(await translated("dc_posts_locales", layout.row)).toEqual({
+        en: null,
+      });
+      expect(await onMain(layout)).toBe("Kept");
+
+      // The apply's move of the main column a push drops.
+      const { planJoiningMovesForApply } = await import(
+        "../migration/field-joins-translation"
+      );
+      const planned = await planJoiningMovesForApply({
+        desired: {
+          collections: {
+            posts: {
+              slug: "posts",
+              tableName: "dc_posts",
+              fields: FIELDS as Parameters<
+                typeof planJoiningMovesForApply
+              >[0]["desired"]["collections"][string]["fields"],
+              localized: true,
+              builderOwned: true,
+            },
+          },
+          singles: {},
+          components: {},
+        },
+        operations: [
+          {
+            type: "drop_column",
+            tableName: "dc_posts",
+            columnName: "subtitle",
+          },
+        ],
+        db: adapter().getDrizzle(),
+        dialect,
+        defaultLocale: "en",
+      });
+      expect(planned.moved.map(m => m.fieldName)).toEqual(["subtitle"]);
+      for (const statement of planned.statements) await query(statement);
+      expect(await translated("dc_posts_locales", layout.row)).toEqual({
+        en: null,
+      });
+
+      // The move a Single's or a field group's save runs, on the same state.
+      const { moveValuesOfFieldsJoiningTranslation } = await import(
+        "../runtime/move-joining-values"
+      );
+      await moveValuesOfFieldsJoiningTranslation(
+        adapter() as unknown as Parameters<
+          typeof moveValuesOfFieldsJoiningTranslation
+        >[0],
+        {
+          slug: "posts",
+          tableName: "dc_posts",
+          builtBy: "collection",
+          defaultLocale: "en",
+          oldFields: [
+            { name: "heading", type: "text", localized: true },
+            { name: "subtitle", type: "text", localized: false },
+          ],
+          newFields: FIELDS as Parameters<
+            typeof moveValuesOfFieldsJoiningTranslation
+          >[1]["newFields"],
+          wasLocalized: true,
+          isLocalized: true,
+          wasStatus: false,
+          status: false,
+          kind: "collection",
+          transitionStore: await resolveTransitionStore(
+            adapter() as unknown as Parameters<typeof resolveTransitionStore>[0]
+          ),
+        }
+      );
+      expect(await translated("dc_posts_locales", layout.row)).toEqual({
+        en: null,
+      });
+      expect(await subtitleRead(layout.row, false)).toBeFalsy();
+
+      // Once the main column is gone, the next start keeps no record of the copy.
+      await query(`ALTER TABLE ${q("dc_posts")} DROP COLUMN ${q("subtitle")}`);
+      await developmentStart(layout);
+      const store = await resolveTransitionStore(
+        adapter() as unknown as Parameters<typeof resolveTransitionStore>[0]
+      );
+      expect(
+        await readI18nSeededFromMain(store, "collection", "posts")
+      ).toEqual([]);
+    });
 
     it("a collection: a development start finishes a copy a crash interrupted, and leaves a row that exists alone", async () => {
       const layout = await seedCollection();

@@ -41,6 +41,7 @@ import {
   planFieldLeavesTranslationMigration,
 } from "./plan-field-leaves-migration";
 import type { CompanionFieldLike } from "./reconcile-companion";
+import type { I18nTransitionKind } from "./transition-state";
 import type { CompanionMigrationSpec, LocalizedColumnSpec } from "./types";
 
 /**
@@ -364,14 +365,17 @@ export async function planJoiningMovesForApply(args: {
   const entities = [
     ...Object.values(args.desired.collections).map(e => ({
       e,
+      kind: "collection" as const,
       builtBy: builtByFor("collection", e.builderOwned),
     })),
     ...Object.values(args.desired.singles).map(e => ({
       e,
+      kind: "single" as const,
       builtBy: builtByFor("single", e.builderOwned),
     })),
     ...Object.values(args.desired.components).map(e => ({
       e,
+      kind: "fieldGroup" as const,
       builtBy: builtByFor("fieldGroup", e.builderOwned),
       // A field group's row columns are described by their own rule, as its table is built.
       rowColumns: true,
@@ -396,8 +400,13 @@ export async function planJoiningMovesForApply(args: {
     if (joining.length === 0) continue;
     await refuseReshapedJoins(e, builtBy, "rowColumns" in entry, joining, args);
     await refuseMovesLosingDefinition(e, builtBy, joining, args);
-    const plan = await planEntityMove(e, builtBy, joining, args);
-    if (plan.statements.length === 0) continue;
+    const plan = await planEntityMove(e, builtBy, joining, {
+      ...args,
+      kind: entry.kind,
+    });
+    // A column whose copy an unattended reconcile already made moves with no statement: its value
+    // is the companion's, and its drop is still a move, not a loss to ask about.
+    if (plan.fields.length === 0) continue;
     result.statements.push(...plan.statements);
     result.moved.push(
       ...joining
@@ -569,11 +578,22 @@ async function planEntityMove(
   e: ApplyEntity,
   builtBy: ColumnOrigin,
   joining: readonly { field: string; column: string }[],
-  args: { db: unknown; dialect: SupportedDialect; defaultLocale: string }
+  args: {
+    db: unknown;
+    dialect: SupportedDialect;
+    defaultLocale: string;
+    kind: I18nTransitionKind;
+  }
 ): Promise<FieldsJoiningTranslationPlan> {
-  const { introspectLiveSnapshot } = await import(
-    "../../schema/pipeline/diff/introspect-live"
-  );
+  const [
+    { introspectLiveSnapshot },
+    { transitionReaderOn },
+    { readI18nSeededFromMain },
+  ] = await Promise.all([
+    import("../../schema/pipeline/diff/introspect-live"),
+    import("./transition-recorder"),
+    import("./transition-state"),
+  ]);
   const companionTable = `${e.tableName}_locales`;
   const snapshot = await introspectLiveSnapshot(args.db, args.dialect, [
     e.tableName,
@@ -635,5 +655,15 @@ async function planEntityMove(
     companionColumns: onCompanion,
     // The live main table, read above, so each moved column takes what its main column carries.
     liveMain: snapshot.tables.find(t => t.name === e.tableName)?.columns,
+    // A column an unattended reconcile already copied from this main column is the companion's,
+    // a value cleared since included: the move leaves it to the companion, on the connection
+    // the apply plans on (`readI18nSeededFromMain`).
+    alreadySeeded: new Set(
+      await readI18nSeededFromMain(
+        await transitionReaderOn(args.db, args.dialect),
+        args.kind,
+        e.slug
+      )
+    ),
   });
 }
