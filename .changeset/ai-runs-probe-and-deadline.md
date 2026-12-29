@@ -30,3 +30,5 @@
 ---
 
 An AI run can be a `probe`, which says whether an answer is kept for it after the same checks a run makes, calling no model and recording nothing, and can carry a `deadlineMs`, which only shortens it. A task's `bulk` mark and `costHint` reach the AI package with its declaration, and the AI status says of each task whether it may run in a bulk job.
+
+Both types are experimental: code that builds an `AITaskStatus` by hand now gives `bulk`, and code that builds an `AIProviderTaskDeclaration` gives `bulk` and `costHint` (`null` for no estimate).
