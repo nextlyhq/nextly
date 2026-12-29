@@ -174,7 +174,7 @@ export function viewsInServersWords(clause: SharedLockClause): ClientView {
   const viewOf: ClientView = client => {
     const known = views.get(client);
     if (known !== undefined) return known as typeof client;
-    const view = new Proxy(client, { get });
+    const view = new Proxy<typeof client>(client, { get });
     views.set(client, view);
     return view;
   };

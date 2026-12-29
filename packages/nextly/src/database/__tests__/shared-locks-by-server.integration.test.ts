@@ -149,8 +149,9 @@ const WRITES: Record<string, Write> = {
       };
     },
   },
+  // It locks its own record in the trash, for itself alone.
   "a restore from the trash": {
-    shares: [REGISTRY],
+    shares: [],
     ready: async ({ t, page }) => {
       const id = await page("back");
       await remove(t, PAGES, id);
