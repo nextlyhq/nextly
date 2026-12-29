@@ -70,13 +70,15 @@ async function applyWriteAccessRec(
   level: WriteLevel
 ): Promise<Record<string, unknown> | undefined> {
   const rows: Record<string, unknown> = {};
+  // The level as sent, before the recursion redacts its rows in place.
+  const asSent = level.told ? detachData(data) : undefined;
   for (const [name, entry] of Object.entries(fns)) {
     if (!entry.fields || !(name in data)) continue;
     const left = await applyNestedWriteAccess(
       data[name],
       entry.fields,
-      { ...level, refused: path => level.refused?.(`${name}.${path}`) },
-      level.stored?.[name]
+      level,
+      name
     );
     if (left !== undefined) rows[name] = left;
   }
@@ -90,7 +92,7 @@ async function applyWriteAccessRec(
   const judged = (name: string) => name in data || removesStored(level, name);
   const denied = await refusedUntilSettled(fns, level, { sent, judged });
   for (const name of denied) {
-    if (changesStored(level, name, sent)) level.refused?.(name);
+    if (asSent && name in asSent) await tellRefused(level, name, asSent[name]);
     delete data[name];
   }
   return denied.size > 0 || rowsChanged
@@ -107,26 +109,81 @@ interface WriteLevel {
   stored?: Record<string, unknown>;
   /** Whether the level is written field by field over `stored`, as an entry is; a nested row is written whole. */
   fieldByField: boolean;
-  /** Told each field a rule refuses that the write sends another value for, by its path from this level. */
-  refused?: (path: string) => void;
+  /** Who is told what the rules refuse of it; nobody where only the refusing matters. */
+  told?: RefusedWrites;
+}
+
+/** What a caller that asks which fields are refused is told, level by level. */
+interface RefusedWrites {
+  /** A field refused, by its path from this level. */
+  refused: (path: string) => void;
+  /** What the writer is shown at this level. */
+  shown: () => Promise<ShownLevel>;
 }
 
 /**
- * Whether a refused field is one the write sends to change. A row is written whole, so it names each
- * field in it: one sent as the row holds it, or left out, changes nothing. An entry's own field is
- * named to be written. `sent` holds each container as its own rules leave it, whose refusals are
- * told by themselves.
+ * One level as its writer is shown it: its fields, `"none"` where what they are shown holds no such
+ * level (a row the write adds, a group nothing is in), and undefined where they aren't shown it.
  */
-function changesStored(
+type ShownLevel = Readonly<Record<string, unknown>> | "none" | undefined;
+
+/**
+ * Tells of a refused field the write sends. An entry's own field is named to be written. A row is
+ * written whole, so it names each field in it: one sent as its writer is shown it changes nothing,
+ * nor does an empty one in a row the write adds.
+ */
+async function tellRefused(
   level: WriteLevel,
   name: string,
-  sent: Record<string, unknown>
-): boolean {
-  if (!(name in sent)) return false;
-  return (
-    level.fieldByField ||
-    !sameStoredValue(level.stored?.[name], sent[name], "json")
-  );
+  value: unknown
+): Promise<void> {
+  if (!level.told) return;
+  if (!level.fieldByField) {
+    const shown = await level.told.shown();
+    const changesNothing =
+      shown === "none"
+        ? value === null || value === undefined
+        : shown !== undefined &&
+          Object.hasOwn(shown, name) &&
+          sentAsShown(value, shown[name]);
+    if (changesNothing) return;
+  }
+  level.told.refused(name);
+}
+
+/** Whether a value sent holds nothing but what is shown at its place, at every depth. */
+function sentAsShown(sent: unknown, shown: unknown): boolean {
+  if (Array.isArray(sent) && Array.isArray(shown)) {
+    return (
+      sent.length === shown.length &&
+      sent.every((row, at) => sentAsShown(row, shown[at]))
+    );
+  }
+  if (isNestedRow(sent) && isNestedRow(shown)) {
+    return Object.entries(sent).every(
+      ([name, value]) =>
+        Object.hasOwn(shown, name) && sentAsShown(value, shown[name])
+    );
+  }
+  return sameStoredValue(shown, sent, "json");
+}
+
+/** What is told of the row at `at` of the container `name`, by paths from the container's level. */
+function toldOfRow(
+  told: RefusedWrites,
+  name: string,
+  value: unknown,
+  at: number
+): RefusedWrites {
+  return {
+    refused: path => told.refused(`${name}.${path}`),
+    shown: async () => {
+      const shown = await told.shown();
+      if (shown === undefined || shown === "none") return shown;
+      if (!Object.hasOwn(shown, name)) return undefined;
+      return storedRowsFor(value, shown[name])[at] ?? "none";
+    },
+  };
 }
 
 /**
@@ -176,10 +233,10 @@ async function applyNestedWriteAccess(
   value: unknown,
   fields: Record<string, FieldFunctions>,
   level: WriteLevel,
-  storedValue: unknown
+  name: string
 ): Promise<unknown> {
   const rows = nestedRows(value);
-  const storedRows = storedRowsFor(value, storedValue);
+  const storedRows = storedRowsFor(value, level.stored?.[name]);
   const left: (Record<string, unknown> | undefined)[] = [];
   for (const [at, row] of rows.entries()) {
     left.push(
@@ -188,7 +245,7 @@ async function applyNestedWriteAccess(
         ctx: level.ctx,
         stored: storedRows[at],
         fieldByField: false,
-        refused: level.refused,
+        ...(level.told ? { told: toldOfRow(level.told, name, value, at) } : {}),
       })
     );
   }
@@ -318,19 +375,35 @@ interface FieldWriteAccessInput {
 export async function applyFieldWriteAccess(
   opts: FieldWriteAccessInput
 ): Promise<void> {
-  await fieldWritesRefused(opts);
+  await judgeFieldWrites(opts);
 }
 
 /**
- * {@link applyFieldWriteAccess}, answering what it refused: each field, at any
- * depth, the write sends another value for than it leaves there, by its path
- * through named fields (`items.price` for one in a list's rows). A field
- * inside a group or a list sent as it is stored, or left out, is none.
+ * {@link applyFieldWriteAccess}, answering what it refused: each field the
+ * write sends that it may not set, at any depth, by its path through named
+ * fields (`items.price` for one in a list's rows). A field inside a group or a
+ * list sent as the writer is shown it, or left out, is none. `shown` is the
+ * document as the writer reads it, null where they may not; asked at most once,
+ * and only where such a field is sent.
  */
 export async function fieldWritesRefused(
-  opts: FieldWriteAccessInput
+  opts: FieldWriteAccessInput,
+  shown: () => Promise<Record<string, unknown> | null>
 ): Promise<ReadonlySet<string>> {
   const refused = new Set<string>();
+  let read: Promise<ShownLevel> | undefined;
+  await judgeFieldWrites(opts, {
+    refused: path => refused.add(path),
+    shown: () => (read ??= shown().then(document => document ?? undefined)),
+  });
+  return refused;
+}
+
+/** The pass both make, telling `told` what it refuses. */
+async function judgeFieldWrites(
+  opts: FieldWriteAccessInput,
+  told?: RefusedWrites
+): Promise<void> {
   // Bypass for a caller that has SAID it is trusted, and only that. The read
   // side gates on the same single condition, and the two must agree: a rule
   // that strips a field from an authenticated writer but not from an
@@ -346,9 +419,9 @@ export async function fieldWritesRefused(
   // An internal writer that needs to set a protected field says so with
   // `overrideAccess: true`; that is a deliberate line in the caller rather
   // than a property of having no session.
-  if (opts.overrideAccess) return refused;
+  if (opts.overrideAccess) return;
   const fns = getFieldFunctions(opts.kind, opts.slug);
-  if (!fns) return refused;
+  if (!fns) return;
   await applyWriteAccessRec(opts.data, fns, {
     operation: opts.operation,
     ctx: {
@@ -371,9 +444,8 @@ export async function fieldWritesRefused(
     asStored: asStoredFor(opts.kind, opts.id),
     stored: opts.entry,
     fieldByField: opts.entryWrittenWhole !== true,
-    refused: path => refused.add(path),
+    ...(told ? { told } : {}),
   });
-  return refused;
 }
 
 /**

@@ -1,8 +1,7 @@
 /**
  * A plugin's check of a write (`mayWriteEntry`) judges the fields inside a group and a list too: it
- * answers no where the body sends one its person may not set another value, at any depth, and yes
- * where the body sends such a field as it is stored, or leaves it out. The write it checked does
- * what it said. And a field that holds a field group whose own fields have edit rules says so
+ * answers no where the body sends one its person may not set, at any depth, and yes where the body
+ * sends such a field as they are shown it, or leaves it out. The write it checked does what it said. And a field that holds a field group whose own fields have edit rules says so
  * (`fieldPartsHaveEditRules`).
  */
 import { afterEach, describe, expect, it } from "vitest";
@@ -17,6 +16,7 @@ import {
   defineSingle,
   fieldGroup,
   group,
+  password,
   repeater,
   text,
 } from "../../config";
@@ -34,7 +34,9 @@ type Doc = Record<string, unknown>;
 const PAGES = "inside_pages";
 const HOME = "inside_home";
 const EDITOR = "inside-editor";
-const identity = { user: { id: EDITOR } } as never;
+/** May update the documents, and read none. */
+const WRITER = "inside-writer";
+const identityOf = (id: string) => ({ user: { id } }) as never;
 
 let current: TestNextly | undefined;
 afterEach(async () => {
@@ -43,8 +45,18 @@ afterEach(async () => {
 });
 
 const notTheEditor = ({ user }: { user?: { id?: string } | null }) =>
-  user?.id !== EDITOR;
+  user?.id !== EDITOR && user?.id !== WRITER;
 const kept = () => text({ name: "kept", access: { update: notTheEditor } });
+/** Fields the editor may not set and is not shown: by a rule, for everybody, and a password. */
+const unshown = () => [
+  text({
+    name: "veiled",
+    access: { read: notTheEditor, update: notTheEditor },
+  }),
+  text({ name: "sealed", hidden: true, access: { update: notTheEditor } }),
+  password({ name: "secret", access: { update: notTheEditor } }),
+];
+const UNSHOWN = { veiled: "stored", sealed: "stored", secret: "stored-pass" };
 
 const fields = () => [
   text({ name: "title" }),
@@ -53,16 +65,20 @@ const fields = () => [
     fields: [
       text({ name: "note" }),
       kept(),
+      ...unshown(),
       group({ name: "deep", fields: [text({ name: "note" }), kept()] }),
       // The group itself is not the editor's to change, nor is a field in it.
       group({
         name: "whole",
         access: { update: notTheEditor },
-        fields: [text({ name: "note" }), kept()],
+        fields: [text({ name: "note" }), kept(), ...unshown()],
       } as never),
     ],
   }),
-  repeater({ name: "items", fields: [text({ name: "note" }), kept()] }),
+  repeater({
+    name: "items",
+    fields: [text({ name: "note" }), kept(), ...unshown()],
+  }),
   fieldGroup({ name: "open", component: "insideopen" } as never),
   fieldGroup({ name: "ruled", component: "insideruled" } as never),
   group({
@@ -78,11 +94,12 @@ const VALUES: Doc = {
     note: "stored",
     kept: "stored",
     deep: { note: "stored", kept: "stored" },
-    whole: { note: "stored", kept: "stored" },
+    whole: { note: "stored", kept: "stored", ...UNSHOWN },
+    ...UNSHOWN,
   },
   items: [
-    { note: "first", kept: "first's" },
-    { note: "second", kept: "second's" },
+    { note: "first", kept: "first's", ...UNSHOWN },
+    { note: "second", kept: "second's", ...UNSHOWN },
   ],
 };
 
@@ -110,6 +127,7 @@ async function boot(dialect: TestDialect): Promise<TestNextly> {
   });
   await userWhoMay(current, EDITOR, "read", [PAGES, HOME]);
   await grantTo(current, EDITOR, "update", [PAGES, HOME]);
+  await userWhoMay(current, WRITER, "update", [PAGES, HOME]);
   return current;
 }
 
@@ -119,36 +137,39 @@ const heldOf = (document: unknown): Doc => {
   return { title, box, items };
 };
 
-/** A document at the values, and the check and the write of one body to it as the editor. */
+const all = { overrideAccess: true };
+const as = { overrideAccess: false, user: { id: EDITOR } };
+/** What the editor's form holds: their own read, without the hidden fields. */
+const shown = { ...as, showHiddenFields: false };
+
+/**
+ * A document at the values: the check of one body to it, the write of it as the editor, what it
+ * holds, and what the editor is shown of it.
+ */
 async function documentOf(t: TestNextly, kind: "an entry" | "a Single") {
-  const as = { overrideAccess: false, user: { id: EDITOR } };
   if (kind === "a Single") {
     await t.nextly.updateSingle({
       slug: HOME,
       data: { ...VALUES, _overwrite: true },
     } as never);
     return {
-      check: (data: Doc) => mayWriteEntry(identity, { single: HOME, data }),
+      check: (data: Doc, who = EDITOR) =>
+        mayWriteEntry(identityOf(who), { single: HOME, data }),
       write: (data: Doc) =>
         t.nextly.updateSingle({
           slug: HOME,
           data: { ...data, _overwrite: true },
           ...as,
         } as never),
-      read: async () =>
-        heldOf(
-          await t.nextly.findSingle({
-            slug: HOME,
-            overrideAccess: true,
-          } as never)
-        ),
+      read: async (by: Doc = all) =>
+        heldOf(await t.nextly.findSingle({ slug: HOME, ...by } as never)),
     };
   }
   const { item } = await t.nextly.create({ collection: PAGES, data: VALUES });
   const id = String(item.id);
   return {
-    check: (data: Doc) =>
-      mayWriteEntry(identity, { collection: PAGES, id, data }),
+    check: (data: Doc, who = EDITOR) =>
+      mayWriteEntry(identityOf(who), { collection: PAGES, id, data }),
     write: (data: Doc) =>
       t.nextly.update({
         collection: PAGES,
@@ -156,9 +177,9 @@ async function documentOf(t: TestNextly, kind: "an entry" | "a Single") {
         data: { ...data, _overwrite: true },
         ...as,
       } as never),
-    read: async () =>
+    read: async (by: Doc = all) =>
       heldOf(
-        await t.nextly.findByID({ collection: PAGES, id, overrideAccess: true })
+        await t.nextly.findByID({ collection: PAGES, id, ...by } as never)
       ),
   };
 }
@@ -229,8 +250,7 @@ describe.each(getConfiguredTestDialects())(
             await boot(dialect),
             kind
           );
-          const before = await read();
-          const data = body(before as never);
+          const data = body((await read(shown)) as never);
 
           expect(await check(data)).toBe(false);
           // As the check says, the write keeps what is stored there.
@@ -244,13 +264,74 @@ describe.each(getConfiguredTestDialects())(
           await boot(dialect),
           kind
         );
-        const data = body((await read()) as never);
+        const data = body((await read(shown)) as never);
 
         expect(await check(data)).toBe(true);
         await write(data);
         expect(await read()).toMatchObject(data);
       });
     });
+
+    describe.each(["an entry", "a Single"] as const)(
+      "of %s, for a field its person may not set",
+      kind => {
+        /** The check of a group and of a list's row that send `more` beside what is shown. */
+        const checks = async (more: Doc, who?: string) => {
+          const { check, read } = await documentOf(await boot(dialect), kind);
+          const { box, items } = (await read(shown)) as {
+            box: Doc;
+            items: Doc[];
+          };
+          return Promise.all([
+            check({ box: { ...box, ...more } }, who),
+            check({ items: [{ ...items[0], ...more }, items[1]] }, who),
+          ]);
+        };
+
+        it.each([
+          ["veiled", "stored"],
+          ["sealed", "stored"],
+          ["secret", "stored-pass"],
+        ])(
+          "answers the same to every value of %s, which they aren't shown",
+          async (name, stored) => {
+            for (const value of [stored, "another", null]) {
+              expect(await checks({ [name]: value })).toEqual([false, false]);
+            }
+            expect(await checks({ note: "sent" })).toEqual([true, true]);
+          },
+          60_000
+        );
+
+        it("answers yes to the value they are shown alone", async () => {
+          const { check, read } = await documentOf(await boot(dialect), kind);
+          const { box, items } = (await read(shown)) as {
+            box: Doc;
+            items: Doc[];
+          };
+          expect(box).toMatchObject({ kept: "stored" });
+          for (const name of Object.keys(UNSHOWN)) {
+            expect(box).not.toHaveProperty(name);
+          }
+
+          expect(await check({ box, items })).toBe(true);
+          expect(await check({ box: { ...box, kept: "sent" } })).toBe(false);
+          const { kept: _kept, ...rest } = box;
+          expect(await check({ box: rest })).toBe(true);
+        });
+
+        it("answers the same to every value of somebody who may not read the document", async () => {
+          for (const kept of ["stored", "another"]) {
+            const { check } = await documentOf(await boot(dialect), kind);
+            expect(await check({ box: { note: "sent", kept } }, WRITER)).toBe(
+              false
+            );
+          }
+          const { check } = await documentOf(await boot(dialect), kind);
+          expect(await check({ box: { note: "sent" } }, WRITER)).toBe(true);
+        }, 60_000);
+      }
+    );
 
     it.each([
       ["a field group with an edit rule on a field of its own", "ruled", true],

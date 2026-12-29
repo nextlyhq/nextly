@@ -29,4 +29,4 @@
 "@nextlyhq/module-specifiers": patch
 ---
 
-`mayWriteEntry` judges the fields inside a group and a list too: it answers no where the body sends another value than is stored for a field the person may not set, at any depth, and yes where such a field is sent as it is stored or left out. `fieldPartsHaveEditRules({ collection, field })` (experimental) says whether a field holds a field group whose own fields have edit rules, which a save applies to each instance and `mayWriteEntry` does not judge.
+`mayWriteEntry` judges the fields inside a group and a list too: it answers no where the body sends a field the person may not set, at any depth, and yes where such a field is sent as the person was shown it, or left out. `fieldPartsHaveEditRules({ collection, field })` (experimental) says whether a field holds a field group whose own fields have edit rules, which a save applies to each instance and `mayWriteEntry` does not judge.

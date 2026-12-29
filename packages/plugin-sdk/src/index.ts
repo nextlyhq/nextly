@@ -1510,8 +1510,8 @@ export type {
  *   the same of a write: the update gate, the lifecycle gate only where the
  *   status the write names moves the document into or out of published (as
  *   core's update decides it), and each named field's update rule, for an
- *   entry or a Single. A group or a list answers no where the body sends
- *   another value than is stored for a field inside it the person may not set.
+ *   entry or a Single. A group or a list answers no where the body sends a
+ *   field inside it the person may not set, otherwise than they are shown it.
  */
 export { mayDeleteEntry, mayWriteEntry } from "nextly";
 export type { PluginDeleteCheck, PluginWriteCheck } from "nextly";
