@@ -59,6 +59,17 @@ const FIRST_LINE: Readonly<Record<CompletionShell, string>> = {
   powershell: "# nextly completion for PowerShell",
 };
 
+/**
+ * A path as each shell's script must write it, in single quotes: bash and zsh leave the quotes for
+ * a quote in it, fish escapes a quote and every backslash, PowerShell doubles a quote.
+ */
+const WRITTEN: Readonly<Record<CompletionShell, (path: string) => string>> = {
+  bash: path => `'${path.replaceAll("'", "'\\''")}'`,
+  zsh: path => `'${path.replaceAll("'", "'\\''")}'`,
+  fish: path => `'${path.replaceAll("\\", "\\\\").replaceAll("'", "\\'")}'`,
+  powershell: path => `'${path.replaceAll("'", "''")}'`,
+};
+
 /** The start of each line debug mode prints for a usage event. */
 const DEBUG_EVENT = /^nextly usage data \(debug, not sent/m;
 
@@ -145,7 +156,7 @@ describe("nextly completion <shell>", () => {
       expect(script).toMatch(/^# Install: nextly completion /m);
       expect(script).toContain(`nextly completion ${shell}`);
       // It runs the nextly that printed it, by that entry's real path.
-      expect(script).toContain(ENTRY.replace(/'/g, "'\\''"));
+      expect(script).toContain(WRITTEN[shell](ENTRY));
     }
   );
 
