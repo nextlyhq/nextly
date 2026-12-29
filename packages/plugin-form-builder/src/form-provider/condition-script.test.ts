@@ -1118,6 +1118,26 @@ describe("a page that can't adopt the script's styles", () => {
   });
 });
 
+describe("the script's style sheet", () => {
+  it("is written again only when a form's rules change, not on each change to the page", async () => {
+    const order = await page(ORDER);
+    const win = windowOf();
+    const written = vi.spyOn(win.CSSStyleSheet.prototype, "replaceSync");
+    // A ticker elsewhere on the page: each tick has the form judged again.
+    for (let tick = 0; tick < 3; tick += 1) {
+      win.document.body.append(win.document.createElement("span"));
+      await settled();
+    }
+    // An answer no condition reads: the rules stay as they were.
+    type(order.control("name"), "Ada");
+    expect(written).not.toHaveBeenCalled();
+    // Must-be-found: an answer that shows the shipping fields writes it once.
+    order.choice("method", "delivery").click();
+    expect(written).toHaveBeenCalledTimes(1);
+    expect(order.hidden()).toEqual(new Set());
+  });
+});
+
 describe("the page and the server", () => {
   it.each(SHAPES)("hide the same fields: %s", async (_, fields, answers) => {
     const row = formOf(fields);

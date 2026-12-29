@@ -97,6 +97,10 @@ const conditionRules = new Map();
 const conditionHiddenNames = new Map();
 let conditionReading = false;
 let conditionSheet;
+// The text the sheet holds now: a judging that changes no rule leaves it
+// alone, so on a page that changes all the time (a slider, a ticker) the
+// browser recalculates its styles only when a form's rules change.
+let conditionSheetText;
 // A page that can't adopt the script's own style sheet can't hide a field,
 // so judges none: every field shows and asks for nothing, as with no script.
 const conditionsStyled =
@@ -104,11 +108,14 @@ const conditionsStyled =
   "adoptedStyleSheets" in document &&
   typeof CSSStyleSheet.prototype.replaceSync === "function";
 function conditionStyle() {
+  const text = [...conditionRules.values()].flat().join("\\n");
+  if (text === conditionSheetText) return;
+  conditionSheetText = text;
   if (!conditionSheet) {
     conditionSheet = new CSSStyleSheet();
     document.adoptedStyleSheets = [...document.adoptedStyleSheets, conditionSheet];
   }
-  conditionSheet.replaceSync([...conditionRules.values()].flat().join("\\n"));
+  conditionSheet.replaceSync(text);
 }
 function conditionJson(text, fallback) {
   try {
