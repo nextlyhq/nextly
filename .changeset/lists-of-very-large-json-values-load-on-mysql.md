@@ -29,4 +29,4 @@
 "@nextlyhq/plugin-commerce": patch
 ---
 
-On MySQL, a list whose rows hold very large JSON values loads with the server's default settings, in the same order as before, where Nextly reads its own records (such as the collections, Singles and field groups with very large definitions) and where a plugin reads through the database adapter. A list that is filtered or sorted by a JSON column, or that locks its rows, still needs a `sort_buffer_size` larger than its largest row.
+On MySQL, the lists of collections and Singles load with very large definitions, such as a field with thousands of choices.
