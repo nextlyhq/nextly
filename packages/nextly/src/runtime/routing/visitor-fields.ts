@@ -1,8 +1,12 @@
 /**
- * What an anonymous visitor may read of a collection's or a Single's fields,
- * asked of the decisions every public read is judged by: the access gate, as
- * a visitor is judged there, each field's read rule, asked as a query asks it
- * before it filters, with no entry, and core's hidden-field rule.
+ * What a reader may read of a collection's or a Single's fields, asked of the
+ * decisions every read is judged by: the access gate, each field's read rule,
+ * asked as a query asks it before it filters, with no entry, and core's
+ * hidden-field rule.
+ *
+ * The reader is the anonymous visitor, for whom public pages are drawn
+ * ({@link visitorFields}), unless a caller is named ({@link fieldsReadableBy}):
+ * one judge and one walk for both. A hidden field and a password are nobody's.
  *
  * A module of its own because the registry, the gate and the field rules
  * reach the service container: `binding-field-shapes` imports this inside the
@@ -10,12 +14,16 @@
  *
  * @module runtime/routing/visitor-fields
  */
-import { routeVisitorVerdict } from "../../auth/access/route-gate-adapters";
+import {
+  callerMayPerform,
+  routeVisitorVerdict,
+} from "../../auth/access/route-gate-adapters";
 import {
   everyLanguage,
   registeredReadLanguagesFor,
   withRuleLanguage,
 } from "../../auth/access/rule-language";
+import type { AuthenticatedScope } from "../../auth/authenticated-scope";
 import { getRBACService } from "../../auth/code-access";
 import { getCachedNextly } from "../../init";
 import {
@@ -40,7 +48,7 @@ import {
 import { isMissOrDenied } from "./miss-or-denied";
 import { readAsVisitor } from "./read-as-visitor";
 
-/** A source's field definitions, components expanded, and which of them the visitor may read. */
+/** A source's field definitions, components expanded, and which of them the reader may read. */
 export interface VisitorFields {
   fields: readonly unknown[];
   readable: FieldReadable;
@@ -85,6 +93,32 @@ async function visitorReads(slug: string): Promise<boolean> {
   return verdict.refusal === "only-matching-entries";
 }
 
+/**
+ * Who reads, where it is not the visitor: a signed-in person, or the API key
+ * that acts for one, held to the key's own scope and never its owner's rights.
+ */
+export interface FieldsCaller {
+  readonly user: Record<string, unknown> & { readonly id: string };
+  /** The key's scope; absent for a person. */
+  readonly authenticatedScope?: AuthenticatedScope;
+}
+
+/**
+ * Whether `caller` may read any of the source, by the gate a read of theirs is
+ * judged by, or the visitor where none is named. A caller with no user ID is
+ * nobody, and may read nothing.
+ */
+export function readsAny(
+  slug: string,
+  caller: FieldsCaller | undefined
+): Promise<boolean> {
+  return caller === undefined
+    ? visitorReads(slug)
+    : callerMayPerform(caller.authenticatedScope, "read", slug, {
+        id: caller.user.id,
+      });
+}
+
 /** The rules one entity files its fields' rules under, and what they judge. */
 interface RuleLevel {
   registered: Record<string, FieldFunctions> | undefined;
@@ -92,7 +126,7 @@ interface RuleLevel {
 }
 
 /**
- * Whether each field along `names`, from `level`, lets the visitor read it
+ * Whether each field along `names`, from `level`, lets the reader read it
  * with no entry given. Only a field's own rule is asked at each step, so a
  * group with one hidden child still shows its others.
  */
@@ -119,23 +153,28 @@ async function readableAlong(
 }
 
 /**
- * The visitor's answer for one field path: a hidden field never, and
+ * The reader's answer for one field path: a hidden field never, and
  * otherwise the field's rules where they are filed. A field inside a
  * component is judged by that component's own rules, from its place in the
  * component; the field holding the component was judged when it was reached.
  */
 function fieldReader(
   source: SourceEntity,
-  hidden: ReadonlySet<string>
+  hidden: ReadonlySet<string>,
+  caller: FieldsCaller | undefined
 ): FieldReadable {
-  // One grants resolver for every level, so the visitor is read once.
-  const grants = callerAccessGrants(undefined);
+  // One grants resolver for every level, so the reader is looked up once.
+  const grants = callerAccessGrants(caller?.user, caller?.authenticatedScope);
   const levelOf = (
     kind: SourceEntity["kind"] | "fieldGroup",
     slug: string
   ) => ({
     registered: getFieldFunctions(kind, slug),
-    caller: { grants, target: fieldRuleTarget(kind, slug) },
+    caller: {
+      ...(caller === undefined ? {} : { user: caller.user }),
+      grants,
+      target: fieldRuleTarget(kind, slug),
+    },
   });
   const own = levelOf(source.kind, source.slug);
   const components = new Map<string, RuleLevel>();
@@ -176,16 +215,32 @@ export async function declaredSource(source: SourceEntity): Promise<
  * The source's fields and the visitor's reader for them, or `undefined` when
  * there is no such source or the visitor may read none of it.
  */
-export async function visitorFields(
+export function visitorFields(
   source: SourceEntity
+): Promise<VisitorFields | undefined> {
+  return fieldsReadableBy(source);
+}
+
+/**
+ * The source's fields and `caller`'s reader for them, or `undefined` when
+ * there is no such source or they may read none of it. Without a `caller` the
+ * reader is the anonymous visitor, who may read the least.
+ *
+ * It says no wherever a yes can't be given: a rule that throws, or that needs
+ * the entry to decide, keeps its field from everyone it doesn't let read
+ * outright, an owner too.
+ */
+export async function fieldsReadableBy(
+  source: SourceEntity,
+  caller?: FieldsCaller
 ): Promise<VisitorFields | undefined> {
   await getCachedNextly();
   const fields = await expandedFields(source);
-  if (fields === undefined || !(await visitorReads(source.slug))) {
+  if (fields === undefined || !(await readsAny(source.slug, caller))) {
     return undefined;
   }
   const hidden = await hiddenFieldPaths(source);
-  return { fields, readable: fieldReader(source, hidden) };
+  return { fields, readable: fieldReader(source, hidden, caller) };
 }
 
 /** Whether any rule may keep a field of `source` from a visitor. */

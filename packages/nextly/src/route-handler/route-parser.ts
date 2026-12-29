@@ -652,6 +652,18 @@ export function parseRestRoute(
     return { service: "aiAccess", operation, method, routeParams };
   }
 
+  // Who may connect AI apps, beside it; named whatever the verb, as it is.
+  if (
+    resource === "ai-access" &&
+    id === "who-may-connect" &&
+    subresource === undefined
+  ) {
+    const method =
+      httpMethod === "GET" ? "getWhoMayConnect" : "updateWhoMayConnect";
+    const operation = httpMethod === "GET" ? "single" : "update";
+    return { service: "aiAccess", operation, method, routeParams };
+  }
+
   // The emails plugins may send the site's owners, for Settings (@experimental). Only the bare
   // path, as for the AI access setting; named whatever the verb, so the handler answers a verb it
   // does not serve as not allowed.

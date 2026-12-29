@@ -6,5 +6,13 @@
 import type { PluginMigration } from "@nextlyhq/plugin-sdk/schema";
 
 import migration0 from "./20261225_052013_660_create_apps";
+import migration1 from "./20261228_140301_434_create_connections";
+import migration2 from "./20261228_143635_886_create_blocked_apps";
+import migration3 from "./20261228_145636_910_add_last_connected_at";
 
-export const migrations: PluginMigration[] = [migration0];
+export const migrations: PluginMigration[] = [
+  migration0,
+  migration1,
+  migration2,
+  migration3,
+];

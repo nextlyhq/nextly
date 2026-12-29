@@ -180,28 +180,26 @@ describe("where a click on Content lands", () => {
     ).toEqual({ kind: "nothing-to-open" });
   });
 
-  it("draws a pinned row first in its run, as the panel does, and keeps the runs in order", () => {
-    const pinned = (slugs: string[]) => (item: { slug: string }) =>
-      slugs.includes(item.slug);
-    // Posts pinned: the panel draws it first under Blog.
-    expect(land(null, { isPinned: pinned(["posts"]) })).toEqual({
-      kind: "open",
-      href: "/admin/collections/posts",
-    });
-    // A Single pinned in a group that starts with collections stays after them.
-    const mixed: ContentMenuGroup[] = [
-      {
-        kind: "group",
-        key: "site",
-        name: "Site",
-        items: [
-          { kind: "collection", slug: "pages" },
-          { kind: "single", slug: "homepage" },
-        ],
-      },
-    ];
+  it("opens the oldest pin the panel draws under Pinned, above every heading", () => {
+    // Posts pinned: Pinned, drawn first, holds it.
     expect(
-      land(null, { groups: mixed, isPinned: pinned(["homepage"]) })
+      land(null, { pinned: [{ kind: "collection", slug: "posts" }] })
+    ).toEqual({ kind: "open", href: "/admin/collections/posts" });
+    // A Single of the last heading, pinned before a collection of the first:
+    // Pinned lists it first, whatever its heading. Fails against lifting a
+    // pin only within its own heading's run: Pages would open.
+    expect(
+      land(null, {
+        pinned: [
+          { kind: "single", slug: "homepage" },
+          { kind: "collection", slug: "pages" },
+        ],
+      })
+    ).toEqual({ kind: "open", href: "/admin/singles/homepage" });
+    // A pin of something the panel does not list is not drawn: the first
+    // heading's first row opens.
+    expect(
+      land(null, { pinned: [{ kind: "collection", slug: "archive" }] })
     ).toEqual({ kind: "open", href: "/admin/collections/pages" });
   });
 
@@ -251,7 +249,7 @@ describe("a screen that belongs to another menu", () => {
   it("passes over a pinned row, a collection removed from code and a plugin's item", () => {
     expect(
       land(null, {
-        isPinned: item => item.slug === "posts",
+        pinned: [{ kind: "collection", slug: "posts" }],
         staysInContent: elsewhere("posts"),
       })
     ).toEqual({ kind: "open", href: "/admin/collections/pages" });
@@ -282,8 +280,7 @@ describe("a screen that belongs to another menu", () => {
 
 describe("Content's first item is the row the panel draws first", () => {
   // Pages, then the Homepage, then Posts: three runs, as the panel draws them,
-  // each its own kind's list. The Homepage and Posts are pinned: a pin lifts a
-  // row within its run, never above the run before it.
+  // each its own kind's list.
   const mixed: ContentMenuGroup[] = [
     {
       kind: "group",
@@ -296,9 +293,6 @@ describe("Content's first item is the row the panel draws first", () => {
       ],
     },
   ];
-  const pinned = (item: { slug: string }) =>
-    item.slug === "homepage" || item.slug === "posts";
-
   it("splits a heading into the panel's runs, wherever the kind changes", () => {
     const held = everydayContentKeys(EVERYTHING, BOTH);
     expect(
@@ -313,13 +307,20 @@ describe("Content's first item is the row the panel draws first", () => {
     ]);
   });
 
-  it("opens the first row of the first run, whatever is pinned in the runs after it", () => {
-    // Fails against splitting the runs apart from the panel's: one run of the
-    // three would put the pinned Homepage first.
-    expect(land(null, { groups: mixed, isPinned: pinned })).toEqual({
+  it("opens the first row of the first run once Pinned has nothing to open", () => {
+    expect(land(null, { groups: mixed })).toEqual({
       kind: "open",
       href: "/admin/collections/pages",
     });
+    // Pages pinned: drawn under Pinned and not again under Site, so with it
+    // passed over the Homepage, the next run's row, opens.
+    expect(
+      land(null, {
+        groups: mixed,
+        pinned: [{ kind: "collection", slug: "pages" }],
+        staysInContent: href => href !== "/admin/collections/pages",
+      })
+    ).toEqual({ kind: "open", href: "/admin/singles/homepage" });
   });
 });
 
@@ -378,8 +379,7 @@ describe("where Content lands for a person leaving a Single by its back link", (
   });
 
   it("keeps the panel's runs when the Single being left sits between two", () => {
-    // The panel draws Pages, then Homepage, then Posts, each its own run:
-    // Posts' pin lifts it only within its own run, below Pages.
+    // The panel draws Pages, then Homepage, then Posts, each its own run.
     const between: ContentMenuGroup[] = [
       {
         kind: "group",
@@ -392,16 +392,21 @@ describe("where Content lands for a person leaving a Single by its back link", (
         ],
       },
     ];
-    const postsPinned = (item: { slug: string }) => item.slug === "posts";
-    // Fails against leaving the Single out before the runs are found: Pages
-    // and Posts would read as one run, and the pin would put Posts first.
+    expect(land(null, { groups: between, leaving: "homepage" })).toEqual({
+      kind: "open",
+      href: "/admin/collections/pages",
+    });
+    // The Single being left is passed over under Pinned as well.
     expect(
       land(null, {
         groups: between,
-        isPinned: postsPinned,
+        pinned: [
+          { kind: "single", slug: "homepage" },
+          { kind: "collection", slug: "posts" },
+        ],
         leaving: "homepage",
       })
-    ).toEqual({ kind: "open", href: "/admin/collections/pages" });
+    ).toEqual({ kind: "open", href: "/admin/collections/posts" });
     // A run holding only the Single being left is passed over for the next.
     const homepageAlone: ContentMenuGroup[] = [
       {
@@ -415,13 +420,10 @@ describe("where Content lands for a person leaving a Single by its back link", (
         ],
       },
     ];
-    expect(
-      land(null, {
-        groups: homepageAlone,
-        isPinned: postsPinned,
-        leaving: "homepage",
-      })
-    ).toEqual({ kind: "open", href: "/admin/collections/posts" });
+    expect(land(null, { groups: homepageAlone, leaving: "homepage" })).toEqual({
+      kind: "open",
+      href: "/admin/collections/pages",
+    });
   });
 
   it("passes over a plugin's link to the Single being left, its form or its own views", () => {

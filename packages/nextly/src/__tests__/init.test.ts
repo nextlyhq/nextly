@@ -255,6 +255,7 @@ describe("init - Nextly API", () => {
       "emailProviders",
       "emailTemplates",
       "fieldGroups",
+      "fields",
       "files",
       "find",
       "findByID",

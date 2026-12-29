@@ -54,6 +54,14 @@ export interface KnownApp {
   /** Who published its details: the client ID's hostname, or null when added by hand. */
   readonly host: string | null;
   readonly redirectUris: readonly string[];
+  /**
+   * The SHA-256 of what consent shows from the app's document (its name and
+   * return addresses), or null for an app added by hand, whose details never
+   * change. A person's answer names the one they were shown, and the
+   * connection records it, so details that changed are never agreed to
+   * unseen.
+   */
+  readonly detailsHash: string | null;
 }
 
 /** A condition a read or write is narrowed by. */
@@ -93,6 +101,7 @@ function knownAppOf(row: {
   name: string;
   host: string | null;
   redirectUris: string;
+  metadataHash: string | null;
 }): KnownApp {
   return {
     id: row.id,
@@ -101,6 +110,7 @@ function knownAppOf(row: {
     name: row.name,
     host: row.host,
     redirectUris: storedRedirectUris(row.redirectUris),
+    detailsHash: row.metadataHash,
   };
 }
 
@@ -135,6 +145,23 @@ export async function knownClient(
 ): Promise<KnownApp | null> {
   const row = await liveRow(db, clientId);
   return row === null ? null : knownAppOf(row);
+}
+
+/**
+ * Write on the live row of `clientId` that a person connects the app now. Ask
+ * {@link knownClient} after it, rather than read from this whether the row was
+ * there: MySQL may count a row that already held the value as not changed.
+ */
+export async function noteConnected(
+  db: PluginContext["db"],
+  clientId: string
+): Promise<void> {
+  const table = db.table(apps);
+  await db
+    .update(apps, { lastConnectedAt: new Date() })
+    .where(
+      allOf(eq(table.clientKey, clientKeyOf(clientId)), isNull(table.removedAt))
+    );
 }
 
 const MINUTE = 60_000;
@@ -349,6 +376,7 @@ async function refreshDocument(
       name: values.name,
       host: values.host,
       redirectUris: fetched.document.redirectUris,
+      detailsHash: fetched.document.hash,
     },
     from: "fetched",
     detailsChanged:
@@ -432,7 +460,9 @@ async function keepDocument(
     const changed = await db
       .update(apps, row.values)
       .where(allOf(eq(table.id, keptId), isNull(table.removedAt)));
-    return changed > 0 ? keptId : null;
+    if (changed > 0) return keptId;
+    // Removed meanwhile, whose key is held and is refused below; or forgotten
+    // as unused (`document-rows.ts`), and then met again now.
   }
   try {
     const inserted = await db.insertReturning(apps, {

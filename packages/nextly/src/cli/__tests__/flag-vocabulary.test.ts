@@ -223,6 +223,10 @@ const READS = [
   "codemods run",
   "commands",
   "completion",
+  "content",
+  "content describe",
+  "content get",
+  "content list",
   "events",
   "events report",
   "generate:schema",
@@ -253,6 +257,10 @@ const READS = [
   "users",
   "whoami",
   "workflow:stranded",
+  "workflows",
+  "workflows get",
+  "workflows status",
+  "workflows waiting",
 ];
 
 describe("--dry-run and --apply by what a command does", () => {

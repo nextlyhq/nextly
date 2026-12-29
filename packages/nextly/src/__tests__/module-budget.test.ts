@@ -128,18 +128,23 @@ describe("judge", () => {
     });
   });
 
-  it("asks for nothing while a suite is lighter by no more than the margin", () => {
-    // 3 heavy files and 35 modules are the margins.
+  it("asks for nothing while a suite is lighter by no more than twice the margin", () => {
+    // 3 heavy files and 35 modules are the margins. A pin starts one of them
+    // above its measurement, so an improvement of up to one more fails nothing.
     expect(
-      at(BUDGET.heavyFiles - 3, BUDGET.tailMeanModules - 35).lower
+      at(BUDGET.heavyFiles - 6, BUDGET.tailMeanModules - 70).lower
     ).toEqual([]);
   });
 
-  it("names the exact lower pins once a suite is lighter by more than the margin", () => {
-    const light = at(50, 500);
+  it("names the exact lower pins once a suite is lighter by more than twice the margin", () => {
+    const light = at(BUDGET.heavyFiles - 7, BUDGET.tailMeanModules - 71);
     expect(light.over).toEqual([]);
     expect(light.lower).toEqual(["heavyFiles", "tailMeanModules"]);
-    expect(light.pins).toEqual({ heavyFiles: 53, tailMeanModules: 535 });
+    // Down to the measurement plus one margin, where a new pin starts.
+    expect(light.pins).toEqual({
+      heavyFiles: BUDGET.heavyFiles - 4,
+      tailMeanModules: BUDGET.tailMeanModules - 36,
+    });
   });
 
   it("lowers only the pin the suite moved below, and keeps the other", () => {

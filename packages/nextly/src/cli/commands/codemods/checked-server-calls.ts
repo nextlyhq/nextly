@@ -90,7 +90,8 @@ const DIRECT_METHODS: ReadonlySet<string> = new Set([
 /**
  * The Direct API namespaces whose methods read the default, each taking one
  * options object. `jobs`, `notices`, `files` and `principals` are not judged
- * by it (a person's notices and a private file always name their caller),
+ * by it (a person's notices and a private file always name their caller, and
+ * `fields` answers for the caller it is given, trusted or not),
  * `access` asks about a person it names and takes no access options, and
  * `forms` runs as a visitor whatever its options say, passing neither trust
  * nor a user on, so trust on its calls would change nothing. Their calls are
@@ -119,6 +120,7 @@ export const DIRECT_NAMESPACES: ReadonlySet<string> = new Set([
 /** The Direct API namespaces the default does not judge (see {@link DIRECT_NAMESPACES}): their calls are not listed. */
 const UNJUDGED_NAMESPACES: ReadonlySet<string> = new Set([
   "access",
+  "fields",
   "files",
   "forms",
   "jobs",

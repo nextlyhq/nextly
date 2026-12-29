@@ -18,7 +18,7 @@ import { pluginCollectionSlugs } from "../plugin-admin-meta";
 import type { PluginDefinition } from "../plugin-context";
 import { manifestSummary } from "../plugin-introspection";
 import { resolvedPagePlace } from "../plugin-landing";
-import { pluginAdminSlug } from "../plugin-slug";
+import { ownPagePath, pluginAdminSlug } from "../plugin-slug";
 import { hostMatches, outboundEntry } from "../runtime/address-rules";
 import { DEFAULT_TIMEOUT_SECONDS } from "../runtime/outbound-timeout";
 
@@ -545,10 +545,8 @@ function definedDestination(
   // that is not text is named by its kind.
   if (typeof href !== "string") return `a ${typeof href}`;
   const [path = ""] = href.split(/[?#]/, 1);
-  const pagesBase = `/admin/plugins/${pluginAdminSlug(definition.name)}/`;
-  if (path.startsWith(pagesBase)) {
-    return destinationWords(pagePath(path.slice(pagesBase.length)));
-  }
+  const page = ownPagePath(pluginAdminSlug(definition.name), path);
+  if (page !== undefined) return destinationWords(pagePath(page));
   const collectionsBase = "/admin/collections/";
   if (path.startsWith(collectionsBase)) {
     const [slug = ""] = path.slice(collectionsBase.length).split("/", 1);

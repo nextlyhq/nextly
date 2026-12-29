@@ -31,6 +31,9 @@ const DELETES_NO_ROWS: readonly string[] = [
   "media.get",
   // Adds a media item's row, and sets its caption and tags.
   "media.upload",
+  // Read a collection's entries, and one entry or a Single.
+  "content.list",
+  "content.get",
 ];
 
 /** What of an operation the check reads. */

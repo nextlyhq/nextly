@@ -5,6 +5,7 @@
  * Query keys:
  * - `["languages", "list"]`: the languages and whether the configuration locks them
  * - `["languages", "default-preview", code]`: what making `code` the default touches
+ * - `["languages", "content"]`: how much content each language has, as the reader may read it
  *
  * @module hooks/queries/useLanguageSettings
  */
@@ -25,6 +26,8 @@ import {
   changeLanguages,
   listLanguages,
   previewDefaultChange,
+  readLanguageContent,
+  type LanguageContent,
 } from "@admin/services/languagesApi";
 import type {
   DefaultChangeSummary,
@@ -38,6 +41,7 @@ const languageKeys = {
   defaultPreviews: () => [...languageKeys.all(), "default-preview"] as const,
   defaultPreview: (code: string) =>
     [...languageKeys.defaultPreviews(), code] as const,
+  content: () => [...languageKeys.all(), "content"] as const,
 };
 
 /**
@@ -75,6 +79,21 @@ export function useDefaultChangePreview(
 }
 
 /**
+ * How much content each language has, counted over what the signed-in person
+ * may read, on a locked list and an unlocked one alike. Always read fresh:
+ * every save of any document moves it.
+ */
+export function useLanguageContent(): UseQueryResult<LanguageContent, Error> {
+  const { data: session } = useAuthSession();
+  return useQuery<LanguageContent, Error>({
+    queryKey: languageKeys.content(),
+    queryFn: readLanguageContent,
+    enabled: session?.isAuthenticated === true,
+    refetchOnMount: "always",
+  });
+}
+
+/**
  * Makes one change. The answer is the list after it, so it replaces the cached
  * list at once. Every summary read before it is stale, and so is the admin's
  * workspace, whose language list the editor and the rail read. So are the
@@ -99,6 +118,8 @@ export function useChangeLanguages(): UseMutationResult<
         queryClient.invalidateQueries({
           queryKey: languageKeys.defaultPreviews(),
         }),
+        // A language added or removed has its own count, or none.
+        queryClient.invalidateQueries({ queryKey: languageKeys.content() }),
         queryClient.invalidateQueries({ queryKey: ADMIN_WORKSPACE_KEY }),
         queryClient.invalidateQueries({ queryKey: entryKeys.all }),
         queryClient.invalidateQueries({ queryKey: singleDocumentKeys.all() }),

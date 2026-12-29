@@ -163,10 +163,16 @@ describe("the rules' sets, from the operation list", () => {
     expect(asked.map(op => op.id).sort()).toEqual([
       "approvals.get",
       "approvals.list",
+      "content.describe",
+      "content.get",
+      "content.list",
       "jobs.get",
       "jobs.list",
       "media.get",
       "media.list",
+      "workflows.get",
+      "workflows.status",
+      "workflows.waiting",
     ]);
     const rules = [
       ...claudeRules(sets).allow,

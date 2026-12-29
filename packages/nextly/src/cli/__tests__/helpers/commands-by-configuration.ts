@@ -49,6 +49,26 @@ export const READ_ENTITIES: ReadonlyArray<readonly string[]> = [
   ["media", "get", "0b6f1c2e-6d0a-4c3e-9a51-2f1e8d7c4b39"],
   ["media", "upload", "photo.jpg"],
   ["media", "delete", "0b6f1c2e-6d0a-4c3e-9a51-2f1e8d7c4b39"],
+  // Content, read as the person the command line acts as.
+  ["content", "list", "--collection", "posts"],
+  [
+    "content",
+    "get",
+    "0b6f1c2e-6d0a-4c3e-9a51-2f1e8d7c4b39",
+    "--collection",
+    "posts",
+  ],
+  ["content", "describe", "--collection", "posts"],
+  // Review state, read as the same person.
+  ["workflows", "get", "--collection", "posts"],
+  [
+    "workflows",
+    "status",
+    "0b6f1c2e-6d0a-4c3e-9a51-2f1e8d7c4b39",
+    "--collection",
+    "posts",
+  ],
+  ["workflows", "waiting"],
 ];
 
 /**

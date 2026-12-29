@@ -35,7 +35,15 @@ export async function seedPluginRoles(
   adapter: DrizzleAdapter,
   collected: CollectedRole[],
   logger: Logger,
-  options: { deferIncomplete?: boolean; releaseUndeclared?: boolean } = {}
+  options: {
+    deferIncomplete?: boolean;
+    releaseUndeclared?: boolean;
+    /**
+     * Slugs two permissions have between them, only one of them stored: read as
+     * not stored, so a role naming one is never given the other's permission.
+     */
+    ambiguous?: ReadonlySet<string>;
+  } = {}
 ): Promise<void> {
   const releaseUndeclared = options.releaseUndeclared === true;
   // Nothing declared and nothing to release: no read at all.
@@ -48,7 +56,7 @@ export async function seedPluginRoles(
     container,
     collected.filter(isKeptRole),
     logger,
-    { releaseUndeclared }
+    { releaseUndeclared, ambiguous: options.ambiguous }
   );
 
   const madeOnce = collected.filter(role => !isKeptRole(role));
@@ -58,7 +66,11 @@ export async function seedPluginRoles(
 
   // One bulk read → slug → id lookup for permission resolution.
   const all = await permissionService.listPermissions({ limit: 100000 });
-  const slugToId = new Map(all.data.map(p => [p.slug, p.id]));
+  const slugToId = new Map(
+    all.data
+      .filter(p => options.ambiguous?.has(p.slug) !== true)
+      .map(p => [p.slug, p.id])
+  );
 
   for (const role of madeOnce) {
     try {

@@ -811,8 +811,13 @@ export type {
 } from "./auth/cli-credentials/ai-app-passes";
 export type {
   AiAppConsent,
+  AiAppPassHold,
   AiAppPassTokens,
 } from "./auth/cli-credentials/service";
+export type { AiAppCeiling } from "./auth/cli-credentials/ai-app-ceiling";
+// The site's AI access as `ctx.auth.aiAccess` answers it. @experimental too.
+export type { PluginAiAccess } from "./auth/plugin-ai-access";
+export type { AIAccessLevel } from "./domains/ai/ai-contract";
 // The AI settings summary's schema, the one shape core reads a provider's
 // summary with and the AI plugin's settings operation publishes as its
 // output. @experimental while the AI contract settles.
