@@ -1096,10 +1096,12 @@ describe("a block style changed from the keyboard", () => {
     expect(tile("Primary").getAttribute("aria-checked")).toBe("true");
   });
 
-  it("moves focus to the next control when Set here hides the row a key emptied", async () => {
+  it("moves focus to the chosen tab when Set here hides the row a key emptied and nothing is drawn after it", async () => {
     mountWithNotices(nodeOf("core/section", [lookId("core/section", "hero")]));
     fireEvent.click(setHereButton());
     blockStyleCards();
+    const row = document.querySelector<HTMLElement>("[data-applied-style]");
+    if (row === null) throw new Error("no Applied style row");
     const plain = tile("Plain");
     act(() => plain.focus());
     fireEvent.click(plain, { detail: 0 });
@@ -1107,12 +1109,14 @@ describe("a block style changed from the keyboard", () => {
     await act(async () => {
       await new Promise(done => setTimeout(done, 0));
     });
-    const focused = document.activeElement as HTMLElement | null;
-    expect(focused).not.toBe(document.body);
-    expect(focused?.isConnected).toBe(true);
-    // A control still drawn in the panel, not the hidden row's Change.
-    expect(focused?.closest("[hidden]")).toBeNull();
-    expect(focused?.closest(".nx-inspector")).not.toBeNull();
+    // Hidden by Set here, with no other set setting drawn after it, so the
+    // chosen tab: the next-control path is asked in applied-style-row.test.
+    expect(row.closest("[hidden]")).not.toBeNull();
+    const chosen = document.querySelector<HTMLElement>(
+      '.nx-inspector [role="tab"][aria-selected="true"]'
+    );
+    expect(chosen?.id).toMatch(/-trigger-style$/);
+    expect(document.activeElement).toBe(chosen);
   });
 
   it("starts a new run each time the cards open, so Undo goes back to the style they opened on", () => {

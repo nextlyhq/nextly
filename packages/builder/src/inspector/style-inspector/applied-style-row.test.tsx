@@ -97,3 +97,57 @@ describe("focus as the cards close, asked before they are gone", () => {
     expect(document.activeElement).toBe(elsewhere);
   });
 });
+
+describe("focus as the cards close on a row the filter has hidden", () => {
+  /** The row in a panel, hidden as Set here hides it, between its tab and `after`. */
+  function hiddenRowIn(after: React.ReactNode): HTMLElement {
+    render(
+      <div className="nx-inspector">
+        <button type="button" role="tab" aria-selected="true">
+          Style
+        </button>
+        <button type="button" role="tab" aria-selected="false">
+          Layout
+        </button>
+        <button type="button">Before the row</button>
+        <div hidden>
+          <AppliedStyleRow
+            name="Hero"
+            swatch={undefined}
+            open
+            onOpenChange={() => {}}
+          >
+            <button type="button">Hero tile</button>
+          </AppliedStyleRow>
+          <button type="button">Hidden beside the row</button>
+        </div>
+        {after}
+      </div>
+    );
+    const card = screen.getByRole("button", {
+      name: "Hero tile",
+      hidden: true,
+    });
+    act(() => card.focus());
+    act(() => closeFocus?.(undispatched()));
+    return document.activeElement as HTMLElement;
+  }
+
+  it("goes to the first control drawn after the row, skipping hidden ones", () => {
+    const focused = hiddenRowIn(
+      <>
+        <div hidden>
+          <button type="button">Hidden after the row</button>
+        </div>
+        <button type="button">Next control</button>
+        <button type="button">Later control</button>
+      </>
+    );
+    expect(focused).toBe(screen.getByRole("button", { name: "Next control" }));
+  });
+
+  it("goes to the panel's chosen tab when no control is drawn after the row", () => {
+    const focused = hiddenRowIn(null);
+    expect(focused).toBe(screen.getByRole("tab", { name: "Style" }));
+  });
+});
