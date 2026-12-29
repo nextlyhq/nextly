@@ -25,6 +25,7 @@ import {
   type TestNextly,
 } from "@nextlyhq/plugin-sdk/testing";
 import { buildClaims, signAccessToken } from "nextly/auth";
+import { defineCollection, defineSingle, text } from "nextly/config";
 import { createDynamicHandlers } from "nextly/runtime";
 import { expect, vi } from "vitest";
 
@@ -56,6 +57,30 @@ export const CHALLENGE: string = createHash("sha256")
   .digest("base64url");
 
 const CSRF = "c".repeat(64);
+
+/** What the site holds: what a person may let an app into. */
+const CONTENT = {
+  collections: ["posts", "pages"].map(slug =>
+    defineCollection({
+      slug,
+      labels: { singular: slug, plural: `All ${slug}` },
+      fields: [text({ name: "title" })],
+    })
+  ),
+  singles: [
+    defineSingle({
+      slug: "homepage",
+      label: { singular: "Home page" },
+      fields: [text({ name: "title" })],
+    }),
+  ],
+};
+
+/** The least a person can allow: to read one collection. */
+export const READ_POSTS: { level: "read"; collections: string[] } = {
+  level: "read",
+  collections: ["posts"],
+};
 
 /** How a caller authenticates: headers to add to a request. */
 export type Credential = Record<string, string>;
@@ -108,6 +133,8 @@ class WatchedRecorder implements ConnectionRecorder {
   ended: ConnectionRecorder["ended"] = (ctx, connectionId, blockId) =>
     connectionRecorder.ended(ctx, connectionId, blockId);
 
+  lastShown: ConnectionRecorder["lastShown"] = (ctx, userId, clientId) =>
+    connectionRecorder.lastShown(ctx, userId, clientId);
   connectionsUnder: ConnectionRecorder["connectionsUnder"] = (ctx, blockId) =>
     connectionRecorder.connectionsUnder(ctx, blockId);
 
@@ -208,6 +235,7 @@ export async function bootSignIn(
   let captured: PluginContext | undefined;
   const handle = await createTestNextly({
     dialect,
+    ...CONTENT,
     pluginConsent: { rawSql: [], aiAppPasses: [PLUGIN] },
     plugins: [
       {
@@ -253,21 +281,24 @@ interface PeopleApi {
 }
 
 /**
- * Another signed-in person, in a role of their own. It may read the settings,
- * since a role holds something, and nothing about AI apps unless `holding`
- * says so.
+ * Another signed-in person, in a role of their own that holds the permissions
+ * `holding` names: to read the posts, unless it says otherwise.
  */
 export async function anotherPerson(
   install: SignInInstall,
   who = "second",
-  holding = "read-settings"
+  holding: readonly string[] = ["read-posts"]
 ): Promise<{ readonly id: string; readonly credential: Credential }> {
   const api = install.handle.nextly as unknown as PeopleApi;
+  const permissionIds: string[] = [];
+  for (const slug of holding) {
+    permissionIds.push(await permissionId(install.handle, slug));
+  }
   const role = await api.roles.create({
     data: {
       name: `Role of ${who}`,
       slug: `role-of-${who}`,
-      permissionIds: [await permissionId(install.handle, holding)],
+      permissionIds,
     },
   });
   const created = await api.users.create({
@@ -405,7 +436,7 @@ export async function decide(
 export async function allow(
   install: SignInInstall,
   handle: string,
-  ceiling: Record<string, unknown> = { level: "read" },
+  ceiling: Record<string, unknown> = READ_POSTS,
   credential: Credential = install.owner
 ): Promise<Answer> {
   const shown = await look(install, handle, credential);

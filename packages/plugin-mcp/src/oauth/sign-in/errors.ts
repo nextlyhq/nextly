@@ -11,6 +11,8 @@ import { NextlyError } from "@nextlyhq/plugin-sdk";
 /** The codes. */
 export type SignInErrorCode =
   | "MCP_SIGN_IN_EXPIRED"
+  | "MCP_SIGN_IN_USED"
+  | "MCP_SIGN_IN_NOT_ALLOWED"
   | "MCP_SIGN_IN_APP_UNKNOWN"
   | "MCP_SIGN_IN_APP_BLOCKED"
   | "MCP_SIGN_IN_TRY_AGAIN"
@@ -18,15 +20,23 @@ export type SignInErrorCode =
   | "MCP_SIGN_IN_RETURN_REFUSED"
   | "MCP_SIGN_IN_DETAILS_CHANGED"
   | "MCP_SIGN_IN_LEVEL_NOT_OFFERED"
+  | "MCP_SIGN_IN_CONTENT_NOT_OFFERED"
   | "MCP_SIGN_IN_CLOSED";
 
 /** Each code's status and message. */
 const CODES: Readonly<Record<SignInErrorCode, readonly [number, string]>> = {
-  /** Used, run out, never made, or another person's: told apart to nobody. */
+  /** Run out, never made, or another person's: told apart to nobody. */
   MCP_SIGN_IN_EXPIRED: [
     410,
     "This request has expired. Start again from the app.",
   ],
+  /** Told only to the person who answered it. */
+  MCP_SIGN_IN_USED: [
+    410,
+    "You already answered this request. Start again from the app.",
+  ],
+  /** The app isn't checked before this, so nothing here can name it. */
+  MCP_SIGN_IN_NOT_ALLOWED: [403, "You can't connect AI apps to this site."],
   MCP_SIGN_IN_APP_UNKNOWN: [
     400,
     "This site doesn't know the app. Someone who manages AI access can add it.",
@@ -56,6 +66,10 @@ const CODES: Readonly<Record<SignInErrorCode, readonly [number, string]>> = {
   MCP_SIGN_IN_LEVEL_NOT_OFFERED: [
     403,
     "On this site you can't give an app that much access.",
+  ],
+  MCP_SIGN_IN_CONTENT_NOT_OFFERED: [
+    409,
+    "What you can read has changed. Look at it again before you decide.",
   ],
   /** `data.reason` says `off` or `paused`. */
   MCP_SIGN_IN_CLOSED: [403, "AI apps can't connect right now."],
