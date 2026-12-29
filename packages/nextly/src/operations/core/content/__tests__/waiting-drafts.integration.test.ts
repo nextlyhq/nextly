@@ -2,20 +2,21 @@
  * What `content.get` and `content.list` say of an entry whose published words have a draft
  * waiting beside them, and which words the revision they give belongs to.
  *
- * - a read that doesn't show the draft gives no revision, and says that a draft is waiting;
+ * - a read that could show the draft and doesn't gives no revision, and says that one is waiting;
  * - with `draft` a person who may change the entry is shown the draft and its revision, and a save
- *   made with it keeps what the draft held; one who may not is shown the entry without it, with no
- *   revision, and told why;
+ *   made with it keeps what the draft held;
+ * - somebody the read by ID shows no draft gets the whole answer they get where none is waiting:
+ *   without the right to change or publish, limited to a filter, by a key without that right, and
+ *   without an account; in `get` and `list`, with `draft` and without;
+ * - an entry is read a second time only where a draft is waiting;
  * - with no draft waiting, or one waiting in another language only, the revision is there;
  * - a draft saved while the entry is read costs that read its revision;
  * - a list marks those entries alone, on every page, whatever fields were asked for;
  * - a field kept from the person stays kept in the draft.
- *
- * What separates a correct read from a plausible broken one: an entry's version counts its draft's
- * saves too, so a revision beside words that don't have them looks as right as any other.
  */
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
+import { recordStatements } from "../../../../__tests__/helpers/record-statements";
 import { perLanguageStorageSuite } from "../../../../__tests__/storage-layout";
 import { adapterOf } from "../../../../cli/__tests__/helpers/local-people";
 import { Nextly } from "../../../../direct-api/nextly";
@@ -29,6 +30,7 @@ import { LISTED_WITHOUT_DRAFTS } from "../waiting-drafts";
 import {
   BANNER,
   contentSite,
+  LETTERS,
   made,
   NEWS,
   POSTS,
@@ -40,7 +42,19 @@ import {
 // Changes kept by part, as every installation keeps them.
 perLanguageStorageSuite();
 
-const [list] = CONTENT_OPERATIONS;
+const [list, one] = CONTENT_OPERATIONS;
+const PLAIN = { color: false, again: ["news", "list"] };
+/** The lines each prints on a terminal. */
+const listLines = (output: ListOutput) =>
+  (list.text as (output: ListOutput, style: object) => readonly string[])(
+    output,
+    PLAIN
+  );
+const getLines = (output: ContentItem) =>
+  (one.text as (output: ContentItem, style: object) => readonly string[])(
+    output,
+    PLAIN
+  );
 
 describe.each(getConfiguredTestDialects())(
   "reading an entry with a draft waiting (%s)",
@@ -114,6 +128,69 @@ describe.each(getConfiguredTestDialects())(
       return id;
     }
 
+    /** What `read` answers where the site finds no draft waiting. */
+    async function asIfNoneWaited<T>(read: () => Promise<T>): Promise<T> {
+      const versions = site.t.getService("versionsService");
+      const none = vi
+        .spyOn(versions, "pendingChangeLocales")
+        .mockResolvedValue(new Map());
+      try {
+        const answered = await read();
+        expect(none).toHaveBeenCalled();
+        return answered;
+      } finally {
+        none.mockRestore();
+      }
+    }
+
+    /**
+     * Every answer `reader` gets of the entry is the same before `change` leaves a draft waiting
+     * and after it, `_rev` compared by where it stands; and `_rev` too is what the reader gets
+     * where the site finds no draft.
+     */
+    async function answersAlike(
+      reader: Reader,
+      collection: string,
+      id: string,
+      change: () => Promise<void>
+    ): Promise<void> {
+      const one = { collection, id };
+      const where = JSON.stringify({ id: { equals: id } });
+      const answers = async () => ({
+        gotten: await get(reader, one),
+        drafted: await get(reader, { ...one, draft: true }),
+        chosen: await get(reader, { ...one, fields: ["title", "_rev"] }),
+        listed: await listed(reader, { collection, where }),
+      });
+      const before = await answers();
+      expect(before.gotten._rev).toEqual(expect.any(String));
+      await change();
+      expect(
+        await site.t.nextly.findByID({
+          collection,
+          id,
+          draft: true,
+          status: "all",
+        })
+      ).toMatchObject({ _isWorkingDraft: true });
+      const after = await answers();
+      expect(after).toEqual(await asIfNoneWaited(answers));
+      const text = (given: typeof before) =>
+        JSON.stringify(given).replaceAll(
+          JSON.stringify(given.gotten._rev),
+          '"rev"'
+        );
+      expect(text(after)).toBe(text(before));
+      expect(after.gotten).not.toHaveProperty("_draft");
+      expect(after.listed).not.toHaveProperty("_note");
+      const lines = (given: typeof before) => [
+        ...getLines(given.gotten).filter(line => !line.startsWith("_rev")),
+        ...getLines(given.drafted).filter(line => !line.startsWith("_rev")),
+        ...listLines(given.listed),
+      ];
+      expect(lines(after)).toEqual(lines(before));
+    }
+
     describe.each([
       [
         "this machine",
@@ -124,7 +201,7 @@ describe.each(getConfiguredTestDialects())(
       it("gives the revision of the words it shows, and none where a draft is waiting", async () => {
         const id = await published("Spring");
         const asked = { collection: NEWS, id };
-        for (const who of ["ada", "ed", "vi"] as const) {
+        for (const who of ["ada", "ed"] as const) {
           const before = await get(await as(who), asked);
           expect(before).toMatchObject({ title: "Spring" });
           expect(before._rev).toEqual(expect.any(String));
@@ -132,7 +209,7 @@ describe.each(getConfiguredTestDialects())(
           expect(before).not.toHaveProperty("_note");
         }
         await changed(id, { title: "Spring, changed" });
-        for (const who of ["ada", "ed", "vi"] as const) {
+        for (const who of ["ada", "ed"] as const) {
           for (const status of [undefined, "published", "all"]) {
             const now = await get(await as(who), {
               ...asked,
@@ -188,18 +265,11 @@ describe.each(getConfiguredTestDialects())(
         ).toMatchObject({ title: "Summer", stars: 1 });
       });
 
-      it("shows someone who may not change it the entry without its draft, and why no revision", async () => {
+      it("answers somebody who can't be shown it as where none is waiting", async () => {
         const id = await published("Autumn");
-        await changed(id, { title: "Autumn, changed" });
-        const shown = await get(await as("vi"), {
-          collection: NEWS,
-          id,
-          draft: true,
-        });
-        expect(shown).toMatchObject({ title: "Autumn", _draft: "waiting" });
-        expect(shown).not.toHaveProperty("_rev");
-        expect(shown._note).toMatch(/you may not see it.*No revision/);
-        expect(JSON.stringify(shown)).not.toContain("Autumn, changed");
+        await answersAlike(await as("vi"), NEWS, id, () =>
+          changed(id, { title: "Autumn, changed" })
+        );
       });
 
       it("does the same for a Single", async () => {
@@ -215,11 +285,9 @@ describe.each(getConfiguredTestDialects())(
           _rev: expect.any(String),
         });
         await save({ headline: "Closed" });
-        for (const who of ["ed", "vi"] as const) {
-          const now = await get(await as(who), asked);
-          expect(now).toMatchObject({ headline: "Open", _draft: "waiting" });
-          expect(now).not.toHaveProperty("_rev");
-        }
+        const now = await get(await as("ed"), asked);
+        expect(now).toMatchObject({ headline: "Open", _draft: "waiting" });
+        expect(now).not.toHaveProperty("_rev");
         expect(
           await get(await as("ed"), { ...asked, draft: true })
         ).toMatchObject({
@@ -227,10 +295,109 @@ describe.each(getConfiguredTestDialects())(
           _draft: "shown",
           _rev: expect.any(String),
         });
-        const withheld = await get(await as("vi"), { ...asked, draft: true });
-        expect(withheld).toMatchObject({ headline: "Open", _draft: "waiting" });
-        expect(withheld).not.toHaveProperty("_rev");
+        expect(
+          await get(await as("ed"), {
+            ...asked,
+            draft: true,
+            fields: ["headline"],
+          })
+        ).toEqual({
+          headline: "Closed",
+          _draft: "shown",
+          _note: expect.any(String),
+        });
+        const viewer = await as("vi");
+        const unmarked = () =>
+          Promise.all([
+            get(viewer, asked),
+            get(viewer, { ...asked, draft: true }),
+          ]);
+        const withDraft = await unmarked();
+        expect(withDraft[0]).toMatchObject({
+          headline: "Open",
+          _rev: expect.any(String),
+        });
+        expect(withDraft).toEqual(await asIfNoneWaited(unmarked));
       });
+    });
+
+    /** A published letter of `author`'s, and what leaves a draft of it waiting. */
+    async function letter(author: string) {
+      const id = await made(site, LETTERS, {
+        title: "Letter",
+        author,
+        status: "published",
+      });
+      const change = async () => {
+        await site.t.nextly.update({
+          collection: LETTERS,
+          id,
+          data: { title: "Letter, changed", _overwrite: true },
+        });
+      };
+      return { id, change };
+    }
+
+    it("answers a reader limited to a filter as where none is waiting, whatever they may change", async () => {
+      const { id, change } = await letter("ed");
+      await answersAlike(site.local("ed"), LETTERS, id, change);
+    });
+
+    it("answers a visitor as where none is waiting", async () => {
+      const { id, change } = await letter("ed");
+      const visitor: Reader = {
+        ...site.local("vi"),
+        site: {
+          forAccess: () => ({ nextly: new Nextly({ overrideAccess: false }) }),
+        },
+      };
+      await answersAlike(visitor, LETTERS, id, change);
+    });
+
+    it("tells a key of the draft by the key's own rights, not its owner's", async () => {
+      const keyed = (name: string, ...rights: string[]) =>
+        site.key(
+          name,
+          rights.map((right): [string, string] => [right, NEWS])
+        );
+      const id = await published("Winter");
+      await answersAlike(await keyed("reads-news", "read"), NEWS, id, () =>
+        changed(id, { title: "Winter, changed" })
+      );
+      for (const right of ["update", "publish"]) {
+        const key = await keyed(`${right}s-news`, "read", right);
+        const told = await get(key, { collection: NEWS, id });
+        expect(told).toMatchObject({ title: "Winter", _draft: "waiting" });
+        expect(told).not.toHaveProperty("_rev");
+        expect(
+          await get(key, { collection: NEWS, id, draft: true })
+        ).toMatchObject({ title: "Winter, changed", _draft: "shown" });
+      }
+    });
+
+    it("reads an entry once where no draft is waiting, and asks one thing more", async () => {
+      const id = await published("Counted");
+      const asked = { collection: NEWS, id };
+      const reader = site.local("ed");
+      const counted = async (run: () => Promise<unknown>) => {
+        // The first run fills what is kept between reads.
+        await run();
+        const recorder = await recordStatements(adapterOf(site.t), dialect);
+        try {
+          await run();
+          return recorder.statements.length;
+        } finally {
+          recorder.uninstall();
+        }
+      };
+      const plain = await counted(() =>
+        asIfNoneWaited(() => get(reader, asked))
+      );
+      expect(await counted(() => get(reader, asked))).toBe(plain + 1);
+      await changed(id, { title: "Counted, changed" });
+      expect(await counted(() => get(reader, asked))).toBeGreaterThan(
+        plain + 1
+      );
     });
 
     it("says so where a draft was asked for and none is waiting", async () => {
@@ -241,7 +408,7 @@ describe.each(getConfiguredTestDialects())(
         title: "Alone",
         status: "published",
         _draft: "none",
-        _note: expect.stringContaining("No later changes are waiting"),
+        _note: expect.stringContaining("There is no draft to show"),
         _rev: expect.any(String),
       });
       // One that was never published is its own draft, and is found without a status.
@@ -324,11 +491,11 @@ describe.each(getConfiguredTestDialects())(
       ] as const;
       for (const [operation, call] of reads) {
         const id = await published("Raced");
-        const vi = site.local("vi");
+        const ed = site.local("ed");
         let raced = false;
         // The draft arrives when the entry has been read, and before anything else is asked.
         const forAccess: Reader["site"]["forAccess"] = access => {
-          const { nextly } = vi.site.forAccess(access);
+          const { nextly } = ed.site.forAccess(access);
           const read = async (options: never) => {
             const found = await (
               nextly[call] as (given: never) => Promise<unknown>
@@ -337,10 +504,13 @@ describe.each(getConfiguredTestDialects())(
             raced = true;
             return found;
           };
-          return { nextly: { [call]: read } as unknown as typeof nextly };
+          const findByID = nextly.findByID.bind(nextly);
+          return {
+            nextly: { findByID, [call]: read } as unknown as typeof nextly,
+          };
         };
         const answered = await answer<ContentItem & Partial<ListOutput>>(
-          { ...vi, site: { forAccess } },
+          { ...ed, site: { forAccess } },
           operation,
           {
             collection: NEWS,
@@ -418,7 +588,7 @@ describe.each(getConfiguredTestDialects())(
       await changed(ids[0], { title: "L1, changed" });
       await changed(ids[2], { title: "L3, changed" });
       const where = JSON.stringify({ id: { in: ids } });
-      const vi = site.local("vi");
+      const reader = site.local("ed");
       const asked = { collection: NEWS, where, sort: "title" };
       const states = (items: ContentItem[]) =>
         items.map(item => [item.title, item._draft, "_rev" in item]);
@@ -429,34 +599,32 @@ describe.each(getConfiguredTestDialects())(
         ["L4", undefined, true],
       ];
       for (const input of [{}, { all: true }, { status: "all" }]) {
-        const page = await listed(vi, { ...asked, ...input });
+        const page = await listed(reader, { ...asked, ...input });
         expect(states(page.items)).toEqual(EXPECTED);
         expect(page._note).toBe(LISTED_WITHOUT_DRAFTS);
       }
-      const first = await listed(vi, { ...asked, limit: 2 });
-      const second = await listed(vi, {
+      const first = await listed(reader, { ...asked, limit: 2 });
+      const second = await listed(reader, {
         ...asked,
         limit: 2,
         after: first.meta.next,
       });
       expect(states([...first.items, ...second.items])).toEqual(EXPECTED);
-      expect((await listed(vi, { ...asked, fields: ["title"] })).items).toEqual(
-        [
-          { title: "L1", _draft: "waiting" },
-          { title: "L2" },
-          { title: "L3", _draft: "waiting" },
-          { title: "L4" },
-        ]
-      );
-      const none = await listed(vi, {
+      expect(
+        (await listed(reader, { ...asked, fields: ["title"] })).items
+      ).toEqual([
+        { title: "L1", _draft: "waiting" },
+        { title: "L2" },
+        { title: "L3", _draft: "waiting" },
+        { title: "L4" },
+      ]);
+      const none = await listed(reader, {
         collection: NEWS,
         where: JSON.stringify({ id: { equals: ids[1] } }),
       });
       expect(none).not.toHaveProperty("_note");
 
-      const lines = (
-        list.text as (output: ListOutput, style: object) => readonly string[]
-      )(first, { color: false, again: ["news", "list"] });
+      const lines = listLines(first);
       expect(lines[0]).not.toContain("_draft");
       expect(lines[2]).toContain("published, draft waiting");
       expect(lines[3]).not.toContain("waiting");

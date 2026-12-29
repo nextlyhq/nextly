@@ -10,6 +10,7 @@ import { NextlyError } from "../../errors/nextly-error";
 import type { Door, OperationDefinition, OperationRun } from "../definition";
 import { levelForRun } from "../levels";
 import { assembleOperationList, type OperationListSources } from "../list";
+import { showsWhatTheSiteHolds } from "../start-up-checks";
 
 import { readOperation, settingsSetLike, writeOperation } from "./fixtures";
 
@@ -336,6 +337,46 @@ describe("the doors an operation declares", () => {
     expect(problems).toEqual([
       'Operation "posts.list" from core: it is marked as seen by chat apps but does not run on the chat door',
     ]);
+  });
+
+  it("refuses a read of core's that does not say whether it shows what the site holds, and a mark that is no yes or no", async () => {
+    const { showsSiteData: _mark, ...silent } = readOperation();
+    expect(await refusal({ core: [silent] })).toEqual([
+      'Operation "posts.list" from core: it only reads and does not say whether its answer shows what the site holds (showsSiteData)',
+    ]);
+    expect(
+      await refusal({
+        core: [readOperation({ showsSiteData: "no" as never })],
+      })
+    ).toEqual([
+      'Operation "posts.list" from core: its mark for showing what the site holds is "no", not true or false',
+    ]);
+    // An operation that may write has nothing to say.
+    const { showsSiteData: _none, ...write } = writeOperation();
+    expect(
+      (await assembleOperationList({ core: [write] })).operations
+    ).toHaveLength(1);
+  });
+
+  it("takes a plugin's read that does not say it as one that shows it", async () => {
+    const { showsSiteData: _mark, ...silent } = fromPlugin(
+      readOperation({
+        id: "seo.audit",
+        command: ["seo", "audit"],
+        permission: { kind: "own-data", reason: "Reads only its own data." },
+      })
+    );
+    const { operations } = await assembleOperationList({
+      core: [],
+      plugins: [
+        {
+          name: SEO_PLUGIN,
+          owns: SEO_OWNS,
+          operations: [silent],
+        },
+      ],
+    });
+    expect(operations.map(showsWhatTheSiteHolds)).toEqual([true]);
   });
 });
 

@@ -7,6 +7,10 @@
  *   the environment files, so a slug it takes from `.env` is a command.
  * - A word core or a plugin leads with is theirs, and the collection of that name is reached under
  *   `content`. A command core has runs nothing of the project's.
+ * - What the configuration and a plugin's setup print while they load goes where a run of one of
+ *   core's own content commands sends it: to standard error where a pipe or a file takes standard
+ *   output, which holds the result alone, as text and as one JSON document. At a terminal:
+ *   `render/__tests__/run-rendered.test.ts`.
  * - `NEXTLY_SITE` set only in the project's `.env` names no site for these commands either.
  * - Where the configuration can't be loaded, or `--config` names a file that isn't there, the
  *   message is the one any command that loads it prints, with no stack trace, and the word is
@@ -18,12 +22,17 @@
  * process environment's, and may name a live site; a collection that hides core's command; and a
  * failed load told as its own kind of error, or as the unknown word alone.
  */
-import { rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
-import { configRuns, contentProject } from "./helpers/content-project";
+import {
+  configRuns,
+  contentProject,
+  writeContentConfig,
+} from "./helpers/content-project";
 import { startFixtureSite } from "./helpers/fixture-site";
 import { NEXTLY_RUN_TIMEOUT, runNextly } from "./helpers/run-nextly";
 
@@ -171,6 +180,129 @@ describe("a word that already leads a command", () => {
       const run = await nextly("content", slug, "list", "--help");
       expect(run.status, run.stderr).toBe(0);
       expect(run.stdout).toContain(`Usage: nextly content ${slug} list `);
+    },
+    NEXTLY_RUN_TIMEOUT
+  );
+});
+
+describe("what a project prints as it loads", () => {
+  const PRINTED = ["from the configuration", "from a plugin's setup"];
+
+  beforeEach(() => {
+    writeContentConfig(
+      project,
+      `(console.log(${JSON.stringify(PRINTED[0])}), {
+  collections: [defineCollection({ slug: "posts", fields })],
+  plugins: [
+    definePlugin({
+      name: "@acme/plugin-talks",
+      version: "1.0.0",
+      nextly: ">=0.0.0",
+      setup: config => {
+        process.stdout.write(${JSON.stringify(`${PRINTED[1]}\n`)});
+        return config;
+      },
+    }),
+  ],
+})`
+    );
+  });
+
+  /** Where a run's standard output goes: a pipe, or a file, as `> file` gives it. */
+  type Way = "a pipe" | "a file";
+  const WAYS: Way[] = ["a pipe", "a file"];
+
+  /** `nextly <args>`, with no database, run in `folder`, its standard output `way`. */
+  const run = (
+    args: string[],
+    way: Way = "a pipe",
+    output?: string,
+    folder = project
+  ) =>
+    runNextly(
+      args,
+      folder,
+      {
+        DATABASE_URL: undefined,
+        DB_DIALECT: undefined,
+        NEXTLY_SITE: undefined,
+        NEXTLY_OUTPUT: output,
+        CI: undefined,
+      },
+      NEXTLY_RUN_TIMEOUT,
+      "open",
+      way === "a file" ? join(project, "out.txt") : undefined
+    );
+
+  /** What was printed is on standard error, and none of it on standard output. */
+  function expectKeptOff(ran: Awaited<ReturnType<typeof run>>): void {
+    for (const line of PRINTED) {
+      expect(ran.stderr).toContain(line);
+      expect(ran.stdout).not.toContain(line);
+    }
+  }
+
+  /** Standard output is the one document of `nextly posts list`. */
+  function expectOneDocument(ran: Awaited<ReturnType<typeof run>>): void {
+    expectKeptOff(ran);
+    expect(JSON.parse(ran.stdout)).toMatchObject({
+      operation: "content.list",
+      command: "posts list",
+    });
+  }
+
+  it.each(WAYS)(
+    "leaves %s to the one document --json asks for",
+    async way => {
+      expectOneDocument(await run(["posts", "list", "--json"], way));
+    },
+    NEXTLY_RUN_TIMEOUT
+  );
+
+  it.each(WAYS)(
+    "leaves %s to the result as text, as core's own command does",
+    async way => {
+      const own = await run(["posts", "list"], way);
+      expectKeptOff(own);
+      const cores = await run(
+        ["content", "list", "--collection", "posts"],
+        way
+      );
+      expectKeptOff(cores);
+      // No database is set, so neither has a result to print.
+      expect([own.status, own.stdout]).toEqual([cores.status, cores.stdout]);
+    },
+    2 * NEXTLY_RUN_TIMEOUT
+  );
+
+  it(
+    "leaves standard output to the document NEXTLY_OUTPUT=json asks for, in the environment or the .env of the folder --cwd names",
+    async () => {
+      expectOneDocument(await run(["posts", "list"], "a pipe", "json"));
+      const elsewhere = mkdtempSync(join(tmpdir(), "nextly-elsewhere-"));
+      try {
+        writeFileSync(join(project, ".env"), "NEXTLY_OUTPUT=json\n");
+        expectOneDocument(
+          await run(
+            ["--cwd", project, "posts", "list"],
+            "a pipe",
+            undefined,
+            elsewhere
+          )
+        );
+      } finally {
+        rmSync(elsewhere, { recursive: true, force: true });
+      }
+    },
+    2 * NEXTLY_RUN_TIMEOUT
+  );
+
+  it(
+    "stays out of a collection's help",
+    async () => {
+      const help = await run(["posts", "--help"], "a file");
+      expectKeptOff(help);
+      expect(help.stdout.startsWith("Usage: nextly posts ")).toBe(true);
     },
     NEXTLY_RUN_TIMEOUT
   );

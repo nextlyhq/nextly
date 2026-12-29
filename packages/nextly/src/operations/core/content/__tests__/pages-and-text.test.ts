@@ -4,7 +4,9 @@
  *
  * Stored text is anyone's. A title that holds an escape sequence would move the cursor, recolour
  * or hide what a terminal shows, and one that holds a newline would read as another row or field,
- * so what is asserted is that no such character is printed and that the words still are.
+ * so what is asserted is that no such character is printed and that the words still are. A mark
+ * that turns the direction of text shows a title as another one, so none is printed either, while
+ * the marks ordinary Arabic and Hebrew text holds stay where they are.
  */
 import { describe, expect, it } from "vitest";
 
@@ -184,6 +186,41 @@ describe("one entry as text", () => {
     for (const line of lines) expect(line).not.toMatch(CONTROLS);
     expect(lines.filter(line => line.startsWith("id:"))).toEqual(["id: 1"]);
     expect(lines).toContain("  id: forged");
+  });
+});
+
+describe("text that turns its direction", () => {
+  // Each embedding, override and isolate there is, and what ends each.
+  const TURNS = "\u202a\u202b\u202c\u202d\u202e\u2066\u2067\u2068\u2069";
+  const TURNED = `Menu \u202egnp.exe\u202c${TURNS} \u2067end\u2069`;
+  const AS_WRITTEN = "Menu gnp.exe end";
+  // An Arabic title, with the marks such text uses around a number and a Latin word.
+  const ARABIC = "\u200fقائمة الطعام 2026\u061c (Menu\u200e)";
+
+  it("is printed without the marks, in a list, an entry, an object and Markdown", () => {
+    const lines = listText(page([{ id: "1", title: TURNED }]));
+    expect(lines[2]).toBe(`1   ${AS_WRITTEN}`);
+    expect(
+      itemLines({
+        title: TURNED,
+        seo: { note: TURNED },
+        body: `## ${TURNED}\n\n${TURNED}`,
+      })
+    ).toEqual([
+      `title: ${AS_WRITTEN}`,
+      `seo: {"note":"${AS_WRITTEN}"}`,
+      "body:",
+      `  ## ${AS_WRITTEN}`,
+      "",
+      `  ${AS_WRITTEN}`,
+    ]);
+  });
+
+  it("is left exactly as it is in an ordinary Arabic title", () => {
+    expect(listText(page([{ id: "1", title: ARABIC }]))[2]).toBe(
+      `1   ${ARABIC}`
+    );
+    expect(itemLines({ title: ARABIC })).toEqual([`title: ${ARABIC}`]);
   });
 });
 

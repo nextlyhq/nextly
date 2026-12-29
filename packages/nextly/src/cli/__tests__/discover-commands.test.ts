@@ -391,11 +391,61 @@ describe("nextly info", () => {
         Target           ● local · <project>/data/nextly.db · SQLite (test; DATABASE_URL from the process environment)
         Plugins          @acme/plugin-notes
         Content          2 collections, 1 Single
+        Coding tools     none set up by Nextly
         "
       `);
       expect(info.changed).toEqual(info.before);
       expect(info.opened).toEqual([]);
       expect(existsSync(join(project, "data", "nextly.db"))).toBe(false);
+    },
+    NEXTLY_RUN_TIMEOUT
+  );
+
+  it(
+    "reports the version the coding tools' Nextly server starts, and says when it isn't the project's",
+    async () => {
+      const record = join(project, ".nextly-agents.json");
+      const pinning = (version: string) =>
+        writeFileSync(
+          record,
+          JSON.stringify({
+            version: 1,
+            pinned: { ".mcp.json": version },
+            files: { ".mcp.json": { mcpServers: ["nextly"] } },
+          })
+        );
+      try {
+        pinning("0.0.0-older");
+        const text = await run(["info"], project, SQLITE);
+        const json = await run(["info", "--json"], project, SQLITE);
+        expect(text.status, text.stderr).toBe(0);
+        const { result } = JSON.parse(json.stdout) as {
+          result: {
+            nextly: { version: string };
+            codingTools: unknown;
+          };
+        };
+        expect(result.codingTools).toEqual({
+          server: "0.0.0-older",
+          matches: false,
+        });
+        expect(text.stdout).toContain(
+          `Coding tools     Your coding tools' Nextly server is set to 0.0.0-older, but this project has ${result.nextly.version}. Run \`npx --no nextly agents setup --refresh\`.`
+        );
+
+        // Set to the project's own version: its version, and nothing more to say.
+        pinning(result.nextly.version);
+        const matched = await run(["info"], project, SQLITE);
+        expect(matched.stdout).toMatch(
+          new RegExp(
+            `^Coding tools +Nextly server ${result.nextly.version.replace(/\./g, "\\.")}$`,
+            "m"
+          )
+        );
+        expect(matched.stdout).not.toContain("is set to");
+      } finally {
+        rmSync(record, { force: true });
+      }
     },
     NEXTLY_RUN_TIMEOUT
   );
@@ -490,7 +540,7 @@ describe("a bare nextly", () => {
 
         Content
           authors                          get | list | describe
-          content                          Read the entries of a collection, or a Single (experimental)
+          content                          Read the entries of a collection or a Single, and see its fields (experimental)
           posts                            get | list | describe
           site-settings                    get | describe
 
@@ -523,7 +573,7 @@ describe("a bare nextly", () => {
         "No Nextly project in <empty>: core's commands only. Content and plugin commands appear inside a project.
 
         Content
-          content                          Read the entries of a collection, or a Single (experimental)
+          content                          Read the entries of a collection or a Single, and see its fields (experimental)
 
         Core
           commands                         List every command, show one in full, or find commands by words

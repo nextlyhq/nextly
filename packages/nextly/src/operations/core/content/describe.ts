@@ -41,35 +41,54 @@ const NO_ENTRY = "00000000-0000-0000-0000-000000000000";
 
 type Handle = OperationSite["nextly"];
 
+/** Puts a question that uses every one of `names` to the list. */
+type Ask = (names: readonly string[]) => Promise<unknown>;
+
+/** Where the list's refusal of `names` says it is, or undefined where the list takes them all. */
+async function refusedPaths(
+  names: readonly string[],
+  ask: Ask
+): Promise<readonly string[] | undefined> {
+  try {
+    await ask(names);
+    return undefined;
+  } catch (error) {
+    const problems = queryRefusalProblems(error);
+    if (problems === undefined) throw error;
+    return problems.map(({ path }) => path);
+  }
+}
+
 /** The names of `names` the list refuses, as `ask` puts them to it, by where the refusal says they are. */
 async function refusedOf(
   names: readonly string[],
-  ask: (names: readonly string[]) => Promise<unknown>
-): Promise<ReadonlySet<string>> {
-  const refused = new Set<string>();
+  ask: Ask
+): Promise<readonly string[]> {
+  const refused: string[] = [];
   let left = names;
   while (left.length > 0) {
-    try {
-      await ask(left);
-      return refused;
-    } catch (error) {
-      const paths = queryRefusalProblems(error)?.map(({ path }) => path);
-      if (paths === undefined) throw error;
-      const named = left.filter(name =>
-        paths.some(path => path === name || path.endsWith(`.${name}`))
-      );
-      // A refusal that names none of them: each is asked on its own, and one alone is the one.
-      if (named.length === 0) {
-        if (left.length === 1) return new Set([...refused, ...left]);
-        for (const name of left) {
-          for (const each of await refusedOf([name], ask)) refused.add(each);
-        }
-        return refused;
-      }
-      for (const name of named) refused.add(name);
-      left = left.filter(name => !refused.has(name));
+    const paths = await refusedPaths(left, ask);
+    if (paths === undefined) break;
+    const isNamed = (name: string): boolean =>
+      paths.some(path => path === name || path.endsWith(`.${name}`));
+    const named = left.filter(isNamed);
+    if (named.length === 0) {
+      return [...refused, ...(await eachRefused(left, ask))];
     }
+    refused.push(...named);
+    left = left.filter(name => !isNamed(name));
   }
+  return refused;
+}
+
+/** The names of `names` refused where the refusal names none: each is asked on its own, and one alone is the one. */
+async function eachRefused(
+  names: readonly string[],
+  ask: Ask
+): Promise<readonly string[]> {
+  if (names.length === 1) return names;
+  const refused: string[] = [];
+  for (const name of names) refused.push(...(await refusedOf([name], ask)));
   return refused;
 }
 
@@ -107,8 +126,8 @@ async function listTakes(
       })
     );
     for (const name of names) {
-      if (!unfiltered.has(name)) filter.add(name);
-      if (!unsorted.has(name)) sort.add(name);
+      if (!unfiltered.includes(name)) filter.add(name);
+      if (!unsorted.includes(name)) sort.add(name);
     }
   }
   return { filter, sort };

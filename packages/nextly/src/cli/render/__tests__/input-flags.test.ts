@@ -61,7 +61,12 @@ const CREATE = op(
 );
 const LIST = op(
   ["widgets", "list"],
-  z.object({ limit: z.number().optional(), fields: z.array(z.string()) })
+  z.object({
+    limit: z.number().optional(),
+    after: z.string().optional(),
+    all: z.boolean().optional(),
+    fields: z.array(z.string()),
+  })
 );
 const SYNC = op(["widgets", "sync"], z.object({}));
 const IMPORT = op(["widgets", "import"], OPAQUE);
@@ -110,6 +115,17 @@ describe("a built command's input flags", () => {
       o => o.long === "--title"
     );
     expect(title?.description).toBe(INPUT_FLAG_HELP.field("title"));
+  });
+
+  it("are a list's own flags only where its input takes them", () => {
+    const { program } = built([
+      op(["widgets", "list"], z.object({ limit: z.number().optional() })),
+    ]);
+    expect(flagsOf(at(program, ["widgets", "list"]))).toEqual([
+      "--json",
+      "--limit",
+      "--data",
+    ]);
   });
 
   it("leave a shared flag its own meaning, the field taken from it", () => {

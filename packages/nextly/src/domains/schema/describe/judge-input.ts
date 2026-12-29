@@ -24,7 +24,6 @@ import {
   withRuleLanguage,
 } from "../../../auth/access/rule-language";
 import { isVirtualField } from "../../../collections/fields/virtual";
-import type { ReadableField } from "../../../runtime/routing/binding-field-shapes";
 import { detachData } from "../../../shared/lib/detach";
 import {
   NOT_AN_ENTRY_WRITE,
@@ -45,6 +44,7 @@ import {
   type Asked,
   type DescribedField,
   type Level,
+  type Told,
 } from "./describe-source";
 
 type Item = Record<string, unknown>;
@@ -239,7 +239,7 @@ function problem(
 
 /** What was given under `each`, judged and completed: undefined where it can't be used at all. */
 async function judgedValue(
-  each: ReadableField,
+  each: Told,
   given: unknown,
   held: Held,
   place: Place,

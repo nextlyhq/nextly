@@ -1,85 +1,65 @@
 /**
- * Which of core's operations may be a tool of an agent's, over the whole list.
+ * Core's one rule for which operations a door serves to agents as tools (`nextly/agent-tools`):
+ * an operation marked for agents, run on the door, and with no secret input. `nextly mcp`'s
+ * server and `nextly agents setup` both read it; each one's own test holds that it asks this rule.
  *
- * An operation is one only while it is marked for agents, which takes the chat
- * door. The two kinds that run without access checks, upkeep of the database
- * (`maintenance`) and work on the project's files (`project`), are never
- * marked, and a declaration of one that were would stop the list from being
- * assembled, so no change of a mark alone can make one a tool.
+ * What separates the rule from a plausible broken one: serving an operation not marked for agents,
+ * one that doesn't run on the door, or one that reads a secret; or refusing one whose secret-input
+ * list is present but empty.
+ *
+ * And the highest level a run of an operation can reach, which its tool's hints and the coding
+ * tools' rules follow. What separates it: a raise rule left out, the last rule taken for the
+ * highest, or a rule naming a lower level lowering the answer.
  */
 import { describe, expect, it } from "vitest";
 
-import { CORE_OPERATIONS } from "../core";
-import type { OperationDefinition } from "../definition";
-import {
-  operationListProblems,
-  OPERATIONS_WITHOUT_PERMISSION,
-} from "../start-up-checks";
+import { highestLevel, servedOnDoor } from "../agent-tools";
 
-import { readOperation } from "./fixtures";
+/** Marked for agents, on this machine's door and a site's, with no secret input. */
+const MARKED = {
+  chatExposed: true,
+  doors: ["local", "site"] as const,
+};
 
-const OPERATIONS: readonly OperationDefinition[] = CORE_OPERATIONS;
-
-const UNCHECKED = OPERATIONS.filter(
-  ({ permission }) =>
-    permission.kind === "maintenance" || permission.kind === "project"
-);
-
-describe("the operations an agent can be served", () => {
-  it("holds each one marked for agents to a check of what the person may do", () => {
-    const marked = OPERATIONS.filter(op => op.chatExposed === true);
-    // The control: the two reads of content are marked.
-    expect(marked.map(op => op.id)).toEqual(
-      expect.arrayContaining(["content.get", "content.list"])
-    );
-    expect(marked.filter(op => UNCHECKED.includes(op))).toEqual([]);
+describe("which operations a door serves to agents", () => {
+  it("serves an operation marked for agents on each door it runs on", () => {
+    expect(servedOnDoor(MARKED, "local")).toBe(true);
+    expect(servedOnDoor(MARKED, "site")).toBe(true);
+    expect(servedOnDoor({ ...MARKED, secretInputs: [] }, "local")).toBe(true);
   });
 
-  it("has only core's fixed set of operations that run without access checks", () => {
-    expect(
-      UNCHECKED.filter(
-        op => !Object.hasOwn(OPERATIONS_WITHOUT_PERMISSION, op.id)
-      )
-    ).toEqual([]);
-    // The controls: some are in the list, and the set holds both kinds.
-    expect(UNCHECKED.length).toBeGreaterThan(0);
-    expect(new Set(Object.values(OPERATIONS_WITHOUT_PERMISSION))).toEqual(
-      new Set(["maintenance", "project"])
+  it("serves none not marked for agents, none on a door it doesn't run on, and none that reads a secret", () => {
+    expect(servedOnDoor({ ...MARKED, chatExposed: false }, "local")).toBe(
+      false
     );
+    expect(servedOnDoor<string>(MARKED, "chat")).toBe(false);
+    expect(
+      servedOnDoor({ ...MARKED, secretInputs: [{ field: "key" }] }, "local")
+    ).toBe(false);
+  });
+});
+
+describe("the highest level a run can reach", () => {
+  it("is the declared level where no rule raises it", () => {
+    expect(highestLevel({ level: "read" })).toBe("read");
+    expect(highestLevel({ level: "change", raise: [] })).toBe("change");
   });
 
-  // The whole set, one not yet in the list as it could be declared.
-  it.each(
-    Object.entries(OPERATIONS_WITHOUT_PERMISSION).map(
-      ([id, kind]) =>
-        [
-          id,
-          OPERATIONS.find(op => op.id === id) ??
-            readOperation({
-              id,
-              command: id.split("."),
-              doors: ["local"],
-              permission: { kind, reason: "Runs without access checks." },
-            }),
-        ] as const
-    )
-  )("never lets %s be marked, on the chat door or off it", async (id, op) => {
-    const problemsOf = (change: Partial<OperationDefinition>) =>
-      operationListProblems([
-        { source: { kind: "core" }, operations: [{ ...op, ...change }] },
-      ]);
-    const { kind } = op.permission;
-    expect(await problemsOf({ chatExposed: true })).toEqual([
-      `Operation "${id}" from core: it is marked as seen by chat apps but does not run on the chat door`,
-    ]);
+  it("is the highest any raise rule names, in whatever order they stand", () => {
     expect(
-      await problemsOf({ chatExposed: true, doors: [...op.doors, "chat"] })
-    ).toEqual([
-      expect.stringMatching(
-        new RegExp(`a ${kind} operation runs only on .*, not chat$`)
-      ),
-    ]);
-    // The control: as it is declared, nothing is wrong with it.
-    expect(await problemsOf({})).toEqual([]);
+      highestLevel({
+        level: "read",
+        raise: [{ level: "change" }, { level: "draft" }],
+      })
+    ).toBe("change");
+    expect(
+      highestLevel({ level: "change", raise: [{ level: "critical" }] })
+    ).toBe("critical");
+  });
+
+  it("is never lowered by a rule naming a lower level", () => {
+    expect(highestLevel({ level: "change", raise: [{ level: "read" }] })).toBe(
+      "change"
+    );
   });
 });

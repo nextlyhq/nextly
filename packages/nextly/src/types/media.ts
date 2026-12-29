@@ -75,6 +75,10 @@ export const UploadMediaInputSchema = z.object({
   // The alt text the caller gave, stored on the new row. Without it here the
   // insert had nothing to write and every upload's alt text was dropped.
   altText: z.string().optional(),
+  // The caption and tags the caller gave, stored on the new row in the same
+  // insert as the file, so setting them takes no second write.
+  caption: z.string().optional(),
+  tags: z.array(z.string()).optional(),
   // Optional Content-Disposition to set on the stored object. Forwarded
   // by `LegacyMediaService.uploadMedia` to the storage adapter's
   // `UploadOptions.contentDisposition`. The unified MediaService sets

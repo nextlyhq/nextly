@@ -135,6 +135,12 @@ export type EntityPermissionAction = (typeof ENTITY_PERMISSION_ACTIONS)[number];
  *   too. The trash service then answers them as it does whoever may not read
  *   the collection's deleted entries: an entry to restore, and a collection
  *   named to empty, are not found.
+ * - `review-state`: reads where documents stand in review, as the person or
+ *   the key that asks. What they may see is decided document by document, by
+ *   the workflow service, with the check the admin and the REST API make, so
+ *   a document they may not read, or a collection or Single, is not found,
+ *   exactly as one that doesn't exist. Only core's `workflows.` operations
+ *   may declare it, and only one that changes nothing. Experimental.
  *
  * The kinds without a fixed permission each carry the reason, so a reader of
  * the list sees why no one permission is checked.
@@ -148,7 +154,9 @@ export type OperationPermission =
         | "own-data"
         | "background-run"
         /** @experimental */
-        | "own-approval-requests";
+        | "own-approval-requests"
+        /** @experimental */
+        | "review-state";
       readonly reason: string;
     }
   /** @experimental */
@@ -687,6 +695,20 @@ export interface OperationDefinition<
   readonly level: RiskLevel;
   /** The cases that raise this run's level above `level`. */
   readonly raise?: readonly OperationRaise<SchemaOutput<In>>[];
+  /**
+   * Whether the answer of an operation that only reads shows what the site
+   * holds: content, media, people, settings, or what another operation's run
+   * answered. `false` where it shows only the project's own files and names
+   * from its schema. A coding tool set up with
+   * `nextly agents setup` runs a read marked `false` without asking its
+   * person, and asks before any other.
+   *
+   * Each of core's reads says which. A plugin's read that leaves it out counts
+   * as one that shows it. Not read on an operation that may write.
+   *
+   * @experimental
+   */
+  readonly showsSiteData?: boolean;
   readonly effects: OperationEffects;
   readonly doors: readonly Door[];
   /**

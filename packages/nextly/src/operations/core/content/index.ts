@@ -5,9 +5,9 @@
  *
  * Each needs the read permission on what it names, decided at the run path's access step before
  * anything is read, and reads as the person. Each is marked for agents: the MCP adapter serves
- * them as the tools `find_entries`, `get_entry` and `describe_collection`. What they do is loaded when one runs
- * (`./read`); this module loads with the command line, so it imports only what declaring them
- * takes.
+ * them as the tools `find_entries`, `get_entry` and `describe_collection`. What they do is loaded
+ * when one runs (`./read`, `./describe`); this module loads with the command line, so it imports
+ * only what declaring them takes.
  *
  * @module operations/core/content
  * @experimental
@@ -57,10 +57,12 @@ const contentListOperation = defineOperation({
   aliases: [],
   summary: "List a collection's entries, newest first",
   description:
-    "Lists the entries of one collection you may read, newest first, 20 a page: published ones unless status asks for draft or all. Filters with where (the REST API's JSON filter), orders with sort, answers in one language with locale, and returns only the fields named in fields. Links to other entries are their IDs. Pages with limit (at most 100) and after, and states the total; go on while there is a next cursor, since a page can hold fewer entries than its limit, or none, before the list ends; all follows the pages to at most 1,000 entries. A page over 64 KB ends early, after a whole entry, and says so. An entry added or removed between two pages moves those after it by one. An entry with a draft waiting is listed without the draft's changes, marked _draft: waiting, and without a revision (_rev). Reads only, as you: needs the read permission on the collection. Call content.get with an entry's id for one entry.",
+    "Lists the entries of one collection you may read, newest first, 20 a page: published ones unless status asks for draft or all. Filters with where (the REST API's JSON filter), orders with sort, answers in one language with locale, and returns only the fields named in fields. Links to other entries are their IDs. Pages with limit (at most 100) and after, and states the total; go on while there is a next cursor, since a page can hold fewer entries than its limit, or none, before the list ends; all follows the pages to at most 1,000 entries. A page over 64 KB ends early, after a whole entry, and says so. An entry added or removed between two pages moves those after it by one. An entry whose waiting draft you could read is listed without the draft's changes, marked _draft: waiting, and without a revision (_rev). Each entry with a draft waiting is read once more, so where many have one, a page at a time answers sooner than all. Reads only, as you: needs the read permission on the collection. Call content.get with an entry's id for one entry.",
   input: LIST_INPUT,
   output: LIST_OUTPUT,
   level: "read",
+  // Its answer is what people wrote, so a coding tool asks before it runs this.
+  showsSiteData: true,
   effects: READS,
   doors: ["local", "site", "chat"],
   chatExposed: true,
@@ -114,10 +116,12 @@ const contentGetOperation = defineOperation({
   aliases: [],
   summary: "Show one entry of a collection, or a Single",
   description:
-    "Reads one entry of a collection by its id, or a Single by its name: published unless status asks for draft or all, or the draft that waits to be published with draft. The revision (_rev) given is always the one of the words shown: where a draft is waiting and isn't shown, there is none, and _draft and _note say so. Answers in one language with locale, returns only the fields named in fields, and gives rich text as Markdown with richText. Links to other entries are their IDs. An entry that doesn't exist and one you may not read are answered alike. Reads only, as you: needs the read permission on the collection or Single, and never creates a Single that has no content yet. Call content.list to find an id.",
+    "Reads one entry of a collection by its id, or a Single by its name: published unless status asks for draft or all, or the draft that waits to be published with draft. Where there is a draft you could read and didn't ask for, _draft says waiting and no revision (_rev) is given: the next change builds on the draft, so read that first. Answers in one language with locale, returns only the fields named in fields, and gives rich text as Markdown with richText. Links to other entries are their IDs. An entry that doesn't exist and one you may not read are answered alike. Reads only, as you: needs the read permission on the collection or Single, and never creates a Single that has no content yet. Call content.list to find an id.",
   input: GET_INPUT,
   output: CONTENT_ITEM,
   level: "read",
+  // Its answer is what people wrote, so a coding tool asks before it runs this.
+  showsSiteData: true,
   effects: READS,
   doors: ["local", "site", "chat"],
   chatExposed: true,
@@ -163,6 +167,8 @@ const contentDescribeOperation = defineOperation({
   input: DESCRIBE_INPUT,
   output: DESCRIBE_OUTPUT,
   level: "read",
+  // The fields a site made in its admin are part of what it holds.
+  showsSiteData: true,
   effects: READS,
   doors: ["local", "site", "chat"],
   chatExposed: true,

@@ -10,9 +10,16 @@ import { isMarkerSet, type Env } from "./env-flags.js";
 // Agents may add a version to the name (Claude Code sends
 // `claude-code_2-1-337_agent`), so the part before the first `_` is read too.
 // Then each known agent's own variables, in the order `@vercel/detect-agent`
-// 1.2.7 checks them (read 2026-11-27). A run with an `AI_AGENT` name not on
+// 2.0.2 checks them (read 2026-12-29). A run with an `AI_AGENT` name not on
 // the catalog's fixed list and no known marker is sent as `other`: `AI_AGENT`
 // is free text, and free text never leaves the machine.
+//
+// A marker says that an agent runs this command, not that the command runs in
+// a program that has one. A variable that also stands in a terminal a person
+// types in is no marker alone: it counts only beside a second one that the
+// agent's own runs carry (Cursor, Replit), where that package takes the first
+// alone, or not at all where it is a setting people export (GitHub Copilot's
+// model, permissions and token, and OpenCode's client name).
 
 export interface RunBy {
   run_by: "person" | "agent";
@@ -26,6 +33,9 @@ interface AgentMarker {
   matches(env: Env): boolean;
 }
 
+/** Cursor's agent gives the commands it runs this pager; a person's terminal there keeps its own. */
+const CURSOR_AGENT_PAGER = "head -n 10000 | cat";
+
 const anyOf =
   (...names: string[]) =>
   (env: Env): boolean =>
@@ -33,7 +43,12 @@ const anyOf =
 
 /** Each known agent's own markers, checked in this order after `AI_AGENT`. */
 const AGENT_MARKERS: readonly AgentMarker[] = [
-  { agent: "cursor", matches: anyOf("CURSOR_TRACE_ID") },
+  {
+    agent: "cursor",
+    // The trace ID alone stands in every terminal of the editor.
+    matches: env =>
+      isMarkerSet(env.CURSOR_TRACE_ID) && env.PAGER === CURSOR_AGENT_PAGER,
+  },
   {
     agent: "cursor-cli",
     matches: env =>
@@ -47,7 +62,7 @@ const AGENT_MARKERS: readonly AgentMarker[] = [
   },
   { agent: "antigravity", matches: anyOf("ANTIGRAVITY_AGENT") },
   { agent: "augment-cli", matches: anyOf("AUGMENT_AGENT") },
-  { agent: "opencode", matches: anyOf("OPENCODE", "OPENCODE_CLIENT") },
+  { agent: "opencode", matches: anyOf("OPENCODE") },
   {
     agent: "cowork",
     matches: env =>
@@ -55,15 +70,15 @@ const AGENT_MARKERS: readonly AgentMarker[] = [
       isMarkerSet(env.CLAUDE_CODE_IS_COWORK),
   },
   { agent: "claude", matches: anyOf("CLAUDECODE", "CLAUDE_CODE") },
-  { agent: "replit", matches: anyOf("REPL_ID") },
+  {
+    agent: "replit",
+    // The app's ID alone is set for everything that runs in it, its Shell included.
+    matches: env => isMarkerSet(env.REPL_ID) && env.REPLIT_MODE === "assistant",
+  },
   {
     agent: "github-copilot",
-    // Presence only: the token's value is never read past this check.
-    matches: anyOf(
-      "COPILOT_MODEL",
-      "COPILOT_ALLOW_ALL",
-      "COPILOT_GITHUB_TOKEN"
-    ),
+    // What Copilot CLI sets on the commands it runs.
+    matches: anyOf("COPILOT_CLI", "COPILOT_AGENT_SESSION_ID"),
   },
 ];
 

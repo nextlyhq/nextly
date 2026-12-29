@@ -347,7 +347,10 @@ export function apiKeysNeedSignIn(command: readonly string[]): CliError {
 
 /** What each kind an operation may only be in Nextly's fixed set for declares, as a refusal says it. */
 const UNTRUSTED_KIND_WORDS: Readonly<
-  Record<"background-run" | "own-approval-requests" | "entity", string>
+  Record<
+    "background-run" | "own-approval-requests" | "entity" | "review-state",
+    string
+  >
 > = {
   "background-run":
     "is judged on the background run it reads or steers (background-run), and only Nextly's own jobs operations may",
@@ -355,13 +358,15 @@ const UNTRUSTED_KIND_WORDS: Readonly<
     "is handed the caller's own approval requests (own-approval-requests), and only Nextly's own approvals operations may",
   entity:
     "is judged on the collection or Single its input names (entity), and only Nextly's own content and trash operations may",
+  "review-state":
+    "reads review state as whoever asks (review-state), and only Nextly's own workflows operations may",
 };
 
 /**
  * `command` declares it runs without access checks, is judged on the background run it reads
- * (`background-run`), is handed the caller's own approval requests (`own-approval-requests`), or
- * is judged on the collection or Single its input names (`entity`), and is not in Nextly's fixed
- * set for that kind.
+ * (`background-run`), is handed the caller's own approval requests (`own-approval-requests`), is
+ * judged on the collection or Single its input names (`entity`), or reads review state as whoever
+ * asks (`review-state`), and is not in Nextly's fixed set for that kind.
  */
 export function operationNotTrusted(
   command: readonly string[],
@@ -371,12 +376,14 @@ export function operationNotTrusted(
     | "background-run"
     | "own-approval-requests"
     | "entity"
+    | "review-state"
 ): CliError {
   return new CliError("OPERATION_NOT_TRUSTED", {
     what:
       kind === "background-run" ||
       kind === "own-approval-requests" ||
-      kind === "entity"
+      kind === "entity" ||
+      kind === "review-state"
         ? `\`${commandLine(command)}\` declares that it ${UNTRUSTED_KIND_WORDS[kind]}. Nothing was read or changed.`
         : `\`${commandLine(command)}\` declares that it runs without access checks (${kind}), and only Nextly's own ${kind} operations may. Nothing was read or changed.`,
     why: "Access checks are never off except for Nextly's fixed set of schema upkeep and project operations; any other operation runs as a person, held to their permissions.",

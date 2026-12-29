@@ -38,8 +38,9 @@
  * Holding the lock is only half of it: what the write then reads must be what
  * committed before it got the lock. Core opens a write's own transaction at
  * READ COMMITTED for that, but a write made in a transaction its caller opened
- * keeps the caller's isolation, and under MySQL's default, REPEATABLE READ,
- * every read answers from the snapshot the transaction's first read took. So
+ * keeps the caller's isolation, and under REPEATABLE READ, which a MySQL site
+ * or server may keep, every read answers from the snapshot the transaction's
+ * first read took. So
  * the lock is taken with a compare-and-set on the row's value as this
  * transaction reads it: a writer that committed since the snapshot changed the
  * value, the update matches nothing, and the row is read again. Under READ

@@ -213,6 +213,15 @@ function inputShapeOf(input: unknown): InputShape {
 }
 
 /**
+ * Whether an input can take the field `name`: false only for a schema that names its fields and
+ * not this one. The flags every list shares are offered by it, so a command shows none it refuses.
+ */
+export function inputTakes(input: unknown, name: string): boolean {
+  const shape = inputShapeOf(input);
+  return shape.kind !== "object" || shape.open || shape.fields.has(name);
+}
+
+/**
  * The flag for the field `name`: its words in lower case with hyphens (`postId` is `--post-id`),
  * or undefined for a name a flag can't spell back to it, given through `--data` instead.
  */

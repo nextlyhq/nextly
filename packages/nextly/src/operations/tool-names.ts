@@ -56,6 +56,8 @@ export const COMMAND_VERBS: readonly string[] = Object.freeze([
   "move",
   "abandon",
   "stranded",
+  // what waits for you: `nextly workflows waiting`
+  "waiting",
   "audit",
   "reindex",
   "orphans",

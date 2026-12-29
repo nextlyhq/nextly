@@ -101,7 +101,12 @@ export function createFieldsNamespace(ctx: NextlyContext): FieldsNamespace {
    * key that comes with no user, which acts for no one and is no visitor either.
    */
   const callerOf = (args: DirectAPIConfig): FieldsCaller | undefined | null => {
-    const { user, authenticatedScope } = callAccess(ctx.defaultConfig, args);
+    // Checked, whatever trust the call or its instance asks for: a trusted call would be the
+    // person's it names, and not the key's of the request it is made in.
+    const { user, authenticatedScope } = callAccess(ctx.defaultConfig, {
+      ...args,
+      overrideAccess: false,
+    });
     if (user === undefined) {
       return authenticatedScope === undefined ? undefined : null;
     }

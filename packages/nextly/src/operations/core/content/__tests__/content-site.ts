@@ -3,6 +3,7 @@
  * fields differ in the ways the reads must respect, the people and API keys that read them, and
  * each door they read through.
  */
+import { grantPublic } from "../../../../__tests__/helpers/public-role";
 import { siteActorFor } from "../../../../api/command-door/site-actor";
 import { requireApiKeyAuth } from "../../../../auth/middleware";
 import {
@@ -21,6 +22,7 @@ import {
   repeater,
   richText,
   text,
+  textarea,
 } from "../../../../config";
 import {
   giveRole,
@@ -74,6 +76,8 @@ export const SEALED = "cr-sealed";
 export const CLOSED = "cr-closed";
 /** In two languages, and keeps a change of a published entry as a draft. */
 export const NEWS = "cr-news";
+/** Keeps drafts too: read by anybody, and by a user their own entries alone. */
+export const LETTERS = "cr-letters";
 export const SETTINGS = "cr-settings";
 /** A Single that keeps a change as a draft. */
 export const BANNER = "cr-banner";
@@ -180,8 +184,8 @@ const collections = [
     dbName: "cr_long",
     fields: [
       text({ name: "title" }),
-      text({ name: "words" }),
-      text({ name: "rest" }),
+      textarea({ name: "words" }),
+      textarea({ name: "rest" }),
     ],
   }),
   defineCollection({
@@ -204,13 +208,13 @@ const collections = [
     slug: THINNED_LONG,
     dbName: "cr_thinned_long",
     hooks: changesPages(withoutDropped),
-    fields: [text({ name: "title" }), text({ name: "words" })],
+    fields: [text({ name: "title" }), textarea({ name: "words" })],
   }),
   defineCollection({
     slug: TURNED,
     dbName: "cr_turned",
     hooks: changesPages(rows => [...rows].reverse()),
-    fields: [text({ name: "title" }), text({ name: "words" })],
+    fields: [text({ name: "title" }), textarea({ name: "words" })],
   }),
   defineCollection({
     slug: ADDED,
@@ -220,14 +224,14 @@ const collections = [
         ? rows
         : [{ ...rows[0], id: "added", title: "Added" }, ...rows]
     ),
-    fields: [text({ name: "title" }), text({ name: "words" })],
+    fields: [text({ name: "title" }), textarea({ name: "words" })],
   }),
   defineCollection({
     slug: NOTED,
     dbName: "cr_noted",
     fields: [
       text({ name: "title" }),
-      text({ name: "words" }),
+      textarea({ name: "words" }),
       text({ name: "kind" }),
       text({
         name: "note",
@@ -276,6 +280,19 @@ const collections = [
         access: { read: ({ user }) => user?.id === "ada" },
       }),
     ],
+  }),
+  defineCollection({
+    slug: LETTERS,
+    dbName: "cr_letters",
+    status: true,
+    versions: { drafts: true },
+    access: {
+      read: ({ user }: Asker) =>
+        user === null || user === undefined
+          ? true
+          : { author: { equals: user.id } },
+    },
+    fields: [text({ name: "title" }), text({ name: "author" })],
   }),
   defineCollection({
     slug: TAGS,
@@ -351,6 +368,7 @@ const READS: [string, string][] = [
   ["read", ADDED],
   ["read", NOTED],
   ["read", NEWS],
+  ["read", LETTERS],
   ["read", BANNER],
   ["read", SETTINGS],
   ["read", UNOPENED],
@@ -360,6 +378,8 @@ const READS: [string, string][] = [
 export async function contentSite(dialect: TestDialect): Promise<ContentSite> {
   const t = await createTestNextly({
     dialect,
+    // The Public role, whose right to read is what a visitor reads by.
+    seedPublic: true,
     localization: { locales: ["en", "de"], defaultLocale: "en" },
     collections,
     singles,
@@ -379,11 +399,14 @@ export async function contentSite(dialect: TestDialect): Promise<ContentSite> {
       ["create", POSTS],
       ["publish", POSTS],
       ["update", NEWS],
+      ["publish", NEWS],
+      ["update", LETTERS],
       ["update", BANNER],
     ])
   );
   await account(t, "vi", NAMES.vi, minute(3));
   await giveRole(t, "vi", await role(t, "viewer", READS));
+  await grantPublic(t, [`read-${LETTERS}`]);
   const actorFor = siteActorFor(adapterOf(t));
 
   return {

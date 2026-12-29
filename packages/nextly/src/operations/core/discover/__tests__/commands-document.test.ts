@@ -261,7 +261,9 @@ describe("an operation judged on the collection or Single its input names", () =
     const shown = narrowedDocument(await documentOf(), {
       words: ["content", "list"],
     });
-    const text = (commandsListOperation.text?.(shown) ?? []).join("\n");
+    const text = (
+      commandsListOperation.text?.(shown, { color: false, again: [] }) ?? []
+    ).join("\n");
     expect(text).toContain("read-<the collection or Single named>");
     expect(text).not.toContain("none (");
   });
@@ -301,7 +303,9 @@ describe("a site's command door", () => {
     expect(served.scope).toEqual({ kind: "site" });
     // Core's background-run commands are served on a site too, so a run started there can be
     // followed, stopped and resumed through the same door; and the caller's own approval
-    // requests, which only a site keeps, are read and taken back there. Content is read there.
+    // requests, which only a site keeps, are read and taken back there. The media library is
+    // read and deleted from there too; an upload reads a file on the person's disk, so it is not.
+    // Content and review state are read there.
     expect(
       served.commands.map(entry => entry.kind === "operation" && entry.id)
     ).toEqual([
@@ -313,9 +317,15 @@ describe("a site's command door", () => {
       "approvals.get",
       "approvals.reject",
       "api-keys.request",
+      "media.list",
+      "media.get",
+      "media.delete",
       "content.list",
       "content.get",
       "content.describe",
+      "workflows.get",
+      "workflows.status",
+      "workflows.waiting",
       "pages.export",
       "pages.import",
       "pages.schedule",

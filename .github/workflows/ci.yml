@@ -1399,13 +1399,13 @@ jobs:
   # Not among the jobs `gate` waits on, so its result informs a pull request
   # without holding its merge.
   #
-  # Three jobs, for the reason the Linux unit suites are three: on one runner
-  # the suites were 23 of the job's 33 minutes, and `nextly`'s and
-  # `@nextlyhq/admin`'s were nearly all of that. Each of those two runs on a
-  # runner of its own, in the two jobs below, and this one runs every other
-  # workspace's. The same test file checks that the three run each workspace's
-  # suite once: the two name one workspace each, and this one excludes exactly
-  # those two.
+  # Four jobs: this one runs the lints, the build and the types, and the three
+  # below run the unit suites, `nextly`'s, `@nextlyhq/admin`'s and every other
+  # workspace's, each on a runner of its own. Beside the other gates the suites
+  # ran past this job's limit, and a job cut off there reports nothing about
+  # the suites it did not reach and saves no Turbo cache for the next run. The
+  # same test file checks that the three run each workspace's suite once: two
+  # name one workspace each, and the third excludes exactly those two.
   windows-gates:
     name: Pre-push gates (windows-latest)
     needs: changes
@@ -1542,23 +1542,6 @@ jobs:
         env:
           TURBO_CACHE_DIR: .turbo
 
-      # This gate's failure lets the gates after it run, which would change the
-      # machine before the job's last step looks at it: look now.
-      - name: Runner state after Typecheck failed
-        if: ${{ !cancelled() && steps.typecheck.outcome == 'failure' }}
-        continue-on-error: true
-        uses: ./.github/actions/windows-runner-state
-
-      # Every workspace's suite but the two the jobs below run. Together the
-      # three run what the hook runs when a push changes the workspace or task
-      # graph.
-      - name: Unit suites
-        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        shell: bash
-        run: pnpm turbo test --continue --filter='!nextly' --filter='!@nextlyhq/admin' -- --maxWorkers="$VITEST_WORKERS"
-        env:
-          TURBO_CACHE_DIR: .turbo
-
       # Only a job whose gates all passed publishes what it learned.
       - name: Save Turbo cache
         if: success()
@@ -1590,7 +1573,7 @@ jobs:
     env:
       TURBO_TOKEN: ${{ secrets.TURBO_REMOTE_CACHE_SIGNATURE_KEY != '' && secrets.TURBO_TOKEN || '' }}
       TURBO_REMOTE_CACHE_SIGNATURE_KEY: ${{ secrets.TURBO_REMOTE_CACHE_SIGNATURE_KEY }}
-    timeout-minutes: 45
+    timeout-minutes: 60
 
     steps:
       - name: Checkout
@@ -1673,7 +1656,7 @@ jobs:
     env:
       TURBO_TOKEN: ${{ secrets.TURBO_REMOTE_CACHE_SIGNATURE_KEY != '' && secrets.TURBO_TOKEN || '' }}
       TURBO_REMOTE_CACHE_SIGNATURE_KEY: ${{ secrets.TURBO_REMOTE_CACHE_SIGNATURE_KEY }}
-    timeout-minutes: 45
+    timeout-minutes: 60
 
     steps:
       - name: Checkout
@@ -1723,6 +1706,90 @@ jobs:
       - name: Unit suites
         shell: bash
         run: pnpm turbo test --continue --filter=@nextlyhq/admin -- --maxWorkers="$VITEST_WORKERS"
+        env:
+          TURBO_CACHE_DIR: .turbo
+
+      # Only a job whose suite passed publishes what it learned.
+      - name: Save Turbo cache
+        if: success()
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .turbo
+          key: turbo-v2-${{ runner.os }}-${{ github.job }}-${{ github.sha }}
+
+      # When this job fails, the machine's state at that moment (see the
+      # action): never a reason to fail again, so it cannot mask the first.
+      - name: Runner state after a failure
+        if: failure()
+        continue-on-error: true
+        uses: ./.github/actions/windows-runner-state
+
+  # Every other workspace's unit suite on Windows: all but the two the jobs
+  # above run. Together the three run what the hook runs when a push changes
+  # the workspace or task graph.
+  windows-gates-others:
+    name: Pre-push gates (windows-latest, other tests)
+    needs: changes
+    if: needs.changes.outputs.inert != 'true' && needs.changes.outputs.all-os == 'true'
+    runs-on: windows-latest
+    # The remote cache's credentials, unlocked only for a push to `main` or
+    # `dev` (see `env:` at the top of this file).
+    environment:
+      name: ${{ (github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/dev')) && 'turbo-cache' || 'turbo-cache-read' }}
+      deployment: false
+    env:
+      TURBO_TOKEN: ${{ secrets.TURBO_REMOTE_CACHE_SIGNATURE_KEY != '' && secrets.TURBO_TOKEN || '' }}
+      TURBO_REMOTE_CACHE_SIGNATURE_KEY: ${{ secrets.TURBO_REMOTE_CACHE_SIGNATURE_KEY }}
+    timeout-minutes: 60
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # Nothing in this job pushes; keep the token out of git config.
+          persist-credentials: false
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+
+      - name: Setup Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+
+      - name: Restore pnpm store
+        uses: ./.github/actions/pnpm-store
+
+      - name: Restore Turbo cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .turbo
+          key: turbo-v2-${{ runner.os }}-${{ github.job }}-${{ github.sha }}
+          restore-keys: |
+            turbo-v2-${{ runner.os }}-${{ github.job }}-
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Save pnpm store
+        if: github.event_name == 'push'
+        uses: ./.github/actions/pnpm-store
+        with:
+          save: "true"
+
+      # The hook's own limits, as in the first of these jobs.
+      - name: Size the gates as the hook does
+        shell: bash
+        run: |
+          concurrency="$(node scripts/local-limits.mjs --concurrency)"
+          workers="$(node scripts/local-limits.mjs --max-workers)"
+          case "$concurrency$workers" in ''|*[!0-9]*) echo "could not derive the hook's limits" >&2; exit 1;; esac
+          echo "TURBO_CONCURRENCY=$concurrency" >> "$GITHUB_ENV"
+          echo "VITEST_WORKERS=$workers" >> "$GITHUB_ENV"
+
+      - name: Unit suites
+        shell: bash
+        run: pnpm turbo test --continue --filter='!nextly' --filter='!@nextlyhq/admin' -- --maxWorkers="$VITEST_WORKERS"
         env:
           TURBO_CACHE_DIR: .turbo
 
@@ -2245,6 +2312,21 @@ jobs:
         env:
           E2E_FOLDED_BLOCKS_ONLY: "1"
 
+      # The specs of a site where AI is turned off, and of one with no AI
+      # package, each on a playground started so: the runs above leave them out
+      # (see AI_SITE_SPECS in e2e/playwright.config.ts).
+      - name: Run the browser tests of a site with AI turned off
+        if: ${{ !cancelled() && matrix.specs == 'modes' }}
+        run: pnpm --filter @nextlyhq/e2e test:e2e
+        env:
+          E2E_AI_SITE: turned-off
+
+      - name: Run the browser tests of a site with no AI package
+        if: ${{ !cancelled() && matrix.specs == 'modes' }}
+        run: pnpm --filter @nextlyhq/e2e test:e2e
+        env:
+          E2E_AI_SITE: no-package
+
       # The spec of the site default's first fill, by itself, on a site where
       # that fill is still to come: every run above spends it as it starts
       # (see FIRST_FILL_SPECS in e2e/playwright.config.ts).
@@ -2482,8 +2564,9 @@ jobs:
   # The playground runs with Cache Components on unless
   # NEXTLY_PLAYGROUND_CACHE_COMPONENTS is "0" (`apps/playground/
   # cache-components.ts`), so `e2e` above is the suite under Cache Components
-  # on every pull request. Apps created by `create-nextly-app` still build with
-  # it off, so the admin and the content routes are held to both, here with the
+  # on every pull request, as apps created by `create-nextly-app` have it. This
+  # leg is for the sites that turned it off, or were made before new apps had
+  # it on: the admin and the content routes are held to both, here with the
   # same production server and dev-server specs as `e2e`.
   #
   # Advisory, and reported on main by `main-red`, as `cache-components` is.
