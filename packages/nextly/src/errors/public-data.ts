@@ -380,11 +380,8 @@ export type ConnectionsEndingPublicData = {
   /** Of how many people, and whether the one asking is among them. */
   people: number;
   you: boolean;
-  /**
-   * What it leaves, and why: `not-allowed`, the person may not end that
-   * kind; `stays`, "revoke all" never ends it.
-   */
-  leaves: (ConnectionCount & { why: "not-allowed" | "stays" })[];
+  /** What it leaves, and why: `not-allowed`, the person may not end that kind. */
+  leaves: (ConnectionCount & { why: "not-allowed" })[];
   /** How many of a source one call does not reach, being too many for one. */
   overLimit: { source: string; count: number }[];
   /** The sources that could not say what they hold; none of theirs would end. */

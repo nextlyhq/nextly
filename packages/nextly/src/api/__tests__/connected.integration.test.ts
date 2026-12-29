@@ -287,7 +287,14 @@ describeEachDialect("connected apps and devices", dialect => {
     expect(rows[0]).toMatchObject({ person: { id: owner.id, you: true } });
     expect((await rest("GET", LIST, owner.headers)).body).toMatchObject({
       everybody: true,
-      sources: [{ source: SIGN_INS }, { source: AGENT_KEYS }],
+      sources: [
+        {
+          source: SIGN_INS,
+          title: "Signed in from a computer",
+          about: expect.stringContaining("nextly login"),
+        },
+        { source: AGENT_KEYS, about: "API keys marked as an agent's." },
+      ],
     });
   });
 
@@ -692,6 +699,34 @@ describeEachDialect("connected apps and devices", dialect => {
     expect(
       await keys.getApiKeyById(meta.id, owner.id, { allUsers: true })
     ).toMatchObject({ isActive: false });
+  });
+
+  it("revokes agents' keys with everything else, and no other key", async () => {
+    await computer(editor, "Eda's MacBook");
+    const { meta } = await agentKey(editor, "Menu sync");
+    const website = await keys.createApiKey(editor.id, {
+      name: "Website",
+      tokenType: "read-only",
+      expiresIn: "30d",
+    });
+    const asked = await ending(owner);
+    expect(asked).toMatchObject({
+      ends: [
+        { source: SIGN_INS, kind: "sign-in", count: 1 },
+        { source: SIGN_INS, kind: "agent-pass", count: 1 },
+        { source: AGENT_KEYS, kind: "agent-key", count: 1 },
+      ],
+      leaves: [],
+    });
+    const done = await rest("POST", `${LIST}/end-all`, owner.headers, {
+      of: "everybody",
+      version: asked.version,
+    });
+    expect(done.status, done.text).toBe(200);
+    const active = async (id: string) =>
+      (await keys.getApiKeyById(id, owner.id, { allUsers: true }))?.isActive;
+    expect(await active(meta.id)).toBe(false);
+    expect(await active(website.meta.id)).toBe(true);
   });
 
   it("leaves out what no longer stands: a person's after their account is turned off", async () => {

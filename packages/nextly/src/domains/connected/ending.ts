@@ -86,10 +86,10 @@ export async function whatWouldEnd(
       continue;
     }
     const { rows, total } = answer;
-    if (source.mayEnd && source.endsWithAll) {
+    if (source.mayEnd) {
       plan.push({ source, rows });
     } else {
-      const why = source.endsWithAll ? "not-allowed" : "stays";
+      const why = "not-allowed" as const;
       leaves.push(...countsOf(source, rows).map(count => ({ ...count, why })));
     }
     if (total > rows.length) {

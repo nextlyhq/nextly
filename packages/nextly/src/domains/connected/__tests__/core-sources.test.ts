@@ -1,7 +1,7 @@
 /** Ending API keys made for agents, over the key service's own answers. */
 import { describe, expect, it } from "vitest";
 
-import { agentKeysSource, REVOKE_ALL_ENDS_AGENT_KEYS } from "../core-sources";
+import { agentKeysSource } from "../core-sources";
 
 /** The key service, where some keys were turned off by someone else already. */
 function keys(offAlready: readonly string[] = []) {
@@ -43,12 +43,5 @@ describe("ending agents' API keys", () => {
     );
     await source.end({ ids: ["1", "2"], by, signal: waiting.signal });
     expect(service.revoked).toEqual(["1"]);
-  });
-
-  it("goes with revoke all as the one setting says, or as its caller does", () => {
-    const withAll = (over: { endsWithAll?: boolean }) =>
-      agentKeysSource(keys(), { mayEnd: true, ...over }).endsWithAll;
-    expect(withAll({})).toBe(REVOKE_ALL_ENDS_AGENT_KEYS);
-    expect(withAll({ endsWithAll: false })).toBe(false);
   });
 });

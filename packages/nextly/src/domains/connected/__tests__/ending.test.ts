@@ -31,7 +31,6 @@ function source(
     title: name,
     kinds: { app: { one: "app", many: "apps" } },
     mayEnd: true,
-    endsWithAll: true,
     async list({ person }) {
       const found = of(person);
       return { rows: found.map(full), total: found.length };
@@ -245,22 +244,18 @@ describe("what revoke all would end", () => {
   });
 
   it("names what it leaves and why, and ends none of it", async () => {
-    const kept = source("kept", [app("k")], { endsWithAll: false });
     const barred = source("barred", [app("b")], { mayEnd: false });
-    const { ending, plan } = await whatWouldEnd([kept, barred], asked);
+    const { ending, plan } = await whatWouldEnd([barred], asked);
     expect(ending).toMatchObject({
       ends: [],
       people: 0,
-      leaves: [
-        { source: "kept", count: 1, why: "stays" },
-        { source: "barred", count: 1, why: "not-allowed" },
-      ],
+      leaves: [{ source: "barred", count: 1, why: "not-allowed" }],
     });
     expect(await endAll(plan, { userId: ADA })).toEqual({
       ended: [],
       notEnded: [],
     });
-    expect([kept.asked, barred.asked]).toEqual([[], []]);
+    expect(barred.asked).toEqual([]);
   });
 
   it("says how many are over the most one call takes", async () => {

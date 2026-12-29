@@ -81,6 +81,8 @@ export interface ConnectionSource {
   name: string;
   /** What its part of the list is called. */
   title: string;
+  /** One line under the title that says what these connections are. */
+  about?: string;
   /** Each kind of connection it holds, in the words a sentence counts it by. */
   kinds: Readonly<Record<string, { one: string; many: string }>>;
   /** One page of the connections that stand, newest first, and how many do. */
@@ -108,6 +110,4 @@ export interface ConnectionSource {
 export interface AskedSource extends ConnectionSource {
   /** Whether the caller may end this source's connections at all. */
   mayEnd: boolean;
-  /** Whether "revoke all" ends this source's connections too. */
-  endsWithAll: boolean;
 }

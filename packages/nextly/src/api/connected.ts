@@ -79,6 +79,7 @@ const REFUSAL = {
 /** How long the words other people chose may be shown, in characters. */
 const NAME_MAX = 120;
 const WORDS_MAX = 80;
+const ABOUT_MAX = 200;
 
 const Of = z.enum(["mine", "everybody"]);
 const ListQuery = z.object({
@@ -165,11 +166,12 @@ function sourceNamed({ sources }: Asking, name: string): AskedSource {
   return source;
 }
 
-/** A source's title and the words its kinds are counted in, safe to show. */
+/** A source's title, its line and the words its kinds are counted in, safe to show. */
 function wordsOf(source: AskedSource) {
   return {
     source: source.name,
     title: shownText(source.title, WORDS_MAX) ?? source.name,
+    about: shownText(source.about, ABOUT_MAX),
     kinds: Object.fromEntries(
       Object.entries(source.kinds).map(([kind, { one, many }]) => [
         kind,

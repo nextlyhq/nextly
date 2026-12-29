@@ -19,12 +19,6 @@ import { recordConnectionsEnded } from "../command-door/ai-access-activity";
 import { MOST_AT_ONCE } from "./asked";
 import type { AskedSource, ConnectionMay, SourceRow } from "./source";
 
-/**
- * Whether "revoke all" ends the API keys made for agents too. Where it does
- * not, they are named as staying, and each is still revoked on its own.
- */
-export const REVOKE_ALL_ENDS_AGENT_KEYS: boolean = true;
-
 export const SIGN_INS_SOURCE = "core:sign-ins";
 export const AGENT_KEYS_SOURCE = "core:agent-keys";
 
@@ -61,12 +55,13 @@ export function signInsSource(
   return {
     name: SIGN_INS_SOURCE,
     title: "Signed in from a computer",
+    about:
+      "Command-line sign-ins made with nextly login, and the agents working through them.",
     kinds: {
       "sign-in": { one: "command-line sign-in", many: "command-line sign-ins" },
       "agent-pass": { one: "agent pass", many: "agent passes" },
     },
     mayEnd: true,
-    endsWithAll: true,
     async list({ person, page, limit }) {
       const { items, total } = await credentials.standing(
         { person, purpose: "cli-sign-in" },
@@ -136,10 +131,7 @@ function mayOfKey(key: ApiKeyMeta): ConnectionMay {
  */
 export function agentKeysSource(
   keys: Pick<ApiKeyService, "standingAgentKeys" | "revokeApiKey">,
-  {
-    mayEnd,
-    endsWithAll = REVOKE_ALL_ENDS_AGENT_KEYS,
-  }: { mayEnd: boolean; endsWithAll?: boolean }
+  { mayEnd }: { mayEnd: boolean }
 ): AskedSource {
   // The service names each key's owner; a key's row goes with its owner's.
   const owned = (items: readonly ApiKeyMeta[]) =>
@@ -147,6 +139,7 @@ export function agentKeysSource(
   return {
     name: AGENT_KEYS_SOURCE,
     title: "API keys made for agents",
+    about: "API keys marked as an agent's.",
     kinds: {
       "agent-key": {
         one: "API key made for an agent",
@@ -154,7 +147,6 @@ export function agentKeysSource(
       },
     },
     mayEnd,
-    endsWithAll,
     async list({ person, page, limit }) {
       const { items, total } = await keys.standingAgentKeys(
         { person },
