@@ -451,6 +451,18 @@ async function seedHistory(
     entryId: kind === "collection" ? entryId : "",
     pinnedAt: now,
   });
+  // A collection's own pin in the Content panel, beside its entry's: it
+  // follows the rename too, read by its kind after the rename.
+  if (kind === "collection") {
+    await adapter.insert("nextly_dashboard_pins", {
+      id: randomUUID(),
+      userId: ANA.id,
+      targetType: "collection-list",
+      targetSlug: slug,
+      entryId: "",
+      pinnedAt: now,
+    });
+  }
   // A person's record of having opened the document: an entry's is kind
   // "entry", a Single's names its slug alone.
   await adapter.insert("nextly_recent_items", {
@@ -600,6 +612,15 @@ async function expectMoved(
     expect(activity.filter(row => row.subjectKind === null)).toEqual([
       expect.objectContaining({ collection: names.to }),
     ]);
+    // The collection's own pin in the Content panel is under the new name,
+    // read by its kind rather than through the declarations: a kind they
+    // leave out is counted under neither name.
+    const panelPins = (await rowsOf("nextly_dashboard_pins")).filter(
+      row =>
+        row.targetType === "collection-list" &&
+        (row.targetSlug === names.from || row.targetSlug === names.to)
+    );
+    expect(panelPins.map(row => row.targetSlug)).toEqual([names.to]);
   }
 
   // Versions read under the new name, and the working draft's key is the one

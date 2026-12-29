@@ -883,6 +883,9 @@ async function reindexUsageWithServices(
   const { assertUsageTableExists, reindexMediaUsage } = await import(
     "../../domains/media/usage/reindex-usage"
   );
+  const { fieldGroupLanguages } = await import(
+    "../../domains/media/usage/stored-languages"
+  );
   const { assertCodeDescribesDatabase } = await import(
     "./media-reindex-definitions"
   );
@@ -924,17 +927,24 @@ async function reindexUsageWithServices(
           (
             await getService("collectionRegistryService").getAllCollections()
           ).map(collection => collection.slug),
-        rebuild: slug =>
-          getService("collectionService").rebuildMediaUsage(slug),
+        rebuild: (slug, heldLanguages) =>
+          getService("collectionService").rebuildMediaUsage(
+            slug,
+            heldLanguages
+          ),
       },
       singles: {
         slugs: async () =>
           (await getService("singleRegistryService").getAllSingles()).map(
             single => single.slug
           ),
-        rebuild: slug =>
-          getService("singleEntryService").rebuildMediaUsage(slug),
+        rebuild: (slug, heldLanguages) =>
+          getService("singleEntryService").rebuildMediaUsage(
+            slug,
+            heldLanguages
+          ),
       },
+      heldLanguages: () => fieldGroupLanguages(adapter, logger),
       meta: getService("metaService"),
       say: line => console.log(line),
     });
