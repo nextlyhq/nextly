@@ -34,6 +34,19 @@ export interface PluginPartState {
   readonly leftOutModules: readonly string[];
 }
 
+/**
+ * The parts declared under a plugin's `whenAllowed`, each by its key. A key
+ * whose value is undefined declares none, as one left out does. Every reader
+ * of a definition that isn't resolved yet lists its parts here.
+ */
+export function partsUnder<T>(
+  whenAllowed: Readonly<Record<string, T | undefined>>
+): (readonly [key: string, part: T])[] {
+  return Object.entries(whenAllowed).flatMap(([key, part]) =>
+    part === undefined ? [] : [[key, part] as const]
+  );
+}
+
 const states = new WeakMap<object, readonly PluginPartState[]>();
 
 const NONE: readonly PluginPartState[] = Object.freeze([]);

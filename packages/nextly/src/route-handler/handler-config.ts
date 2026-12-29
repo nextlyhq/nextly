@@ -190,14 +190,15 @@ export function bootedPlugins(): NonNullable<SanitizedNextlyConfig["plugins"]> {
  * Store the nextly config for use during service initialization.
  * Called by `createDynamicHandlers({ config })` in routeHandler.ts, with the
  * plugins as they read before a boot, where those differ from the config's.
+ * Null clears the store.
  */
 export function setHandlerConfig(
-  config: SanitizedNextlyConfig,
-  declaredPlugins: SanitizedNextlyConfig["plugins"] = config.plugins
+  config: SanitizedNextlyConfig | null,
+  declaredPlugins: SanitizedNextlyConfig["plugins"] = config?.plugins
 ): void {
   _storedConfig = config;
   _declaredConfig =
-    declaredPlugins === config.plugins
+    config === null || declaredPlugins === config.plugins
       ? config
       : { ...config, plugins: declaredPlugins };
 }

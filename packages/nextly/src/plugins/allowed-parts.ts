@@ -26,6 +26,7 @@ import type { PluginAllowedPart } from "./context/definition";
 import type { PluginContributions } from "./contributions";
 import {
   partStatesOf,
+  partsUnder,
   recordPartStates,
   type PluginPartState,
 } from "./part-states";
@@ -206,8 +207,9 @@ function checkedParts(
       `Name the part after one of ${partNames()}.`
     );
   }
+  const declared = new Map(partsUnder(whenAllowed));
   const parts = CONSENT_RULES.flatMap((rule): NamedPart[] => {
-    const part = whenAllowed[rule.consentKey];
+    const part = declared.get(rule.consentKey);
     if (part === undefined) return [];
     assertPart(plugin, rule, part);
     return [{ rule, part }];

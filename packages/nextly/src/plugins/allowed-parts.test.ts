@@ -769,6 +769,20 @@ describe("every reader of a plugin's definition", () => {
     ).toEqual(["GET /sign-in"]);
   });
 
+  it("takes a part whose value is undefined as one that isn't declared", () => {
+    const plugin = own({ whenAllowed: { login: undefined } });
+    expect(undeclaredPluginRoutes(plugin)).toEqual([]);
+    expect(partStatesOf(resolved(plugin))).toEqual([]);
+    const { public: _open, ...bare } = route("/sign-in");
+    const beside = own({
+      whenAllowed: {
+        login: undefined,
+        aiAppPasses: part({ contributes: { routes: [bare] } }),
+      },
+    });
+    expect(undeclaredPluginRoutes(beside)).toEqual(["GET /sign-in"]);
+  });
+
   it("is handed the app's own list where no plugin has a part", () => {
     const plugins = [own()];
     expect(pluginsBeforeBoot(plugins, NO_PLUGIN_CONSENT)).toBe(plugins);

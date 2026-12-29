@@ -10,6 +10,7 @@
  *
  * @module plugins/routes/undeclared-routes
  */
+import { partsUnder } from "../part-states";
 import type { PluginDefinition } from "../plugin-context";
 
 import { routeDeclaresAccess } from "./route-options";
@@ -26,7 +27,7 @@ import { routeDeclaresAccess } from "./route-options";
  * ```
  */
 export function undeclaredPluginRoutes(plugin: PluginDefinition): string[] {
-  const parts = Object.values(plugin.whenAllowed ?? {});
+  const parts = partsUnder({ ...plugin.whenAllowed }).map(([, part]) => part);
   return [plugin, ...parts]
     .flatMap(({ contributes }) => contributes?.routes ?? [])
     .filter(route => !routeDeclaresAccess(route))
