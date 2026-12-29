@@ -1,8 +1,10 @@
 /**
- * Every part sign-in is served with, each standing in for the real one: for
- * the suites that need what a site is given with sign-in and don't sign
- * anyone in. `sign-in-install.ts` has the ones a whole sign-in runs on.
+ * Every part sign-in is served with: the recorder this package ships, and the
+ * others standing in for the real ones. For the suites that need what a site
+ * is given with sign-in and don't sign anyone in; `sign-in-install.ts` has the
+ * ones a whole sign-in runs on.
  */
+import { connectionRecorder } from "../../connections/recorder";
 import type { SignInParts } from "../../oauth/sign-in/parts";
 
 const notHere = async (): Promise<never> => {
@@ -10,13 +12,7 @@ const notHere = async (): Promise<never> => {
 };
 
 export const EVERY_PART: SignInParts = {
-  // No app is connected here, so removing one finds no connection to end.
-  recorder: {
-    record: notHere,
-    othersOf: notHere,
-    discard: notHere,
-    connectionsOf: async () => [],
-  },
+  recorder: connectionRecorder,
   aiAccess: notHere,
   mayConnect: notHere,
   consentPage: "/admin/connect-ai-app",

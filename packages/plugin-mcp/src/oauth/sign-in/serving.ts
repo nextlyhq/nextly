@@ -136,17 +136,27 @@ export async function personConnecting(
   return { userId, highestLevel };
 }
 
-/** End every connection of the app whose row is `appId`. */
+/**
+ * End a connection: its pass first, and only then is it noted as ended, so
+ * one whose pass couldn't be ended is still found the next time.
+ */
+export async function endConnection(
+  ctx: PluginRouteContext,
+  serving: SignInServing,
+  connectionId: string
+): Promise<void> {
+  await passesOf(ctx).end({ connectionId });
+  await serving.parts.recorder.ended(ctx, connectionId);
+}
+
+/** End every connection of the app with this client ID. */
 export async function endConnectionsOf(
   ctx: PluginRouteContext,
   serving: SignInServing,
-  appId: string
+  clientId: string
 ): Promise<void> {
-  const passes = passesOf(ctx);
-  for (const connectionId of await serving.parts.recorder.connectionsOf(
-    ctx,
-    appId
-  )) {
-    await passes.end({ connectionId });
+  const { recorder } = serving.parts;
+  for (const connectionId of await recorder.connectionsOf(ctx, clientId)) {
+    await endConnection(ctx, serving, connectionId);
   }
 }

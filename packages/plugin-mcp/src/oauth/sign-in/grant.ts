@@ -50,6 +50,7 @@ import { scopeOfLevel } from "./scopes";
 import {
   addressOf,
   clientCheckDeps,
+  endConnection,
   openState,
   passesOf,
   personConnecting,
@@ -179,7 +180,6 @@ async function connect(
     connectionId,
     userId: allowed.userId,
     app: {
-      id: app.id,
       clientId: app.clientId,
       name: app.name,
       host: app.host,
@@ -224,14 +224,14 @@ async function replaceEarlier(
   if ((await knownClient(ctx.db, clientId)) === null) {
     throw signInError("MCP_SIGN_IN_APP_UNKNOWN", "client-removed-meanwhile");
   }
-  const { earlier, later } = await serving.parts.recorder.othersOf(
-    ctx,
-    connectionId
-  );
+  const others = await serving.parts.recorder.othersOf(ctx, connectionId);
+  if (others === null) {
+    throw signInError("MCP_SIGN_IN_EXPIRED", "ended-meanwhile");
+  }
+  const { earlier, later } = others;
   if (later) throw signInError("MCP_SIGN_IN_EXPIRED", "connected-meanwhile");
-  const passes = passesOf(ctx);
   for (const replaced of earlier) {
-    await passes.end({ connectionId: replaced });
+    await endConnection(ctx, serving, replaced);
   }
 }
 
