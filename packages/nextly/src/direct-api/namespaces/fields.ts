@@ -62,11 +62,14 @@ export interface FieldsNamespace {
    * Whether `data` can be saved as the caller, asked before anything is: every problem at once, by
    * its path and with what is needed there, and the data with its groups and lists completed from
    * the entry as the caller reads it, its waiting draft where they may see it. Save that with the
-   * `_rev` the change was made from.
+   * `_rev` the change was made from. That `data` is for saving: it can hold fields marked hidden,
+   * so don't show it or hand it to an app.
    *
    * A field is judged against what `describe` tells the caller of, so one kept from them is
-   * answered as one that isn't there. The save has the last word: hooks and a field's own
-   * `validate` run there alone.
+   * answered as one that isn't there. Somebody who may read the entry and not save it is answered
+   * `not-allowed`. The save has the last word: hooks, a field's own `validate`, a value that is
+   * taken already, the revision, a workflow's steps, and whether a value every language shares can
+   * wait while another language is published, are asked there alone.
    *
    * @experimental
    */
