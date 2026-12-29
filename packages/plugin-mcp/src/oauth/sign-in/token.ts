@@ -11,7 +11,8 @@
  * and only then is the credential given to core.
  *
  * An app is looked up in the table alone; nothing is fetched on an app's own
- * request. Nothing an app sent is logged.
+ * request. Nothing an app sent is logged: a line that names an app names it as
+ * the site's own table does.
  *
  * @module oauth/sign-in/token
  */
@@ -27,7 +28,11 @@ import { SIGN_IN_AUDIT_KINDS } from "./audit";
 import { blockState } from "./blocked";
 import { addressOf, endBlocked, passesOf, type SignInServing } from "./serving";
 import { admitTokenAttempt } from "./token-limits";
-import { readTokenRequest, type TokenRequest } from "./token-request";
+import {
+  readTokenRequest,
+  type RefusedAssertion,
+  type TokenRequest,
+} from "./token-request";
 
 /** Answer an app's token request. */
 export async function token(
@@ -36,7 +41,10 @@ export async function token(
   serving: SignInServing
 ): Promise<Response> {
   const read = await readTokenRequest(request, addressOf(serving).resource);
-  if (!read.ok) return tokenError(read.error);
+  if (!read.ok) {
+    if (read.asserted !== undefined) await logAssertion(ctx, read.asserted);
+    return tokenError(read.error);
+  }
   const { asked } = read;
 
   // Before a code or token is spent, so an app keeps it for when AI apps may
@@ -67,7 +75,9 @@ export async function token(
       return tokenError(outcome.error);
     }
     return tokenError(
-      attempt.afterTooManyFailures ? "too_many_requests" : outcome.error
+      outcome.guess && attempt.afterTooManyFailures
+        ? "too_many_requests"
+        : outcome.error
     );
   }
   await attempt.giveBack();
@@ -88,9 +98,40 @@ export async function token(
 /** What an exchange came to. */
 type ExchangeOutcome =
   | { readonly ok: true; readonly tokens: AiAppPassTokens }
-  | { readonly ok: false; readonly error: TokenError };
+  | {
+      readonly ok: false;
+      readonly error: TokenError;
+      /**
+       * Whether core didn't know the credential, or not from this client: what
+       * a guess comes to, and all that too many failures keep back.
+       */
+      readonly guess: boolean;
+    };
 
-const failed = (error: TokenError): ExchangeOutcome => ({ ok: false, error });
+const failed = (error: TokenError, guess = false): ExchangeOutcome => ({
+  ok: false,
+  error,
+  guess,
+});
+
+/**
+ * Say in the log that a known app sent a signed assertion. No assertion is
+ * checked here, so none may be taken as if it had been; the site's metadata
+ * names no method but `none`, and this tells an app that uses another anyway.
+ */
+async function logAssertion(
+  ctx: PluginRouteContext,
+  { clientId, method }: RefusedAssertion
+): Promise<void> {
+  const app = clientId === null ? null : await knownClient(ctx.db, clientId);
+  if (app === null) return;
+  ctx.logger.warn("An AI app sent a client assertion, which was refused", {
+    reason: "mcp-sign-in-client-assertion",
+    clientId: app.clientId,
+    app: app.name,
+    method,
+  });
+}
 
 /** Give the credential to core, as the client it is presented by. */
 async function exchange(
@@ -146,7 +187,9 @@ async function exchange(
         : SIGN_IN_AUDIT_KINDS.codeReplayed
     );
   }
-  return failed("invalid_grant");
+  // One that was good once is told so, however many failures came before: who
+  // holds it learns nothing new, and its app would otherwise go on trying.
+  return failed("invalid_grant", answered.reason === "invalid");
 }
 
 /**

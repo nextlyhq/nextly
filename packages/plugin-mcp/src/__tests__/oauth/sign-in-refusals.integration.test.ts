@@ -594,10 +594,9 @@ describe.each(getConfiguredTestDialects())(
       it.each([
         ["is on a private address", { outcome: "refused", reason: "address" }],
         ["redirects", { outcome: "refused", reason: "redirect" }],
-        ["is too large", { outcome: "too-large" }],
         ["doesn't answer", { outcome: "timed-out" }],
       ] as const)(
-        "whose document %s, without saying which",
+        "whose details can't be read because it %s, without saying which",
         async (_what, fetched) => {
           const install = await bootSignIn(dialect);
           install.fetchDocument.mockImplementation(async () => fetched);
@@ -607,6 +606,32 @@ describe.each(getConfiguredTestDialects())(
             message:
               "The app's details couldn't be checked. Try again in a few minutes.",
           });
+        }
+      );
+
+      it.each([
+        ["is too large", { outcome: "too-large" }],
+        [
+          "names no return address this site can use",
+          {
+            outcome: "answered",
+            status: 200,
+            contentType: "application/json",
+            cacheControl: null,
+            body: JSON.stringify({
+              ...APP_DOCUMENT,
+              redirect_uris: ["cursor://callback"],
+            }),
+          },
+        ],
+      ] as const)(
+        "whose document %s, and isn't told to try again",
+        async (_what, fetched) => {
+          const install = await bootSignIn(dialect);
+          install.fetchDocument.mockImplementation(async () => fetched);
+          const answer = await look(install, await begin(install));
+          expect(answer.status).toBe(400);
+          expect(codeOf(answer)).toBe("MCP_SIGN_IN_APP_UNUSABLE");
         }
       );
 
@@ -827,6 +852,7 @@ describe.each(getConfiguredTestDialects())(
         for (const changes of [
           { client_id: "https://unseen.example.net/client.json" },
           { client_secret: "not-one-of-ours" },
+          { client_assertion: "a.signed.token" },
         ]) {
           expect(await refresh(install, refreshToken, changes)).toMatchObject({
             status: 401,
@@ -841,8 +867,53 @@ describe.each(getConfiguredTestDialects())(
         expect(basic.status).toBe(401);
         // Told the scheme it used, as RFC 6749 §5.2 asks.
         expect(basic.headers.get("www-authenticate")).toMatch(/^Basic /);
-        // Neither reached the token, which still works.
-        expect((await refresh(install, refreshToken)).status).toBe(200);
+        // None reached the token, which still works; and a secret sent
+        // without a value is none.
+        expect(
+          (
+            await refresh(install, refreshToken, {
+              client_secret: "",
+              client_assertion: "",
+            })
+          ).status
+        ).toBe(200);
+      });
+
+      it("that proves itself another way, which is refused and said in the log, and never the proof", async () => {
+        const install = await bootSignIn(dialect);
+        const { refreshToken } = await connected(install);
+        const warned = vi.spyOn(install.ctx.logger, "warn");
+        const assertion = {
+          client_assertion: "a.signed.token",
+          client_assertion_type:
+            "urn:ietf:params:oauth:client-assertion-type:jwt-bearer",
+        };
+        expect(await refresh(install, refreshToken, assertion)).toMatchObject({
+          status: 401,
+          json: { error: "invalid_client" },
+        });
+        const lines = warned.mock.calls.filter(
+          ([, facts]) =>
+            (facts as { reason?: string } | undefined)?.reason ===
+            "mcp-sign-in-client-assertion"
+        );
+        expect(lines).toHaveLength(1);
+        expect(lines[0]?.[1]).toMatchObject({
+          clientId: CLIENT_ID,
+          app: APP_DOCUMENT.client_name,
+          method: "jwt-bearer",
+        });
+        expect(JSON.stringify(lines)).not.toContain(assertion.client_assertion);
+        // An app the site doesn't know writes no line.
+        await refresh(install, refreshToken, {
+          ...assertion,
+          client_id: "https://unseen.example.net/client.json",
+        });
+        expect(
+          warned.mock.calls.some(([, facts]) =>
+            JSON.stringify(facts ?? null).includes("unseen.example.net")
+          )
+        ).toBe(false);
       });
 
       it("for a grant there is none of", async () => {
@@ -965,8 +1036,34 @@ describe.each(getConfiguredTestDialects())(
         ).toBe(200);
       });
 
+      it("with a token that is over are told so, however many failures came before", async () => {
+        const install = await bootSignIn(dialect);
+        const { refreshToken } = await connected(install);
+        const second = await anotherPerson(install);
+        const { refreshToken: other } = await connected(
+          install,
+          READ_POSTS,
+          second.credential
+        );
+        // Used once more, so the first token is one core replaced.
+        await refresh(install, refreshToken);
+        tellAddresses(install);
+        const failures = await junk(install, 31, "192.0.2.1");
+        expect(failures[30]?.json.error).toBe("too_many_requests");
+        for (const spent of [refreshToken, refreshToken]) {
+          expect(await refresh(install, spent, {}, "192.0.2.1")).toMatchObject({
+            status: 400,
+            json: { error: "invalid_grant" },
+          });
+        }
+        expect((await refresh(install, other, {}, "192.0.2.1")).status).toBe(
+          200
+        );
+      });
+
       it("failing as many clients from one address are told to wait too", async () => {
         const install = await bootSignIn(dialect);
+        await connected(install);
         tellAddresses(install);
         const answers: string[] = [];
         for (let client = 0; client < 61; client += 1) {
@@ -975,10 +1072,11 @@ describe.each(getConfiguredTestDialects())(
           });
           answers.push(String(answer?.json.error));
         }
-        expect(new Set(answers.slice(0, 60))).toEqual(
-          new Set(["invalid_client"])
-        );
-        expect(answers[60]).toBe("too_many_requests");
+        // A client this site doesn't know is always told that.
+        expect(new Set(answers)).toEqual(new Set(["invalid_client"]));
+        // One it knows, with a code nobody was given, is told to wait.
+        const [known] = await junk(install, 1, "192.0.2.1");
+        expect(known?.json.error).toBe("too_many_requests");
       });
 
       it("that work count for nothing", async () => {
