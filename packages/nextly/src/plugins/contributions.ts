@@ -13,6 +13,7 @@ import type { JsonValue as JobJsonValue } from "../direct-api/types/jobs";
 import type { GeneratedTypes } from "../direct-api/types/shared";
 import type { PluginAuditFilterDeclaration } from "../domains/audit/plugin-audit-filters";
 import type { PluginAuditKindDeclaration } from "../domains/audit/plugin-audit-kinds";
+import type { PluginConnectionSource } from "../domains/connected/plugin-sources";
 import type { SuperAdminEmailDeclaration } from "../domains/email/plugin-super-admin-email";
 import type { RegisteredEmailProvider } from "../domains/email/provider-definition";
 import type { EmailSampleRecords } from "../domains/email/sample-records";
@@ -1225,6 +1226,19 @@ export interface PluginContributions<W extends AnyWidget = AnyWidget> {
    * outside 1 to 3, and more than 5 events.
    */
   superAdminEmails?: SuperAdminEmailDeclaration[];
+  /**
+   * @experimental The kinds of connection this plugin keeps on people's
+   * behalf, such as apps they approved: listed and revoked with the site's own
+   * at `/api/ai-access/connected`. Each answers which connections stand and
+   * ends the ones it is told to; who may see and end them is Nextly's to
+   * decide, before the plugin is asked.
+   *
+   * Startup refuses, naming the plugin and the place in the list: a name that
+   * isn't lowercase letters, digits and hyphens (1 to 48) or is declared
+   * twice, a title or a kind's words missing or on more than one line, no kind
+   * or more than 10, and a missing function.
+   */
+  connections?: PluginConnectionSource[];
   /**
    * @experimental The admin's strings this plugin's components show, by
    * interface language and then by key: `{ en: { "acme-shop.cart.title": "Cart" } }`.

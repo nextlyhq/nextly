@@ -132,6 +132,8 @@ async function endPlanned(
     if (answer === null) why = "not-known";
     else answer.forEach(id => ended.add(id));
   }
+  const endedHere = rows.filter(row => ended.has(row.id));
+  if (endedHere.length > 0) await source.record?.(endedHere);
   const left = ids.filter(id => !ended.has(id));
   if (why === null && left.length > 0) {
     // Ended by someone else at the same moment, or standing still.
@@ -140,10 +142,7 @@ async function endPlanned(
     else if (still.rows.length > 0) why = "still-stands";
   }
   return {
-    ended: countsOf(
-      source,
-      rows.filter(row => ended.has(row.id))
-    ),
+    ended: countsOf(source, endedHere),
     notEnded: why === null ? [] : [{ source: source.name, why }],
   };
 }
@@ -179,7 +178,10 @@ export async function endOne(
   if (found.rows.length === 0) return "unknown";
   const ended = await endedBy(source, { ids: [id], by }, times);
   if (ended === null) return "failed";
-  if (ended.includes(id)) return "ended";
+  if (ended.includes(id)) {
+    await source.record?.(found.rows);
+    return "ended";
+  }
   const still = await stood(source, { person, ids: [id] }, times);
   return still?.rows.length === 0 ? "unknown" : "failed";
 }

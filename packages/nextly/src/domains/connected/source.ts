@@ -75,6 +75,9 @@ interface AskAbout extends Ask {
   person: string | null;
 }
 
+/** How long a source's words may be, in characters. */
+export const SOURCE_WORDS_MAX = { title: 80, about: 200, kind: 80 } as const;
+
 /** One kind of connection the site keeps, as core asks for it. */
 export interface ConnectionSource {
   /** Its name, unique on the site: `core:sign-ins`. */
@@ -110,4 +113,9 @@ export interface ConnectionSource {
 export interface AskedSource extends ConnectionSource {
   /** Whether the caller may end this source's connections at all. */
   mayEnd: boolean;
+  /**
+   * Records what was ended, for a source whose own ends leave no record. Never
+   * fails an end that is made already.
+   */
+  record?: (ended: readonly StandingRow[]) => Promise<void>;
 }
