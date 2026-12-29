@@ -155,10 +155,10 @@ describe.each(getConfiguredTestDialects())(
           return original.apply(this, args);
         });
       };
-      // A clear's discovery reads the field's instances with no transaction.
+      // A clear's read of the field's instances with no transaction.
       record("instancesHeldBy", args => args[2] === undefined);
-      // A list's or a zone's discovery reads its stored rows a level at a
-      // time, always pooled; a pooled save's own read of them too.
+      // The discovery reads what a clear, a list or a zone takes a level at
+      // a time, always pooled; a pooled save's own read of them too.
       record("levelRowsOf", () => true);
       record("getExistingInstances", () => true);
     }
@@ -193,7 +193,7 @@ describe.each(getConfiguredTestDialects())(
       } as never);
 
       expect(poolReads).toContainEqual({
-        method: "instancesHeldBy",
+        method: "levelRowsOf",
         inside: false,
       });
       expect(poolReads.filter(r => r.inside)).toEqual([]);
@@ -884,7 +884,8 @@ describe.each(getConfiguredTestDialects())(
  * A list update keeping every stored instance, each sending its own list or
  * zone of a field group a level down: the discovery before the transaction
  * reads the rows each kept instance holds there, and reads them once for the
- * whole level, not once per kept instance, though nothing is removed.
+ * whole level, not once per kept instance: whether it keeps them all, or
+ * clears them.
  */
 describe.each(getConfiguredTestDialects())(
   "a level's kept instances' rows, found together before the transaction (%s)",
@@ -899,8 +900,9 @@ describe.each(getConfiguredTestDialects())(
     });
 
     /**
-     * The reads of the field group a level down asked while the discovery
-     * before the transaction runs (`warmRemovalReadiness`), on the adapter.
+     * The reads of the field group a level down, beneath the kept branches,
+     * asked while the discovery before the transaction runs
+     * (`warmRemovalReadiness`), on the adapter.
      */
     async function discoveryReadsOf(
       handle: TestNextly,
@@ -926,109 +928,124 @@ describe.each(getConfiguredTestDialects())(
       const adapter = handle.adapter as unknown as Record<string, Method>;
       const select = adapter.select.bind(handle.adapter);
       vi.spyOn(adapter, "select").mockImplementation((...args: unknown[]) => {
-        if (discovering && args[0] === LEAVES) reads++;
+        // Those beneath the branches: not a removed leaf's own descendants.
+        if (
+          discovering &&
+          args[0] === LEAVES &&
+          JSON.stringify(args[1] ?? {}).includes('"fg_branchnote"')
+        ) {
+          reads++;
+        }
         return select(...args);
       });
       await write();
       return reads;
     }
 
+    /**
+     * A page holding three branches, each with two leaves in `inner`, and
+     * the branches as a read gives them back.
+     */
+    async function seeded(inner: string) {
+      t = await createTestNextly({
+        ...(dialect === "sqlite" ? {} : { dialect }),
+        localization: { locales: ["en", "de"], defaultLocale: "en" },
+        fieldGroups: [
+          defineFieldGroup({
+            slug: "leafnote",
+            localized: true,
+            fields: [text({ name: "heading" })],
+          }),
+          defineFieldGroup({
+            slug: "branchnote",
+            fields: [
+              text({ name: "label" }),
+              fieldGroup({
+                name: "leaves",
+                component: "leafnote",
+                repeatable: true,
+              }),
+              fieldGroup({
+                name: "stems",
+                components: ["leafnote"],
+                repeatable: true,
+              }),
+            ],
+          }),
+        ],
+        collections: [
+          defineCollection({
+            slug: "branchpages",
+            fields: [
+              text({ name: "title" }),
+              fieldGroup({
+                name: "many",
+                component: "branchnote",
+                repeatable: true,
+              }),
+            ],
+          }),
+        ],
+      } as never);
+      const trusted = new Nextly({ overrideAccess: true });
+      const leaf = (heading: string) => {
+        const instance: Doc = { heading };
+        if (inner === "stems") writeFieldGroupType(instance, "leafnote");
+        return instance;
+      };
+      const branch = (label: string) => ({
+        label,
+        [inner]: [leaf(`${label}1`), leaf(`${label}2`)],
+      });
+      const { item } = await trusted.create({
+        collection: "branchpages",
+        data: {
+          title: "Home",
+          many: [branch("a"), branch("b"), branch("c")],
+        },
+      } as never);
+      const id = String((item as Doc).id);
+      const read = async () =>
+        ((
+          (await trusted.findByID({
+            collection: "branchpages",
+            id,
+            depth: 2,
+          } as never)) as Doc
+        ).many ?? []) as Doc[];
+      const kept = await read();
+      expect(kept).toHaveLength(3);
+      expect((kept[0]![inner] as Doc[]).length).toBe(2);
+      const update = (many: Doc[]) =>
+        trusted.update({
+          collection: "branchpages",
+          id,
+          data: { many, _overwrite: true },
+        } as never);
+      return { kept, read, update, handle: t };
+    }
+
     it.each(["leaves", "stems"])(
       "reads what every kept instance holds in %s in one read",
       async (inner: string) => {
-        t = await createTestNextly({
-          ...(dialect === "sqlite" ? {} : { dialect }),
-          localization: { locales: ["en", "de"], defaultLocale: "en" },
-          fieldGroups: [
-            defineFieldGroup({
-              slug: "leafnote",
-              localized: true,
-              fields: [text({ name: "heading" })],
-            }),
-            defineFieldGroup({
-              slug: "branchnote",
-              fields: [
-                text({ name: "label" }),
-                fieldGroup({
-                  name: "leaves",
-                  component: "leafnote",
-                  repeatable: true,
-                }),
-                fieldGroup({
-                  name: "stems",
-                  components: ["leafnote"],
-                  repeatable: true,
-                }),
-              ],
-            }),
-          ],
-          collections: [
-            defineCollection({
-              slug: "branchpages",
-              fields: [
-                text({ name: "title" }),
-                fieldGroup({
-                  name: "many",
-                  component: "branchnote",
-                  repeatable: true,
-                }),
-              ],
-            }),
-          ],
-        } as never);
-        const trusted = new Nextly({ overrideAccess: true });
-        const leaf = (heading: string) => {
-          const instance: Doc = { heading };
-          if (inner === "stems") writeFieldGroupType(instance, "leafnote");
-          return instance;
-        };
-        const branch = (label: string) => ({
-          label,
-          [inner]: [leaf(`${label}1`), leaf(`${label}2`)],
-        });
-        const { item } = await trusted.create({
-          collection: "branchpages",
-          data: {
-            title: "Home",
-            many: [branch("a"), branch("b"), branch("c")],
-          },
-        } as never);
-        const id = String((item as Doc).id);
-        const before = (await trusted.findByID({
-          collection: "branchpages",
-          id,
-          depth: 2,
-        } as never)) as Doc;
-        const kept = before.many as Doc[];
-        expect(kept).toHaveLength(3);
-        expect((kept[0]![inner] as Doc[]).length).toBe(2);
+        const { kept, read, update, handle } = await seeded(inner);
 
-        const reads = await discoveryReadsOf(t, () =>
-          trusted.update({
-            collection: "branchpages",
-            id,
-            data: {
-              // Every branch kept, each keeping every leaf: nothing removed.
-              many: kept.map(each => ({
-                ...each,
-                [inner]: (each[inner] as Doc[]).map(one => ({
-                  ...one,
-                  heading: `${String(one.heading)}x`,
-                })),
+        const reads = await discoveryReadsOf(handle, () =>
+          // Every branch kept, each keeping every leaf: nothing removed.
+          update(
+            kept.map(each => ({
+              ...each,
+              [inner]: (each[inner] as Doc[]).map(one => ({
+                ...one,
+                heading: `${String(one.heading)}x`,
               })),
-              _overwrite: true,
-            },
-          } as never)
+            }))
+          )
         );
 
         expect(reads).toBe(1);
-        const after = (await trusted.findByID({
-          collection: "branchpages",
-          id,
-          depth: 2,
-        } as never)) as Doc;
         expect(
-          (after.many as Doc[]).map(each =>
+          (await read()).map(each =>
             (each[inner] as Doc[]).map(one => one.heading)
           )
         ).toEqual([
@@ -1036,6 +1053,23 @@ describe.each(getConfiguredTestDialects())(
           ["b1x", "b2x"],
           ["c1x", "c2x"],
         ]);
+      }
+    );
+
+    it.each(["leaves", "stems"])(
+      "reads what every kept instance clears in %s in one read",
+      async (inner: string) => {
+        const { kept, read, update, handle } = await seeded(inner);
+
+        const reads = await discoveryReadsOf(handle, () =>
+          // Every branch kept, each clearing its leaves.
+          update(kept.map(each => ({ ...each, [inner]: null })))
+        );
+
+        expect(reads).toBe(1);
+        expect(
+          (await read()).map(each => (each[inner] as Doc[] | null) ?? [])
+        ).toEqual([[], [], []]);
       }
     );
   }

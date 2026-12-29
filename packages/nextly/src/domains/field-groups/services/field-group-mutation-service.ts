@@ -882,8 +882,22 @@ type LevelRows = (
   tableName: string,
   parentId: string,
   parentTable: string,
-  fieldName: string
+  fieldName: string,
+  /**
+   * Read as a clear reads them (`heldInstancesRows`): a read that failed
+   * refuses, rather than answering none.
+   */
+  strict?: boolean
 ) => Promise<ComponentRow[]>;
+
+/**
+ * One table a discovery level read: its rows filed by parent and field, the
+ * refusal of a table that was moved, or the failure of any other read.
+ */
+type LevelTable =
+  | { rows: Map<string, ComponentRow[]> }
+  | { refused: Error }
+  | { failed: Error };
 
 /** What a discovery level reads of one field-group table beneath one parent table. */
 interface LevelRead {
@@ -2143,29 +2157,30 @@ export class FieldGroupMutationService extends BaseService {
 
   /**
    * The stored rows each instance of one discovery level holds in the fields
-   * its write sends (a cleared field aside, read strictly where it is
-   * judged), read together: one read per field-group table and parent table
-   * for the whole level, in chunks of ids. Answered by parent and field, as
-   * {@link getExistingInstances} answers one; a read that fails is answered
-   * as that one answers it, empty, or refused where its table was moved.
+   * its write sends or clears, read together: one read per field-group table
+   * and parent table for the whole level, in chunks of ids. Answered by
+   * parent and field, as one parent's read answers it: a read that fails is
+   * refused where its table was moved, refused too where a clear reads it
+   * (`heldInstancesRows`), and answered empty otherwise
+   * (`getExistingInstances`).
    */
   private async levelRowsOf(
     level: readonly DiscoveryParent[]
   ): Promise<LevelRows> {
-    const found = new Map<string, Map<string, ComponentRow[]>>();
-    const refused = new Map<string, Error>();
+    const tables = new Map<string, LevelTable>();
     for (const [key, read] of await this.levelReadsOf(level)) {
-      const held = await this.levelTableRows(read);
-      if (held instanceof Map) found.set(key, held);
-      else refused.set(key, held);
+      tables.set(key, await this.levelTableRows(read));
     }
-    return (tableName, parentId, parentTable, fieldName) => {
-      const key = levelKey(tableName, parentTable);
+    return (tableName, parentId, parentTable, fieldName, strict) => {
+      const table = tables.get(levelKey(tableName, parentTable));
+      if (table === undefined) return Promise.resolve([]);
       // Refused as that parent's own read would refuse it.
-      const why = refused.get(key);
-      if (why !== undefined) return Promise.reject(why);
+      if ("refused" in table) return Promise.reject(table.refused);
+      if ("failed" in table) {
+        return strict ? Promise.reject(table.failed) : Promise.resolve([]);
+      }
       return Promise.resolve(
-        found.get(key)?.get(heldPlace(parentId, fieldName)) ?? []
+        table.rows.get(heldPlace(parentId, fieldName)) ?? []
       );
     };
   }
@@ -2181,7 +2196,7 @@ export class FieldGroupMutationService extends BaseService {
     for (const parent of level) {
       for (const field of this.storedFieldGroupFields(parent.fields)) {
         const value = parent.data[field.name];
-        if (value === undefined || value === null) continue;
+        if (value === undefined) continue;
         for (const tableName of await this.tablesReadFor(field, value)) {
           const key = levelKey(tableName, parent.parentTable);
           const read = asked.get(key) ?? {
@@ -2201,51 +2216,50 @@ export class FieldGroupMutationService extends BaseService {
 
   /**
    * One table's rows a discovery level reads, filed by parent and field
-   * (`heldPlace`): none where the read fails, as one parent's read answers
-   * it (`getExistingInstances`), or the refusal of a table that was moved.
+   * (`heldPlace`); or, where the read fails, the refusal of a table that was
+   * moved, or the failure itself, which each parent's read answers as its
+   * own read would (`levelRowsOf`).
    */
-  private async levelTableRows(
-    read: LevelRead
-  ): Promise<Map<string, ComponentRow[]> | Error> {
+  private async levelTableRows(read: LevelRead): Promise<LevelTable> {
     try {
-      return filedByPlace(
-        rememberStored(await rowsHeldAll(this.adapter, read))
-      );
+      return {
+        rows: filedByPlace(
+          rememberStored(await rowsHeldAll(this.adapter, read))
+        ),
+      };
     } catch (error) {
       try {
         // A moved table still holds its instances.
         await raiseIfMoved({ adapter: this.adapter, error });
       } catch (moved) {
-        return moved as Error;
+        return { refused: moved as Error };
       }
       this.logger.debug("Could not query component table", {
         tableName: read.tableName,
         error: error instanceof Error ? error.message : String(error),
       });
-      return new Map();
+      return { failed: error as Error };
     }
   }
 
   /**
    * The field-group tables the discovery reads for one field a level sends
-   * (`fieldRemovalsOf`): every type a zone places, a list's own, and a
-   * single instance's only where its value sends a field group of its own.
+   * (`fieldRemovalsOf`): every type a cleared field may hold, every type a
+   * zone places, a list's own, and a single instance's only where its value
+   * sends a field group of its own.
    */
   private async tablesReadFor(
     field: FieldGroupFieldConfig,
     value: unknown
   ): Promise<string[]> {
+    // As a clear reads them (`instancesHeldBy`): a type that can't be
+    // resolved refuses the write.
+    if (value === null) {
+      return this.tablesOf(this.getComponentSlugs(field), "refuse");
+    }
+    // Left unread, as the zone's own discovery leaves it (`zoneRemovalsOf`).
     if (field.components && field.components.length > 0) {
-      const tables: string[] = [];
-      for (const slug of field.components) {
-        try {
-          const meta = await this.registryService.getComponent(slug);
-          tables.push(meta.tableName);
-        } catch {
-          // Left unread, as the zone's own discovery leaves it (`zoneRemovalsOf`).
-        }
-      }
-      return tables;
+      return this.tablesOf(field.components, "skip");
     }
     if (!field.component) return [];
     const meta = await this.registryService.getComponent(field.component);
@@ -2256,6 +2270,25 @@ export class FieldGroupMutationService extends BaseService {
         inner => value[inner.name] !== undefined
       );
     return writesBeneath ? [meta.tableName] : [];
+  }
+
+  /**
+   * The tables of the field groups `slugs` names, in their order; one that
+   * can't be resolved refuses the read (`refuse`) or is left out (`skip`).
+   */
+  private async tablesOf(
+    slugs: readonly string[],
+    unresolved: "refuse" | "skip"
+  ): Promise<string[]> {
+    const tables: string[] = [];
+    for (const slug of slugs) {
+      try {
+        tables.push((await this.registryService.getComponent(slug)).tableName);
+      } catch (error) {
+        if (unresolved === "refuse") throw error;
+      }
+    }
+    return tables;
   }
 
   /**
@@ -2272,10 +2305,7 @@ export class FieldGroupMutationService extends BaseService {
     rowsAt: LevelRows
   ): Promise<LevelChange> {
     if (value === null) {
-      return {
-        removed: await this.instancesHeldBy(field, parent, undefined),
-        kept: [],
-      };
+      return { removed: await this.clearedOf(field, parent, rowsAt), kept: [] };
     }
     if (field.components && field.components.length > 0) {
       const sent = resolveZoneInstances(field, value);
@@ -2290,6 +2320,39 @@ export class FieldGroupMutationService extends BaseService {
     }
     const sent = Array.isArray(value) ? value : [value];
     return this.listRemovalsOf(field, field.component, sent, parent, rowsAt);
+  }
+
+  /**
+   * The stored instances a cleared field takes from its parent, of every
+   * type it may hold, as {@link instancesHeldBy} finds them: from the
+   * level's one read, strictly, so a read that failed refuses the clear
+   * rather than passing it as a removal of nothing.
+   */
+  private async clearedOf(
+    field: FieldGroupFieldConfig,
+    parent: { parentId: string; parentTable: string },
+    rowsAt: LevelRows
+  ): Promise<RemovedInstance[]> {
+    const held: RemovedInstance[] = [];
+    for (const slug of this.getComponentSlugs(field)) {
+      const meta = await this.registryService.getComponent(slug);
+      const rows = await rowsAt(
+        meta.tableName,
+        parent.parentId,
+        parent.parentTable,
+        field.name,
+        true
+      );
+      for (const row of rows) {
+        held.push({
+          slug,
+          fields: meta.fields,
+          row,
+          tableName: meta.tableName,
+        });
+      }
+    }
+    return held;
   }
 
   /**
