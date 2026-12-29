@@ -9,7 +9,8 @@
  * in either place shows in both, and every kind counts toward one limit. A
  * whole collection is pinned as `collection-list`; a Single as `single`, the
  * same pin the dashboard keeps. The pins this device kept before they moved
- * to the server are moved there once (`moveDevicePinsOnce`).
+ * to the server are moved there once (`moveThisDevicesPins`), by code only a
+ * device that still keeps some fetches.
  *
  * @module hooks/useSidebarPins
  */
@@ -19,22 +20,18 @@ import React from "react";
 import { openAllPins } from "@admin/components/features/dashboard/all-pins";
 import { toast } from "@admin/components/ui";
 import {
-  invalidatePins,
-  pinLimit,
   type PinTarget,
   useDashboardPins,
   useSetPinned,
 } from "@admin/hooks/queries/useDashboardPins";
 import { isApiError } from "@admin/lib/api/parseApiError";
-import { protectedApi } from "@admin/lib/api/protectedApi";
 import { recallPreference } from "@admin/lib/device-memory/device-memory";
 import {
   DEVICE_PIN_KEYS,
   DEVICE_PINS_LEFT_KEY,
   type DevicePinKey,
-  moveDevicePinsOnce,
-  type PinAnswer,
-} from "@admin/lib/device-memory/move-device-pins";
+  holdsDevicePins,
+} from "@admin/lib/device-memory/device-pins";
 
 interface UseSidebarPinsOptions {
   /**
@@ -56,22 +53,6 @@ function targetOf(kind: "collection-list" | "single", slug: string): PinTarget {
   return { targetType: kind, targetSlug: slug };
 }
 
-/**
- * How the server answered one moved pin: what it names is gone or not
- * readable (refused, for good), or the person is at their limit (full, kept
- * on the device); any other failure is thrown, so the move is tried again.
- */
-async function pinOnServer(target: PinTarget): Promise<PinAnswer> {
-  try {
-    await protectedApi.post("/dashboard/pins", target);
-    return "kept";
-  } catch (reason) {
-    if (isApiError(reason) && reason.status === 404) return "refused";
-    if (isApiError(reason) && reason.status === 409) return "full";
-    throw reason;
-  }
-}
-
 /** "View all pins", where a pin can be removed to make room. */
 const VIEW_ALL_PINS = {
   label: "View all pins",
@@ -81,21 +62,6 @@ const VIEW_ALL_PINS = {
     openAllPins();
   },
 };
-
-/**
- * Said once, when the first move of this device's pins leaves some over: how
- * many did not fit under the person's limit. They stay on this device, and a
- * later load moves them into whatever room there is, without a word.
- */
-function showNotMoved(count: number, limit: number | undefined): void {
-  const what =
-    count === 1 ? "1 pin was not moved." : `${count} pins were not moved.`;
-  const why =
-    limit === undefined
-      ? "You have as many pins as you can keep."
-      : `You can keep up to ${limit} pins.`;
-  toast.warning(`${what} ${why}`, { action: VIEW_ALL_PINS });
-}
 
 /**
  * A pin or unpin the server did not save, said in a toast naming what was not
@@ -157,40 +123,25 @@ export function useSidebarPins({ storageKey }: UseSidebarPinsOptions): {
   // cards: Continue where you left off draws pins from its own answer, and
   // either may have been read before the move.
   React.useEffect(() => {
-    if (moving !== null) return;
+    if (moving !== null || !holdsDevicePins()) return;
     // Pins left over from an earlier move, for want of room, move only into
-    // the room the pins just read leave: none is sent while there is none.
+    // the room the pins just read leave.
     const leftover = recallPreference(DEVICE_PINS_LEFT_KEY) === "1";
-    let room: number | undefined;
-    if (leftover) {
-      const now = lastRead.current;
-      if (leftoverAwaitsRead || now === undefined) return;
-      room =
-        now.limit === undefined
-          ? 0
-          : now.limit - now.shown.length - now.unreadableCount;
-      if (room <= 0) {
-        moving = Promise.resolve();
-        return;
-      }
-    }
-    let saved = false;
-    let notMoved = 0;
-    moving = moveDevicePinsOnce(async target => {
-      const answer = await pinOnServer(target);
-      if (answer === "kept") saved = true;
-      if (answer === "full") notMoved += 1;
-      return answer;
-    }, room).then(async result => {
-      // Tried again on the next load, when the server could not answer.
-      if (result === "later") moving = null;
-      if (saved) await invalidatePins(queryClient);
-      // Said once: on the first move that leaves pins over, never on a move
-      // of the leftovers.
-      if (result === "left" && !leftover && notMoved > 0) {
-        showNotMoved(notMoved, pinLimit(queryClient));
-      }
-    });
+    const now = lastRead.current;
+    if (leftover && (leftoverAwaitsRead || now === undefined)) return;
+    moving = import("./move-this-devices-pins")
+      .then(({ moveThisDevicesPins }) =>
+        moveThisDevicesPins(queryClient, {
+          into: leftover ? now : undefined,
+          viewAllPins: VIEW_ALL_PINS,
+        })
+      )
+      // Code that did not arrive moved nothing: tried again on the next load,
+      // as when the server could not answer.
+      .catch(() => "later" as const)
+      .then(result => {
+        if (result === "later") moving = null;
+      });
   }, [queryClient, leftoverAwaitsRead]);
 
   // The server lists pins newest first; the panel shows them in pin order.
