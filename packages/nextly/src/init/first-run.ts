@@ -125,6 +125,13 @@ export interface EnsureFirstRunSetupArgs {
    * Optional: a caller with no configuration in hand compares no Single.
    */
   declaredSingles?: readonly DeclaredSingle[] | undefined;
+  /**
+   * Whether to bring the core tables of a database set up earlier up to date:
+   * a development start that may change the schema (`bootApplyEnabled`). Never
+   * a command's registration, which `NODE_ENV` cannot tell from one: a command
+   * runs in development mode against a live database too.
+   */
+  updateCoreTables?: boolean;
 }
 
 export type EnsureFirstRunSetupResult =
@@ -255,7 +262,8 @@ const DRIFT_CHECK_TIMEOUT_MS = 2_000;
  * Never throws, and never delays boot by more than
  * {@link DRIFT_CHECK_TIMEOUT_MS}: a database that cannot be introspected
  * promptly is a problem for whatever queries it next, not a reason to refuse
- * to start. Upgrades are an explicit step, so this reports and does not repair.
+ * to start. This reports and does not repair: `bringCoreTablesUpToDate` does,
+ * before it and outside its bound.
  */
 export async function warnIfCoreSchemaIsBehind(
   adapter: AdapterLike,
@@ -660,7 +668,9 @@ async function warnOfUnderscoredSingleColumns(
 async function runCoreSchemaChecks(
   adapter: AdapterLike,
   logger: LoggerLike,
-  declaredSingles: readonly DeclaredSingle[] = []
+  declaredSingles: readonly DeclaredSingle[] = [],
+  /** Whether this start compared the core tables already, and said what it found. */
+  coreCompared = false
 ): Promise<void> {
   if (process.env.NODE_ENV !== "development") {
     const [{ introspectLiveColumns }, { RETIRED_ACCESS_RULES_TABLES }] =
@@ -731,11 +741,11 @@ async function runCoreSchemaChecks(
   // Tables missing outright, and tables behind by columns: two failures with
   // one remedy, each named in its own warning, read off one snapshot.
   const missingTables = findMissingCoreTables(live, desired);
-  if (missingTables.length > 0) {
+  if (!coreCompared && missingTables.length > 0) {
     logger.warn(formatMissingCoreTablesWarning(missingTables));
   }
   const drift = findCoreSchemaDrift(live, desired);
-  if (drift.length > 0) {
+  if (!coreCompared && drift.length > 0) {
     logger.warn(formatCoreSchemaDriftWarning(drift));
   }
 
@@ -797,6 +807,86 @@ async function runCoreSchemaChecks(
   }
 }
 
+/**
+ * Bring the core tables of an existing database up to date, where this start
+ * may (`updateCoreTables`), and say in one line what was added or in one
+ * warning what could not be done. Answers whether it compared the tables, so
+ * the check after it does not report them again, or that another session kept
+ * the database from answering: that check would only ask the same again, and
+ * keep one of the pool's connections waiting after it has given up itself.
+ *
+ * Compared again under the schema lock: another start may have added it
+ * meanwhile. Not cut off as that check is. Never throws: the start serves.
+ */
+async function bringCoreTablesUpToDate(
+  args: EnsureFirstRunSetupArgs
+): Promise<"compared" | "not-compared" | "kept-waiting"> {
+  if (args.updateCoreTables !== true) return "not-compared";
+  const { logger } = args;
+  // The start's own adapter, as every caller that asks for this passes it.
+  const adapter = args.adapter as unknown as DrizzleAdapter;
+  const [step, words, { describeError }] = await Promise.all([
+    import("../domains/schema/migrate/core-in-development"),
+    import("./core-schema-drift"),
+    import("../errors/describe-error"),
+  ]);
+  const bounds = step.startBusyTableBounds();
+  let missing: Awaited<ReturnType<typeof step.readMissingCore>>;
+  try {
+    missing = await step.readMissingCore(adapter, bounds.totalMs);
+  } catch (error) {
+    // Not compared: the bounded check asks the same and reports its failure.
+    if (!NextlyError.isCode(error, "NEXTLY_TABLE_BUSY")) return "not-compared";
+    logger.warn(
+      words.formatCoreTablesNotUpdated(
+        { tables: [], columns: [], changes: [] },
+        describeError(error, { context: false })
+      )
+    );
+    return "kept-waiting";
+  }
+  if (words.coreElementNames(missing).length === 0) return "compared";
+
+  let failure: unknown;
+  try {
+    const update = await args.holdSchemaLock(() =>
+      step.updateCoreTables({
+        adapter,
+        contributions: args.extensionSchema,
+        bounds,
+        logger: {
+          debug: message => logger.debug?.(message),
+          warn: message => logger.warn(message),
+        },
+      })
+    );
+    const added = words.coreElementNames(update.added);
+    if (added.length > 0) {
+      logger.info(
+        `[nextly] Brought Nextly's own tables up to date with this version. Added: ${added.join(", ")}.`
+      );
+    }
+    if (update.leftAlone !== undefined) {
+      logger.warn(
+        words.formatCoreTablesLeftAlone(update.leftAlone, update.missing)
+      );
+      return "compared";
+    }
+    ({ missing, failure } = update);
+  } catch (error) {
+    failure = error;
+  }
+  if (failure !== undefined || words.coreElementNames(missing).length > 0) {
+    const reason = describeError(failure ?? "the push made no change for it", {
+      context: false,
+    });
+    logger.warn(words.formatCoreTablesNotUpdated(missing, reason));
+  }
+  return NextlyError.isCode(failure, "NEXTLY_TABLE_BUSY")
+    ? "kept-waiting"
+    : "compared";
+}
+
 export async function ensureFirstRunSetup(
   args: EnsureFirstRunSetupArgs
 ): Promise<EnsureFirstRunSetupResult> {
@@ -823,10 +913,13 @@ export async function ensureFirstRunSetup(
   }
 
   if (probeExists) {
-    // The database has been set up before, so nothing here creates tables.
-    // Core tables never gain columns after first run, though, so a database
-    // created by an earlier release can be missing columns this one expects.
-    // Report that rather than let a downstream query fail far from the cause.
+    // The database has been set up before, by a release that may have declared
+    // less than this one. A development start adds what is missing; any other
+    // reports it rather than let a downstream query fail far from the cause.
+    const core = await bringCoreTablesUpToDate(args);
+    if (core === "kept-waiting") {
+      return { ranSetup: false, reason: "already_initialized" };
+    }
     // The same pass also reports the mirror case — something the database
     // still has that the running code no longer reads. Rules left in the
     // retired `access_rules` column look exactly as they did while they were
@@ -837,7 +930,13 @@ export async function ensureFirstRunSetup(
       adapter,
       logger,
       DRIFT_CHECK_TIMEOUT_MS,
-      (a, l) => runCoreSchemaChecks(a, l, args.declaredSingles ?? [])
+      (a, l) =>
+        runCoreSchemaChecks(
+          a,
+          l,
+          args.declaredSingles ?? [],
+          core === "compared"
+        )
     );
     return { ranSetup: false, reason: "already_initialized" };
   }

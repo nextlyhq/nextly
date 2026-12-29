@@ -56,14 +56,14 @@ function standingAt(db: Db, now: Date): Condition {
 }
 
 /** How long the code of a connection just allowed can be exchanged. */
-const CODE_LIFETIME_MS = 10 * 60_000;
+export const CODE_LIFETIME_MS: number = 10 * 60_000;
 
 /**
  * The connections that count for people, at `now`: those that stand, but for
  * one that was allowed and never picked up once its code is over. The one rule
  * for whoever shows or counts connections.
  */
-function countingAt(db: Db, now: Date): Condition {
+export function countingAt(db: Db, now: Date): Condition {
   const table = db.table(connections);
   return allOf(
     standingAt(db, now),

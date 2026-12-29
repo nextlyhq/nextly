@@ -56,6 +56,8 @@ nextly posts list --where '{"title":{"contains":"menu"}}' --sort title
 nextly posts list --status draft --fields id,title
 ```
 
+An entry with a draft waiting that you can read is marked `published, draft waiting`; `content get` with `--draft` shows it. Each entry with a draft waiting is read once more, so where many have one, `--all` takes longer: up to 1,000 more reads, five at a time.
+
 Go on while there is a next page: a page can hold fewer entries than its limit, or none, before the list ends. A page over 64 KB stops early, after a whole entry, and says so. An entry added or removed between two pages moves those after it by one.
 
 With `--json`, `result` is `{ items, meta }`. `meta.next` is the cursor for the next page, or `null` on the last, and `meta.total` the count, or `null` where not everything could be counted.
@@ -70,7 +72,9 @@ nextly content get <id> --collection posts
 nextly content get --single site-settings
 ```
 
-`--status`, `--locale`, `--fields` and `--rich-text` work as for a list. A draft needs `--status draft` or `--status all`. Reading a Single nobody has opened yet doesn't create it.
+`--status`, `--locale`, `--fields` and `--rich-text` work as for a list. An entry that was never published needs `--status draft` or `--status all`. Reading a Single nobody has opened yet doesn't create it.
+
+`--draft` shows the draft of a published entry or a Single: the changes saved and not published yet, to someone who may change it or publish them. Where there is one you can read and you didn't ask for it, the answer says so and gives no revision (`_rev`); the revision comes with the draft, which the next change builds on. It can't be given together with `--status`.
 
 ## `content describe`
 

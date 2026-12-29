@@ -217,6 +217,17 @@ const INFO_OUTPUT = z.object({
   adminPageCount: z.number().int(),
   hasSettings: z.boolean(),
   renamed: z.record(z.string(), z.string()),
+  /** Its optional parts, each on where `nextly.config.ts` lists the plugin for it. */
+  parts: z.array(
+    z.object({
+      name: z.string(),
+      on: z.boolean(),
+      /** The line that turns the part on. */
+      configLine: z.string().optional(),
+      /** For a part that is off: whether `nextly migrate` follows the line. */
+      needsMigrate: z.boolean().optional(),
+    })
+  ),
   manifest: z.object({
     outbound: z.array(z.string()),
     timeoutSeconds: z.number().optional(),
@@ -277,6 +288,14 @@ export function pluginInfoLines(info: PluginInfo, color: boolean): string[] {
   keyValue("admin menu items", String(info.adminMenuCount));
   keyValue("admin pages", String(info.adminPageCount));
   keyValue("settings page", info.hasSettings ? "yes" : "no");
+  // Beside what it brings today: what one line in the configuration would add.
+  for (const part of info.parts) {
+    const until =
+      part.on || part.configLine === undefined
+        ? ""
+        : `; to turn it on, add this line to nextly.config.ts${part.needsMigrate === true ? " and run nextly migrate before the next start" : ""}: ${part.configLine}`;
+    keyValue(`part ${part.name}`, `${part.on ? "on" : "off"}${until}`);
+  }
   // The manifest, which is what an operator reviews before installing: a reach the plugin
   // declared but nobody can see is not reviewable.
   const { manifest } = info;
@@ -318,7 +337,7 @@ const pluginsInfoOperation = defineOperation({
   summary:
     "Show one plugin's details (collections, permissions, routes, admin)",
   description:
-    "Shows one plugin the project's configuration registers, found by its package name or its admin slug: its version, the Nextly versions it runs on, whether it is enabled, what it depends on, each collection, Single, field group, permission, event and kind of signed-in person it contributes, its routes and admin screens, and what its manifest declares about its reach (outbound hosts and their time limit, raw SQL, finishing logins, secret settings, what it provides and requires). Read from its declaration, never by running it; reaches no database and changes nothing.",
+    "Shows one plugin the project's configuration registers, found by its package name or its admin slug: its version, the Nextly versions it runs on, whether it is enabled, what it depends on, each collection, Single, field group, permission, event and kind of signed-in person it contributes, its routes and admin screens, each optional part with whether it is on and the line that turns it on, and what its manifest declares about its reach (outbound hosts and their time limit, raw SQL, finishing logins, secret settings, what it provides and requires). Read from its declaration, never by running it; reaches no database and changes nothing.",
   input: INFO_INPUT,
   output: INFO_OUTPUT,
   level: "read",

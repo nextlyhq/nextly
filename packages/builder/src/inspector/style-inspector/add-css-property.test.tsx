@@ -34,6 +34,7 @@ import * as React from "react";
 import { afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
 import { useEditorState, type EditorState } from "../../store/editor-state";
+import { findSettingField } from "../find-a-setting.fixture";
 import { InspectorPanel } from "../inspector-panel";
 
 beforeAll(() => {
@@ -469,12 +470,9 @@ describe("the CSS properties heading", () => {
 describe("Find a setting offers to add", () => {
   it("lists a CSS property the block can use but hasn't added, with Add", () => {
     mount();
-    fireEvent.change(
-      screen.getByRole("searchbox", { name: "Find a setting" }),
-      {
-        target: { value: "blend mode" },
-      }
-    );
+    fireEvent.change(findSettingField(), {
+      target: { value: "blend mode" },
+    });
     expect(rowOf("mixBlendMode")).toBeNull();
     const found = screen.getByRole("list", {
       name: "CSS properties you can add",
@@ -494,12 +492,9 @@ describe("Find a setting offers to add", () => {
 
   it("finds z-index by its other words", () => {
     mount();
-    fireEvent.change(
-      screen.getByRole("searchbox", { name: "Find a setting" }),
-      {
-        target: { value: "layer order" },
-      }
-    );
+    fireEvent.change(findSettingField(), {
+      target: { value: "layer order" },
+    });
     expect(screen.getByRole("button", { name: "Add z-index" })).toBeDefined();
   });
 });

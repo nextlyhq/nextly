@@ -188,6 +188,24 @@ export function holdNextStatement(
   return { reached, release };
 }
 
+/** A session of its own on the test's PostgreSQL database, as another server has. */
+export async function postgresSession(): Promise<{
+  query(sql: string): Promise<{ rows: Record<string, unknown>[] }>;
+  end(): Promise<void>;
+}> {
+  const { Client } = fromAdapter("postgres")("pg") as {
+    Client: new (url: string | undefined) => {
+      connect(): Promise<void>;
+      query(sql: string): Promise<{ rows: Record<string, unknown>[] }>;
+      end(): Promise<void>;
+    };
+  };
+  // The harness points it at the database it made for the running test.
+  const client = new Client(process.env.DATABASE_URL);
+  await client.connect();
+  return client;
+}
+
 /** The statements `work` sent to the database on `dialect`, in order. */
 export async function statementsOf(
   dialect: TestDialect,

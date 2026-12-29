@@ -43,12 +43,22 @@ import {
 import type { ContentItem, GetInput, ListInput, ListOutput } from "./input";
 import { howManyFit } from "./page-cap";
 import { withRichTextAsMarkdown } from "./rich-text";
+import {
+  gottenEntry,
+  isDraftShown,
+  LISTED_WITHOUT_DRAFTS,
+  listedEntries,
+  SHOWS_DRAFT,
+} from "./waiting-drafts";
 
 /** The most entries `--all` lists, following the pages: past it, the next page's cursor is given. */
 const LIST_ALL_MOST = 1_000;
 
 /** What every read asks for whatever it reads: links as IDs, and no hidden field. */
 const PLAINLY = { depth: 0, showHiddenFields: false } as const;
+
+/** What a read by ID asks for to show the draft: an entry never published is its own draft. */
+const THE_DRAFT = { draft: true, status: "all" } as const;
 
 /**
  * The site's content as the run path hands it. Both operations are judged on what they name, so
@@ -65,6 +75,8 @@ function contentOf(context: OperationContext) {
   }
   return context.site.nextly;
 }
+
+type Content = ReturnType<typeof contentOf>;
 
 /**
  * The language a read is asked for, where one is: one the site has. The read services take a code
@@ -202,6 +214,15 @@ export async function listContent(
   };
 
   const start = startOf(input);
+  /** The entries of `read` as the run asked to see them, each marked that has a draft waiting. */
+  const listed = (read: readonly ContentItem[]) =>
+    listedEntries(
+      names.source,
+      read,
+      input.locale,
+      items => shown(items, names, input),
+      id => showsDraft(nextly, { collection, id }, input.locale)
+    );
   /**
    * Refuses a name in `fields` that is no field the person may read, by what the first read of
    * the run answered. Only where the list begins: a field a rule shows on some entries alone is
@@ -237,12 +258,12 @@ export async function listContent(
     const read = found.items.map(asJson);
     // Before the page is read again, so a refusal never depends on its size.
     await judgeFields(read);
-    let items = await shown(read, names, input);
+    let items = await listed(read);
     let fit = howManyFit(items);
     while (fit < items.length && limit > 1) {
       limit = Math.max(1, Math.min(fit, limit - 1));
       found = await page(start.offset, limit);
-      items = await shown(found.items.map(asJson), names, input);
+      items = await listed(found.items.map(asJson));
       fit = howManyFit(items);
     }
     return { items, passed: limit, last: found.meta };
@@ -284,7 +305,7 @@ export async function listContent(
       read.length < LIST_ALL_MOST
     );
     await judgeFields(read);
-    return { items: await shown(read, names, input), passed, last };
+    return { items: await listed(read), passed, last };
   };
 
   const all = input.all === true;
@@ -306,6 +327,9 @@ export async function listContent(
       // The page ended early at its size, and the next one goes on from there.
       truncated: !all && passed < start.size && last.hasNext,
     },
+    ...(items.some(item => item._draft === "waiting")
+      ? { _note: LISTED_WITHOUT_DRAFTS }
+      : {}),
   };
 }
 
@@ -335,13 +359,51 @@ function isNotTheirs(error: unknown): boolean {
   );
 }
 
+/** What a read by ID names: an entry of a collection, or a Single. */
+type Named = Pick<GetInput, "collection" | "single" | "id">;
+
+/** What a read by ID asks for beside what it names. */
+type AskedOfOne = Omit<Parameters<Content["findByID"]>[0], "collection" | "id">;
+
+/** The entry, or the Single, that `named` names, as the read services answer it. */
+function readOne(
+  nextly: Content,
+  { collection, single, id }: Named,
+  asked: AskedOfOne
+): Promise<object | null> {
+  return single === undefined
+    ? nextly.findByID({ ...asked, collection: collection ?? "", id: id ?? "" })
+    : nextly.findSingle({ ...asked, slug: single, createIfMissing: false });
+}
+
+/** Whether the draft of what `named` names is shown to the person who reads, by the read itself. */
+async function showsDraft(
+  nextly: Content,
+  named: Named,
+  locale: string | undefined
+): Promise<boolean> {
+  try {
+    return isDraftShown(
+      await readOne(nextly, named, {
+        ...PLAINLY,
+        ...languageOf(locale),
+        ...THE_DRAFT,
+        select: { id: true, [SHOWS_DRAFT]: true },
+      })
+    );
+  } catch (error) {
+    if (isNotTheirs(error)) return false;
+    throw error;
+  }
+}
+
 /** Reads the entry, or the Single, that `input` names. */
 export async function getContent(
   context: OperationContext,
   input: GetInput
 ): Promise<ContentItem> {
   const nextly = contentOf(context);
-  const { collection, single, id } = input;
+  const { collection, single } = input;
   const names = await declaredNames(
     single === undefined
       ? { kind: "collection", slug: collection ?? "" }
@@ -351,23 +413,16 @@ export async function getContent(
   const asked = {
     ...PLAINLY,
     ...languageOf(input.locale),
-    status: input.status ?? ("published" as const),
-    ...(select === undefined ? {} : { select }),
+    ...(input.draft === true
+      ? THE_DRAFT
+      : { status: input.status ?? ("published" as const) }),
+    ...(select === undefined
+      ? {}
+      : { select: { ...select, [SHOWS_DRAFT]: true } }),
   };
   let found: object | null;
   try {
-    found =
-      single === undefined
-        ? await nextly.findByID({
-            ...asked,
-            collection: collection ?? "",
-            id: id ?? "",
-          })
-        : await nextly.findSingle({
-            ...asked,
-            slug: single,
-            createIfMissing: false,
-          });
+    found = await readOne(nextly, input, asked);
   } catch (error) {
     throw isNotTheirs(error) ? noSuchContent(input) : error;
   }
@@ -378,6 +433,11 @@ export async function getContent(
   await assertFieldsReadable(names, input.fields, [item], () =>
     Promise.resolve(true)
   );
-  const [whole] = await shown([item], names, input);
-  return whole;
+  return gottenEntry(
+    names.source,
+    item,
+    input,
+    items => shown(items, names, input),
+    () => showsDraft(nextly, input, input.locale)
+  );
 }

@@ -16,6 +16,7 @@ import {
   boundaryProblems,
   eagerChunks,
   chunkGraph,
+  commandEntries,
   NEVER_SHIPPED,
   neverShippedProblems,
   publishedEntries,
@@ -97,6 +98,14 @@ describe("the chunks an entry loads before it renders", () => {
       })
     ).toEqual(["index.mjs", "lib/a.mjs"]);
   });
+
+  it("takes the files a command runs from the manifest, in either of its shapes", () => {
+    expect(commandEntries("./dist/cli.mjs")).toEqual(["cli.mjs"]);
+    expect(commandEntries({ a: "dist/cli/a.mjs", b: "./bin/b.js" })).toEqual([
+      "cli/a.mjs",
+    ]);
+    expect(commandEntries(undefined)).toEqual([]);
+  });
 });
 
 describe("a boundary", () => {
@@ -149,6 +158,25 @@ describe("a boundary", () => {
     });
     expect(boundaryProblems(ENGINE, base)).toEqual([
       expect.stringMatching(/^dist\/shared\.mjs carries the engine/),
+    ]);
+  });
+
+  it("fails when a command's file loads the dependency, though no entry does", () => {
+    pkg({
+      "index.mjs": 'export const load = () => import("./chart.mjs");',
+      "chart.mjs": 'import "engine";',
+      "cli.mjs": 'import "./chart.mjs";',
+      ...CLEAN_TYPES,
+    });
+    writeFileSync(
+      join(base, "pkg/package.json"),
+      JSON.stringify({
+        exports: { ".": "./dist/index.mjs" },
+        bin: { tool: "./dist/cli.mjs" },
+      })
+    );
+    expect(boundaryProblems(ENGINE, base)).toEqual([
+      expect.stringMatching(/^dist\/chart\.mjs carries the engine/),
     ]);
   });
 
@@ -341,7 +369,10 @@ describe("the AI and MCP libraries in what a site builds", () => {
       name: "@nextlyhq/plugin-ai",
       dependencies: { ai: "7.0.0", "@ai-sdk/openai": "4.0.0" },
     });
-    manifest("packages/plugin-ai/node_modules/ai", { name: "ai", version: "7.0.0" });
+    manifest("packages/plugin-ai/node_modules/ai", {
+      name: "ai",
+      version: "7.0.0",
+    });
     write(
       "packages/plugin-ai/node_modules/ai/dist/index.mjs",
       'const marker = Symbol.for("vercel.ai.error");\n'
@@ -487,7 +518,10 @@ describe("the AI and MCP libraries in what a site builds", () => {
     expect(aiOutputProblems(base)).toEqual([
       'ai as installed for packages/plugin-ai does not hold "vercel.ai.error": is it still the SDK\'s marker?',
     ]);
-    manifest("packages/plugin-ai", { name: "@nextlyhq/plugin-ai", dependencies: {} });
+    manifest("packages/plugin-ai", {
+      name: "@nextlyhq/plugin-ai",
+      dependencies: {},
+    });
     expect(aiOutputProblems(base)).toEqual([
       "packages/plugin-ai does not declare ai: is it still the AI SDK's name?",
     ]);

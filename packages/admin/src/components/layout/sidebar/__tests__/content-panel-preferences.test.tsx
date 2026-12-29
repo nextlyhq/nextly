@@ -28,7 +28,10 @@ import {
   MY_PREFERENCES_PATH,
   type MyPreferences,
 } from "@admin/hooks/queries/useMyPreferences";
-import { resetDeviceMemoryForTests } from "@admin/lib/device-memory/device-memory";
+import {
+  rememberLayout,
+  resetDeviceMemoryForTests,
+} from "@admin/lib/device-memory/device-memory";
 import type { ContentMenuGroup } from "@admin/services/collectionApi";
 import type { ApiCollection, ApiSingle } from "@admin/types/entities";
 
@@ -329,6 +332,50 @@ describe("the Content panel, waiting for the person's preferences", () => {
       "Posts",
       "Singles 2",
     ]);
+  });
+});
+
+describe("the Content panel's Recent, before its answers", () => {
+  /** The places Recent takes, over the menu they would otherwise move. */
+  const places = () =>
+    screen
+      .queryByRole("navigation", { name: "Recent", hidden: true })
+      ?.querySelectorAll("li").length ?? 0;
+
+  // Fails against a Recent drawn only once the panel's answers are in: its
+  // rows would then push the menu down.
+  it("holds the rows this device last drew, and no more once they are known", async () => {
+    rememberLayout("recent-rows", 1);
+    const read = deferred<MyPreferences>();
+    api.get.mockImplementation(path => {
+      if (path === MY_PREFERENCES_PATH) return read.promise;
+      return Promise.resolve({
+        items: ["Homepage", "Footer"].map(title => ({
+          targetType: "single",
+          targetSlug: title.toLowerCase(),
+          entryId: "",
+          title,
+          openedAt: STAMP,
+        })),
+      });
+    });
+    renderPanel();
+    expect(places()).toBe(1);
+
+    await act(async () => read.resolve(preferences()));
+    await waitFor(() => expect(heading("Collections")).toBeInTheDocument());
+    expect(places()).toBe(1);
+    expect(
+      within(screen.getByRole("navigation", { name: "Recent" })).getByRole(
+        "link"
+      )
+    ).toHaveTextContent("Homepage");
+  });
+
+  it("holds nothing on a device that has drawn none", () => {
+    preferencesRead(() => new Promise(() => {}));
+    renderPanel();
+    expect(places()).toBe(0);
   });
 });
 

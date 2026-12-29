@@ -47,6 +47,7 @@ import {
   type LayoutValues,
   type ParentArrangement,
 } from "../../styles/plain-layout";
+import { findSettingField, setHereButton } from "../find-a-setting.fixture";
 import { InspectorPanel } from "../inspector-panel";
 
 import { widthFieldPlace } from "./plain-parent-controls";
@@ -301,8 +302,7 @@ describe("one Width, under Inside its parent", () => {
 });
 
 describe("the width field, found by Find a setting where it is drawn", () => {
-  const search = () =>
-    screen.getByRole("searchbox", { name: "Find a setting" });
+  const search = () => findSettingField();
   /** Every width field drawn, and whether the filter shows it. */
   const drawnWidths = () =>
     [...document.querySelectorAll<HTMLElement>('[data-property="width"]')].map(
@@ -359,7 +359,7 @@ describe("the width field, found by Find a setting where it is drawn", () => {
       fireEvent.change(search(), { target: { value: "width" } });
       expect(drawnWidths()).toEqual(expected);
       fireEvent.change(search(), { target: { value: "" } });
-      fireEvent.click(screen.getByRole("button", { name: "Set here" }));
+      fireEvent.click(setHereButton());
       expect(drawnWidths()).toEqual(expected);
     });
   }
@@ -631,14 +631,13 @@ describe("a Button's Full width", () => {
       mountPage(button(parent));
       choose("Width", "Fit");
       fireEvent.click(fullWidth());
-      fireEvent.click(screen.getByRole("button", { name: "Set here" }));
+      fireEvent.click(setHereButton());
       expect(anyFullWidth().closest("[hidden]")).toBeNull();
       // Found by the CSS it writes in this parent too.
-      fireEvent.click(screen.getByRole("button", { name: "Set here" }));
-      fireEvent.change(
-        screen.getByRole("searchbox", { name: "Find a setting" }),
-        { target: { value: parent === ROW ? "flex-grow" : "width" } }
-      );
+      fireEvent.click(setHereButton());
+      fireEvent.change(findSettingField(), {
+        target: { value: parent === ROW ? "flex-grow" : "width" },
+      });
       expect(anyFullWidth().closest("[hidden]")).toBeNull();
       cleanup();
     }

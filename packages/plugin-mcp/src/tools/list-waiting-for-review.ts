@@ -10,7 +10,7 @@
 import type { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
 
-import { LIST_WAITING_TEXT } from "../engine";
+import { LIST_WAITING_TEXT } from "../review-texts";
 
 import { answered, forCaller, type ToolCaller } from "./answer";
 
