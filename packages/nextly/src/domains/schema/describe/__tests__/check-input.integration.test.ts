@@ -14,7 +14,9 @@
  * - a row left out is a problem until its removal is asked for by its ID;
  * - a change in one language takes no words from another;
  * - it is made from the waiting draft, and writes nothing;
- * - many rows ask the database no more than one does.
+ * - many rows ask the database no more than one does;
+ * - it says no where the save does: to somebody who may read and not save, to a required field that
+ *   is empty where no draft waits for it, and to an item the save makes by the rules of a new one.
  *
  * What separates a correct check from a plausible broken one: a group completed only from what is
  * shown clears its hidden field; one completed with another language's words writes them; and a
@@ -55,6 +57,7 @@ import {
 } from "../../../../config";
 import { Nextly } from "../../../../direct-api/nextly";
 import type { CheckFieldsArgs } from "../../../../direct-api/namespaces/fields";
+import { NextlyError } from "../../../../errors/nextly-error";
 import {
   createTestNextly,
   getConfiguredTestDialects,
@@ -64,7 +67,10 @@ import {
   giveRole,
   role,
 } from "../../../workflows/__tests__/helpers/step-harness";
+import { inReadLanguage } from "../../../../runtime/routing/visitor-fields";
 import { checkInput } from "../check-input";
+import { openedSource } from "../describe-source";
+import { judgeInput } from "../judge-input";
 
 // Changes kept by part, as every installation keeps them.
 perLanguageStorageSuite();
@@ -81,6 +87,11 @@ const HOME = "chk-home";
 const CARD = "chk-card";
 const QUOTE = "chk-quote";
 const TAGGED = "chk-tagged";
+/** No draft state: its required fields are asked of every save. */
+const STRICT = "chk-strict";
+/** Whoever may update entries of it may update their own alone. */
+const NOTES = "chk-notes";
+const SEAL = "chk-seal";
 
 type Asker = { user: { id?: unknown } | null };
 const adas = ({ user }: Asker) => user?.id === "ada";
@@ -211,6 +222,15 @@ describe.each(getConfiguredTestDialects())(
             fields: [text({ name: "shown" }), chips({ name: "words" })],
           }),
           defineFieldGroup({
+            slug: SEAL,
+            fields: [
+              text({ name: "line", required: true }),
+              // One set as an item is made and never after, and one the other way round.
+              text({ name: "once", access: { update: adas } }),
+              text({ name: "later", access: { create: adas } }),
+            ],
+          }),
+          defineFieldGroup({
             slug: QUOTE,
             fields: [text({ name: "line" }), text({ name: "speaker" })],
           }),
@@ -255,6 +275,21 @@ describe.each(getConfiguredTestDialects())(
               }),
               ...kept(),
               ...containers(),
+              group({
+                name: "ledger",
+                fields: [
+                  text({ name: "note" }),
+                  // Shown by a permission, which a key can lack though its owner has it.
+                  text({
+                    name: "amount",
+                    access: {
+                      read: ({ permissions }) =>
+                        permissions.includes(`delete-${POSTS}`),
+                    },
+                  }),
+                  text({ name: "margin", admin: { hidden: true } }),
+                ],
+              }),
             ],
           }),
           defineCollection({
@@ -273,6 +308,31 @@ describe.each(getConfiguredTestDialects())(
                 fields: [text({ name: "shown" }), password({ name: "pin" })],
               }),
             ],
+          }),
+          defineCollection({
+            slug: STRICT,
+            dbName: "chk_strict",
+            fields: [
+              text({ name: "title", required: true }),
+              text({ name: "code", required: true, defaultValue: "none" }),
+              text({ name: "kept", required: true, access: { read: adas } }),
+              repeater({
+                name: "points",
+                fields: [
+                  text({ name: "word", required: true }),
+                  text({ name: "more" }),
+                ],
+              }),
+              fieldGroup({ name: "seals", component: SEAL, repeatable: true }),
+            ],
+          }),
+          defineCollection({
+            slug: NOTES,
+            dbName: "chk_notes",
+            access: {
+              update: ({ user }) => ({ author: { equals: user?.id ?? "" } }),
+            },
+            fields: [text({ name: "title" }), text({ name: "author" })],
           }),
           defineCollection({
             slug: TAGS,
@@ -298,7 +358,11 @@ describe.each(getConfiguredTestDialects())(
             slug: HOME,
             status: true,
             versions: { drafts: true },
-            fields: [text({ name: "headline" }), ...containers()],
+            fields: [
+              text({ name: "headline" }),
+              text({ name: "motto", required: true }),
+              ...containers(),
+            ],
           }),
         ],
       });
@@ -309,12 +373,14 @@ describe.each(getConfiguredTestDialects())(
         t,
         "ed",
         await role(t, "chk-editor", [
-          ...[POSTS, PLAIN].flatMap((slug): [string, string][] => [
+          ...[POSTS, PLAIN, STRICT].flatMap((slug): [string, string][] => [
             ["read", slug],
             ["create", slug],
             ["update", slug],
           ]),
           ["read", TAGS],
+          ["read", NOTES],
+          ["update", NOTES],
           ["read", OWN],
           ["read", HOME],
           ["update", HOME],
@@ -441,6 +507,7 @@ describe.each(getConfiguredTestDialects())(
             slug: HOME,
             data: {
               headline: "H",
+              motto: "M",
               ...everything(),
               status: "published",
               _overwrite: true,
@@ -469,6 +536,8 @@ describe.each(getConfiguredTestDialects())(
               removeRows,
             });
             expect(problems).toEqual([]);
+            // Nor does what is to be saved hold any of it, whatever it was completed with.
+            expect(JSON.stringify(data)).not.toMatch(/secret|byEntry/);
             await saved(target, data);
             expect(changes(before, await stored(target)).sort()).toEqual(
               changed
@@ -955,6 +1024,37 @@ describe.each(getConfiguredTestDialects())(
         ).toEqual([]);
       });
 
+      it("is a link of a field made in the Schema Builder too, whose target its options name", async () => {
+        const source = { kind: "collection" as const, slug: POSTS };
+        const built = {
+          name: "built",
+          type: "relationship",
+          options: { target: TAGS, relationType: "manyToOne" },
+        };
+        const { links, problems } = await inReadLanguage(
+          undefined,
+          async () => {
+            const opened = await openedSource(source, { user: { id: "ed" } });
+            if (opened === undefined) throw new Error("no source");
+            const { top, asked } = opened;
+            return judgeInput({
+              ...source,
+              top: { ...top, fields: [...top.fields, built] },
+              asked,
+              given: { built: "missing" },
+              locale: undefined,
+              removeRows: [],
+              keepsDraft: true,
+              inOwnLanguage: true,
+            });
+          }
+        );
+        expect(problems).toEqual([]);
+        expect(links).toMatchObject([
+          { path: "built", collection: TAGS, id: "missing" },
+        ]);
+      });
+
       it("is a row left out, given twice, unknown, or both given and removed", async () => {
         const [a, b, c] = rowsIn(await read(ed(), target), "free").map(
           ({ id }) => String(id)
@@ -991,6 +1091,157 @@ describe.each(getConfiguredTestDialects())(
       });
     });
 
+    describe("the save's own answer", () => {
+      /** What the save itself says of `data`: each problem's path and code, or the refusal's code. */
+      const saving = async (target: {
+        collection?: string;
+        single?: string;
+        id?: string;
+        data: Item;
+      }) => {
+        const { data: given, ...where } = target;
+        const data =
+          "id" in where || "single" in where
+            ? { ...given, _overwrite: true }
+            : given;
+        try {
+          if (where.single !== undefined) {
+            await ed().updateSingle({ slug: where.single, data });
+          } else if (where.id !== undefined) {
+            await ed().update({ ...where, data } as never);
+          } else await ed().create({ ...where, data } as never);
+          return [];
+        } catch (error) {
+          if (!NextlyError.is(error)) throw error;
+          const { errors } = (error.publicData ?? {}) as {
+            errors?: { path: string; code: string }[];
+          };
+          return errors?.map(({ path, code }) => [path, code]) ?? error.code;
+        }
+      };
+
+      it("asks for required fields where the save does, and where a draft waits for them doesn't", async () => {
+        const draft = {
+          collection: POSTS,
+          id: await made(POSTS, { title: "T" }),
+        };
+        const live = {
+          collection: POSTS,
+          id: await made(POSTS, { title: "T", status: "published" }),
+        };
+        const strict = {
+          collection: STRICT,
+          id: await made(STRICT, {
+            title: "T",
+            kept: "k",
+            points: [{ word: "w" }],
+          }),
+        };
+        const [row] = rowsIn(await read(ed(), strict), "points");
+        for (const target of [draft, live, strict, { single: HOME }]) {
+          const name = "single" in target ? "motto" : "title";
+          const asked = { ...target, data: { [name]: null } };
+          const expected = target === draft ? [] : [[name, "REQUIRED"]];
+          expect(await told(asked)).toEqual(expected);
+          expect(await saving(asked)).toEqual(expected);
+        }
+        // What is left out of a new row, beside one that is there and says nothing of it.
+        const points = { points: [{ id: row.id, more: "m" }, { more: "m" }] };
+        expect(await told({ ...strict, data: points })).toEqual([
+          ["points[1].word", "REQUIRED"],
+        ]);
+      });
+
+      it("asks a new entry for what is missing, and not for what the site fills in", async () => {
+        const { problems } = await checked({
+          collection: STRICT,
+          data: { points: [{ word: "w" }] },
+        });
+        expect(problems).toEqual([
+          {
+            path: "title",
+            code: "REQUIRED",
+            message: expect.any(String),
+            needs: "text",
+          },
+          {
+            path: "",
+            code: "REQUIRED",
+            message:
+              "This needs a value in a field that you can't see, so it can't be saved from here.",
+          },
+        ]);
+        expect(await told({ collection: POSTS, data: {} })).toEqual([]);
+      });
+
+      it("judges an item the save makes by the rules of a new one, and one it changes by the others", async () => {
+        const target = {
+          collection: STRICT,
+          id: await made(STRICT, {
+            title: "T",
+            kept: "k",
+            seals: [{ line: "l", once: "o", later: "l" }],
+          }),
+        };
+        const [seal] = rowsIn(await read(ed(), target), "seals");
+        const known = { id: seal.id };
+        const cases: [Item[], string[]][] = [
+          [[known, { line: "n", once: "x" }], []],
+          [[known, { line: "n", later: "x" }], ["seals[1].later"]],
+          [[{ ...known, later: "x" }], []],
+          [[{ ...known, once: "x" }], ["seals[0].once"]],
+        ];
+        for (const [seals, refused] of cases) {
+          expect(await told({ ...target, data: { seals } })).toEqual(
+            refused.map(path => [path, "FIELD_NOT_YOURS_TO_CHANGE"])
+          );
+        }
+        // An item is saved by itself, so what it needs is asked of a draft's too.
+        expect(await told({ ...target, data: { seals: [known, {}] } })).toEqual(
+          [["seals[1].line", "REQUIRED"]]
+        );
+      });
+
+      it("is that they may not, where they may read an entry and not save it", async () => {
+        const hers = {
+          collection: NOTES,
+          id: await made(NOTES, { title: "T", author: "ed" }),
+        };
+        const adas = {
+          collection: NOTES,
+          id: await made(NOTES, { title: "T", author: "ada" }),
+        };
+        const data = { title: "x" };
+        expect(await told({ ...hers, data })).toEqual([]);
+        expect(await saving({ ...hers, data })).toEqual([]);
+        for (const target of [
+          adas,
+          { collection: TAGS, id: tag },
+          // Nor may she make one.
+          { collection: TAGS },
+        ]) {
+          expect(await ed().fields.check({ ...target, data })).toEqual({
+            kind: "not-allowed",
+          });
+          expect(await saving({ ...target, data })).toBe("FORBIDDEN");
+        }
+        // One she can't read is answered as one that isn't there, whatever she may do to it.
+        expect(
+          await ed().fields.check({
+            collection: OWN,
+            id: await made(OWN, { title: "T", author: "ada" }),
+            data,
+          })
+        ).toEqual({ kind: "no-such-entry" });
+      });
+
+      it("refuses a language the site doesn't have", async () => {
+        await expect(
+          ed().fields.check({ collection: POSTS, data: {}, locale: "fr" })
+        ).rejects.toMatchObject({ code: "INVALID_INPUT" });
+      });
+    });
+
     it("asks the database as much for many rows as for one", async () => {
       const rows = (count: number) =>
         Array.from({ length: count }, (_, at) => deepValues(String(at)));
@@ -1024,7 +1275,10 @@ describe.each(getConfiguredTestDialects())(
         try {
           const { problems } = await checked({ ...target, data });
           expect(problems).toHaveLength(count * 4);
-          return recorder.statements.length;
+          // The entry's own read asks for the texts of each item of a zone by itself.
+          return recorder.statements.filter(
+            each => !each.includes("chk_card_locales")
+          ).length;
         } finally {
           recorder.uninstall();
         }
@@ -1096,6 +1350,30 @@ describe.each(getConfiguredTestDialects())(
           { path: "ruled", code: "FIELD_NOT_YOURS_TO_CHANGE" },
           { path: "seo.tag", code: "LINK_NOT_FOUND" },
         ],
+      });
+
+      // A group is completed with what the key may read, and with what is only marked hidden.
+      const ledger = await made(POSTS, {
+        title: "T",
+        ledger: { note: "n", amount: "42", margin: "7" },
+      });
+      const completed = async (authenticatedScope?: AuthenticatedScope) => {
+        const answer = await checkInput({
+          source: { kind: "collection", slug: POSTS },
+          caller: {
+            user: { id: "ada" },
+            ...(authenticatedScope ? { authenticatedScope } : {}),
+          },
+          id: ledger,
+          data: { ledger: { note: "x" } },
+        });
+        return answer.kind === "checked" ? answer.data : answer;
+      };
+      expect(await completed()).toEqual({
+        ledger: { note: "x", amount: "42", margin: "7" },
+      });
+      expect(await completed(apiKeyScopeFrom(signed))).toEqual({
+        ledger: { note: "x", margin: "7" },
       });
     });
 

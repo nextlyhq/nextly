@@ -30,14 +30,20 @@ import {
   validateEntryData,
   type ValidatableField,
 } from "../../../shared/lib/entry-validation";
+import { applyFieldDefaults } from "../../../shared/lib/field-defaults";
 import {
   applyFieldWriteAccess,
   callerAccessGrants,
   fieldWritesRefused,
+  getFieldFunctions,
   type EntityKind,
 } from "../../../shared/lib/field-level-registry";
 import { isFieldGroupFieldType } from "../../field-groups/storage/field-group-field-type";
 import { getFieldType } from "../field-types/field-type-registry";
+import {
+  relationshipTargetSlug,
+  type RelationshipKeyField,
+} from "../services/relationship-target-slug";
 
 import {
   described,
@@ -105,6 +111,13 @@ interface Scope {
   readonly at: Steps;
   readonly fields: readonly unknown[];
   readonly named: Named[];
+  /** The levels of it that the save makes, by their paths in it: nothing is stored there yet. */
+  readonly made: Map<string, Level>;
+  /**
+   * Whether it is stored among another's values, in a group or a list there, and so is saved and
+   * judged with that one; an item of a field group in a field of its own is saved by itself.
+   */
+  readonly inline: boolean;
 }
 
 interface Place {
@@ -125,11 +138,15 @@ interface Judging {
   readonly asked: Asked;
   /** The writer's grants, looked up once for every rule that asks. */
   readonly grants: ReturnType<typeof callerAccessGrants>;
+  readonly top: Level;
   readonly levels: Map<Level, Promise<readonly Told[]>>;
   readonly fields: Map<Told, Promise<KnownField>>;
-  readonly operation: "create" | "update";
   readonly entryId: string | undefined;
   readonly locale: string | undefined;
+  /** Whether the save keeps the entry a draft, whose required fields wait for publishing. */
+  readonly keepsDraft: boolean;
+  /** Whether a required field with a value for each language must have one in the language saved. */
+  readonly requiresTexts: boolean;
   /** The rows whose removal was asked for, by ID, and those of them that were found. */
   readonly remove: readonly string[];
   readonly removed: Set<string>;
@@ -158,6 +175,9 @@ const ROW_KEYS: ReadonlySet<string> = new Set([
   "created_at",
   "updated_at",
 ]);
+
+/** The collection media is linked by, which is no collection of the project's own. */
+export const MEDIA = "media";
 
 /** How many names an answer lists. */
 const NAMES_SAID = 50;
@@ -344,20 +364,27 @@ async function judgedValue(
     return undefined;
   }
   if (field.type === "relationship" || field.type === "upload") {
-    return judgedLinks(field.relationTo, told, given, path, judging);
+    return judgedLinks(definition, field.type, told, given, path, judging);
   }
   return given;
 }
 
 /** A link, or a list of them: each an ID, with its collection where the field takes several. */
 function judgedLinks(
-  relationTo: string | readonly string[] | undefined,
+  definition: unknown,
+  type: string,
   told: DescribedField,
   given: unknown,
   path: string,
   judging: Judging
 ): unknown {
-  const several = typeof relationTo !== "string" && relationTo !== undefined;
+  const several = Array.isArray(
+    (definition as RelationshipKeyField).relationTo
+  );
+  // Where no target is stored, media is what an upload links to.
+  const target =
+    relationshipTargetSlug(definition as RelationshipKeyField) ??
+    (type === "upload" ? MEDIA : "");
   const one = several
     ? `{"relationTo": "<collection>", "value": "<ID>"}, the collection one of: ${listed(told.linksTo ?? [])}`
     : `the ID of an entry of ${told.linksTo?.[0] ?? "the collection it links to"}, as text`;
@@ -367,7 +394,7 @@ function judgedLinks(
   ): { collection: string; id: string } | undefined => {
     if (!several) {
       return typeof value === "string" && value !== ""
-        ? { collection: relationTo ?? "", id: value }
+        ? { collection: target, id: value }
         : undefined;
     }
     if (!isItem(value)) return undefined;
@@ -477,6 +504,10 @@ async function judgedItem(
     at: [...place.scope.at, ...place.steps],
     fields: level.fields,
     named: [],
+    made: new Map(),
+    inline:
+      place.scope.inline ||
+      place.steps.filter(step => typeof step === "string").length > 1,
   };
   const judged = await judgedLevel(
     level,
@@ -600,6 +631,7 @@ async function judgedLevel(
   const fields = await fieldsOf(level, judging);
   // An entry's own fields are saved one by one; what is inside one of them is saved whole.
   const judged: Item = top ? {} : { ...seen };
+  if (seen === undefined) place.scope.made.set(pathOf(place.steps), level);
   for (const [name, value] of Object.entries(given)) {
     const each = fields.find(({ field }) => field.name === name);
     if (each !== undefined) {
@@ -648,7 +680,8 @@ function ruled(
   { kind, slug }: Pick<Scope, "kind" | "slug">,
   data: Item,
   stored: unknown,
-  { operation, entryId, grants, asked: { caller } }: Judging
+  operation: "create" | "update",
+  { entryId, grants, asked: { caller } }: Judging
 ) {
   const top = kind !== "fieldGroup";
   return {
@@ -682,7 +715,8 @@ async function leftByTheRules(
   stored: unknown,
   judging: Judging
 ): Promise<Item> {
-  const write = ruled(scope, data, stored, judging);
+  // What is taken away is judged as the save judges it, by the rules of a change.
+  const write = ruled(scope, data, stored, "update", judging);
   await inWriteLanguage(judging, () => applyFieldWriteAccess(write));
   return write.data;
 }
@@ -744,8 +778,10 @@ async function askTheRules(
   { seen, stored }: Held,
   judging: Judging
 ): Promise<void> {
+  // An entry, or an item of a field group, that is not stored yet is made by the save.
+  const operation = isItem(seen) ? "update" : "create";
   const places = await inWriteLanguage(judging, () =>
-    fieldWritesRefused(ruled(scope, judged, stored, judging), () =>
+    fieldWritesRefused(ruled(scope, judged, stored, operation, judging), () =>
       Promise.resolve(isItem(seen) ? seen : "none")
     )
   );
@@ -764,17 +800,32 @@ async function askTheRules(
       "You may not change this field. Leave it out."
     );
   }
-  // As a draft: what is still missing is asked when it is published. A field's own `validate` is
-  // run by the save alone, once.
-  const issues = await validateEntryData(
-    judged,
-    scope.fields as ValidatableField[],
-    { mode: "update", draft: true, write: NOT_AN_ENTRY_WRITE }
-  );
+  const fields = scope.fields as ValidatableField[];
+  const whole = detachData(judged);
+  if (operation === "create") {
+    applyFieldDefaults(
+      whole,
+      fields,
+      getFieldFunctions(scope.kind, scope.slug)
+    );
+  }
+  // A draft's required fields wait for publishing, those of an item saved by itself never do. A
+  // field's own `validate` is run by the save alone, once.
+  const texts = scope.kind === "fieldGroup" ? [] : await textsOf(judging);
+  const issues = await validateEntryData(whole, fields, {
+    mode: operation,
+    draft: (scope.kind !== "fieldGroup" || scope.inline) && judging.keepsDraft,
+    localizedFieldNames: new Set(texts),
+    enforceLocalizedRequired: judging.requiresTexts,
+    write: NOT_AN_ENTRY_WRITE,
+  });
   const byPath = new Map(scope.named.map(each => [pathOf(each.steps), each]));
   for (const issue of issues) {
     const named = namedAt(byPath, issue.path);
-    if (named === undefined) continue;
+    if (named === undefined) {
+      await tellMissing(scope, issue, judging);
+      continue;
+    }
     problem(
       judging,
       pathOf([...scope.at, issue.path]),
@@ -785,6 +836,55 @@ async function askTheRules(
       named.needs
     );
   }
+}
+
+/** The entry's own fields that have a value for each language. */
+async function textsOf(judging: Judging): Promise<string[]> {
+  const fields = await fieldsOf(judging.top, judging);
+  return fields.flatMap(({ field, translated }) =>
+    translated ? [field.name] : []
+  );
+}
+
+/**
+ * Tells of a required field that was not given where the save makes what holds it: the entry, a
+ * row, an item. Anything else nobody named came from the entry. One the writer isn't told of is
+ * told as the save tells it, without its name.
+ */
+async function tellMissing(
+  scope: Scope,
+  { path, code, message }: { path: string; code: string; message: string },
+  judging: Judging
+): Promise<void> {
+  const [, holder = "", name = path] = /^(.*)\.([^.[\]]+)$/.exec(path) ?? [];
+  const level = scope.made.get(holder);
+  if (code !== "REQUIRED" || level === undefined) return;
+  // The site makes the address of an entry from its title.
+  if (scope.kind !== "fieldGroup" && path === "slug") return;
+  const each = (await fieldsOf(level, judging)).find(
+    ({ field }) => field.name === name
+  );
+  const at = pathOf(scope.at);
+  const under = (inner: string) =>
+    at === "" || inner === "" ? at + inner : `${at}.${inner}`;
+  if (each === undefined) {
+    problem(
+      judging,
+      under(holder),
+      code,
+      "This needs a value in a field that you can't see, so it can't be saved from here."
+    );
+    return;
+  }
+  const { needs } = await knownField(each, judging);
+  const tellable = judging.asked.tellable(message);
+  problem(
+    judging,
+    under(path),
+    code,
+    tellable ? message : "This field needs a value.",
+    needs
+  );
 }
 
 /** What the writer named at `path`, or the value that holds it in a list of its own. */
@@ -816,6 +916,10 @@ export interface InputToJudge {
   readonly locale: string | undefined;
   /** The IDs of rows whose removal is asked for. */
   readonly removeRows: readonly string[];
+  /** Whether the save keeps the entry a draft. */
+  readonly keepsDraft: boolean;
+  /** Whether the language saved is the site's own, or the site has one alone. */
+  readonly inOwnLanguage: boolean;
   /** The entry that is changed, in the language it is changed in; absent for a new one. */
   readonly entry?: {
     readonly id: string | undefined;
@@ -837,7 +941,9 @@ export async function judgeInput(input: InputToJudge): Promise<JudgedInput> {
     ),
     levels: new Map(),
     fields: new Map(),
-    operation: entry === undefined ? "create" : "update",
+    top,
+    keepsDraft: input.keepsDraft,
+    requiresTexts: input.inOwnLanguage,
     entryId: entry?.id,
     locale: input.locale,
     remove: input.removeRows,
@@ -851,6 +957,8 @@ export async function judgeInput(input: InputToJudge): Promise<JudgedInput> {
     at: [],
     fields: top.fields,
     named: [],
+    made: new Map(),
+    inline: false,
   };
   const held = entry ?? HOLDS_NOTHING;
   const data = await judgedLevel(
