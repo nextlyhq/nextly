@@ -553,15 +553,17 @@ function sayKeyChange(reach: ChoiceReach, tile: LookTile): void {
 }
 
 /**
- * The run of keyboard changes, which ends when the tiles go (another tab)
- * or another block is selected: the notice's Undo reads the block through
- * them, so it goes with them rather than acting on what they last saw.
+ * The run of keyboard changes, which ends when the tiles go (another tab),
+ * another block is selected, or the site's library can no longer be read:
+ * the notice's Undo reads the block through them, so it goes with them
+ * rather than acting on what they last saw, and a later run starts afresh.
  */
 function useKeyRun(
-  selectedId: string | undefined
+  selectedId: string | undefined,
+  libraryKnown: boolean
 ): React.MutableRefObject<KeyRun | null> {
   const keyRun = React.useRef<KeyRun | null>(null);
-  React.useEffect(() => () => endRun(keyRun), [selectedId]);
+  React.useEffect(() => () => endRun(keyRun), [selectedId, libraryKnown]);
   return keyRun;
 }
 
@@ -680,7 +682,7 @@ export function LookTiles({
   const selectedId = editor.selectedId ?? undefined;
   // The style a block wore before a run of keyboard changes to it, which
   // Undo goes back to: holding an arrow steps through several styles.
-  const keyRun = useKeyRun(selectedId);
+  const keyRun = useKeyRun(selectedId, library !== undefined);
   // The cards' own writes, one undo; another's write ends the run too.
   const own = useOwnSteps(() => endRun(keyRun));
   // Each opening of the cards is a run of its own: what is chosen while they

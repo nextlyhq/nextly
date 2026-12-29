@@ -1004,11 +1004,14 @@ describe("a block style changed from the keyboard", () => {
     node,
     onApply,
     replace = false,
+    unreadable = false,
   }: {
     readonly node: BlockNode;
     readonly onApply: (ops: readonly Op[]) => void;
     /** The block as another surface changed it, in place of the held one. */
     readonly replace?: boolean;
+    /** The site's library cannot be read (a refetch failed): none is given. */
+    readonly unreadable?: boolean;
   }): React.JSX.Element {
     const notices = useNoticeQueue();
     const [kept, setHeld] = React.useState(node);
@@ -1031,7 +1034,10 @@ describe("a block style changed from the keyboard", () => {
     } as unknown as EditorState;
     return (
       <NoticeSinkProvider raise={notices.raise}>
-        <InspectorPanel editor={editor} classLibrary={LIBRARY} />
+        <InspectorPanel
+          editor={editor}
+          classLibrary={unreadable ? undefined : LIBRARY}
+        />
         <BuilderNoticeRegion
           notices={notices.notices}
           onDismiss={notices.dismiss}
@@ -1094,6 +1100,29 @@ describe("a block style changed from the keyboard", () => {
       { kind: "update", id: "a", patch: {}, unset: ["classes"] },
     ]);
     expect(tile("Primary").getAttribute("aria-checked")).toBe("true");
+  });
+
+  it("withdraws a key run's notice once the library can no longer be read, and starts afresh when it can", () => {
+    const onApply = vi.fn();
+    const node = nodeOf("core/button");
+    const { rerender } = render(
+      <StyleWithNotices node={node} onApply={onApply} />
+    );
+    fireEvent.mouseDown(screen.getByRole("tab", { name: "Style" }));
+    fireEvent.keyDown(blockStyleTiles(), { key: "ArrowRight" });
+    expect(notice().textContent).toContain("Style changed to Secondary ·");
+    // A refetch fails with the block still selected: the row goes, and so
+    // does the notice whose Undo could no longer read the block's styles.
+    rerender(<StyleWithNotices node={node} onApply={onApply} unreadable />);
+    expect(notice().textContent).toBe("");
+    // Read again, a key change runs from the style worn now, so its Undo
+    // goes back one step, not to the style the earlier run began on.
+    rerender(<StyleWithNotices node={node} onApply={onApply} />);
+    fireEvent.mouseDown(screen.getByRole("tab", { name: "Style" }));
+    fireEvent.keyDown(blockStyleTiles(), { key: "ArrowRight" });
+    expect(notice().textContent).toContain("Style changed to Outline ·");
+    undo();
+    expect(tile("Secondary").getAttribute("aria-checked")).toBe("true");
   });
 
   it("moves focus to the chosen tab when Set here hides the row a key emptied and nothing is drawn after it", async () => {
