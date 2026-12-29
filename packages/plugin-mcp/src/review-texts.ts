@@ -3,6 +3,8 @@
  * endpoint's own tools and the adapter's table. What holds at one door alone (which inputs it
  * pages by, which other tools it serves) is said beside these, where that door's tool is.
  *
+ * Outside the engine, which only the adapter's door loads: the endpoint reads these alone.
+ *
  * @module review-texts
  * @experimental
  */
