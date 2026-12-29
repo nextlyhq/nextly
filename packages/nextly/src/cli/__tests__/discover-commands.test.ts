@@ -36,6 +36,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
+import { CommandsDocumentSchema } from "../../operations/core/discover/document";
 import { createProgram } from "../program";
 
 import { definedConfigProject } from "./helpers/defined-config-project";
@@ -237,6 +238,79 @@ describe("nextly commands", () => {
   );
 
   it(
+    "lists each collection's and Single's own commands, each pointing at the one operation",
+    async () => {
+      const site = definedConfigProject("{}");
+      try {
+        writeFileSync(
+          join(site, "nextly.config.ts"),
+          `import { defineConfig } from ${JSON.stringify(join(SOURCE, "collections/config/define-config.ts"))};
+import { defineCollection, defineSingle, text } from ${JSON.stringify(join(SOURCE, "config.ts"))};
+export default defineConfig({
+  collections: [
+    defineCollection({ slug: "menu-items", fields: [text({ name: "dish" })] }),
+    defineCollection({ slug: "jobs", fields: [text({ name: "title" })] }),
+  ],
+  singles: [defineSingle({ slug: "footer", fields: [text({ name: "note" })] })],
+});
+`
+        );
+        const listed = await run(["commands", "--json"], site, SQLITE);
+        expect(listed.status, listed.stdout).toBe(0);
+        const document = CommandsDocumentSchema.parse(
+          documentOf(listed.stdout).result
+        );
+        const content = document.commands.flatMap(entry =>
+          entry.kind === "operation" && entry.content !== null ? [entry] : []
+        );
+        // `jobs` leads core's own commands, so the collection is under `content` alone.
+        expect(
+          content.map(({ command, id }) => [command.join(" "), id])
+        ).toEqual([
+          ["content footer get", "content.get"],
+          ["content get", "content.get"],
+          ["content jobs get", "content.get"],
+          ["content jobs list", "content.list"],
+          ["content list", "content.list"],
+          ["content menu-items get", "content.get"],
+          ["content menu-items list", "content.list"],
+          ["footer get", "content.get"],
+          ["menu-items get", "content.get"],
+          ["menu-items list", "content.list"],
+        ]);
+        const entry = (words: string) =>
+          content.find(each => each.command.join(" ") === words);
+        const list = entry("menu-items list");
+        expect(list).toMatchObject({
+          schema: "nextly.content.list/1",
+          permission: { kind: "permission", name: "read-menu-items" },
+          toolName: "find_entries",
+          arguments: [],
+        });
+        // Its own fields, and no collection to name.
+        expect(JSON.stringify(list?.input)).toContain("dish");
+        expect(list?.input?.properties).not.toHaveProperty("collection");
+        expect(entry("menu-items get")).toMatchObject({
+          arguments: ["id"],
+          input: { required: ["id"] },
+        });
+        expect(entry("footer get")?.arguments).toEqual([]);
+        expect(entry("footer get")?.input?.properties).not.toHaveProperty("id");
+        // The operation itself is listed once, judged on what a run names.
+        expect(entry("content list")?.permission).toMatchObject({
+          kind: "entity",
+          action: "read",
+        });
+        expect(listed.changed).toEqual(listed.before);
+        expect(listed.opened).toEqual([]);
+      } finally {
+        rmSync(site, { recursive: true, force: true });
+      }
+    },
+    NEXTLY_RUN_TIMEOUT
+  );
+
+  it(
     "finds a command by the singular its group also answers to",
     async () => {
       const shown = await run(["commands", "site", "add", "--json"], empty);
@@ -317,11 +391,61 @@ describe("nextly info", () => {
         Target           ● local · <project>/data/nextly.db · SQLite (test; DATABASE_URL from the process environment)
         Plugins          @acme/plugin-notes
         Content          2 collections, 1 Single
+        Coding tools     none set up by Nextly
         "
       `);
       expect(info.changed).toEqual(info.before);
       expect(info.opened).toEqual([]);
       expect(existsSync(join(project, "data", "nextly.db"))).toBe(false);
+    },
+    NEXTLY_RUN_TIMEOUT
+  );
+
+  it(
+    "reports the version the coding tools' Nextly server starts, and says when it isn't the project's",
+    async () => {
+      const record = join(project, ".nextly-agents.json");
+      const pinning = (version: string) =>
+        writeFileSync(
+          record,
+          JSON.stringify({
+            version: 1,
+            pinned: { ".mcp.json": version },
+            files: { ".mcp.json": { mcpServers: ["nextly"] } },
+          })
+        );
+      try {
+        pinning("0.0.0-older");
+        const text = await run(["info"], project, SQLITE);
+        const json = await run(["info", "--json"], project, SQLITE);
+        expect(text.status, text.stderr).toBe(0);
+        const { result } = JSON.parse(json.stdout) as {
+          result: {
+            nextly: { version: string };
+            codingTools: unknown;
+          };
+        };
+        expect(result.codingTools).toEqual({
+          server: "0.0.0-older",
+          matches: false,
+        });
+        expect(text.stdout).toContain(
+          `Coding tools     Your coding tools' Nextly server is set to 0.0.0-older, but this project has ${result.nextly.version}. Run \`npx --no nextly agents setup --refresh\`.`
+        );
+
+        // Set to the project's own version: its version, and nothing more to say.
+        pinning(result.nextly.version);
+        const matched = await run(["info"], project, SQLITE);
+        expect(matched.stdout).toMatch(
+          new RegExp(
+            `^Coding tools +Nextly server ${result.nextly.version.replace(/\./g, "\\.")}$`,
+            "m"
+          )
+        );
+        expect(matched.stdout).not.toContain("is set to");
+      } finally {
+        rmSync(record, { force: true });
+      }
     },
     NEXTLY_RUN_TIMEOUT
   );
@@ -391,14 +515,17 @@ function overviewShape(stdout: string): string {
     .join("\n");
 }
 
-/** The words `nextly` answers to first, as the help of the program a person runs shows them. */
+/**
+ * The words `nextly` answers to first, as the help of the program a person runs shows them, but
+ * `content`, which a listing shows with the project's content rather than with core's.
+ */
 const PROGRAM_GROUPS = (() => {
   const program = createProgram();
   return program
     .createHelp()
     .visibleCommands(program)
     .map(command => command.name())
-    .filter(name => name !== "help")
+    .filter(name => name !== "help" && name !== "content")
     .sort();
 })();
 
@@ -410,6 +537,12 @@ describe("a bare nextly", () => {
       expect(bare.status, bare.stderr).toBe(0);
       expect(overviewShape(bare.stdout)).toMatchInlineSnapshot(`
         "fixture-site · <project>/data/nextly.db · SQLite (on this machine)
+
+        Content
+          authors                          get | list | describe
+          content                          Read the entries of a collection or a Single, and see its fields (experimental)
+          posts                            get | list | describe
+          site-settings                    get | describe
 
         Core
           commands                         List every command, show one in full, or find commands by words
@@ -438,6 +571,9 @@ describe("a bare nextly", () => {
       expect(bare.status, bare.stderr).toBe(0);
       expect(overviewShape(bare.stdout)).toMatchInlineSnapshot(`
         "No Nextly project in <empty>: core's commands only. Content and plugin commands appear inside a project.
+
+        Content
+          content                          Read the entries of a collection or a Single, and see its fields (experimental)
 
         Core
           commands                         List every command, show one in full, or find commands by words

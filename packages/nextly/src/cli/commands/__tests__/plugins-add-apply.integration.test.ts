@@ -18,6 +18,9 @@
  *   output going to standard error, and a dependency script that waits for
  *   input reads the end of its input rather than hanging.
  * - Without `--yes` and without a terminal, the run is refused with exit 2.
+ * - `nextly ai setup` adds the AI plugin by the same step, and the build script
+ *   it leaves prepares a new database for a production start with AI on, and
+ *   then with `NEXTLY_AI=off`.
  *
  * The package manager is a stand-in on PATH: it "installs" a package by
  * linking it from a folder the test fills, writes package.json and the
@@ -44,11 +47,17 @@ import { tmpdir } from "node:os";
 import { delimiter, dirname, join, relative, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
+import { createAdapter } from "../../../database/factory";
+import { buildExtensionSchema } from "../../../domains/schema/extension/build-extension-schema";
+import { col, defineTable } from "../../../domains/schema/extension/dsl";
+import { buildPluginMigration } from "../../../domains/schema/migrate-create/generate-plugin";
 import { definePlugin } from "../../../plugins/plugin-context";
 import { createTestNextly } from "../../../plugins/test-nextly";
 import { createDynamicHandlers } from "../../../routeHandler";
+import { CORE_TABLE_NAMES } from "../../../schemas/index";
+import { _resetEnvCache } from "../../../shared/lib/env";
 import {
   ENTRY_ENV,
   NEXTLY_RUN_TIMEOUT,
@@ -207,7 +216,94 @@ export const reviewedPlugin = {
 `,
 };
 
-const PLUGINS = [NOTES, DIFFERS, POSTINSTALL, NATIVE, ASKS, SLOW, REVIEWED];
+const AI = "@nextlyhq/plugin-ai";
+
+/** The version of this checkout's nextly, which Nextly's own packages are added at. */
+const NEXTLY_VERSION = (
+  JSON.parse(
+    readFileSync(join(REPO, "packages/nextly/package.json"), "utf8")
+  ) as { version: string }
+).version;
+
+/**
+ * A stand-in for the AI plugin: it provides AI and has one table, which its one migration module
+ * makes. It summarises no settings, so a setup has nothing to ask once it is added.
+ */
+async function aiPlugin(): Promise<FixturePlugin> {
+  const spend = defineTable("spend", { id: col.id() });
+  const tablesByDialect = {} as Parameters<
+    typeof buildPluginMigration
+  >[0]["tablesByDialect"];
+  for (const dialect of ["postgresql", "mysql", "sqlite"] as const) {
+    const built = await buildExtensionSchema({
+      dialect,
+      coreTableNames: CORE_TABLE_NAMES,
+      entities: [],
+      pluginPrefixes: new Map([[AI, "ai"]]),
+      plugins: [{ owner: { kind: "plugin", id: AI }, tables: [spend] }],
+    });
+    tablesByDialect[dialect] = built.specs;
+  }
+  const built = buildPluginMigration({
+    pluginName: AI,
+    schemaVersion: 1,
+    name: "spend",
+    now: new Date(Date.UTC(2026, 10, 3)),
+    tablesByDialect,
+    existing: [],
+  });
+  if (!built) throw new Error("no module generated");
+  return {
+    manifest: {
+      name: AI,
+      version: NEXTLY_VERSION,
+      type: "module",
+      exports: "./index.js",
+      keywords: ["nextly-plugin"],
+      nextly: {
+        ...declared("ai", { provides: ["ai"], tables: ["spend"] }),
+        plugin: { export: "ai", call: true },
+      },
+    },
+    entry: `import { col, defineTable } from "@nextlyhq/plugin-sdk/schema";
+const permissions = {
+  use: { action: "use", resource: "ai" },
+  bulk: { action: "run", resource: "bulk-ai-jobs" },
+  manage: { action: "manage", resource: "ai-settings" },
+};
+const refuse = () => Promise.reject(new Error("not used here"));
+export const ai = () => ({
+  name: ${JSON.stringify(AI)},
+  version: ${JSON.stringify(NEXTLY_VERSION)},
+  nextly: "*",
+  provides: ["ai"],
+  schemaVersion: 1,
+  contributes: {
+    services: {
+      ai: () => ({ permissions, status: () => ({ roles: {} }), run: refuse, stream: refuse, embed: refuse }),
+    },
+    permissions: Object.values(permissions),
+    schema: {
+      prefix: "ai",
+      tables: [defineTable("spend", { id: col.id() })],
+      migrations: ${JSON.stringify([built.module])},
+    },
+  },
+});
+`,
+  };
+}
+
+const PLUGINS = [
+  NOTES,
+  DIFFERS,
+  POSTINSTALL,
+  NATIVE,
+  ASKS,
+  SLOW,
+  REVIEWED,
+  await aiPlugin(),
+];
 
 /** Each plugin as the registry serves it, and the dependency that builds. */
 const PACKAGES: Record<string, unknown> = {
@@ -218,8 +314,8 @@ const PACKAGES: Record<string, unknown> = {
         name,
         {
           name,
-          "dist-tags": { latest: "1.0.0" },
-          versions: { "1.0.0": each.manifest },
+          "dist-tags": { latest: each.manifest.version },
+          versions: { [String(each.manifest.version)]: each.manifest },
           time: { created: "2025-06-01T00:00:00.000Z" },
         },
       ];
@@ -384,14 +480,15 @@ function project(): Project {
     writeFileSync(join(dir, "package.json"), JSON.stringify(each.manifest));
     writeFileSync(join(dir, "index.js"), each.entry);
   }
-  // `nextly` resolvable from the store, as a package manager makes a plugin's peer resolvable
-  // from where it installs it: a plugin entry that imports from it loads.
-  mkdirSync(join(store, "node_modules"), { recursive: true });
-  symlinkSync(
-    join(REPO, "packages/nextly"),
-    join(store, "node_modules", "nextly"),
-    "dir"
-  );
+  // `nextly` and the SDK resolvable from the store, as a package manager makes a plugin's peers
+  // resolvable from where it installs it: a plugin entry that imports from it loads.
+  mkdirSync(join(store, "node_modules/@nextlyhq"), { recursive: true });
+  for (const [name, source] of [
+    ["nextly", "packages/nextly"],
+    ["@nextlyhq/plugin-sdk", "packages/plugin-sdk"],
+  ] as const) {
+    symlinkSync(join(REPO, source), join(store, "node_modules", name), "dir");
+  }
   const ran = join(root, "pnpm-ran.txt");
   writeFileSync(join(bin, "pnpm-stand-in.cjs"), STAND_IN);
   const node = JSON.stringify(process.execPath);
@@ -491,6 +588,74 @@ describe("nextly plugins add applies the plan as one step", () => {
         expect(await res.json()).toEqual({ pong: true });
       } finally {
         await handle.destroy();
+      }
+    },
+    NEXTLY_RUN_TIMEOUT * 3
+  );
+});
+
+describe("nextly ai setup adds the AI plugin by the same step", () => {
+  it(
+    "leaves a build script that prepares a new database for a production start with AI on, and again with NEXTLY_AI=off",
+    async () => {
+      const site = project();
+      const setup = await runNextly(
+        ["ai", "setup", "--provider", "openai", "--yes", "--no-test"],
+        site.cwd,
+        site.env
+      );
+      expect(setup.stdout, setup.stdout + setup.stderr).toContain(
+        `${AI} is added.`
+      );
+      const { scripts } = JSON.parse(
+        readFileSync(join(site.cwd, "package.json"), "utf8")
+      ) as { scripts: { build: string } };
+      const steps = scripts.build.split(" && ");
+      expect(steps.pop()).toBe("next build");
+      expect(steps).toEqual(["nextly migrate", `nextly plugins install ${AI}`]);
+
+      // Where it is deployed: a database of its own, built on by that script.
+      const url = `file:${join(site.cwd, "data/live.db")}`;
+      const { ai } = (await import(
+        pathToFileURL(
+          realpathSync(join(site.cwd, "node_modules", AI, "index.js"))
+        ).href
+      )) as { ai: () => Parameters<typeof definePlugin>[0] };
+      for (const lock of [undefined, "off"]) {
+        const env = {
+          DATABASE_URL: url,
+          NODE_ENV: "production",
+          NEXTLY_AI: lock,
+        };
+        for (const step of steps) {
+          const run = await runNextly(step.split(" ").slice(1), site.cwd, {
+            ...site.env,
+            ...env,
+          });
+          expect(run.status, `${step}: ${run.stdout}${run.stderr}`).toBe(0);
+        }
+        for (const [name, value] of Object.entries({
+          ...ENV,
+          ...env,
+          NEXT_PUBLIC_APP_URL: "http://localhost:3000",
+        })) {
+          vi.stubEnv(name, value);
+        }
+        _resetEnvCache();
+        try {
+          const started = await createTestNextly({
+            adapter: (await createAdapter({
+              type: "sqlite",
+              url,
+            } as Parameters<typeof createAdapter>[0])) as never,
+            basePath: site.cwd,
+            plugins: [definePlugin(ai())],
+          });
+          await started.destroy();
+        } finally {
+          vi.unstubAllEnvs();
+          _resetEnvCache();
+        }
       }
     },
     NEXTLY_RUN_TIMEOUT * 3

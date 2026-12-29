@@ -7,7 +7,10 @@ import { describe, expect, it } from "vitest";
 
 import type { PluginMetadata } from "@admin/types/branding";
 
-import { CORE_SETTINGS_SEGMENTS } from "nextly/config";
+import {
+  CORE_PAGES_IN_SHARED_GROUPS,
+  CORE_SETTINGS_SEGMENTS,
+} from "nextly/config";
 
 import { ROUTES } from "@admin/constants/routes";
 
@@ -172,16 +175,38 @@ describe("hostedSettings", () => {
 });
 
 describe("the addresses core's own Settings pages use", () => {
-  it("are core's one list, which holds every Settings address in the admin's route table", () => {
+  it("are core's two lists, which hold every Settings address in the admin's route table", () => {
+    const addresses = Object.values(ROUTES).filter(route =>
+      route.startsWith("/admin/settings/")
+    );
+    // A page in a group plugins host pages in too is kept by its address, and
+    // each address kept is one of the admin's own pages.
+    expect(CORE_PAGES_IN_SHARED_GROUPS).toEqual([ROUTES.SETTINGS_AI_ACCESS]);
     const used = new Set(
-      Object.values(ROUTES)
-        .filter(route => route.startsWith("/admin/settings/"))
+      addresses
+        .filter(route => !CORE_PAGES_IN_SHARED_GROUPS.includes(route))
         .map(route => route.slice("/admin/settings/".length).split("/")[0])
     );
     expect(used.size).toBeGreaterThan(5);
     expect(
       [...used].filter(segment => !CORE_SETTINGS_SEGMENTS.includes(segment))
     ).toEqual([]);
+  });
+});
+
+describe("a page at the address of core's own page in a shared group", () => {
+  it("is left out, the plugin's other pages in the group staying", () => {
+    const { pages } = hostedSettings(
+      [
+        plugin(
+          "@acme/ai",
+          [{ id: "ai", label: "AI" }],
+          [page("ai", "access"), page("ai", "models")]
+        ),
+      ],
+      CORE
+    );
+    expect(pages.map(each => each.href)).toEqual(["/admin/settings/ai/models"]);
   });
 });
 

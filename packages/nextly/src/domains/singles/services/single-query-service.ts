@@ -2066,7 +2066,8 @@ export class SingleQueryService extends BaseService {
             trusted: fieldTrustOf(options),
           })
         ),
-        "Failed to get Single document"
+        "Failed to get Single document",
+        this.adapter.dialect
       );
     }
   }

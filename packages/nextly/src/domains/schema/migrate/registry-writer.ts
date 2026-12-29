@@ -107,6 +107,8 @@ export interface RegistryWriteDeps {
 export interface RegistryWriteResult {
   /** Rows created or rewritten, by kind. */
   written: Record<SettingsEntityKind, number>;
+  /** Each of those rows, as it differed from the source before it was written. */
+  brought: RowBehindSource[];
   /** Rows removed, as `<kind> <slug>`. */
   removed: string[];
   /** Entities whose row could not be written or removed, as `<kind> <slug>`. */
@@ -196,20 +198,28 @@ export async function rowsBehindSource(
       continue;
     }
     if (step === "unchanged") continue;
-    const stored = new Set(row.storedFields ?? []);
-    const recorded = new Set(row.recordedFields);
-    behind.push({
-      kind: row.kind,
-      slug: row.slug,
-      row: step === "created" ? "missing" : "differs",
-      missingFields:
-        step === "created"
-          ? []
-          : row.recordedFields.filter(name => !stored.has(name)),
-      extraFields: (row.storedFields ?? []).filter(name => !recorded.has(name)),
-    });
+    behind.push(behindAs(row, step));
   }
   return { behind, failed };
+}
+
+/** How `row` differs from the source, by what writing it does: creates it, or rewrites it. */
+function behindAs(
+  row: RecordedRow,
+  step: "created" | "updated"
+): RowBehindSource {
+  const stored = new Set(row.storedFields ?? []);
+  const recorded = new Set(row.recordedFields);
+  return {
+    kind: row.kind,
+    slug: row.slug,
+    row: step === "created" ? "missing" : "differs",
+    missingFields:
+      step === "created"
+        ? []
+        : row.recordedFields.filter(name => !stored.has(name)),
+    extraFields: (row.storedFields ?? []).filter(name => !recorded.has(name)),
+  };
 }
 
 /** Registry rows by slug for each kind, as a registry record keeps them. */
@@ -232,6 +242,7 @@ export async function writeRegistryFromSource(
 ): Promise<RegistryWriteResult> {
   const result: RegistryWriteResult = {
     written: { collection: 0, single: 0, fieldGroup: 0 },
+    brought: [],
     removed: [],
     failed: [],
   };
@@ -250,8 +261,10 @@ export async function writeRegistryFromSource(
       try {
         // Its own step of the registry write the caller opened, so a row that
         // fails is rolled back alone and the rest still land (`inRegistryStep`).
-        if ((await inRegistryStep(deps.adapter, row.write)) !== "unchanged") {
+        const step = await inRegistryStep(deps.adapter, row.write);
+        if (step !== "unchanged") {
           result.written[row.kind] += 1;
+          result.brought.push(behindAs(row, step));
         }
       } catch (error) {
         if (plan.strict === true) throw error;

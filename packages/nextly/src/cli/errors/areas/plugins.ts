@@ -439,14 +439,14 @@ export const PLUGIN_CODES = defineCodes({
   },
   PLUGIN_DISABLED: {
     cause:
-      "The plugin to install or uninstall is disabled in the configuration, so its hooks would not run.",
+      "The plugin to uninstall is disabled in the configuration, so its hooks would not run.",
     from: [
       {
         code: "PLUGIN_DISABLED",
         describe: error =>
           refusal(error.publicMessage, {
             nextFrom: 1,
-            why: "A disabled plugin's hooks do not run, so an install or uninstall of it could record a state its hook never produced. Nothing was changed.",
+            why: "A disabled plugin's hooks do not run, so an uninstall of it would record a state its hook never produced. Nothing was changed.",
           }),
       },
     ],

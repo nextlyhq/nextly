@@ -50,6 +50,8 @@ import { NextlyError } from "../../../errors/nextly-error";
 import { permissionSlug } from "../../../schemas/_zod/rbac";
 import type { Logger } from "../../../services/shared";
 
+import { permissionKey } from "./permission-service";
+
 /**
  * The `nextly_meta` key listing the permissions boot seeding has granted
  * Public, by permission id, with the Public role's id. A permission deleted
@@ -100,9 +102,9 @@ interface PublicReadGrantSeeding {
    * caller by its rules, never handed to everyone at boot. Absent, none does.
    */
   holdsFiles?: (slug: string) => boolean;
-  /** Every permission's id, by its slug (`read-posts`). */
+  /** Every permission's id, by its action and resource (`permissionKey`). */
   permissionIds: () => Promise<Map<string, string>>;
-  /** The permission slugs the role holds now. */
+  /** The permissions the role holds now, by action and resource (`permissionKey`). */
   publicHolds: (roleId: string) => Promise<Set<string>>;
   /**
    * The permissions enabled plugins declare for Public, each with the plugin
@@ -162,10 +164,12 @@ interface PublicReadGrantSeeding {
 }
 
 /**
- * Every permission's id, by its slug, orphaned ones included so a grant on
- * one is still recognised as made: read page by page, to the last.
+ * Every permission's id, by its action and resource, which identify it where
+ * its slug, the two joined, may name another as well. Orphaned ones are
+ * included so a grant on one is still recognised as made: read page by page,
+ * to the last.
  */
-export async function permissionIdsBySlug(permissions: {
+export async function permissionIdsByKey(permissions: {
   listPermissions(options: {
     page: number;
     limit: number;
@@ -183,7 +187,7 @@ export async function permissionIdsBySlug(permissions: {
       includeOrphaned: true,
     });
     for (const { id, action, resource } of data) {
-      ids.set(permissionSlug(action, resource), String(id));
+      ids.set(permissionKey(action, resource), String(id));
     }
     pages = meta.totalPages;
   }
@@ -516,7 +520,7 @@ async function withdrawFromFiles(
     .filter(({ kind, slug }) => kind === "collection" && holdsFiles(slug))
     .flatMap(({ slug }) =>
       (["read", ...WRITES.collection] as const).flatMap(action => {
-        const id = ids.get(permissionSlug(action, slug));
+        const id = ids.get(permissionKey(action, slug));
         return id === undefined ? [] : [{ id, action, resource: slug }];
       })
     );
@@ -572,7 +576,7 @@ function listing(asked: readonly Asked[], held: Set<string>): string | null {
   const named = new Map<Listed, string[]>();
   const name = (group: Listed | null, action: Action, slug: string) => {
     const permission = permissionSlug(action, slug);
-    if (group === null || held.has(permission)) return;
+    if (group === null || held.has(permissionKey(action, slug))) return;
     named.set(group, [...(named.get(group) ?? []), permission]);
   };
   for (const { target, read, writes } of asked) {
@@ -630,7 +634,8 @@ function lostReadsNotice(
   const lines = asked.flatMap(({ target, read }) => {
     const lost = lostRead(target, read);
     const permission = permissionSlug("read", target.slug);
-    if (lost === null || held.has(permission)) return [];
+    if (lost === null || held.has(permissionKey("read", target.slug)))
+      return [];
     const kind = target.kind === "single" ? "Single" : "collection";
     return [
       lost === "no-rule"
@@ -798,12 +803,12 @@ async function decide(
       ...pluginGrants,
     ].filter(opensFiles),
   ].flatMap(({ action, resource }) => {
-    const id = ids.get(permissionSlug(action, resource));
+    const id = ids.get(permissionKey(action, resource));
     return id === undefined ? [] : [{ id, action, resource }];
   });
   const declaring = new Map(
     pluginGrants.flatMap(grant => {
-      const id = ids.get(permissionSlug(grant.action, grant.resource));
+      const id = ids.get(permissionKey(grant.action, grant.resource));
       return id === undefined ? [] : [[id, grant] as const];
     })
   );

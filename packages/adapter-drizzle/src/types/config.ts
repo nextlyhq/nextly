@@ -275,6 +275,41 @@ export interface MySqlAdapterConfig extends BaseAdapterConfig {
 
   /** Date strings instead of Date objects (default: false) */
   dateStrings?: boolean;
+
+  /**
+   * The isolation level each transaction the adapter opens runs at when the
+   * call names none: `"read committed"` (the default) or `"repeatable read"`.
+   *
+   * At READ COMMITTED each plain read sees what other connections have
+   * committed by the time it runs, as on PostgreSQL, which is how Nextly's
+   * code is written and tested. InnoDB's own default, REPEATABLE READ,
+   * answers every plain read of a transaction from one snapshot taken at its
+   * first read, so a read made after a row lock can miss a commit the lock
+   * waited for. `"repeatable read"` keeps that behaviour.
+   *
+   * Sent for each transaction the adapter opens, before it begins
+   * (`SET TRANSACTION ISOLATION LEVEL`), so the session's own level is left as
+   * it was; a call joined to an open transaction sends nothing. A level the
+   * call names (`TransactionOptions.isolationLevel`) wins over this one.
+   *
+   * READ COMMITTED needs row-based binary logging: with the binary log on and
+   * `binlog_format` set to `STATEMENT`, InnoDB refuses its writes (MySQL error
+   * 1665). The adapter reads both settings when it connects, and on such a
+   * server opens its transactions at REPEATABLE READ instead and warns, naming
+   * `binlog_format`. Where the server's sessions start with autocommit off, a
+   * pooled statement leaves a transaction open, inside which MySQL refuses the
+   * level (error 1568): there the adapter sends none, whichever level this
+   * names, so its transactions run at the session's own level (InnoDB's
+   * default is REPEATABLE READ), and warns, naming `autocommit`. Both are
+   * server-wide settings, so changing one changes every other app on that
+   * server. Both warnings are reported on
+   * `getCapabilities().transactionIsolation`, not logged by the adapter.
+   *
+   * A value that is neither level is refused where the adapter is made.
+   *
+   * @default "read committed"
+   */
+  transactionIsolation?: "read committed" | "repeatable read";
 }
 
 /**

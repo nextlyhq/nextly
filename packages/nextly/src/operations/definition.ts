@@ -83,6 +83,26 @@ export interface OperationEffects {
 }
 
 /**
+ * What an operation judged on the collection or Single its input names (`entity`) does to it, as
+ * the stored permission's action: `read` on `posts` is `read-posts`.
+ *
+ * @experimental
+ */
+export const ENTITY_PERMISSION_ACTIONS = Object.freeze([
+  "read",
+  "create",
+  "update",
+  "delete",
+  "publish",
+  "unpublish",
+  "restore",
+  "empty",
+] as const);
+
+/** @experimental */
+export type EntityPermissionAction = (typeof ENTITY_PERMISSION_ACTIONS)[number];
+
+/**
  * What a run needs from the person it acts as, or why it needs nothing.
  *
  * - `permission`: a stored permission, spelled as stored (`read-posts`).
@@ -103,6 +123,24 @@ export interface OperationEffects {
  *   sign-in hands them, so on any other door, and for an API key, the run is
  *   refused. Only core's `approvals.` operations may declare it.
  *   Experimental: its name and what it hands may change.
+ * - `entity`: the stored permission for `action` on the collection or Single
+ *   the run's input names (`collection` or `single`): `read-posts` for a read
+ *   of `posts`. Made from the parsed input at the access step and asked as
+ *   every stored permission is, before anything of the entry is read and
+ *   before the operation's code is called. Input that names neither, both, or
+ *   something that is not a slug is refused. Only core's `content.` and
+ *   `trash.` operations may declare it. Experimental.
+ *   For `restore` and `empty` the stored permission is all that is asked
+ *   here, and a super-admin holds it on a collection closed to super-admins
+ *   too. The trash service then answers them as it does whoever may not read
+ *   the collection's deleted entries: an entry to restore, and a collection
+ *   named to empty, are not found.
+ * - `review-state`: reads where documents stand in review, as the person or
+ *   the key that asks. What they may see is decided document by document, by
+ *   the workflow service, with the check the admin and the REST API make, so
+ *   a document they may not read, or a collection or Single, is not found,
+ *   exactly as one that doesn't exist. Only core's `workflows.` operations
+ *   may declare it, and only one that changes nothing. Experimental.
  *
  * The kinds without a fixed permission each carry the reason, so a reader of
  * the list sees why no one permission is checked.
@@ -116,7 +154,15 @@ export type OperationPermission =
         | "own-data"
         | "background-run"
         /** @experimental */
-        | "own-approval-requests";
+        | "own-approval-requests"
+        /** @experimental */
+        | "review-state";
+      readonly reason: string;
+    }
+  /** @experimental */
+  | {
+      readonly kind: "entity";
+      readonly action: EntityPermissionAction;
       readonly reason: string;
     };
 
@@ -649,6 +695,20 @@ export interface OperationDefinition<
   readonly level: RiskLevel;
   /** The cases that raise this run's level above `level`. */
   readonly raise?: readonly OperationRaise<SchemaOutput<In>>[];
+  /**
+   * Whether the answer of an operation that only reads shows what the site
+   * holds: content, media, people, settings, or what another operation's run
+   * answered. `false` where it shows only the project's own files and names
+   * from its schema. A coding tool set up with
+   * `nextly agents setup` runs a read marked `false` without asking its
+   * person, and asks before any other.
+   *
+   * Each of core's reads says which. A plugin's read that leaves it out counts
+   * as one that shows it. Not read on an operation that may write.
+   *
+   * @experimental
+   */
+  readonly showsSiteData?: boolean;
   readonly effects: OperationEffects;
   readonly doors: readonly Door[];
   /**

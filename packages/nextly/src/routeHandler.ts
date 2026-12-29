@@ -606,7 +606,7 @@ async function serveServiceRequest(
   // ==================== AI ACCESS DIRECT DISPATCH ====================
   // Owns its auth and its body, and takes its two verbs only.
   if (service === "aiAccess") {
-    return handleAIAccessRequest(req, httpMethod);
+    return handleAIAccessRequest(req, httpMethod, method);
   }
 
   // ============ PLUGIN EMAILS TO OWNERS DIRECT DISPATCH ============

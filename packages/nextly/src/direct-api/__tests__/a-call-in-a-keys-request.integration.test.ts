@@ -21,7 +21,7 @@ import { currentCallerScope } from "../../auth/caller-scope";
 import { runAsPrincipal } from "../../auth/principal-scope";
 import { buildClaims } from "../../auth/jwt/claims";
 import { signAccessToken } from "../../auth/jwt/sign";
-import { defineCollection, text } from "../../config";
+import { defineCollection, relationship, text } from "../../config";
 import { defineJob } from "../../domains/jobs/job-registry";
 import { DurableEventsKick } from "../../domains/plugin-events/kick";
 import { createDurableSubscribers } from "../../domains/plugin-events/subscribers";
@@ -226,6 +226,18 @@ const OPEN_CALLS: [string, Call][] = [
   ["ai.status", (api, as) => api.ai.status(as)],
 ];
 
+/** What a caller is told `collection` links to, or that there is no such collection. */
+async function described(
+  api: Api,
+  as: Caller,
+  collection: string
+): Promise<string> {
+  const answer = await api.fields.describe({ collection, ...as });
+  if (answer.kind !== "described") return answer.kind;
+  const links = answer.source.fields.flatMap(field => field.linksTo ?? []);
+  return `links to ${links.join(", ") || "nothing"}`;
+}
+
 /** Calls that answer with something other than yes or a refusal. */
 const OTHER_CALLS: Record<string, Call> = {
   ...Object.fromEntries(OPEN_CALLS),
@@ -234,6 +246,9 @@ const OTHER_CALLS: Record<string, Call> = {
   "trash.list": async (api, as) =>
     (await api.trash.list({ collection: STAFF_NOTES, ...as })).items.length,
   // The permission is asked before the job, or the email, is looked for.
+  "fields.describe": (api, as) => described(api, as, STAFF_NOTES),
+  // Whose link to the staff's notes is told of only to who may read those.
+  "fields.describe.links": (api, as) => described(api, as, POSTS),
   "jobs.retry": (api, as) => api.jobs.retry({ id: "no-such-job", ...as }),
   "email.cancelQueued": (api, as) =>
     api.email.cancelQueued({ id: "no-such-email", ...as }),
@@ -247,6 +262,8 @@ interface Asked {
   trusted?: boolean;
   /** Made on an instance whose own key is this one. */
   instancesKey?: "narrow" | "whole";
+  /** Made on an instance that trusts every call, by one that says nothing of trust. */
+  onATrustingInstance?: boolean;
   /** Made by work the handler leaves running when it answers. */
   afterTheAnswer?: boolean;
   /** Made by background work Nextly starts from the handler's request. */
@@ -265,7 +282,7 @@ const instanceScopes = new Map<string, AuthenticatedScope>();
 let leftRunning: Promise<string> | undefined;
 let goOn: () => void = () => {};
 
-/** What a call came to: `answered`, a number it answers, or its refusal. */
+/** What a call came to: `answered`, a number or a word it answers, or its refusal. */
 async function comesTo(
   asked: Asked,
   passed: { actor?: AuthenticatedScope; keyId?: string }
@@ -273,8 +290,10 @@ async function comesTo(
   const run = CALLS[asked.call] ?? OTHER_CALLS[asked.call];
   if (run === undefined) throw new Error(`no call ${asked.call}`);
   const { names = "owner" } = asked;
-  const api =
-    asked.instancesKey === undefined
+  const trusting = asked.onATrustingInstance === true;
+  const api = trusting
+    ? new Nextly({ overrideAccess: true })
+    : asked.instancesKey === undefined
       ? site.t.nextly
       : new Nextly({
           user: { id: site.owner },
@@ -285,12 +304,14 @@ async function comesTo(
       api,
       {
         ...(names === "nobody" ? {} : { user: { id: site[names] } }),
-        overrideAccess: asked.trusted === true,
+        ...(trusting ? {} : { overrideAccess: asked.trusted === true }),
         ...(asked.passesItsKey === true ? { actor: passed.actor } : {}),
       },
       asked.passesItsKey === true ? passed.keyId : undefined
     );
-    return typeof found === "number" ? String(found) : "answered";
+    return typeof found === "number" || typeof found === "string"
+      ? String(found)
+      : "answered";
   } catch (error) {
     return (error as { code?: string }).code ?? String(error);
   }
@@ -434,7 +455,12 @@ describeEachDialect("a call inside a key's request", dialect => {
           slug,
           versions: true,
           localized: true,
-          fields: [text({ name: "title", localized: true })],
+          fields: [
+            text({ name: "title", localized: true }),
+            ...(slug === POSTS
+              ? [relationship({ name: "note", relationTo: STAFF_NOTES })]
+              : []),
+          ],
           ...(slug === POSTS
             ? {
                 hooks: {
@@ -621,6 +647,38 @@ describeEachDialect("a call inside a key's request", dialect => {
       other: await answer(whole, { call, names: "other" }),
     }).toEqual({ narrow: "0", passed: "0", whole: "1", other: "FORBIDDEN" });
   });
+
+  it.each([
+    ["not", {}],
+    ["itself", { trusted: true }],
+    ["by its instance", { onATrustingInstance: true }],
+  ])(
+    "describes to a key what that key may read, the call trusted %s",
+    async (_how, trust) => {
+      const source = { call: "fields.describe", ...trust };
+      const links = { call: "fields.describe.links", ...trust };
+      const toStaffNotes = `links to ${STAFF_NOTES}`;
+      expect({
+        narrow: await answer(narrow, source),
+        whole: await answer(whole, source),
+        person: await answer(signedIn, source),
+        other: await answer(whole, { ...source, names: "other" }),
+        nobody: await answer(whole, { ...source, names: "nobody" }),
+        narrowsLinks: await answer(narrow, links),
+        wholesLinks: await answer(whole, links),
+        personsLinks: await answer(signedIn, links),
+      }).toEqual({
+        narrow: "no-such-source",
+        whole: "links to nothing",
+        person: "links to nothing",
+        other: "FORBIDDEN",
+        nobody: "no-such-source",
+        narrowsLinks: "links to nothing",
+        wholesLinks: toStaffNotes,
+        personsLinks: toStaffNotes,
+      });
+    }
+  );
 
   it.each(["jobs.retry", "email.cancelQueued"])(
     "%s asks its permission of the request's key",

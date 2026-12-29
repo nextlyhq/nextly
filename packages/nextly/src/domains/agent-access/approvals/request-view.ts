@@ -68,14 +68,25 @@ const STATE_WORDS: Readonly<Record<ApprovalRequestState, StateWord>> = {
 /**
  * The state `request` reads as to its caller at `now`: a waiting one past its
  * hour as expired, and a running one as approved.
- *
- * @experimental
  */
-export function stateWordAt(
+function stateWordAt(
   request: Pick<ApprovalRequestRow, "state" | "endsAt">,
   now: number
 ): StateWord {
   return STATE_WORDS[stateAt(request, now)];
+}
+
+/**
+ * How `request` stands at `now`, as the rest of a sentence that names it: "is
+ * withdrawn", "has already run".
+ */
+export function stateClauseAt(
+  request: Pick<ApprovalRequestRow, "state" | "endsAt">,
+  now: number
+): string {
+  const word = stateWordAt(request, now);
+  if (word === "ran") return "has already run";
+  return word === "failed" ? "has failed" : `is ${word}`;
 }
 
 /** The words for what a count counts, as one and as several. */

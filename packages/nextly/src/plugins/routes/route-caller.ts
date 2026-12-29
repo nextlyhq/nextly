@@ -17,6 +17,7 @@
  */
 
 import { readCaller } from "../../api/authenticated-read";
+import { withLookupsThatFail } from "../../auth/access/lookup-failures";
 import { callerMayPerform } from "../../auth/access/route-gate-adapters";
 import type { AuthenticatedScope } from "../../auth/authenticated-scope";
 import { apiKeyScopeFrom } from "../../auth/authenticated-scope";
@@ -89,14 +90,17 @@ export function buildPluginRouteCaller(
       noteRetiredManageAsked(plugin, action, resource);
       const caller = readAccessCaller(await identity());
       // The one decision either way; `anyEntry` only changes what a rule's
-      // filter answers (see `PluginRouteCanOptions`).
-      return callerMayPerform(
-        scope,
-        action,
-        resource,
-        { id: caller.userId, roles: caller.roles },
-        { anyEntry: options?.anyEntry === true }
-      );
+      // filter answers, and `orThrow` what a lookup that fails does (see
+      // `PluginRouteCanOptions`).
+      const decide = () =>
+        callerMayPerform(
+          scope,
+          action,
+          resource,
+          { id: caller.userId, roles: caller.roles },
+          { anyEntry: options?.anyEntry === true }
+        );
+      return options?.orThrow === true ? withLookupsThatFail(decide) : decide();
     },
   };
 }

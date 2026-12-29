@@ -197,9 +197,9 @@ export type PagesInTransactionRead = (
  * address's it has claimed so far), while another page's save holding its
  * row can be waiting for one of those locks, so a share lock here would wait
  * for a save that waits for this one until the database refuses one of
- * them. Under READ COMMITTED (PostgreSQL's default) the plain read answers
- * the pages as committed, as the walk through the pool did; under MySQL's
- * REPEATABLE READ it answers them as the save's snapshot holds them. Either
+ * them. Under READ COMMITTED the plain read answers the pages as committed,
+ * as the walk through the pool did; under REPEATABLE READ, which a MySQL site
+ * or server may keep, it answers them as the save's snapshot holds them. Either
  * way a page published after that holds its own claim, taken by its own
  * save, which the list's claim is judged against under its lock.
  */

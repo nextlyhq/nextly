@@ -83,6 +83,24 @@ const MEDIA_COPIES_ARGS = z.union([
 type MediaMimeType = "image" | "video" | "audio" | "document" | "other";
 
 /**
+ * A delete's arguments as core's own `nextly media delete` passes them: the
+ * published `DeleteMediaArgs`, and whether its files are kept on record.
+ *
+ * Not published. Neither this type nor its field is exported from the package.
+ *
+ * @internal
+ */
+export interface InternalDeleteMediaArgs extends DeleteMediaArgs {
+  /**
+   * Records the item's stored files with the delete, so one storage can't
+   * remove now is tried again by a background job until it is gone.
+   *
+   * @internal
+   */
+  durable?: boolean;
+}
+
+/**
  * Nested `media.folders` namespace.
  */
 export interface MediaFoldersNamespace {
@@ -219,6 +237,9 @@ export function createMediaNamespace(ctx: NextlyContext): MediaNamespace {
             mimeType: args.file.mimetype,
             size: args.file.size,
             altText: args.altText,
+            // Stored in the same insert, under the upload's own permission.
+            caption: args.caption,
+            tags: args.tags,
             folderId: args.folder ?? null,
           },
           writeContext(args),
@@ -370,7 +391,7 @@ export function createMediaNamespace(ctx: NextlyContext): MediaNamespace {
     },
 
     async delete(
-      args: DeleteMediaArgs
+      args: InternalDeleteMediaArgs
     ): Promise<MutationResult<{ id: string }>> {
       return asChecked(args, async () => {
         await checkWrite(
@@ -386,11 +407,21 @@ export function createMediaNamespace(ctx: NextlyContext): MediaNamespace {
           });
         }
 
-        await ctx.mediaService.delete(
-          args.id,
-          writeContext(args),
-          writeActor(args)
-        );
+        // The same delete either way, checked above; `durable` also keeps the
+        // files left to remove on record, in the delete's own transaction.
+        if (args.durable === true) {
+          await ctx.mediaService.deleteDurably(
+            args.id,
+            writeContext(args),
+            writeActor(args)
+          );
+        } else {
+          await ctx.mediaService.delete(
+            args.id,
+            writeContext(args),
+            writeActor(args)
+          );
+        }
         return {
           message: "Media deleted.",
           item: { id: args.id },
