@@ -118,11 +118,11 @@ A collection's `slug` column doesn't take the table's collation: it compares exa
 
 The adapter uses `mysql2`'s built-in pool. Defaults:
 
-| Option                     | Default | Description                                                             |
-| -------------------------- | ------- | ----------------------------------------------------------------------- |
-| `pool.max`                 | `10` (`3` on Vercel) | Maps to `mysql2`'s `connectionLimit`. Maximum simultaneous connections. |
-| `pool.min`                 | `0`     | Connections kept open however long they are idle. Like PostgreSQL's `pool.min`, it is how many of the connections the pool has opened it keeps: the pool does not open connections ahead of demand to reach it. |
-| `pool.idleTimeoutMs`       | `30000` (`5000` on Vercel) | How long a connection above `pool.min` may stay idle before it is closed, checked once a second. `0` keeps every idle connection open. |
+| Option                     | Default                                                             | Description                                                                                                                                                                                                                                                                                                                                                                                                      |
+| -------------------------- | ------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `pool.max`                 | `10` (`3` on Vercel)                                                | Maps to `mysql2`'s `connectionLimit`. Maximum simultaneous connections.                                                                                                                                                                                                                                                                                                                                          |
+| `pool.min`                 | `0`                                                                 | Connections kept open however long they are idle. Like PostgreSQL's `pool.min`, it is how many of the connections the pool has opened it keeps: the pool does not open connections ahead of demand to reach it.                                                                                                                                                                                                  |
+| `pool.idleTimeoutMs`       | `30000` (`5000` on Vercel)                                          | How long a connection above `pool.min` may stay idle before it is closed, checked once a second. `0` keeps every idle connection open.                                                                                                                                                                                                                                                                           |
 | `pool.connectionTimeoutMs` | `15000` (`5000` on Vercel; `45000` during `next build`, everywhere) | Also `DB_POOL_CONNECTION_TIMEOUT`. How long a request waits in the queue while every connection is in use. Past it the request fails as `DATABASE_BUSY` (503, `Retry-After: 5`), and the adapter logs a warning naming the wait; `0` leaves that wait unbounded. Also the time a new connection gets to open (`mysql2` `connectTimeout`): one that cannot open in time fails as a connection error, not as busy. |
 
 ```typescript
@@ -171,12 +171,13 @@ A MySQL 8 user with the default `caching_sha2_password` login, connecting withou
 
 ## MySQL-specific options
 
-| Option               | Type      | Default          | Description                                                                                    |
-| -------------------- | --------- | ---------------- | ---------------------------------------------------------------------------------------------- |
-| `charset`            | `string`  | (driver default) | Connection charset. Set to `utf8mb4` for full Unicode.                                         |
-| `timezone`           | `string`  | `'local'`        | Timezone for date handling, e.g. `'+00:00'`.                                                   |
-| `multipleStatements` | `boolean` | `false`          | Allow multiple statements per query. Off for SQL-injection safety; the adapter forces `false`. |
-| `dateStrings`        | `boolean` | `false`          | Return dates as strings instead of `Date` objects. The adapter forces `false`.                 |
+| Option                 | Type                                    | Default            | Description                                                                                                |
+| ---------------------- | --------------------------------------- | ------------------ | ---------------------------------------------------------------------------------------------------------- |
+| `charset`              | `string`                                | (driver default)   | Connection charset. Set to `utf8mb4` for full Unicode.                                                     |
+| `timezone`             | `string`                                | `'local'`          | Timezone for date handling, e.g. `'+00:00'`.                                                               |
+| `multipleStatements`   | `boolean`                               | `false`            | Allow multiple statements per query. Off for SQL-injection safety; the adapter forces `false`.             |
+| `dateStrings`          | `boolean`                               | `false`            | Return dates as strings instead of `Date` objects. The adapter forces `false`.                             |
+| `transactionIsolation` | `"read committed" \| "repeatable read"` | `"read committed"` | The level each transaction the adapter opens runs at. See [Transaction isolation](#transaction-isolation). |
 
 ```typescript
 const adapter = createMySqlAdapter({
@@ -185,6 +186,69 @@ const adapter = createMySqlAdapter({
   timezone: "+00:00",
 });
 ```
+
+## Transaction isolation
+
+Each transaction Nextly opens on MySQL runs at READ COMMITTED, as on PostgreSQL: every read sees what other connections have committed by the time it runs. InnoDB's own default, REPEATABLE READ, answers every plain read of a transaction from one snapshot taken at its first read, so a read made after a row lock could miss a commit that the lock waited for. Nextly's code is written and tested against READ COMMITTED.
+
+- The level is set for each transaction the adapter opens, just before it begins. On MySQL itself that leaves the connection's own level as it was. A call made inside an open transaction joins it and sets nothing.
+- A transaction that names its own level keeps it (`transaction(work, { isolationLevel })`), as does a plugin's `ctx.db.transaction(fn, { isolation: "snapshot" })`, which is REPEATABLE READ and read-only.
+- The server, and any proxy or connection pooler in front of it, must accept `SET TRANSACTION ISOLATION LEVEL` before a transaction. Where either refuses it, the transaction fails. A proxy can also treat it differently from MySQL, for example by keeping the connection for that client or changing the level for the whole session, so check what yours does with it.
+
+To keep REPEATABLE READ, set it in `nextly.config.ts`. It changes Nextly's own transactions only: nothing on the server, and no other app.
+
+```typescript title="nextly.config.ts"
+export default defineConfig({
+  db: { mysql: { transactionIsolation: "repeatable read" } },
+});
+```
+
+That covers the adapter Nextly builds from `DB_DIALECT` and `DATABASE_URL` at start and in every CLI command that loads the config. `initDatabase()` and the service dispatcher's fallback for a process Nextly has not started have no config to read, so the adapter each builds runs at the default. An adapter you build yourself takes the same option, `createMySqlAdapter({ url, transactionIsolation: "repeatable read" })`, and refuses a value that is neither level. See [`db.mysql.transactionIsolation`](/docs/configuration/nextly-config#dbmysqltransactionisolation).
+
+Under REPEATABLE READ, however it applies (this setting, the server settings below, or a level a transaction names), a plugin's plain reads inside its `ctx.db.transaction` answer from the snapshot taken at the transaction's first read. A read made with `.lock("share")` or `.lock("update")` answers with the latest committed rows.
+
+### The binary log
+
+READ COMMITTED needs row-based binary logging. With the binary log on and `binlog_format=STATEMENT`, InnoDB refuses every write made at READ COMMITTED (error 1665). So the adapter reads `log_bin` and `binlog_format` when it connects, and on such a server it opens its transactions at REPEATABLE READ instead, with a warning.
+
+Some saves ask for READ COMMITTED themselves, whatever the adapter's level, and those fail on such a server with error 1665:
+
+- every save of an entry whose collection has an in-transaction hook. The page builder adds one to every collection, and the form builder to its forms and submissions;
+- bulk updates and bulk publishes;
+- media changes that lock their items, and restores from the trash.
+
+With the page builder installed, that is every entry you save.
+
+For those saves to work, and for Nextly to run at READ COMMITTED, the server needs `binlog_format=MIXED` or `ROW`. `MIXED` is the smaller change: it keeps logging statements, and switches to rows for the writes that need it, Nextly's among them. `ROW`, MySQL's default since 5.7.7, logs every write as rows.
+
+<Callout type="warning">
+  `binlog_format` is a server-wide setting. Changing it also changes how every
+  other app on that server is logged, and what its replicas and anything else
+  reading the log receive. Check with whoever runs the server first. If the
+  other apps need `STATEMENT`, give Nextly a MySQL server of its own instead.
+</Callout>
+
+After the change, restart the app. A server with the binary log off needs nothing.
+
+### Sessions that start with autocommit off
+
+The level is set just before each transaction begins, which MySQL refuses while a transaction is open on the connection (error 1568). Where the server's sessions start with `autocommit=0`, a statement run outside a transaction leaves one open on its pooled connection. So the adapter reads `autocommit` when it connects too, and where sessions start with it off it sets no level, whatever `transactionIsolation` says: its transactions run at the session's own level, REPEATABLE READ unless the server says otherwise, with a warning.
+
+A save that asks for a level itself, as [listed above](#the-binary-log), still sends it. Where an earlier statement left a transaction open on that connection, MySQL refuses the level (error 1568): the save fails, and what the earlier statement wrote is lost with it.
+
+To avoid that, and for Nextly to set the level, the server needs `autocommit=1`, MySQL's default.
+
+<Callout type="warning">
+  `autocommit` on the server applies to every session it starts. Changing it
+  changes when every other app on that server commits: an app that relies on it
+  being off would find each statement committed at once, with nothing left to
+  roll back. Check with whoever runs the server first. If another app needs it
+  off, give Nextly a MySQL server of its own instead.
+</Callout>
+
+After the change, restart the app.
+
+The adapter reports the level it sets as the experimental `transactionIsolation` capability, with no level where it sets none, and the warning when a server setting decided it. Nextly prints that warning once for each adapter it uses, at start and in each CLI command that opens the database; the adapter does not log it itself, so an application using the adapter on its own reads it from `getCapabilities().transactionIsolation`.
 
 ## Differences from PostgreSQL
 
@@ -296,6 +360,7 @@ The adapter reports the following capabilities at runtime:
   maxIdentifierLength: 64,
   // Known once connected, from the server (experimental):
   exactCollation: { name: "utf8mb4_0900_bin", padsTrailingSpaces: false },
+  transactionIsolation: { level: "read committed" },
 }
 ```
 

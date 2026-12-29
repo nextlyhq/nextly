@@ -327,10 +327,13 @@ const REFRESH_STDIO: StdioOptions = ["ignore", "pipe", "inherit"];
  * what is done already, and each command still to run. After an upgrade that includes the database
  * step, which the upgrade's closing line names only once the refresh has finished, so a run stopped
  * during the refresh would otherwise never say it. A plugin's own next steps were said before its
- * refresh began.
+ * refresh began. With `version`, the release the packages moved to is named: the upgrade prints
+ * where they are only once its refresh has finished.
  */
-function stoppedLine(after: RefreshAfter): string {
-  const refresh = `the coding tools' refresh was stopped, and may have changed some of their files and not others; ${DONE[after]}. Run \`${REFRESH_COMMAND}\` to bring them up to date.`;
+function stoppedLine(after: RefreshAfter, version?: string): string {
+  const done =
+    version === undefined ? DONE[after] : `${DONE[after]} to ${version}`;
+  const refresh = `the coding tools' refresh was stopped, and may have changed some of their files and not others; ${done}. Run \`${REFRESH_COMMAND}\` to bring them up to date.`;
   return after === "upgrade"
     ? `${refresh} Then ${UPGRADE_NEXT_STEP}.`
     : refresh;
@@ -339,6 +342,13 @@ function stoppedLine(after: RefreshAfter): string {
 /** Ends this command as interrupted once the refresh it waited for has stopped (exit 130). */
 async function endStopped(after: RefreshAfter): Promise<void> {
   await exitStopped(() => stoppedLine(after));
+}
+
+/** `endStopped` for an upgrade whose packages moved to `version`, which its last line names. */
+export function endStoppedAt(
+  version: string
+): (after: RefreshAfter) => Promise<void> {
+  return after => exitStopped(() => stoppedLine(after, version));
 }
 
 /**

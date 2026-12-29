@@ -95,3 +95,50 @@ describe("fieldsHiddenByCondition", () => {
     expect(hidden([text("a"), off], {})).toEqual([]);
   });
 });
+
+describe("fieldsHiddenByCondition with a path into an answer", () => {
+  // `privacy` shows only on the pro plan; `newsletter` reads into its
+  // answer by a path (`privacy.agreed`), as `getNestedValue` follows one.
+  const fields = [
+    { type: "text", name: "plan", label: "Plan" },
+    {
+      type: "consent",
+      name: "privacy",
+      label: "Privacy",
+      agreementText: "I agree.",
+      conditionalLogic: {
+        enabled: true,
+        action: "show",
+        operator: "AND",
+        conditions: [{ field: "plan", comparison: "equals", value: "pro" }],
+      },
+    },
+    {
+      type: "email",
+      name: "newsletter",
+      label: "Newsletter",
+      conditionalLogic: {
+        enabled: true,
+        action: "show",
+        operator: "AND",
+        conditions: [
+          { field: "privacy.agreed", comparison: "equals", value: true },
+        ],
+      },
+    },
+  ] as AnyFormField[];
+  const agreed = { agreed: true, text: "I agree." };
+
+  it("reads the answer of a field that shows", () => {
+    // The control: the path does reach the answer.
+    expect(
+      fieldsHiddenByCondition(fields, { plan: "pro", privacy: agreed })
+    ).toEqual(new Set());
+  });
+
+  it("never reads a hidden field's leftover answer through it", () => {
+    expect(
+      fieldsHiddenByCondition(fields, { plan: "basic", privacy: agreed })
+    ).toEqual(new Set(["privacy", "newsletter"]));
+  });
+});
