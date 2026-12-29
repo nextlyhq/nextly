@@ -505,8 +505,8 @@ describe.each(getConfiguredTestDialects())(
       expect(one.status).toBe("fulfilled");
       expect(two.status).toBe("rejected");
       // Refused by the composition check, judged too deep or, where it met
-      // the first save, as the graph lock's own race (MySQL answers from an
-      // older snapshot): not for a reason any save can fail, nor any other
+      // the first save, as the graph lock's own race (its reads were
+      // older than the lock): not for a reason any save can fail, nor any other
       // conflict.
       expect(String(two.status === "rejected" ? two.reason : "")).toMatch(
         /depth-exceeded|raced another change to the page builder's components/
@@ -514,9 +514,9 @@ describe.each(getConfiguredTestDialects())(
     });
 
     it("refuses the second half of a loop saved in a transaction its caller opened", async () => {
-      // A caller's own transaction keeps the caller's isolation: on MySQL,
-      // REPEATABLE READ, whose reads answer from the snapshot its first read
-      // took, before the held write committed. Judged on that snapshot, the
+      // A caller's own transaction keeps the caller's isolation: on MySQL
+      // here, REPEATABLE READ, whose reads answer from the snapshot its first
+      // read took, before the held write committed. Judged on that snapshot, the
       // second half of the loop would pass.
       const t = await boot();
       const a = await component(t, "a", [text("t1")]);
@@ -532,24 +532,29 @@ describe.each(getConfiguredTestDialects())(
         () => setContent(t, a, [placing("n1", b)]),
         "n2-in-caller-transaction",
         () =>
-          t.adapter.transaction(async tx => {
-            const result = await entries.updateEntryInTransaction(
-              tx,
-              {
-                collectionName: COMPONENTS_SLUG,
-                entryId: b,
-                overrideAccess: true,
-              },
-              {
-                content: document("component", [
-                  placing("n2-in-caller-transaction", a),
-                ]),
-                _overwrite: true,
-              }
-            );
-            if (!result.success) throw new Error(JSON.stringify(result));
-            return result;
-          })
+          t.adapter.transaction(
+            async tx => {
+              const result = await entries.updateEntryInTransaction(
+                tx,
+                {
+                  collectionName: COMPONENTS_SLUG,
+                  entryId: b,
+                  overrideAccess: true,
+                },
+                {
+                  content: document("component", [
+                    placing("n2-in-caller-transaction", a),
+                  ]),
+                  _overwrite: true,
+                }
+              );
+              if (!result.success) throw new Error(JSON.stringify(result));
+              return result;
+            },
+            dialect === "mysql"
+              ? { isolationLevel: "repeatable read" }
+              : undefined
+          )
       );
 
       expect(one.status).toBe("fulfilled");

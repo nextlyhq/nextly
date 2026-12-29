@@ -39,7 +39,10 @@
 import { createHash } from "node:crypto";
 
 import type { DrizzleAdapter } from "@nextlyhq/adapter-drizzle";
-import type { SupportedDialect } from "@nextlyhq/adapter-drizzle/types";
+import type {
+  SupportedDialect,
+  TransactionIsolationLevel,
+} from "@nextlyhq/adapter-drizzle/types";
 import { and, eq, inArray, like, sql, type SQL } from "drizzle-orm";
 import { z } from "zod";
 
@@ -54,6 +57,7 @@ import { introspectTableNames } from "../pipeline/diff/introspect-live";
 import { assertSchemaLockHeld } from "../pipeline/schema-lock";
 
 import type { MigrationUnit } from "./migration-transaction";
+import { startMysqlTransaction } from "./mysql-transaction-start";
 import type { RetiredEntity } from "./retired-entities";
 import type { HeldWork, TableHold, UnitConnection } from "./retirement-hold";
 import { endsTheRun, reachStopPoint } from "./stop-points";
@@ -178,14 +182,16 @@ async function sendingUnheld(
  * What `unit`, made of `statements`, does for the entities it retires; nothing where it retires
  * none. `held` where its statements run in one transaction that holds the tables until it commits
  * (any dialect's but MySQL's, whose schema statements commit it); elsewhere `hold` holds them for
- * each drop.
+ * each drop. `level` is the level the adapter opened the unit's transaction at, which a MySQL
+ * transaction this opens again keeps (`startMysqlTransaction`).
  */
 export function retirementCheckpoint(
   statements: readonly string[],
   dialect: SupportedDialect,
   unit: MigrationUnit,
   inTransaction: boolean,
-  hold: TableHold
+  hold: TableHold,
+  level: TransactionIsolationLevel | undefined
 ): RetirementCheckpoint {
   const entities = unit.retirements?.entities ?? [];
   if (entities.length === 0) return RETIRES_NOTHING;
@@ -302,7 +308,9 @@ export function retirementCheckpoint(
         // held to; reopened, as after the implicit commits of the unit's own statements.
         if (inTransaction) {
           await runStatement(db, dialect, sql`COMMIT`);
-          await runStatement(db, dialect, sql`START TRANSACTION`);
+          await startMysqlTransaction(level, statement =>
+            runStatement(db, dialect, sql.raw(statement))
+          );
         }
         return;
       }
