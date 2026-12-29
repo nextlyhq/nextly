@@ -261,7 +261,9 @@ describe("an operation judged on the collection or Single its input names", () =
     const shown = narrowedDocument(await documentOf(), {
       words: ["content", "list"],
     });
-    const text = (commandsListOperation.text?.(shown) ?? []).join("\n");
+    const text = (
+      commandsListOperation.text?.(shown, { color: false, again: [] }) ?? []
+    ).join("\n");
     expect(text).toContain("read-<the collection or Single named>");
     expect(text).not.toContain("none (");
   });

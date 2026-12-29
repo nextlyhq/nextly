@@ -64,6 +64,7 @@ export const completionOperation = defineOperation({
   input: INPUT,
   output: OUTPUT,
   level: "read",
+  showsSiteData: false,
   effects: READS_ONLY,
   doors: ["local"],
   permission: {

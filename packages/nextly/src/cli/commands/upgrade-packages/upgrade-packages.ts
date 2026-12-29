@@ -652,10 +652,9 @@ export async function upgradePackages(
 
   log(`Every Nextly package is at ${version}.`);
   for (const note of frameworks.notes) log(note);
+  // The line naming what to run next is the upgrade's own to say, last, after what follows the
+  // move (`operations/core/upgrade`).
   log(`Release notes: ${RELEASE_NOTES}${version}`);
-  log(
-    "Next: run `nextly migrate:create`, which captures a migration if this release changes your schema and says so if it does not, then `nextly migrate`."
-  );
   return {
     moved: true,
     version,
