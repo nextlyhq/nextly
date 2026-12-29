@@ -17,6 +17,7 @@ export type SignInErrorCode =
   | "MCP_SIGN_IN_APP_BLOCKED"
   | "MCP_SIGN_IN_TRY_AGAIN"
   | "MCP_SIGN_IN_APP_NOT_CHECKED"
+  | "MCP_SIGN_IN_APP_UNUSABLE"
   | "MCP_SIGN_IN_RETURN_REFUSED"
   | "MCP_SIGN_IN_DETAILS_CHANGED"
   | "MCP_SIGN_IN_LEVEL_NOT_OFFERED"
@@ -50,10 +51,18 @@ const CODES: Readonly<Record<SignInErrorCode, readonly [number, string]>> = {
     503,
     "This site can't connect an app right now. Try again in a few minutes.",
   ],
-  /** Whatever went wrong while fetching or reading the app's details. */
+  /**
+   * Whatever kept the site from reading the app's details, never saying what:
+   * an address on a private network and one that doesn't answer look alike.
+   */
   MCP_SIGN_IN_APP_NOT_CHECKED: [
     502,
     "The app's details couldn't be checked. Try again in a few minutes.",
+  ],
+  /** The details were read, and trying again changes nothing. */
+  MCP_SIGN_IN_APP_UNUSABLE: [
+    400,
+    "The app's details can't be used on this site. Whoever makes the app has to change them.",
   ],
   MCP_SIGN_IN_RETURN_REFUSED: [
     400,
