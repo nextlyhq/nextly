@@ -16,9 +16,9 @@
  */
 
 import type { FieldConfig } from "../../../collections/fields/types";
-import { toDbError } from "../../../database/errors";
 import { NextlyError } from "../../../errors";
 import { errorEnvelopeFields } from "../../../errors/from-service-envelope";
+import { refusedByDatabase } from "../../../errors/refused-by-database";
 import { addressableFields } from "../../../shared/addressable-fields";
 import { convertTimestampsToCamelCase } from "../../../shared/lib/case-conversion";
 import { decimalTextAsNumbers } from "../../../shared/lib/decimal-text";
@@ -735,33 +735,14 @@ export function singleWithoutDocumentResult(): SingleResult {
   return { success: true, statusCode: 200 };
 }
 
-/**
- * What the database refused, for a failure it raised for a reason of its own: a value taken, a
- * constraint, a deadlock to retry. Undefined for any other failure, and for an error already
- * typed. An entry's save reads its failures through the same mapping (`errorToServiceResult`).
- */
-function refusedByDatabase(
-  error: unknown,
-  dialect: SupportedDialect
-): NextlyError | undefined {
-  if (NextlyError.is(error)) return undefined;
-  const mapped = NextlyError.fromDatabaseError(toDbError(dialect, error));
-  return mapped.code === "INTERNAL_ERROR" ? undefined : mapped;
-}
-
 export function buildSingleErrorResult(
   thrown: unknown,
   defaultMessage: string,
   dialect: SupportedDialect,
-  // Whether the write had committed before this failure. What the database
-  // refused then is no answer to the write: "please retry" or "already exists"
-  // would read as if nothing had been saved. Left untyped, it is answered as
-  // any failure after a commit is (`afterCommittedWrite`).
-  committed = false
+  // Whether the write had committed before this failure (`refusedByDatabase`).
+  { written = false }: { written?: boolean } = {}
 ): SingleResult {
-  const error = committed
-    ? thrown
-    : (refusedByDatabase(thrown, dialect) ?? thrown);
+  const error = refusedByDatabase(thrown, dialect, { written }) ?? thrown;
   // NextlyError — the canonical error class. Use publicMessage so the wire
   // never sees logMessage / cause / stack.
   if (NextlyError.is(error)) {
