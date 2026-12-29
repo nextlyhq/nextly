@@ -26,6 +26,9 @@ import { commandAt, commandPaths } from "./answer-only-invocations";
 export const FIRST_LINE_ARGUMENTS: Readonly<Record<string, readonly string[]>> =
   {
     add: ["@nextlyhq/plugin-seo"],
+    agents: [],
+    // A dry run: stopped at its first line before anything is read, and it would change nothing.
+    "agents setup": ["--tools", "claude-code", "--dry-run"],
     build: [],
     ai: [],
     "ai setup": ["--provider", "openai", "--yes", "--dry-run"],
@@ -42,6 +45,9 @@ export const FIRST_LINE_ARGUMENTS: Readonly<Record<string, readonly string[]>> =
     codemods: [],
     // A report over the test's own folder: it changes nothing.
     "codemods run": ["checked-server-calls"],
+    plan: [],
+    // Without `--site` the run is refused before the plan is read.
+    "plan run": ["plan.json"],
     commands: [],
     // A shell's script: it reads nothing, so any shell names it.
     completion: ["bash"],

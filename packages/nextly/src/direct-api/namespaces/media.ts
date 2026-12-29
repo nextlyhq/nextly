@@ -16,10 +16,7 @@
  * @packageDocumentation
  */
 
-import {
-  currentCallerScope,
-  runWithCallerScope,
-} from "../../auth/caller-scope";
+import { runWithCallerScope } from "../../auth/caller-scope";
 import { SYSTEM_WRITE_POLICY } from "../../domains/auth/system-write-policy";
 import type { MediaCopy } from "../../domains/media/copies/media-copies";
 import { NextlyError } from "../../errors/nextly-error";
@@ -48,8 +45,7 @@ import { MEDIA_IDS_PER_READ } from "../types/media";
 
 import type { NextlyContext } from "./context";
 import {
-  checkedCaller,
-  checkedScope,
+  callAccess,
   checkMediaRead,
   checkWrite,
   createRequestContext,
@@ -158,24 +154,8 @@ export function createMediaNamespace(ctx: NextlyContext): MediaNamespace {
     args: Parameters<typeof createRequestContext>[0],
     work: () => Promise<T>
   ): Promise<T> => {
-    const scope = checkedScope(ctx.defaultConfig, args);
-    // A checked call that names a person and no key, made inside a request
-    // authenticated with a key, is ambiguous: judged as the person, its work
-    // would still run under the request's key, and either could be the
-    // broader. It is refused rather than resolved either way.
-    if (
-      scope === undefined &&
-      currentCallerScope()?.actorType === "apiKey" &&
-      checkedCaller(ctx.defaultConfig, args) !== null
-    ) {
-      throw new NextlyError({
-        code: "FORBIDDEN",
-        publicMessage:
-          "This request is authenticated with an API key. Pass the key's scope, or call trusted.",
-        logContext: { reason: "checked-media-call-names-user-inside-key" },
-      });
-    }
-    return runWithCallerScope(scope, work);
+    const { authenticatedScope, user } = callAccess(ctx.defaultConfig, args);
+    return runWithCallerScope(authenticatedScope, work, user?.id);
   };
 
   const folders: MediaFoldersNamespace = {

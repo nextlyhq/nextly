@@ -17,6 +17,7 @@
  * @module components/features/versions/history-story
  */
 
+import { displayCalendarDay } from "@admin/lib/dates/format";
 import type { DocumentEvent, VersionMeta } from "@admin/services/versionApi";
 
 /** The part that holds the fields every language shares. */
@@ -133,11 +134,14 @@ function inView(parts: readonly string[], view: HistoryView): boolean {
   return parts.includes(view.locale) || parts.includes(SHARED_PART);
 }
 
-/** The local calendar day of a time, as `yyyy-mm-dd`. */
+/**
+ * The calendar day of a time, as `yyyy-mm-dd`, in the zone the panel shows
+ * its times in (`timeOfDay`): the admin's display zone, so an entry is never
+ * grouped under a day its own time says it is not in. A time that cannot be
+ * read keeps its own text as its day, so it still sits under a heading.
+ */
 export function dayOf(at: string): string {
-  const d = new Date(at);
-  const pad = (n: number) => String(n).padStart(2, "0");
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+  return displayCalendarDay(at) ?? at;
 }
 
 /** Whether two times fall in the same second: history stores whole seconds. */

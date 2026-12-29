@@ -25,11 +25,13 @@ import * as React from "react";
 
 import { SEARCH_SNIPPET_WORDS } from "../glossary/words";
 import type { BuilderOp } from "../op-vocabulary";
+import { HELD_KINDS } from "../rights/held-kinds";
 import type { EditorState } from "../store/editor-state";
 
 import { BUILT_IN_WRITES } from "./code-hints";
 import { CssHint } from "./css-hint";
 import { FieldRow } from "./field-row";
+import { HeldForRole } from "./held-for-role";
 
 /**
  * The containers the mark is offered on. Each draws its root as the tag its
@@ -100,40 +102,44 @@ export function NeverQuote({
     ...(heldBy !== undefined && reasonId !== undefined ? [reasonId] : []),
   ].join(" ");
   return (
-    // A row like every other: its words are a sentence too long for the
-    // label column, so above the switch, the help line under it.
-    <FieldRow
-      type="above"
-      label={SEARCH_SNIPPET_WORDS.leaveOut}
-      htmlFor={switchId}
-      className="nx-never-quote"
-      data-never-quote=""
-    >
-      {/* What it writes: `data-nosnippet` on the block's root. */}
-      <CssHint writes={BUILT_IN_WRITES.searchPreviews}>
-        <Switch
-          id={switchId}
-          aria-describedby={describedBy}
-          checked={on}
-          disabled={heldBy !== undefined}
-          onCheckedChange={next => editor.apply(neverQuoteOp(nodeId, next))}
-        />
-      </CssHint>
-      <p className="nx-inspector__note" id={`${id}-help`}>
-        Google won&apos;t show this block&apos;s text under the page&apos;s
-        link, or use it as a direct source in AI Overviews and AI Mode. Visitors
-        still see it.
-      </p>
-      {on ? (
-        <p className="nx-inspector__note nx-never-quote__on">
-          On: marked <code>data-nosnippet</code>.
+    // Whether search engines may quote the block is words, as the server
+    // reads a change to it: held for a role that can't change them.
+    <HeldForRole kind={HELD_KINDS.neverQuote}>
+      {/* A row like every other: its words are a sentence too long for the
+        label column, so above the switch, the help line under it. */}
+      <FieldRow
+        type="above"
+        label={SEARCH_SNIPPET_WORDS.leaveOut}
+        htmlFor={switchId}
+        className="nx-never-quote"
+        data-never-quote=""
+      >
+        {/* What it writes: `data-nosnippet` on the block's root. */}
+        <CssHint writes={BUILT_IN_WRITES.searchPreviews}>
+          <Switch
+            id={switchId}
+            aria-describedby={describedBy}
+            checked={on}
+            disabled={heldBy !== undefined}
+            onCheckedChange={next => editor.apply(neverQuoteOp(nodeId, next))}
+          />
+        </CssHint>
+        <p className="nx-inspector__note" id={`${id}-help`}>
+          Google won&apos;t show this block&apos;s text under the page&apos;s
+          link, or use it as a direct source in AI Overviews and AI Mode.
+          Visitors still see it.
         </p>
-      ) : null}
-      {on && !readByGoogle(node) ? (
-        <p className="nx-inspector__note nx-never-quote__caution">
-          Google reads this only when the HTML tag is section or div.
-        </p>
-      ) : null}
-    </FieldRow>
+        {on ? (
+          <p className="nx-inspector__note nx-never-quote__on">
+            On: marked <code>data-nosnippet</code>.
+          </p>
+        ) : null}
+        {on && !readByGoogle(node) ? (
+          <p className="nx-inspector__note nx-never-quote__caution">
+            Google reads this only when the HTML tag is section or div.
+          </p>
+        ) : null}
+      </FieldRow>
+    </HeldForRole>
   );
 }

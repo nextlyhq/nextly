@@ -32,7 +32,7 @@
  * them, so only the doors that take a caller handed to them ask about them:
  * `key-without-rows` is the `key-role-based` key's scope carrying its
  * permission slugs but not the permission rows they came from, the shape a
- * scope rebuilt from slugs takes; `user-naming-super-admin` is `user-without`
+ * scope rebuilt from slugs takes, which holds nothing; `user-naming-super-admin` is `user-without`
  * handed over as a Direct API `user` that names the `super-admin` role it does
  * not hold.
  */
@@ -786,8 +786,6 @@ const GRANTS: Partial<Record<Caller, (action: Action) => boolean>> = {
   "key-full-access": () => true,
   "key-role-based": () => true,
   "key-role-based-super-admin": () => true,
-  // The role-based key's own grants, without the rows they came from.
-  "key-without-rows": () => true,
   "key-read-only": action => action === "read",
   "user-partial": action => PARTIAL_ACTIONS.includes(action),
   "key-partial": action => PARTIAL_ACTIONS.includes(action),

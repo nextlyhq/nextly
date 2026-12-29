@@ -18,7 +18,8 @@ name: Package smoke
 # what Next.js would do, and a property with one control should not wait until
 # night to be checked. Path-filtered to the package that can change the answer.
 # The adapters' Vercel trace build runs per PR for the same reason, filtered to
-# the adapters and its script. The filter is the workflow's, so each of the two
+# the adapters and its script; so does the standalone first-party plugin build,
+# filtered to the files that decide its answer. The filter is the workflow's, so each of the two
 # also runs when only the other's paths changed: a few minutes, on few PRs.
 
 on:
@@ -34,6 +35,17 @@ on:
       - "packages/adapter-mysql/**"
       - "packages/adapter-drizzle/**"
       - "scripts/adapter-vercel-trace-app.mjs"
+      # What decides whether a first-party plugin stays Nextly's own in a
+      # standalone deployment: the files withNextly traces, the verdict, and
+      # the script that builds and asks it.
+      - "packages/nextly/src/next.ts"
+      - "packages/nextly/src/next-runtime-includes.ts"
+      - "packages/nextly/src/plugins/plugin-label.ts"
+      - "packages/nextly/src/plugins/defined-in.ts"
+      - "packages/nextly/src/testing.ts"
+      - "packages/plugin-ai/**"
+      - "packages/plugin-sdk/**"
+      - "scripts/standalone-first-party-plugin-app.mjs"
       # The lockfile decides what the build INLINES and which versions of the
       # allow-listed packages the artifacts reach, so a lockfile-only change —
       # a dependency bump, which arrives without touching a single source file —
@@ -546,6 +558,72 @@ jobs:
       - name: Verify the deployed adapters load, and resolve @vercel/functions when it is installed
         run: node scripts/adapter-vercel-trace-app.mjs --verify /tmp/adapter-trace-app $PEER_FLAG
 
+  # A first-party plugin may speak as Nextly in its emails to the owners only
+  # while core knows it as Nextly's own. A Next.js build bundles the plugin's
+  # code, so core decides from the installed package's package.json, and a
+  # standalone or serverless deployment holds only what the build traced.
+  # `next start` over a whole node_modules, and every unit test, find the file
+  # either way. This builds a real withNextly app with the packed plugin,
+  # copies the standalone output away from the app, starts its server.js there
+  # and asks one route for the verdict.
+  standalone-first-party-plugin:
+    name: A first-party plugin stays Nextly's own in a standalone deployment
+    runs-on: ubuntu-latest
+    # Install, a build of one route and one request: a few minutes.
+    timeout-minutes: 25
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # The nightly smokes `main`, as the jobs above do.
+          ref: ${{ github.event_name == 'schedule' && 'main' || '' }}
+          persist-credentials: false
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+
+      - name: Setup Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+
+      - name: Restore pnpm store
+        uses: ./.github/actions/pnpm-store
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      # The set comes from the script: nextly, the plugin SDK, the plugin, and
+      # the workspace packages they depend on, packed as npm would publish them.
+      - name: Build and pack the packages
+        run: |
+          mkdir -p /tmp/first-party-pack
+          PKGS=$(node scripts/standalone-first-party-plugin-app.mjs --packages)
+          FILTERS=()
+          for dir in $PKGS; do
+            FILTERS+=("--filter=$(node -p "require('./$dir/package.json').name")...")
+          done
+          pnpm turbo build "${FILTERS[@]}"
+          for dir in $PKGS; do
+            (cd "$dir" && pnpm pack --pack-destination /tmp/first-party-pack)
+          done
+
+      - name: Write the app
+        run: node scripts/standalone-first-party-plugin-app.mjs /tmp/first-party-app /tmp/first-party-pack
+
+      - name: Install the app
+        run: |
+          cd /tmp/first-party-app
+          pnpm install --no-frozen-lockfile
+
+      - name: Build the app
+        run: |
+          cd /tmp/first-party-app
+          npx next build
+
+      - name: Verify the deployment knows the plugin as Nextly's own
+        run: node scripts/standalone-first-party-plugin-app.mjs --verify /tmp/first-party-app
+
   # A red nightly must surface without anyone watching the Actions tab. A red
   # pull request does not need an issue filed: it is already red on the PR, in
   # front of the person who caused it.
@@ -558,6 +636,7 @@ jobs:
         node-matrix,
         server-safe-rsc-build,
         adapter-vercel-trace,
+        standalone-first-party-plugin,
       ]
     if: failure() && github.event_name != 'pull_request'
     runs-on: ubuntu-latest

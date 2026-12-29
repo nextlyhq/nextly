@@ -1,6 +1,6 @@
 /**
- * How a read's refusals are described: a draft promotion refused, and the problems a query
- * refusal names.
+ * How a read's refusals are described: a draft promotion refused, a language's change kept whole
+ * that edits shared values, and the problems a query refusal names.
  */
 
 import type { AuthenticatedScope } from "../../../../auth/authenticated-scope";
@@ -21,6 +21,19 @@ export type DraftPromotionRefused = (args: {
   locale: string | undefined;
   user: UserContext;
   authenticatedScope?: AuthenticatedScope;
+}) => Promise<boolean>;
+
+/**
+ * Whether a language's change kept whole edits values every language shares:
+ * `CollectionMutationService.wholeChangeEditsShared`, handed in by the service
+ * that holds both, so the editor read asks the judgement a publish of that
+ * language alone is refused by (`SHARED_EDITS_PENDING`).
+ */
+export type WholeChangeEditsShared = (args: {
+  collectionName: string;
+  entryId: string;
+  locale: string;
+  snapshot: unknown;
 }) => Promise<boolean>;
 
 /** One reason a list read refuses a query: where, which rule, and why. */

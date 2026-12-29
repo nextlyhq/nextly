@@ -37,6 +37,7 @@ import { pdfDocument } from "../../services/upload-validation/__tests__/format-f
 import { Nextly } from "../nextly";
 
 import { account, role, seedPermissions } from "./checked-access-fixtures";
+import { grantsNamed } from "../../auth/__tests__/helpers/grants-named";
 
 const ORIGIN = "http://localhost";
 const FIELD_GROUP = "checkedreadsmeta";
@@ -303,6 +304,7 @@ describe.each(getConfiguredTestDialects())(
         const key: AuthenticatedScope = {
           actorType: "apiKey",
           permissions: ["read-roles"],
+          grants: grantsNamed(["read-roles"]),
         };
         const asKey = new Nextly({
           overrideAccess: false,
@@ -322,6 +324,7 @@ describe.each(getConfiguredTestDialects())(
         const key: AuthenticatedScope = {
           actorType: "apiKey",
           permissions: ["read-media"],
+          grants: grantsNamed(["read-media"]),
         };
         await expect(
           runWithCallerScope(key, () => checkedAs("reader").media.find())

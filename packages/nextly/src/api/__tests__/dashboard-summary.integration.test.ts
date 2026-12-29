@@ -266,7 +266,11 @@ describe.each(getConfiguredTestDialects())("on %s", dialect => {
     const response = await handlers().POST(
       new Request("http://localhost/api/dashboard/query", {
         method: "POST",
-        headers: { cookie, "content-type": "application/json" },
+        headers: {
+          cookie,
+          origin: "http://localhost",
+          "content-type": "application/json",
+        },
         body: JSON.stringify({ queries: [entry] }),
       }),
       { params: Promise.resolve({ params: ["dashboard", "query"] }) }

@@ -25,10 +25,11 @@
  * @module domains/versions/part-drafts
  */
 
-import { createHash, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
 
 import { isServicesRegistered } from "../../di/service-access";
 import { addressableFields } from "../../shared/addressable-fields";
+import { idForKind } from "../../shared/lib/id-for-kind";
 import { isPlainObject } from "../../shared/lib/plain-copy";
 import { isUuid } from "../collections/services/collection-id";
 import { SYSTEM_TEXT_FIELD_NAMES } from "../collections/system-text-fields";
@@ -43,26 +44,36 @@ import { refuseRepeatedInstanceIds } from "../field-groups/repeated-instance-ids
 import { newRowsOf } from "../field-groups/row-standing";
 import { extractFieldGroupReferences } from "../field-groups/storage/field-group-field-type";
 import { readFieldGroupType } from "../field-groups/storage/field-group-type-key";
-import { resolveLocalizedFieldNames } from "../i18n/classify-fields";
+import {
+  heldOverlayOf,
+  heldOverlayOn,
+  heldOverlayWhole,
+  withHeldElsewhere,
+} from "../i18n/held-text";
 import { perLanguageFieldNames } from "../i18n/per-language-fields";
-import { perLanguageStorageEnabled } from "../i18n/per-language-storage";
+import {
+  perLanguageStorageEnabled,
+  storesPerLanguage,
+} from "../i18n/per-language-storage";
 import {
   assembleSharedStructure,
   componentStructureShape,
-  heldOverlayOf,
-  heldOverlayOn,
   type ComponentFieldsOf,
   overlayOver,
   placesComponent,
+  holdsInstances,
   rowKeys,
   sameShare,
   sameStructure,
   sharedStructureShape,
   splitSharedStructure,
-  withHeldElsewhere,
   type SharedStructureShape,
   type StructuredField,
 } from "../i18n/shared-structure";
+import {
+  translatedAsStored,
+  translationColumnsOf,
+} from "../i18n/translated-as-stored";
 
 import { SHARED_PART_ALONE, type ChangedParts } from "./changed-parts";
 import {
@@ -100,6 +111,15 @@ export interface PartKeys {
    * In neither set above.
    */
   readonly structured: ReadonlyMap<string, SharedStructureShape>;
+  /**
+   * Of `structured`, those storage splits the same way: each field group, whose rows are its own,
+   * and each container the translations table splits (`translationColumnsOf`), a top-level one. A
+   * container laid out in a group with no name is in `structured` as a held change records it, but
+   * is stored whole on the shared row, its text every language's; a judgement of what a change
+   * shows another language reads it whole (`sharedChangeIn`). Every one of `structured` where
+   * absent.
+   */
+  readonly splitAsStored?: ReadonlySet<string>;
 }
 
 /** What {@link partKeysOf} reads of a field: a container's own fields included. */
@@ -118,17 +138,21 @@ function isNamedPartField(
  * Which keys of a document with `fields` belong to a language and which are
  * shared. Under per-language storage every entity keeps its translatable
  * values per language, so they are classified as an entity that stores per
- * language; every component is kept per language too, so a component field
- * belongs to the language whatever its own fields are.
+ * language; a component field belongs to the language where its component is
+ * kept per language, as under per-language storage every one is
+ * (`storesPerLanguage`), and a component kept whole is the shared part's, its
+ * text included.
  *
- * The parts follow storage: the same classification the companion table is
- * built from (`resolveLocalizedFieldNames`), so a held value is promoted to
- * where it is stored. A named group or repeater is stored whole on the shared
- * row, a component inside it included, so its key is shared.
+ * The parts follow storage: the fields the translations table is built with a
+ * column for (`translatedAsStored`), so a held value is promoted to where it is
+ * stored. A named group or repeater is stored whole on the shared row, a
+ * component inside it included, so its key is shared, and so is a relation
+ * kept in a junction, whatever it declares.
  *
  * The keys are the fields addressable at the document's top level: an unnamed
- * group stores its children there, so each child is classified as a top-level
- * field is, and none is left out of both drafts.
+ * group stores its children there, on the shared row, as the translations
+ * table holds none of them, so each is a key of the shared part, and none is
+ * left out of both drafts.
  *
  * A repeater or group of a translated document that translates values inside
  * keeps one structure across languages, and is held by both parts
@@ -151,6 +175,12 @@ export async function partKeysOf(
     /** Each component's fields, by slug; the running site's registry when left out. */
     components?: ComponentFieldsOf;
     /**
+     * Whether a component keeps its values per language, by slug, as its storage keeps them
+     * (`storesPerLanguage`): the running site's registry when left out, and every component where
+     * neither tells, as under per-language storage every component does.
+     */
+    componentKeptPerLanguage?: (slug: string) => boolean;
+    /**
      * The caller's transaction handle (`tx.getDrizzle()`), for a caller holding one: the registry
      * is read on it, never on a second connection that cannot see its writes.
      */
@@ -168,47 +198,65 @@ export async function partKeysOf(
   const needingComponents = named.filter(
     field => componentFields.includes(field) || placesComponent(field)
   );
-  const componentsOf =
-    options.translated === false || needingComponents.length === 0
+  const registry =
+    options.translated === false ||
+    needingComponents.length === 0 ||
+    (options.components !== undefined &&
+      options.componentKeptPerLanguage !== undefined)
       ? undefined
-      : (options.components ??
-        (await registryComponents(needingComponents, options.executor)));
+      : await registryComponents(needingComponents, options.executor);
+  const componentsOf = options.components ?? registry?.fieldsOf;
+  // Kept per language as each component's storage keeps it, the one answer every judgement of a
+  // translated value reads: under per-language storage every component, otherwise a translated
+  // one alone, whose text then is each language's while a shared component's is every one's.
+  const keptPerLanguage =
+    options.componentKeptPerLanguage ?? registry?.keptPerLanguage;
   const language = await perLanguageFieldNames(
     named,
     new Set(
       options.translated === false
         ? []
-        : resolveLocalizedFieldNames(named, true)
+        : // Read off the top-level fields, as the translations table is built from them.
+          translatedAsStored(translationColumnsOf(fields), fields).whole
     ),
-    () => Promise.resolve(true)
+    slug => Promise.resolve(keptPerLanguage ? keptPerLanguage(slug) : true),
+    // Through each component's fields, so a component keeping its values whole that places one
+    // kept per language is told by the one inside, as its storage keeps it.
+    readingFieldsOf(componentsOf)
   );
   // The system `title` and `slug` are stored on the shared row and left out
   // of the stored field list; a declared one is classified as declared.
   const declared = new Set(named.map(field => field.name));
   const system = SYSTEM_TEXT_FIELD_NAMES.filter(name => !declared.has(name));
-  // The same shape the storage splits the field's value by, so a held value
-  // is split where its live one is stored.
-  const structured = new Map<string, SharedStructureShape>();
-  // A component whose fields were read and hold no text: the shared part's alone.
-  const sharedComponents = new Set<string>();
-  if (options.translated !== false) {
-    for (const field of named) {
-      if (componentsOf && componentFields.includes(field)) {
-        if (!componentReadable(field, componentsOf)) continue;
-        const shape = componentStructureShape(field, componentsOf);
-        if (shape) structured.set(field.name, shape);
-        else sharedComponents.add(field.name);
-        continue;
-      }
-      if (language.has(field.name)) continue;
-      const shape = sharedStructureShape(field, componentsOf);
-      if (shape) structured.set(field.name, shape);
-    }
-  }
+  const { structured, sharedComponents } =
+    options.translated === false
+      ? {
+          structured: new Map<string, SharedStructureShape>(),
+          sharedComponents: [],
+        }
+      : structuredParts(named, {
+          componentFields,
+          language,
+          componentsOf,
+          keptPerLanguage,
+        });
   for (const name of [...structured.keys(), ...sharedComponents]) {
     language.delete(name);
   }
+  // The containers the translations table splits into a shared structure and each language's
+  // text: its top-level ones. Field groups keep their own rows wherever they sit.
+  const tableSplits = new Set(
+    translationColumnsOf(fields)
+      .filter(ref => ref.sharedStructure === true)
+      .map(ref => ref.name)
+  );
+  const fieldGroupNames = new Set(componentFields.map(field => field.name));
   return {
+    splitAsStored: new Set(
+      [...structured.keys()].filter(
+        name => fieldGroupNames.has(name) || tableSplits.has(name)
+      )
+    ),
     language,
     shared: new Set([
       ...named
@@ -220,6 +268,76 @@ export async function partKeysOf(
   };
 }
 
+/** `componentsOf` as {@link perLanguageFieldNames} reads a component's fields; none without it. */
+function readingFieldsOf(
+  componentsOf: ComponentFieldsOf | undefined
+): ((slug: string) => Promise<readonly PartField[] | null>) | undefined {
+  return componentsOf
+    ? slug => Promise.resolve(componentsOf(slug) ?? null)
+    : undefined;
+}
+
+/**
+ * The fields both parts hold a share of, by the same shape the storage splits each one's value by,
+ * so a held value is split where its live one is stored; and the component fields whose fields
+ * were read and hold no text, the shared part's alone.
+ */
+function structuredParts(
+  named: readonly (PartField & { name: string })[],
+  of: PartsOf
+): {
+  structured: Map<string, SharedStructureShape>;
+  sharedComponents: string[];
+} {
+  const structured = new Map<string, SharedStructureShape>();
+  const sharedComponents: string[] = [];
+  for (const field of named) {
+    const part = structuredPartOf(field, of);
+    if (part === "shared component") sharedComponents.push(field.name);
+    else if (part !== undefined) structured.set(field.name, part);
+  }
+  return { structured, sharedComponents };
+}
+
+/** What {@link structuredParts} reads each field by. */
+interface PartsOf {
+  componentFields: readonly PartField[];
+  language: ReadonlySet<string>;
+  componentsOf: ComponentFieldsOf | undefined;
+  keptPerLanguage: ((slug: string) => boolean) | undefined;
+}
+
+/**
+ * One field's share of {@link structuredParts}: the shape both parts hold it by, a component field
+ * whose fields hold no text (`"shared component"`), or neither.
+ */
+function structuredPartOf(
+  field: PartField & { name: string },
+  of: PartsOf
+): SharedStructureShape | "shared component" | undefined {
+  const { componentsOf, language } = of;
+  if (componentsOf && of.componentFields.includes(field)) {
+    // A component kept whole, placing none kept per language, is the shared part's, its text
+    // included.
+    if (!language.has(field.name) || !componentReadable(field, componentsOf)) {
+      return undefined;
+    }
+    // Read as each component's storage keeps it: a component kept whole holds its own text on its
+    // one row, and only one placed in it keeps text per language.
+    return (
+      componentStructureShape(
+        field,
+        componentsOf,
+        undefined,
+        true,
+        of.keptPerLanguage
+      ) ?? "shared component"
+    );
+  }
+  if (language.has(field.name)) return undefined;
+  return sharedStructureShape(field, componentsOf) ?? undefined;
+}
+
 /**
  * The running site's components, by slug, for the component fields of a document: read from its
  * registry once the site's services are up, every component they place in turn. Nothing before,
@@ -228,16 +346,30 @@ export async function partKeysOf(
 async function registryComponents(
   fields: readonly PartField[],
   executor: unknown
-): Promise<ComponentFieldsOf | undefined> {
+): Promise<
+  | {
+      fieldsOf: ComponentFieldsOf;
+      /** Whether a component keeps its values per language (`storesPerLanguage`). */
+      keptPerLanguage: (slug: string) => boolean;
+    }
+  | undefined
+> {
   if (!isServicesRegistered()) return undefined;
   const { resolveComponentSchemas } = await import("./restore-version");
   const schemas = await resolveComponentSchemas(
     fields as Parameters<typeof resolveComponentSchemas>[0],
     executor
   );
-  return slug => {
-    const schema = schemas.get(slug);
-    return schema?.resolved === false ? undefined : schema?.fields;
+  return {
+    fieldsOf: slug => {
+      const schema = schemas.get(slug);
+      return schema?.resolved === false ? undefined : schema?.fields;
+    },
+    // A component the registry cannot tell is taken as kept per language, as it always was.
+    keptPerLanguage: slug => {
+      const schema = schemas.get(slug);
+      return schema === undefined || storesPerLanguage(schema);
+    },
   };
 }
 
@@ -427,6 +559,10 @@ export async function findPartDrafts(
  * pending change it holds in that language laid over it, where it holds one.
  * Asked only where a read shows that change (`resolveDraftOverlay`), in the
  * language slot that rule names; the caller asks it first.
+ *
+ * With `sharedPart: false`, kept by part, only the language's own part is laid
+ * over it, as a promote that puts nothing live carries it (`partsPromoted`): the
+ * document a save taking its language down writes, the shared part left held.
  */
 export async function withPendingChange(
   repo: VersionsRepository,
@@ -434,16 +570,34 @@ export async function withPendingChange(
   locale: string | null,
   live: Record<string, unknown>,
   fields: readonly PartField[],
-  executor?: unknown
+  executor?: unknown,
+  options: { sharedPart?: boolean } = {}
 ): Promise<Record<string, unknown>> {
   if (!draftsKeptByPart() || locale === SHARED_DRAFT_SLOT) {
     const draft = await repo.findWorkingDraft(ref, locale);
     return draft ? { ...live, ...valuesOf(draft) } : live;
   }
-  const parts = await findPartDrafts(repo, ref, locale);
+  const found = await findPartDrafts(repo, ref, locale);
+  const parts =
+    options.sharedPart === false ? partsPromoted(found, false) : found;
   if (!holdsPendingChange(parts)) return live;
   const keys = await partKeysOf(fields, { executor });
   return combinedDraft(live, parts, { keys, live });
+}
+
+/**
+ * Whether a save naming `status` takes its language down: a status other than published, for a
+ * language whose own status is published. Such a save is never held, since a shared change made
+ * in it is refused, so it writes the language's own held part over the live document and leaves
+ * the shared part held for the languages still live. The language's status is read only for a
+ * save that names such a status.
+ */
+export async function takesItsLanguageDown(
+  status: unknown,
+  languageStatus: () => Promise<unknown>
+): Promise<boolean> {
+  if (typeof status !== "string" || status === "published") return false;
+  return (await languageStatus()) === "published";
 }
 
 /** Where {@link combinedDraft} finds what a structured field's drafts leave out. */
@@ -475,11 +629,67 @@ export function combinedDraft(
   parts: PartDrafts,
   source: StructureSource
 ): Record<string, unknown> {
-  const shared = withoutLeftOver(
+  return combinedValues(
+    base,
     valuesOf(parts.shared),
-    source.keys.structured
+    valuesOf(parts.language),
+    source
   );
-  const language = valuesOf(parts.language);
+}
+
+/**
+ * A shared change as one language is shown it once a publish writes it: the change's shared
+ * values, and each structured field it holds by its structure alone, under that language's own
+ * live text (`source.live`), as {@link combinedDraft} lays a shared draft. What a field rule asked
+ * in that language judges, whichever way the change is kept: a shared draft holds structure
+ * alone, and a language's whole change holds its own text as well, which is not this language's.
+ */
+export function sharedChangeIn(
+  change: Readonly<Record<string, unknown>>,
+  source: StructureSource
+): Record<string, unknown> {
+  // As storage keeps each field: a container stored whole on the shared row is shown whole, its
+  // text included, never laid over with the language's older text (`keysAsStored`).
+  const stored = { ...source, keys: keysAsStored(source.keys) };
+  const structureOnly = Object.fromEntries(
+    Object.entries(change).map(([name, value]) => {
+      const shape = stored.keys.structured.get(name);
+      return [
+        name,
+        shape ? splitSharedStructure(value, shape).structure : value,
+      ];
+    })
+  );
+  return combinedValues({}, structureOnly, {}, stored);
+}
+
+/**
+ * `keys` as storage keeps each field (`splitAsStored`): a container in `structured` that storage
+ * keeps whole on the shared row is the shared part's, its text with it. `keys` itself where
+ * storage splits every one.
+ */
+function keysAsStored(keys: PartKeys): PartKeys {
+  const split = keys.splitAsStored;
+  if (split === undefined) return keys;
+  const whole = [...keys.structured.keys()].filter(name => !split.has(name));
+  if (whole.length === 0) return keys;
+  return {
+    ...keys,
+    structured: new Map(
+      [...keys.structured].filter(([name]) => split.has(name))
+    ),
+    shared: new Set([...keys.shared, ...whole]),
+  };
+}
+
+/** {@link combinedDraft} of each part's values, already read. */
+function combinedValues(
+  base: Record<string, unknown>,
+  sharedValues: Record<string, unknown>,
+  language: Record<string, unknown>,
+  source: StructureSource
+): Record<string, unknown> {
+  const shared = withoutLeftOver(sharedValues, source.keys.structured);
   const combined: Record<string, unknown> = {
     ...base,
     ...shared,
@@ -575,7 +785,10 @@ function heldOver(
     };
   }
   return {
-    structure: withUnnamedFromLive(structure, live.structure),
+    // An ordinary group is shown as the change holds it: it is no instance to fill from live's.
+    structure: holdsInstances(shape)
+      ? withUnnamedFromLive(structure, live.structure)
+      : structure,
     text: liveTextOnHeld(live.overlay, structure, live.structure, shape),
   };
 }
@@ -595,7 +808,7 @@ function liveTextOnHeld(
 ): unknown {
   if (!isPlainObject(overlay)) return overlay;
   if (shape.kind === "group") {
-    if (isAnother(held, live)) return undefined;
+    if (holdsInstances(shape) && isAnother(held, live)) return undefined;
     return liveLevelOnHeld(
       overlay,
       instanceHeld(held),
@@ -607,8 +820,12 @@ function liveTextOnHeld(
   const liveRows = keyedById(live);
   const out: Record<string, unknown> = {};
   for (const [key, entry] of Object.entries(overlay)) {
+    const heldRow = heldRows.get(key);
+    const liveRow = liveRows.get(key);
+    // A field group's row of another kind under the live one's id takes none of its text either.
+    if (holdsInstances(shape) && isAnother(heldRow, liveRow)) continue;
     out[key] = isPlainObject(entry)
-      ? liveLevelOnHeld(entry, heldRows.get(key), liveRows.get(key), shape)
+      ? liveLevelOnHeld(entry, heldRow, liveRow, shape)
       : entry;
   }
   return out;
@@ -702,19 +919,23 @@ function structureShares(
  * a field group holding one keyed by its id, as a list's rows are (`heldOverlayOf`), so a publish
  * lays it only on that instance. Text the language's draft `before` held for an instance the
  * shared part has since put another in place of is kept beside it (`withHeldElsewhere`): the
- * language's until it publishes or discards, laid on nothing meanwhile.
+ * language's until it publishes or discards, laid on nothing meanwhile. `replaced` is the document
+ * the save replaced, which tells what of the text the save changed.
  */
 function heldTextShares(
   document: Record<string, unknown>,
   keys: PartKeys,
-  before: Record<string, unknown>
+  before: Record<string, unknown>,
+  replaced: Record<string, unknown>
 ): Record<string, unknown> {
   return sharesOf(document, keys, (split, shape, name) => {
+    const was = splitSharedStructure(replaced[name], shape);
     const held = withHeldElsewhere(
       heldOverlayOf(split.overlay, split.structure, shape),
       before[name],
       split.structure,
-      shape
+      shape,
+      heldOverlayOf(was.overlay, was.structure, shape)
     );
     return held === undefined ? undefined : { value: held };
   });
@@ -906,7 +1127,8 @@ export async function storePartDrafts(
         ...heldTextShares(
           document,
           input.keys,
-          valuesOf(input.existing.language)
+          valuesOf(input.existing.language),
+          input.before
         ),
       },
       createdBy: input.createdBy,
@@ -935,7 +1157,8 @@ export function publishedChangeIds(promotesHeldChange: boolean): {
  * (`heldOverlayOf`), so a version made of the draft holds no key only a held draft reads. Laid on
  * the structure the draft's text goes on: `structures`, the shared draft's values, where it holds
  * the field, else `live`, the document as it stands. Text held for an instance that structure does
- * not hold is left out, as a publish leaves it: which instance it was is never guessed.
+ * not hold is left out, as a publish leaves it: which instance it was is never guessed. Text a
+ * publish lays on nothing in the instance there is kept, told apart (`heldOverlayWhole`).
  */
 export function heldDraftAsText(
   snapshot: Record<string, unknown>,
@@ -949,7 +1172,7 @@ export function heldDraftAsText(
     const held = snapshot[name];
     const from = Object.hasOwn(structures, name) ? structures : live;
     const { structure } = splitSharedStructure(from[name], shape);
-    const text = heldOverlayOn(held, structure, shape);
+    const text = heldOverlayWhole(held, structure, shape);
     if (text === held) continue;
     if (out === snapshot) out = { ...snapshot };
     out[name] = text;
@@ -1035,17 +1258,6 @@ function idOfItsOwnKind(
   const own = idForKind(`${scope}\u0000${id}`, kind);
   const replaced = stored.id === id && readFieldGroupType(stored) !== kind;
   return replaced || stored.id === own ? own : id;
-}
-
-/**
- * A UUID derived from `id` (scoped to its document and field) and `kind` alone: the same for every
- * save that sends the pair, and no other document's or field's.
- */
-function idForKind(id: string, kind: string): string {
-  const hex = createHash("sha256").update(`${kind}\u0000${id}`).digest("hex");
-  // Laid out as a version 4, variant 1 UUID, as every instance id the system gives is.
-  const variant = ((parseInt(hex[16], 16) & 0x3) | 0x8).toString(16);
-  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-4${hex.slice(13, 16)}-${variant}${hex.slice(17, 20)}-${hex.slice(20, 32)}`;
 }
 
 /**

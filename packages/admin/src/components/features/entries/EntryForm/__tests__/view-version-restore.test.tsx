@@ -52,7 +52,11 @@ function setup(
   const versionFor = vi.fn(() => Promise.resolve("rev-after-save"));
   restoreMock.mockImplementation(() => {
     calls.push("restore");
-    return Promise.resolve({ message: "", restoredFrom: 3 });
+    return Promise.resolve({
+      message: "",
+      restoredFrom: 3,
+      droppedFields: ["offer"],
+    });
   });
   const hook = renderHook(() => {
     const form = useForm<Record<string, unknown>>({
@@ -110,7 +114,8 @@ describe("restoring a version as the draft from a document view", () => {
       choice: "save",
     });
 
-    expect(outcome).toEqual({ ok: true });
+    // With the fields the server left out, which the notice names.
+    expect(outcome).toEqual({ ok: true, left: ["offer"] });
     expect(calls).toEqual(["save", "restore", "read-back"]);
     expect(versionFor).toHaveBeenCalledWith(null);
     expect(restoreMock).toHaveBeenCalledWith(scope, 3, "rev-after-save");

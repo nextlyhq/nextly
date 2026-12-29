@@ -203,3 +203,69 @@ describe("a shared part without any", () => {
     expect(leftOverFields({ at: "{left" }, structured)).toEqual([]);
   });
 });
+
+describe("a language whose held text is of another field group", () => {
+  const I = "1f0c2b5e-0000-4000-8000-0000000000aa";
+  const D = "1f0c2b5e-0000-4000-8000-0000000000bb";
+  const block = { ...lead, name: "at" } as StructuredField;
+  // A list is searched where a block holds it: on its own its rows name their field groups.
+  const deck = {
+    name: "at",
+    type: "component",
+    components: ["deck", "quote"],
+  } as StructuredField;
+  const decksFields = (slug: string) =>
+    slug === "deck"
+      ? [{ ...lead, name: "cards", repeatable: true } as StructuredField]
+      : fieldsOf(slug);
+  const left = { ...hero(null), id: I };
+  it.each([
+    ["one block", block, left, (entry: Doc) => ({ [I]: entry })],
+    [
+      "a list in one",
+      deck,
+      { id: D, _componentType: "deck", cards: [left] },
+      (entry: Doc) => ({
+        [D]: { _componentType: "deck", cards: { [I]: entry } },
+      }),
+    ],
+  ])(
+    "waits without text of its own where the shared part holds some: %s",
+    async (_what, field, value, held) => {
+      const shape = componentStructureShape(field, decksFields)!;
+      const structured = new Map([["at", shape]]);
+      const shared = { locale: null, snapshot: { at: value } };
+      const holding = (entry: Doc) => ({
+        locale: "fr",
+        snapshot: { at: held(entry) },
+      });
+      const waitingWith = (entry: Doc) =>
+        leftOverText(shared, {
+          keys: { structured },
+          parts: () => Promise.resolve([shared, holding(entry)]),
+          liveIn: () => Promise.resolve({}),
+        });
+      expect(
+        await waitingWith({ _componentType: "quote", words: "mots" })
+      ).toEqual([{ field: "at", locale: "fr" }]);
+      // Its own, a cleared one included, keeps nothing back.
+      for (const heading of ["titre", ""]) {
+        expect(await waitingWith({ _componentType: "hero", heading })).toEqual(
+          []
+        );
+      }
+      // The text left stays for it through another language's save.
+      const next = withoutLeftOver({ at: value }, structured);
+      const kept = keepingLeftOver(
+        next,
+        {
+          locale: "en",
+          parts: [shared, holding({ _componentType: "quote", words: "mots" })],
+        },
+        structured
+      );
+      expect(json(next)).not.toContain('"heading":"left"');
+      expect(json(kept)).toContain('"heading":"left"');
+    }
+  );
+});

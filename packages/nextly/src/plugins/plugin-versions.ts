@@ -361,12 +361,13 @@ async function checkedWriter(
 }
 
 /**
- * Whether `named` is the writer. A key carries no id the writer can be
- * matched on, so a key is matched by kind alone; the actor recorded is always
+ * Whether `named` is the writer. A key is matched by its id where both carry
+ * one, and by kind alone where either does not; the actor recorded is always
  * the writer's own, never the one the plugin named.
  */
 function namesWriter(named: RequestActor, writer: HistoryWriter): boolean {
   if (named.type !== writer.actor.type) return false;
+  if (named.type === "apiKey" && named.id === undefined) return true;
   return writer.actor.id === undefined || named.id === writer.actor.id;
 }
 
@@ -439,7 +440,7 @@ async function discardAsWriter(
   writer: HistoryWriter,
   version: Readonly<Record<string, unknown>> | undefined
 ): Promise<number> {
-  refuseUnnamedKey(ref, writer, "discard");
+  refuseKeyAsOwner(ref, writer, "discard");
   // Only collections and Singles have a working draft; page history was
   // refused before this, when the writer was judged.
   const scopeKind = ref.scopeKind === "single" ? "single" : "collection";
@@ -458,21 +459,21 @@ async function discardAsWriter(
 }
 
 /**
- * Refuse a write made with an API key whose own id is not known here. A
- * plugin does not yet receive a key's id, and a discard or a recovery point
- * made with one would have to be recorded as, or filed under, the key's
- * owner, who did not make it: a recovery point so filed would overwrite the
- * owner's own unsaved work.
+ * Refuse a write a key makes that would be the owner's, who did not make it.
+ * A discard names the key by its id, and is refused to a key that has none
+ * here. A recovery point is one row for each document and account, so any
+ * key's would overwrite its owner's own unsaved work.
  */
-function refuseUnnamedKey(
+function refuseKeyAsOwner(
   ref: VersionRef,
   writer: HistoryWriter,
   write: "discard" | "autosave"
 ): void {
-  if (writer.actor.id !== undefined) return;
+  if (writer.actor.type !== "apiKey") return;
+  if (write === "discard" && writer.actor.id !== undefined) return;
   throw NextlyError.forbidden({
     logContext: {
-      reason: "checked-history-write-by-unnamed-key",
+      reason: "checked-history-write-by-key-for-its-owner",
       write,
       scopeKind: ref.scopeKind,
       scopeSlug: ref.scopeSlug,
@@ -910,7 +911,7 @@ export function pluginVersionWrites(
         const writer = await checkedWriter(input.ref, resolved, "autosave", {
           locale: input.locale,
         });
-        if (writer) refuseUnnamedKey(input.ref, writer, "autosave");
+        if (writer) refuseKeyAsOwner(input.ref, writer, "autosave");
         const named = input.createdBy ?? null;
         if (writer && named !== null && named !== writer.user.id) {
           refuseOtherAuthor(input.ref, "autosave");

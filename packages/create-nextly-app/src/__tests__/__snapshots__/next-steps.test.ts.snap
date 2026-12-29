@@ -7,6 +7,9 @@ exports[`the next steps > an existing app: the deploy step names nextly migrate 
   pnpm dev will create system tables on first run.
   Visit http://localhost:3000/admin/setup to create your admin account.
 
+  Your generated types are minimal for now: the schema has no collections or Singles yet.
+  Add some, in the Schema Builder or in code, then run pnpm exec nextly generate:types to give them their types.
+
   While you develop, pnpm dev applies schema changes to your database at once; pnpm exec nextly migrate:check lists the changes not yet in a migration.
   Before you deploy, capture them with pnpm exec nextly migrate:create <name>, and commit the src/db/migrations folder with your config.
   To deploy, run pnpm exec nextly migrate against the production database before next build, in your build script or deploy step.
@@ -24,6 +27,9 @@ exports[`the next steps > blank on PostgreSQL to set up later: cover the develop
   pnpm dev will create system tables on first run.
   Visit http://localhost:3000/admin/setup to create your admin account.
 
+  Your generated types are minimal for now: the schema has no collections or Singles yet.
+  Add some, in the Schema Builder or in code, then run pnpm exec nextly generate:types to give them their types.
+
   While you develop, pnpm dev applies schema changes to your database at once; pnpm exec nextly migrate:check lists the changes not yet in a migration.
   Before you deploy, capture them with pnpm exec nextly migrate:create <name>, and commit the src/db/migrations folder with your config.
   To deploy, pnpm build runs nextly migrate against the production database first, then next build.
@@ -39,6 +45,9 @@ exports[`the next steps > blank on PostgreSQL with a connection string: cover th
   Make sure your PostgreSQL server is running before starting.
   pnpm dev will create system tables on first run.
   Visit http://localhost:3000/admin/setup to create your admin account.
+
+  Your generated types are minimal for now: the schema has no collections or Singles yet.
+  Add some, in the Schema Builder or in code, then run pnpm exec nextly generate:types to give them their types.
 
   While you develop, pnpm dev applies schema changes to your database at once; pnpm exec nextly migrate:check lists the changes not yet in a migration.
   Before you deploy, capture them with pnpm exec nextly migrate:create <name>, and commit the src/db/migrations folder with your config.
@@ -81,6 +90,9 @@ exports[`the next steps > blank on SQLite: cover the development loop and the de
   pnpm dev will create system tables on first run.
   Visit http://localhost:3000/admin/setup to create your admin account.
 
+  Your generated types are minimal for now: the schema has no collections or Singles yet.
+  Add some, in the Schema Builder or in code, then run pnpm exec nextly generate:types to give them their types.
+
   While you develop, pnpm dev applies schema changes to your database at once; pnpm exec nextly migrate:check lists the changes not yet in a migration.
   Before you deploy, capture them with pnpm exec nextly migrate:create <name>, and commit the src/db/migrations folder with your config.
   To deploy, pnpm build runs nextly migrate against the production database first, then next build.
@@ -110,6 +122,9 @@ exports[`the next steps > website on SQLite: cover the development loop and the 
   Your database (SQLite) is stored at ./data/nextly.db
   pnpm dev will create system tables on first run.
   Visit http://localhost:3000/admin/setup to create your admin account.
+
+  Your generated types are minimal for now: the schema has no collections or Singles yet.
+  Add some, in the Schema Builder or in code, then run pnpm exec nextly generate:types to give them their types.
 
   While you develop, pnpm dev applies schema changes to your database at once; pnpm exec nextly migrate:check lists the changes not yet in a migration.
   Before you deploy, capture them with pnpm exec nextly migrate:create <name>, and commit the src/db/migrations folder with your config.

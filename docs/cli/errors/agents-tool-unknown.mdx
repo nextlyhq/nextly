@@ -1,0 +1,24 @@
+---
+title: AGENTS_TOOL_UNKNOWN
+description: "`nextly agents setup --tools` named a coding tool Nextly does not set up, so nothing was changed."
+---
+
+## Cause
+
+`nextly agents setup --tools` named a coding tool Nextly does not set up, so nothing was changed.
+
+`--tools` takes the coding tools Nextly writes files for: `claude-code`, `cursor` (Grok Build, formerly Cursor) and `codex`, comma-separated, or `none`. Nextly writes nothing for other tools: Gemini CLI and Antigravity read no project permission rules, and the plan says so when it finds them.
+
+## Fix
+
+- Name only `claude-code`, `cursor` or `codex`, or `none`.
+- Leave `--tools` out to set up the tools found in use in the project.
+
+## Example
+
+```text
+✗ Nextly does not set up "windsurf". Nothing was changed.
+  Why:  `--tools` takes the coding tools Nextly writes files for: claude-code, cursor, codex, or none.
+  Next: Run it again with `--tools claude-code,cursor,codex`, or fewer of them.
+  Docs: https://nextlyhq.com/docs/cli/errors/agents-tool-unknown  (AGENTS_TOOL_UNKNOWN)
+```

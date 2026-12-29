@@ -100,9 +100,10 @@ describe("an envelope that does not open", () => {
   it("fails authentication when changed", () => {
     const sealed = site(CURRENT).sealedFor("@acme/ai");
     const envelope = sealed.seal(PLAINTEXT, PATH);
-    // Flip one character of the ciphertext, keeping it valid base64url.
-    const last = envelope.at(-1);
-    const tampered = `${envelope.slice(0, -1)}${last === "A" ? "B" : "A"}`;
+    // Change the ciphertext's first character, keeping it valid base64url. Not the last, which
+    // can hold unused bits, so that the changed text may open to the same bytes.
+    const at = envelope.lastIndexOf(".") + 1;
+    const tampered = `${envelope.slice(0, at)}${envelope[at] === "A" ? "B" : "A"}${envelope.slice(at + 1)}`;
     expect(sealed.open(tampered, PATH)).toEqual({
       readable: false,
       reason: "auth-failed",

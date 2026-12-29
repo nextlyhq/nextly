@@ -374,7 +374,7 @@ describe("core/menu's marks for the page being read", () => {
     expect(marks(body)).toEqual({ "About us": "none", About: "none" });
   });
 
-  it('gives a link the page sits under the "Current page link" look, without aria-current, on a post\'s page', async () => {
+  it('gives a link the page sits under the "Current section" look, without aria-current, on a post\'s page', async () => {
     const body = await drawn(
       menuDocument([
         pick("home"),

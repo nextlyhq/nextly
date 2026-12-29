@@ -41,7 +41,7 @@ const rows: RestoreRow[] = [
     label: "Secret",
     chosen: false,
     disabled: "hidden",
-    reason: "Hidden: you can't read this field",
+    reason: "Hidden: you can't see this field in this version",
     replacesUnsaved: false,
     shared: false,
   },
@@ -88,7 +88,7 @@ describe("RestoreFieldsDialog", () => {
     expect(secret).not.toBeChecked();
     expect(secret).toBeDisabled();
     expect(
-      screen.getByText("Hidden: you can't read this field")
+      screen.getByText("Hidden: you can't see this field in this version")
     ).toBeInTheDocument();
     const removed = screen.getByRole("checkbox", { name: /subtitle/ });
     expect(removed).toBeDisabled();
@@ -474,7 +474,7 @@ describe("RestoreFieldsDialog, a shared field restored in the document", () => {
       .closest("li") as HTMLElement;
     expect(within(cost).queryByRole("link")).toBeNull();
     expect(
-      within(cost).getByText("Hidden: you can't read this field")
+      within(cost).getByText("Hidden: you can't see this field in this version")
     ).toBeInTheDocument();
     expect(screen.getAllByRole("link")).toHaveLength(1);
   });

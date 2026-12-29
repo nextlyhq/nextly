@@ -110,6 +110,33 @@ describe("the rail's entries on a short window", () => {
     expect(document.querySelector("[data-rail-fade]")).toBeNull();
   });
 
+  it("drop the cue once the entries fit without More's slot, even with the list scrolled when the window grew", () => {
+    const list = renderRail(8);
+    // Scrolled near the end on a short window: More's slot shows.
+    sizeAndScroll(list, {
+      scrollHeight: 600,
+      clientHeight: 400,
+      scrollTop: 150,
+    });
+    const slot = document.querySelector("[data-rail-fade]")?.parentElement
+      ?.nextElementSibling as HTMLElement;
+    Object.defineProperty(slot, "offsetHeight", {
+      configurable: true,
+      value: 28,
+    });
+    // The window grew: the entries fit the list with the slot's height given
+    // back, and the browser has clamped the offset to the furthest the list
+    // can now scroll, still more than a pixel.
+    sizeAndScroll(list, {
+      scrollHeight: 420,
+      clientHeight: 400,
+      scrollTop: 20,
+    });
+
+    expect(screen.queryByRole("button", { name: "More" })).toBeNull();
+    expect(document.querySelector("[data-rail-fade]")).toBeNull();
+  });
+
   it("keep the cue where the entries run past even the slot's height", () => {
     const list = renderRail(12);
     sizeAndScroll(list, { scrollHeight: 800, clientHeight: 400, scrollTop: 0 });

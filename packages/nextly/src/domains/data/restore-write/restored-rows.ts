@@ -289,8 +289,9 @@ export function documentBeforeRestore(
  * document's history as a version named as a restore's undo point
  * (`BEFORE_RESTORE_LABEL`), naming the run and authored by whoever wrote the
  * draft, and is then cleared. The editor then shows the restored content,
- * and the pending change can be brought back from history: a restore only
- * adds, and loses no work.
+ * and the pending change is in the history to bring back. What such a version
+ * tells apart in a block (`heldOverlayWhole`) is read there and copied by hand:
+ * restoring the version leaves it out.
  */
 export async function setAsideWorkingDrafts(
   tx: TransactionContext,

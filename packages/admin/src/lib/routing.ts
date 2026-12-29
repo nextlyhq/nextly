@@ -78,7 +78,8 @@ export interface RouteResult {
   superAdminOnly?: boolean;
   /**
    * `solo` for a private screen drawn outside the admin's frame, as the
-   * route table declares it (`RouteConfig`); absent for every other.
+   * route table (`RouteConfig`) or a plugin's page declares it; absent for
+   * every other.
    */
   frame?: "solo";
   /** Set when the route resolves to a plugin-contributed page (D21). */
@@ -319,6 +320,7 @@ function pluginPageRoute(
     // Registered with the section its place lights; a page placed nowhere
     // lights none.
     section: pluginPage.section ?? NO_RAIL_SECTION,
+    ...(pluginPage.frame === undefined ? {} : { frame: pluginPage.frame }),
     // A plugin declares no name for its other pages; the host names one from
     // what it already holds, the plugin's menu label for it or its address.
     screenName: settings ? settings.label : pluginPageScreen,
@@ -449,6 +451,21 @@ export function resolveRoute(pathname: string, rawSearch: string): RouteResult {
       frame: dynamic.frame,
       section: dynamic.section,
       screenName: dynamic.screenName,
+    };
+  }
+
+  // A document view's address before plugin views are known, as on a direct load or a reload of
+  // the page builder: the view may yet be one a plugin declares, so it is held rather than called
+  // missing, as a plugin page's address is, with the same error and retry should admin-meta fail.
+  // Never the editor meanwhile: drawn with no view, it would show the plain form and take the
+  // document's lock. Once views are known, an address no plugin declared is not found.
+  if (dynamic && !arePluginPagesKnown()) {
+    return {
+      Component: () => React.createElement(PluginPageHold),
+      params: {},
+      searchParams: parseSearchParams(rawSearch),
+      routeType: "private",
+      section: dynamic.section,
     };
   }
 

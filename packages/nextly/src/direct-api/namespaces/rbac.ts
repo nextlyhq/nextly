@@ -506,7 +506,11 @@ export function createAccessNamespace(ctx: NextlyContext): AccessNamespace {
           // Made with the key's id, so the scope records the key it came
           // from, as a REST request's does: a call naming a key beside it,
           // as an AI run does by `apiKeyId`, is held to this key.
-          actor: apiKeyScopeFrom({ ...resolved, apiKeyId: auth.id }),
+          actor: apiKeyScopeFrom({
+            ...resolved,
+            apiKeyId: auth.id,
+            userId: auth.userId,
+          }),
         };
       } catch {
         return { valid: false };

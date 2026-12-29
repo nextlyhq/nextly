@@ -23,6 +23,7 @@ import type { PluginContext } from "../plugin-context";
 import { pluginRouteAuthRequired, runPluginRoute } from "./dispatch";
 import type { RouteMatch } from "./route-registry";
 import type { PluginRoute } from "./route-types";
+import { grantsNamed } from "../../auth/__tests__/helpers/grants-named";
 
 const reqAuth = vi.mocked(requireAuthentication);
 const reqPerm = vi.mocked(requirePermission);
@@ -195,6 +196,7 @@ describe("plugin route dispatch — the caller's own scope", () => {
       // The KEY's resolved scope. Narrower than its owner's, which is the
       // whole point: `read-posts` alone must not authorize a write.
       permissions: ["read-posts"],
+      grants: grantsNamed(["read-posts"]),
       roles: ["viewer"],
     } as never);
 
@@ -208,6 +210,7 @@ describe("plugin route dispatch — the caller's own scope", () => {
       scope: {
         actorType: "apiKey",
         permissions: ["read-posts"],
+        grants: grantsNamed(["read-posts"]),
         roles: ["viewer"],
       },
     });

@@ -1,5 +1,7 @@
 [
   "add",
+  "agent",
+  "agents",
   "ai",
   "api-key",
   "api-keys",
@@ -35,6 +37,7 @@
   "migrate:resolve",
   "migrate:status",
   "permissions:cleanup",
+  "plan",
   "plugins",
   "prune",
   "repair-columns",

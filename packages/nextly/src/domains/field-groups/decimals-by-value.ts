@@ -12,7 +12,11 @@
  */
 import type { FieldConfig } from "../../collections/fields/types";
 import { addressableFields } from "../../shared/addressable-fields";
-import { decimalByValue } from "../../shared/lib/decimal-text";
+import {
+  decimalByValue,
+  decimalViewOf,
+  isDecimalField,
+} from "../../shared/lib/decimal-text";
 import { storedAtThisLevel } from "../../shared/lib/field-level-registry";
 
 import {
@@ -31,16 +35,6 @@ export function fieldsOfRow(fields: readonly FieldConfig[]): FieldConfig[] {
       descendInto: storedAtThisLevel,
     }) as FieldConfig[]
   ).filter(field => typeof field.name === "string");
-}
-
-/** Whether a field of a field group is a decimal column, read as its text. */
-export function isDecimalOfRow(field: FieldConfig | undefined): boolean {
-  const { type, dbType, hasMany } = (field ?? {}) as {
-    type?: unknown;
-    dbType?: unknown;
-    hasMany?: unknown;
-  };
-  return type === "number" && dbType === "decimal" && hasMany !== true;
 }
 
 /** The field groups a field places, or none for any other field. */
@@ -65,7 +59,7 @@ function decimalView(
     const inside = new Set([...open, slug]);
     const views = new Map<string, View>();
     for (const own of fieldsOfRow(fieldsOf.get(slug) ?? [])) {
-      const view = isDecimalOfRow(own)
+      const view = isDecimalField(own)
         ? decimalByValue
         : decimalView(own, fieldsOf, inside);
       if (view) views.set(own.name as string, view);
@@ -90,8 +84,9 @@ function decimalView(
 }
 
 /**
- * `views` with each field group field of `fields` compared by its decimals'
- * values first, then through the view it has.
+ * `views` with each field of `fields` that holds a decimal compared by its
+ * decimals' values first, then through the view it has: a field group field,
+ * a decimal field itself, and a group or a repeater holding one.
  */
 export function withDecimalsByValue(
   views: ReadonlyMap<string, View>,
@@ -101,7 +96,11 @@ export function withDecimalsByValue(
   const all = new Map(views);
   for (const field of fields) {
     if (!field.name) continue;
-    const decimals = decimalView(field, componentFields);
+    // A field group field's instances by their groups' own fields; any other field (a decimal, a
+    // group or a repeater holding one) by the one walk the decimal writes and comparisons share.
+    const decimals =
+      decimalView(field, componentFields) ??
+      decimalViewOf(field, decimalByValue);
     if (decimals === null) continue;
     const then = views.get(field.name);
     all.set(field.name, then ? value => then(decimals(value)) : decimals);

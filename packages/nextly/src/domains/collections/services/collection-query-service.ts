@@ -135,6 +135,8 @@ import {
 } from "../../../shared/lib/filterable-fields";
 import {
   type FieldGroupReach,
+  type NamedField,
+  fieldsQueriedBy,
   hiddenColumnMatcher,
   queriesPassword,
   reachesPasswordField,
@@ -255,7 +257,10 @@ import {
   type ComponentSchemas,
 } from "../../versions/restore-snapshot";
 import { resolveComponentSchemas } from "../../versions/restore-version";
-import { rehydrateSnapshotDates } from "../../versions/tag-component-types";
+import {
+  rehydrateSnapshotDates,
+  resolveComponentFieldMap,
+} from "../../versions/tag-component-types";
 import { VersionsRepository } from "../../versions/versions-repository";
 import { workingDraftLocale } from "../../versions/working-draft-locale";
 import { assignedToCondition } from "../../workflows/assigned-to-condition";
@@ -314,6 +319,7 @@ import { cappedListTotal } from "./collection-query/read-params";
 import type {
   DraftPromotionRefused,
   QueryRefusalProblem,
+  WholeChangeEditsShared,
 } from "./collection-query/refusals";
 import { queryRefusalProblems } from "./collection-query/refusals";
 import type {
@@ -362,6 +368,7 @@ export { queryRefusalProblems } from "./collection-query/refusals";
 export type {
   DraftPromotionRefused,
   QueryRefusalProblem,
+  WholeChangeEditsShared,
 } from "./collection-query/refusals";
 
 export class CollectionQueryService extends BaseService {
@@ -403,7 +410,14 @@ export class CollectionQueryService extends BaseService {
      * a caller who may publish and not update only where this says no; absent,
      * it shows them none.
      */
-    private readonly draftPromotionRefused?: DraftPromotionRefused
+    private readonly draftPromotionRefused?: DraftPromotionRefused,
+    /**
+     * Whether a language's change kept whole edits shared values, from the
+     * service that refuses a publish of that language alone over them. The
+     * editor read of the language is told the answer; absent, it is told
+     * nothing.
+     */
+    private readonly wholeChangeEditsShared?: WholeChangeEditsShared
   ) {
     super(adapter, logger);
   }
@@ -801,8 +815,10 @@ export class CollectionQueryService extends BaseService {
    * hides its value works on rows after they are selected. A filter or an
    * ordering on it runs before that: which rows match, and in what order,
    * would disclose the stored hash one probe at a time.
+   *
+   * Asked by a write by query too, before it finds its rows.
    */
-  private async assertNoPasswordQueried(params: {
+  async assertNoPasswordQueried(params: {
     collectionName: string;
     where?: WhereFilter;
     sort?: string | readonly string[];
@@ -819,12 +835,19 @@ export class CollectionQueryService extends BaseService {
     const fields = collectionFieldsFor(
       await this.collectionService.getCollection(params.collectionName)
     );
+    // The field groups the named fields place, at any depth. None is looked up
+    // for a query naming fields that place none.
+    const fieldGroups = await this.fieldGroupsIn(
+      [...filtered, ...sorted].flatMap(key => fieldsQueriedBy(fields, key))
+    );
+    const asksForPassword = (key: string) =>
+      queriesPassword(fields, key, slug => fieldGroups.get(slug));
     const refused = [
       ...filtered
-        .filter(key => queriesPassword(fields, key))
+        .filter(asksForPassword)
         .map(key => ({ path: `where.${key}`, code: "FIELD_NOT_FILTERABLE" })),
       ...sorted
-        .filter(key => queriesPassword(fields, key))
+        .filter(asksForPassword)
         .map(key => ({ path: `sort.${key}`, code: "FIELD_NOT_SORTABLE" })),
     ];
     if (refused.length === 0) return;
@@ -832,7 +855,7 @@ export class CollectionQueryService extends BaseService {
       errors: refused.map(error => ({
         ...error,
         message:
-          "A password field cannot be filtered or sorted on. Its stored value never leaves the server, and which rows match would disclose it.",
+          "This field cannot be filtered or sorted on: it is, or holds, a password field, or it holds a field group that isn't registered. A password's stored value never leaves the server, and which rows match would disclose it.",
       })),
     });
   }
@@ -927,11 +950,7 @@ export class CollectionQueryService extends BaseService {
       params.where,
       opts
     );
-    await this.assertFieldGroupFilterable(
-      params.collectionName,
-      params.where,
-      opts
-    );
+    await this.assertFieldGroupsReadable(params, opts);
     // The keys the ORDER BY sorts by, from the parser it reads them with, so
     // a refused field cannot ride in any position the guard did not judge.
     const sortFields = parseSortKeys(params.sort).map(key => key.field);
@@ -980,25 +999,78 @@ export class CollectionQueryService extends BaseService {
   }
 
   /**
-   * Refuse a filter on a field-group field the caller may not read, judged by
-   * the field group's own rules: a dotted key whose head is a field-group
-   * field addresses that field group's table, whose rules the collection's
-   * registration does not carry. Only a dotted key can, so a filter with none
-   * reads nothing.
+   * Refuse a filter or a sort over a field-group field the caller may not
+   * read, judged by the field group's own rules, which the collection's
+   * registration does not carry: named by a dotted key into the field group's
+   * table, or held in the group or repeater a key names. Asked by a write by
+   * query too, as {@link assertNoPasswordQueried} is.
    */
-  private async assertFieldGroupFilterable(
-    collectionName: string,
-    where: WhereFilter | undefined,
+  async assertFieldGroupsReadable(
+    params: {
+      collectionName: string;
+      where?: WhereFilter;
+      sort?: string | readonly string[];
+    },
     opts: NonNullable<Parameters<typeof assertFieldGroupPathsFilterable>[1]>
   ): Promise<void> {
-    if (opts.overrideAccess || opts.frameworkFilter || !where) return;
-    const keys = [...filterKeys(where)].filter(key => key.includes("."));
-    if (keys.length === 0) return;
-    const collection =
-      await this.collectionService.getCollection(collectionName);
+    if (opts.overrideAccess || opts.frameworkFilter) return;
+    const filtered = [...filterKeys(params.where)];
+    const sorted = parseSortKeys(params.sort).map(({ field }) => field);
+    if (filtered.length === 0 && sorted.length === 0) return;
+    const fields = collectionFieldsFor(
+      await this.collectionService.getCollection(params.collectionName)
+    );
+    const reachedBy = async (keys: string[]) =>
+      (
+        await Promise.all(keys.map(key => this.fieldGroupTargets(fields, key)))
+      ).flat();
+    await assertFieldGroupPathsFilterable(await reachedBy(filtered), opts);
     await assertFieldGroupPathsFilterable(
-      componentFilterTargets(keys, collectionFieldsFor(collection)),
-      opts
+      await reachedBy(sorted),
+      opts,
+      "sort"
+    );
+  }
+
+  /**
+   * Each field group a query key reaches: the one a dotted key names a field
+   * of, with that path, and each one held, at any depth, inside the group or
+   * repeater the key ends on or passes over, whose every field its stored JSON
+   * holds.
+   */
+  private async fieldGroupTargets(
+    fields: readonly NamedField[],
+    key: string,
+    /** What is left of the key at this level. */
+    at = key
+  ): Promise<Parameters<typeof assertFieldGroupPathsFilterable>[0][number][]> {
+    const path = at.split(".").slice(1).join(".");
+    const named = fieldsQueriedBy(fields, at);
+    const placed = await this.fieldGroupsIn(named);
+    if (path === "" || named.some(field => field.fields)) {
+      return [{ key, componentSlugs: [...placed.keys()] }];
+    }
+    const componentSlugs = named.flatMap(field => {
+      const { single, many } = extractFieldGroupReferences(field);
+      return single !== undefined ? [single] : (many ?? []);
+    });
+    const inside = await Promise.all(
+      componentSlugs.map(slug =>
+        this.fieldGroupTargets(placed.get(slug) ?? [], key, path)
+      )
+    );
+    return [
+      { key, componentSlugs, componentFieldPath: path },
+      ...inside.flat(),
+    ];
+  }
+
+  /** The fields of each field group `fields` place, at any depth, by its slug. */
+  private fieldGroupsIn(fields: readonly NamedField[]) {
+    return resolveComponentFieldMap(
+      fields as unknown as FieldConfig[],
+      async slug =>
+        (await this.fieldGroupDataService?.getComponentFields(slug)) ?? null
     );
   }
 
@@ -1985,6 +2057,7 @@ export class CollectionQueryService extends BaseService {
         ? {
             getComponentTableName: slug =>
               fieldGroups.getComponentTableName(slug),
+            getComponentFields: slug => fieldGroups.getComponentFields(slug),
           }
         : {}),
     };
@@ -2993,6 +3066,9 @@ export class CollectionQueryService extends BaseService {
           "afterRead",
           params.storedHooks,
           this.hookService.buildPrebuiltHookContext({
+            // A read writes nothing: no language for a uniqueness check.
+            locale: null,
+            entryId: null,
             collection: collectionName,
             operation: "read",
             data: toPayload(afterCodeHooks),
@@ -3648,6 +3724,7 @@ export class CollectionQueryService extends BaseService {
      * carry it, so a caller's `where` cannot ask it.
      */
     translationQueueFilter?: TranslationQueueWorkFilter;
+    preHookRows?: boolean;
   }): Promise<CollectionServiceResult<PaginatedResponse<unknown>>> {
     try {
       // An offset that names no row, or one beside a page, is refused before
@@ -4371,7 +4448,8 @@ export class CollectionQueryService extends BaseService {
       // rows the hooks hand back for the reads that page from where the last
       // row read stands, which are the translation queue's.
       const rowsRead: RowsRead | undefined =
-        params.translationQueueFilter === undefined
+        params.translationQueueFilter === undefined &&
+        params.preHookRows !== true
           ? undefined
           : rowsReadOf(expandedEntries);
 
@@ -5911,8 +5989,13 @@ export class CollectionQueryService extends BaseService {
       // one, which an explicit draft filter must not return (see the 404 below).
       let draftOverlaid = false;
       // Under per-language storage: whether the shared part holds a pending
-      // change, told on every language's editor read. Undefined elsewhere.
+      // change, told on every language's editor read. Kept whole: whether the
+      // change this read shows edits shared values. Undefined elsewhere.
       let sharedChangesPending: boolean | undefined;
+      // Set where the shared edits told above wait in the read language's own
+      // change kept whole, not in a shared draft every language saves into:
+      // discarding them resets only this language's held shared values.
+      let sharedChangesKeptWhole = false;
       // The pending change shown in place of the read's language, by top-level field: what that
       // language's field groups hold beside the read.
       let pendingChange:
@@ -5960,6 +6043,10 @@ export class CollectionQueryService extends BaseService {
         }
       }
       if (draftView) {
+        // The live entry's own status, read before a pending change is laid
+        // over it: whether anything of the entry is live for a change's shared
+        // values to differ from.
+        const liveStatus = (expandedEntry as { status?: unknown }).status;
         // The same key the store, the promote and the discard derive, from
         // the same function: an unlocalized document under the `locale IS
         // NULL` slot, a localized one under the language being read. A read
@@ -5984,7 +6071,15 @@ export class CollectionQueryService extends BaseService {
           draftsKeptByPart() && draftLocale !== SHARED_DRAFT_SLOT
             ? await findPartDrafts(draftRepo, draftRef, draftLocale)
             : undefined;
-        if (parts) sharedChangesPending = parts.shared !== undefined;
+        // Told only on a translated entry: an untranslated one has no shared part to publish apart
+        // from a language, so it has no shared changes to wait or to be discarded, though per-language
+        // storage still keeps its pending values in a shared draft.
+        if (
+          parts &&
+          (collection as { localized?: boolean }).localized === true
+        ) {
+          sharedChangesPending = parts.shared !== undefined;
+        }
         // A structured field's held share is laid over the entry as this
         // read assembled it, in the language it reads.
         const workingDraft = parts
@@ -6168,6 +6263,32 @@ export class CollectionQueryService extends BaseService {
             pendingChange = { locale: draftLocale, values: shownDraft };
           }
           draftOverlaid = true;
+          // Kept whole, the language's change holds the whole entry, its
+          // shared values too, and a publish of that language alone is refused
+          // while they differ from the live ones. The editor read of the
+          // language is told so by that refusal's own judgement, asked only
+          // where it can matter: a localized entry with something live, whose
+          // change this read has just shown. A boolean, so no value of the
+          // change reaches the caller beyond what the read already showed.
+          // Told even where the only shared field the change edits is one
+          // the caller may not read: it names no field, and without it a
+          // caller would be refused the language's publish with no word of
+          // why.
+          if (
+            !draftsKeptByPart() &&
+            typeof draftLocale === "string" &&
+            (collection as { localized?: boolean }).localized === true &&
+            liveStatus === "published" &&
+            this.wholeChangeEditsShared !== undefined
+          ) {
+            sharedChangesPending = await this.wholeChangeEditsShared({
+              collectionName: params.collectionName,
+              entryId: resolvedEntryId,
+              locale: draftLocale,
+              snapshot: rawSnapshot,
+            });
+            sharedChangesKeptWhole = sharedChangesPending;
+          }
         }
       }
 
@@ -6252,6 +6373,12 @@ export class CollectionQueryService extends BaseService {
       // language's editor read says whether there is one.
       if (sharedChangesPending !== undefined) {
         finalData._sharedChangesPending = sharedChangesPending;
+      }
+      // Beside it, where those shared edits wait in this language's change
+      // kept whole, so the editor words a discard of them for this language
+      // alone rather than for a shared draft.
+      if (sharedChangesKeptWhole) {
+        finalData._sharedChangesKeptWhole = true;
       }
       // After every gate above: only a read already granted is told where
       // the entry is served and who made and changed it.

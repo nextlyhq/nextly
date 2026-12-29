@@ -85,6 +85,17 @@ describe("the issue on main", () => {
     expect(writes()).toHaveLength(1);
   });
 
+  it("reports the production browser tests failing, as a dispatched run on main reports them", async () => {
+    // The catch-up dispatched on main is the run that reaches them after a
+    // merge, and this job reads dispatched runs on main as it reads pushes.
+    const { fetchImpl, writes } = api({ ...label, [labelled]: [], [runJobs]: { jobs: [] } });
+    expect(await main(env(all("success", { "e2e-production": "failure" })), { fetchImpl })).toBe(0);
+    const [created] = writes();
+    expect(created.key).toBe(`POST repos/${REPO}/issues`);
+    expect(created.body.title).toBe(`main is red: ${ADVISORY["e2e-production"]} on ${SHA.slice(0, 9)}`);
+    expect(created.body.body).toContain(`<!-- main-red {"sha":"${SHA}","jobs":["e2e-production"],"run":${RUN}} -->`);
+  });
+
   it("creates the label first when the repository has none, so the issue can be found again", async () => {
     const { fetchImpl, writes } = api({ [labelled]: [], [runJobs]: { jobs: [] } });
     expect(await main(env(all("success", { e2e: "failure" })), { fetchImpl })).toBe(0);

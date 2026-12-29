@@ -562,6 +562,10 @@ export async function initializeSchemaRegistry(
         logger: consoleLogger,
         // Several processes may start on the same new database at once.
         holdSchemaLock: firstStartSchemaLock(adapter, consoleLogger),
+        // The configuration's Singles, plugins' folded in, whose tables the
+        // start's check compares for a column an earlier release named with a
+        // leading underscore.
+        declaredSingles: declared.singles,
         ...(options.newSiteFieldGroupNaming === undefined
           ? {}
           : { newSiteFieldGroupNaming: options.newSiteFieldGroupNaming }),

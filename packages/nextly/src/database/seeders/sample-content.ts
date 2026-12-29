@@ -43,6 +43,7 @@ import { buildErrorResponse } from "../../api/error-response";
 import { readBoundedBytes } from "../../api/read-json-body";
 import { readOrGenerateRequestId } from "../../api/request-id";
 import { respondMutation } from "../../api/response-shapes";
+import { checkSessionWriteOrigin } from "../../auth/csrf/cross-site-session-write";
 import {
   appSystemRunTarget,
   recordSystemRun,
@@ -744,6 +745,10 @@ async function confirmedIn(request: Request): Promise<boolean> {
  * starts the load, and answers in the canonical envelopes. Recording a load
  * on its own and declining are core's (`PUT /api/dashboard/setup`), so they
  * never reach a route that loads.
+ *
+ * A start the session cookie authenticates must come from the site's own
+ * origin or one `NEXTLY_ALLOWED_ORIGINS` lists (`checkSessionWriteOrigin`),
+ * asked first, before the body is read or anything is claimed.
  */
 export async function sampleContentPost<Result>(
   request: Request,
@@ -753,6 +758,8 @@ export async function sampleContentPost<Result>(
     load: () => Promise<Result>;
   }
 ): Promise<Response> {
+  const crossSite = await checkSessionWriteOrigin(request);
+  if (crossSite) return crossSite;
   try {
     const confirm = await confirmedIn(request);
     return startAnswer(

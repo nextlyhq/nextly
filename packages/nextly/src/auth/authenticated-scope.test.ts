@@ -1,5 +1,5 @@
 /**
- * `apiKeyScopeAllows` judges a scoped API key on its own grants and defers for
+ * `keyHoldsPermission` judges a scoped API key on its own grants and defers for
  * everyone else; `readAuthenticatedScope` reads the scope the request caller
  * was authenticated with.
  */
@@ -11,12 +11,14 @@ import {
   sessionCaller,
 } from "../dispatcher/__tests__/request-caller";
 import { readAuthenticatedScope } from "../dispatcher/helpers/authenticated-actor";
+import { consoleLogger } from "../shared/types";
 
+import { grantsNamed } from "./__tests__/helpers/grants-named";
+import { keyHoldsPermission } from "./access/key-permission";
 import { runWithAccessMemo } from "./access/request-memo";
 
 import {
   apiKeyScope,
-  apiKeyScopeAllows,
   apiKeyScopeFrom,
   keyAuthorityLapsesAtWallClock,
   keyCallerHoldsSuperAdmin,
@@ -30,39 +32,46 @@ import {
   SESSION_STANDING_TTL_MS,
 } from "./session/session-standing";
 
-describe("apiKeyScopeAllows", () => {
+describe("keyHoldsPermission", () => {
   it("allows when the API key holds the `{operation}-{resource}` grant", () => {
-    const scope = {
-      actorType: "apiKey" as const,
-      permissions: ["update-posts", "publish-posts"],
-    };
-    expect(apiKeyScopeAllows(scope, "publish", "posts")).toBe(true);
+    const scope = apiKeyScope(grantsNamed(["update-posts", "publish-posts"]));
+    expect(keyHoldsPermission(scope, "publish", "posts")).toBe(true);
   });
 
   it("denies when the API key lacks the grant", () => {
-    const scope = {
-      actorType: "apiKey" as const,
-      permissions: ["update-posts"],
-    };
-    expect(apiKeyScopeAllows(scope, "publish", "posts")).toBe(false);
+    const scope = apiKeyScope(grantsNamed(["update-posts"]));
+    expect(keyHoldsPermission(scope, "publish", "posts")).toBe(false);
   });
 
   it("returns null (defer to RBAC) for a session caller", () => {
     const scope = { actorType: "user" as const, permissions: [] };
-    expect(apiKeyScopeAllows(scope, "publish", "posts")).toBeNull();
+    expect(keyHoldsPermission(scope, "publish", "posts")).toBeNull();
   });
 
   it("returns null (defer to RBAC) when no scope is present", () => {
-    expect(apiKeyScopeAllows(undefined, "publish", "posts")).toBeNull();
+    expect(keyHoldsPermission(undefined, "publish", "posts")).toBeNull();
   });
 
   it("does not confuse resources whose names share a prefix", () => {
-    const scope = {
-      actorType: "apiKey" as const,
-      permissions: ["publish-posts-archive"],
-    };
+    const scope = apiKeyScope(grantsNamed(["publish-posts-archive"]));
     // `publish-posts` must not be satisfied by `publish-posts-archive`.
-    expect(apiKeyScopeAllows(scope, "publish", "posts")).toBe(false);
+    expect(keyHoldsPermission(scope, "publish", "posts")).toBe(false);
+  });
+
+  it("holds the action and resource its row names, and no other", () => {
+    const scope = apiKeyScope([
+      { slug: "read-posts", action: "export", resource: "reports" },
+    ]);
+    expect(keyHoldsPermission(scope, "export", "reports")).toBe(true);
+    expect(keyHoldsPermission(scope, "read", "posts")).toBe(false);
+  });
+
+  it("holds a permission stored under a slug of its own", () => {
+    const scope = apiKeyScope([
+      { slug: "manage-api-keys", action: "update", resource: "api-keys" },
+    ]);
+    expect(keyHoldsPermission(scope, "update", "api-keys")).toBe(true);
+    expect(keyHoldsPermission(scope, "delete", "api-keys")).toBe(false);
   });
 });
 
@@ -97,7 +106,7 @@ describe("readAuthenticatedScope", () => {
     // the account that owns it.
     const scope = asCaller(keyCaller("key-1"), () => readAuthenticatedScope());
     expect(scope).toEqual({ actorType: "apiKey", permissions: [] });
-    expect(apiKeyScopeAllows(scope, "publish", "posts")).toBe(false);
+    expect(keyHoldsPermission(scope, "publish", "posts")).toBe(false);
   });
 });
 
@@ -121,45 +130,45 @@ describe("scopeGrants", () => {
     expect(scopeGrants(apiKeyScope(grants))).toEqual(grants);
   });
 
-  it("refuses a scope whose rows and slugs disagree", () => {
-    // The shape no selector can refuse: spreading a scope and replacing only the
-    // slugs keeps every original row, so this function would go on naming a
-    // grant the caller has given up. `narrowScope` filters both halves; a
-    // hand-written spread filters one.
-    const narrowedBySpread = {
-      ...apiKeyScope(grants),
-      permissions: ["read-posts"],
-    };
-    expect(() => scopeGrants(narrowedBySpread)).toThrow();
-    // And the answer it would have given is the one that makes this worth
-    // refusing rather than tolerating: the surrendered grant, still named.
-    // Narrowed rather than asserted — rows the spread failed to carry would
-    // reach `map` as undefined and fail on a property access, which reads as a
-    // broken test rather than as the premise no longer holding.
-    const carried = narrowedBySpread.grants;
-    if (carried === undefined) {
-      throw new TypeError("a spread scope must carry the rows it copied");
-    }
-    expect(carried.map(g => g.slug)).toContain("create-posts");
+  it("answers the rows a scope copied by hand still names", () => {
+    // Spreading a scope and replacing only the slugs keeps every row, so the
+    // rows the caller has given up are left out here.
+    const fewer = { ...apiKeyScope(grants), permissions: ["read-posts"] };
+    expect(scopeGrants(fewer)).toEqual([grants[0]]);
   });
 
-  it("accepts every scope the constructors build", () => {
-    // The negative control. A check that threw on anything would satisfy the
-    // assertion above while making each real caller unusable, and both
-    // constructors are the callers that matter.
-    const full = apiKeyScope(grants);
-    expect(() => scopeGrants(full)).not.toThrow();
-    const narrowed = narrowScope(full, grant => grant.action === "read");
+  it("gives nothing for a slug added to a scope copied by hand", () => {
+    const more = {
+      ...apiKeyScope([grants[0]]),
+      permissions: ["read-posts", "create-posts"],
+    };
+    expect(scopeGrants(more)).toEqual([grants[0]]);
+  });
+
+  it("answers what narrowing left", () => {
+    const narrowed = narrowScope(
+      apiKeyScope(grants),
+      grant => grant.action === "read"
+    );
     expect(scopeGrants(narrowed)).toEqual([grants[0]]);
   });
 
-  it("answers no rows when the scope carries none", () => {
-    expect(
-      scopeGrants({
-        actorType: "apiKey",
-        permissions: ["read-posts"],
-      })
-    ).toBeUndefined();
+  it("answers none for a scope of slugs alone, and names it in the log once", () => {
+    const warn = vi.spyOn(consoleLogger, "warn").mockImplementation(() => {});
+    const slugsAlone = apiKeyScopeFrom({ permissions: ["read-posts"] });
+
+    expect(scopeGrants(slugsAlone)).toEqual([]);
+    expect(scopeGrants(slugsAlone)).toEqual([]);
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(warn.mock.calls[0][0]).toContain("carries no `grants`");
+    warn.mockRestore();
+  });
+
+  it("names nothing in the log for a key that holds nothing", () => {
+    const warn = vi.spyOn(consoleLogger, "warn").mockImplementation(() => {});
+    expect(scopeGrants(apiKeyScopeFrom({ permissions: [] }))).toEqual([]);
+    expect(warn).not.toHaveBeenCalled();
+    warn.mockRestore();
   });
 });
 
@@ -464,9 +473,11 @@ describe("a key's own grants, for a scope carrying super-admin authority", () =>
     // POPULATION CONTROL: the same grants without the authority are refused.
     const plain = apiKeyScopeFrom({ grants: [] });
 
-    expect(apiKeyScopeAllows(carrying, "publish", "content-releases")).toBe(
+    expect(keyHoldsPermission(carrying, "publish", "content-releases")).toBe(
       true
     );
-    expect(apiKeyScopeAllows(plain, "publish", "content-releases")).toBe(false);
+    expect(keyHoldsPermission(plain, "publish", "content-releases")).toBe(
+      false
+    );
   });
 });
