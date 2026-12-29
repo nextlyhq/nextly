@@ -46,7 +46,6 @@ import type {
 import { NextlyError } from "../errors";
 
 import { runBoundedDiagnostic } from "./bounded-diagnostic";
-import type { MissingCore } from "./core-schema-drift";
 import type { DeclaredSingle } from "./underscored-single-columns";
 
 interface AdapterLike {
@@ -831,7 +830,7 @@ async function bringCoreTablesUpToDate(
     import("../errors/describe-error"),
   ]);
   const bounds = step.startBusyTableBounds();
-  let missing: MissingCore;
+  let missing: Awaited<ReturnType<typeof step.readMissingCore>>;
   try {
     missing = await step.readMissingCore(adapter, bounds.totalMs);
   } catch (error) {
