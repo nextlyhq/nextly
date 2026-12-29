@@ -148,6 +148,8 @@ export interface PluginPageMeta {
    * server) defers to the plugin's own `placement`.
    */
   section?: PluginNavSectionMeta;
+  /** Set for a page nobody may frame, at an address of its own for it. */
+  forbidsFraming?: true;
 }
 
 /**

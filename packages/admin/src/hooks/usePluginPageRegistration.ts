@@ -35,6 +35,7 @@ function registerPluginRoutes(plugin: PluginMetadata, slug: string): string[] {
     component: page.component,
     requiredPermission: page.requiredPermission,
     section: pluginSurfaceSection(page.section, plugin.placement, slug),
+    ...(page.forbidsFraming === true ? { forbidsFraming: true as const } : {}),
   }));
   registerPluginPages(slug, routes);
 
@@ -47,7 +48,7 @@ function registerPluginRoutes(plugin: PluginMetadata, slug: string): string[] {
   // re-resolves the open route as a new one would.
   return routes.map(route =>
     JSON.stringify([
-      pluginPagePath(slug, route.path),
+      pluginPagePath(slug, route.path, route.forbidsFraming),
       route.component,
       route.requiredPermission ?? "",
       route.section ?? "",
