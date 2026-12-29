@@ -82,6 +82,10 @@ type Asker = { user: { id: string } | null };
 const onlyAda = { read: ({ user }: Asker) => user?.id === "ada" };
 const hidden = { hidden: true };
 
+/** The fields of the widest collection, and how many of them, the first ones, hold choices. */
+const WIDE_FIELDS = 300;
+const WIDE_CHOICES = 40;
+
 const collections = [
   defineCollection({
     slug: POSTS,
@@ -196,17 +200,23 @@ const collections = [
   defineCollection({
     slug: WIDE,
     dbName: "cd_wide",
-    fields: Array.from({ length: 300 }, (_, at) =>
-      select({
+    fields: Array.from({ length: WIDE_FIELDS }, (_, at) => {
+      const said = {
         name: `choice${at}`,
         label: `The choice numbered ${at}`,
         admin: { description: "A help text of some length. ".repeat(6) },
-        options: Array.from({ length: 30 }, (_each, of) => ({
-          label: `Option ${of}`,
-          value: `option-${of}`,
-        })),
-      })
-    ),
+      };
+      // A row of a table holds few columns of text on MySQL, and many numbers.
+      return at < WIDE_CHOICES
+        ? select({
+            ...said,
+            options: Array.from({ length: 30 }, (_each, of) => ({
+              label: `Option ${of}`,
+              value: `option-${of}`,
+            })),
+          })
+        : number(said);
+    }),
   }),
 ];
 const singles = [
@@ -601,7 +611,7 @@ describe.each(getConfiguredTestDialects())(
       expect(JSON.stringify(wide).length).toBeLessThanOrEqual(DESCRIPTION_SIZE);
       expect(names(wide)).toEqual(
         expect.arrayContaining(
-          Array.from({ length: 300 }, (_, at) => `choice${at}`)
+          Array.from({ length: WIDE_FIELDS }, (_, at) => `choice${at}`)
         )
       );
       expect(wide.shortened).toEqual(
