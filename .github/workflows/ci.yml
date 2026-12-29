@@ -2497,8 +2497,9 @@ jobs:
   # The playground runs with Cache Components on unless
   # NEXTLY_PLAYGROUND_CACHE_COMPONENTS is "0" (`apps/playground/
   # cache-components.ts`), so `e2e` above is the suite under Cache Components
-  # on every pull request. Apps created by `create-nextly-app` still build with
-  # it off, so the admin and the content routes are held to both, here with the
+  # on every pull request, as apps created by `create-nextly-app` have it. This
+  # leg is for the sites that turned it off, or were made before new apps had
+  # it on: the admin and the content routes are held to both, here with the
   # same production server and dev-server specs as `e2e`.
   #
   # Advisory, and reported on main by `main-red`, as `cache-components` is.
