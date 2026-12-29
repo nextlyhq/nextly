@@ -102,11 +102,13 @@ export interface UpgradeCommandLine {
   /**
    * Brings the coding tools' Nextly entries in the project up to date with the release installed,
    * where any were set up, saying what it changed through the run's logger; a dry run only answers
-   * whether it would. Never throws.
+   * whether it would. Never throws. `version` is the release the packages moved to, which a run
+   * stopped meanwhile names as it ends.
    */
   refreshCodingTools: (input: {
     projectDir: string;
     dryRun: boolean;
+    version?: string;
   }) => Promise<CodingToolsRefresh>;
 }
 
@@ -288,6 +290,7 @@ const upgradeOperation = defineOperation({
     const codingTools = await refreshCodingTools({
       projectDir: projectDir(),
       dryRun: false,
+      ...(result.version === null ? {} : { version: result.version }),
     });
     return { ...result, codingTools };
   },

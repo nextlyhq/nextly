@@ -37,7 +37,7 @@ export async function loadUpgradeCommandLine(): Promise<UpgradeCommandLine> {
     // Run by the release just installed, given the run's `--config`, its lines through the run's
     // logger, so `--json` keeps them off standard output. A dry run's plan carries the refresh as
     // a step of its own, so it says nothing here.
-    refreshCodingTools: ({ projectDir, dryRun: planOnly }) => {
+    refreshCodingTools: ({ projectDir, dryRun: planOnly, version }) => {
       const options = globals();
       const { logger } = context.createContext(options);
       return codingTools.refreshCodingTools(
@@ -50,7 +50,12 @@ export async function loadUpgradeCommandLine(): Promise<UpgradeCommandLine> {
             : { configPath: options.config }),
         },
         {
-          runNode: codingTools.nodeRunner(),
+          runNode: codingTools.nodeRunner(
+            undefined,
+            version === undefined
+              ? undefined
+              : codingTools.endStoppedAt(version)
+          ),
           log: planOnly ? () => {} : line => logger.info(line),
           warn: line => logger.warn(line),
         }

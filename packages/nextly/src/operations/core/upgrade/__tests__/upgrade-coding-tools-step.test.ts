@@ -35,6 +35,8 @@ const work = vi.hoisted(() => ({
 /** Each refresh the upgrade asked for, and how each answers, by whether it is a dry run. */
 const tools = vi.hoisted(() => ({
   calls: [] as { dryRun: boolean; after: string }[],
+  /** The release each run would name if it were stopped during the refresh. */
+  stoppedAt: [] as string[],
   answer: (_dryRun: boolean): unknown => undefined,
 }));
 
@@ -51,6 +53,10 @@ vi.mock("../../../../cli/commands/upgrade-coding-tools", async original => ({
   // Nothing is started here: the refresh below never runs Node.
   nodeRunner: () => () =>
     Promise.reject(new Error("no refresh is started in this suite")),
+  endStoppedAt: (version: string) => {
+    tools.stoppedAt.push(version);
+    return () => Promise.resolve();
+  },
   refreshCodingTools: (
     input: CodingToolsRefreshInput,
     deps: CodingToolsRefreshDeps
@@ -142,6 +148,7 @@ beforeEach(() => {
   vi.stubEnv("NEXTLY_TELEMETRY_DISABLED", "1");
   work.answer = oneReleaseBehind;
   tools.calls = [];
+  tools.stoppedAt = [];
   tools.answer = dryRun => (dryRun ? { kind: "would-refresh" } : REFRESHED);
 });
 afterEach(() => {
@@ -176,6 +183,9 @@ describe("nextly upgrade and the coding tools", () => {
       { dryRun: true, after: "upgrade" },
       { dryRun: false, after: "upgrade" },
     ]);
+    // A run stopped during the refresh, before the result is printed, can still say where the
+    // packages are.
+    expect(tools.stoppedAt).toEqual(["1.1.0"]);
     // Standard output is no terminal here: the move and the refresh are said beside it as they go,
     // and the result stands on it, printed once both are done.
     const said = linesOf(run.stderr);
