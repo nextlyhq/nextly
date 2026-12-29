@@ -91,6 +91,10 @@ import type { PluginDefinition } from "./plugin-context";
 import { resetPluginRouteRegistry } from "./routes/route-registry";
 import { clearPluginServices } from "./services/plugin-services-registry";
 import { clearPluginSubscriptions } from "./subscription-tracker";
+import {
+  migrateForTest,
+  rememberStartedPlugins,
+} from "./test-plugin-migrations";
 
 type TestAdapter = Awaited<ReturnType<typeof createAdapter>>;
 
@@ -421,6 +425,30 @@ export interface CreateTestNextlyOptions {
    * @experimental
    */
   startPurpose?: "plugin-hooks";
+  /**
+   * Lay the database down as an install's `nextly migrate` does, then start
+   * as production starts. Before the start, core's tables are reconciled and
+   * each plugin in `plugins` that ships migration modules has them applied
+   * through the command's runner, and is recorded as installed, as
+   * `nextly plugins install` records it (`applyPluginMigrations`). `through`
+   * stops a plugin at the module it names, by plugin name; a name that is not
+   * one of the plugin's modules is refused before anything is applied. A
+   * plugin stopped short still declares the version its newest module ends
+   * at, so its start is refused as behind (below), which is what a test of
+   * that refusal wants. To start as an earlier release stood, give the plugin
+   * as that release shipped it: its earlier modules, and the version they end
+   * at.
+   *
+   * The start is then a production start: the development push is off, so
+   * the instance runs on the tables the modules made and nothing else, and a
+   * plugin whose declared schema version is ahead of its applied modules is
+   * refused as an install's start refuses it (`PLUGIN_SCHEMA_BEHIND`). A
+   * collection a plugin contributes is the app's, made by the app's own
+   * migrations, which this does not write. Off by default.
+   *
+   * @experimental Until a second plugin has used it.
+   */
+  pluginMigrations?: true | { through?: Readonly<Record<string, string>> };
   /**
    * The directory the instance writes generated files under, as
    * `registerServices` takes it: the Builder's migrations go to
@@ -921,12 +949,27 @@ export async function createTestNextly(
   const logger = opts.logger ?? defaultTestLogger;
   adapter = guardAgainstAbortedTransactions(adapter);
   active = { provisioned, restoreEnv };
+  // The database laid down by `nextly migrate`'s runner before the start,
+  // where the test asks: inside the try below, so a refusal or a failed run
+  // removes the database as a failed boot does.
 
   try {
     // Made inside the try, and recorded on `active` before the boot uses it,
     // so a boot that fails removes it with the database below.
     const dirs = await instanceDirs(opts.basePath);
     active.scratchDir = dirs.scratchDir;
+    if (opts.pluginMigrations !== undefined) {
+      const through =
+        opts.pluginMigrations === true
+          ? undefined
+          : opts.pluginMigrations.through;
+      await migrateForTest(
+        adapter,
+        opts.plugins ?? [],
+        new Map(Object.entries(through ?? {})),
+        { beforeStart: true }
+      );
+    }
     const booted = await bootServices(
       adapter,
       logger,
@@ -940,6 +983,9 @@ export async function createTestNextly(
     // that counts or watches what follows the boot meets none of that warm-up's reads among its
     // own, landing there or not by the machine's timing.
     await companionReadinessWarmedForTests();
+    // The plugins it started with, which `applyPluginMigrations` sorts a
+    // plugin among, as `nextly migrate` sorts it among the configuration's.
+    rememberStartedPlugins(booted, opts.plugins ?? []);
     return booted;
   } catch (error) {
     // Two different failures reach here, and each needs a different half.
@@ -1082,6 +1128,54 @@ function adminConfigOf(
 }
 
 /**
+ * Register the services as the test's start asks. Where the database was laid
+ * down by `nextly migrate`'s runner (`pluginMigrations`), a production start on
+ * the tables it made: the development push off, and a plugin's schema checked
+ * as an install's start checks it. Otherwise a development start, or a start
+ * to run plugin hooks where `startPurpose` says so.
+ */
+async function startServices(
+  services: Parameters<typeof registerServices>[0],
+  opts: Pick<CreateTestNextlyOptions, "pluginMigrations" | "startPurpose">
+): Promise<void> {
+  if (opts.pluginMigrations !== undefined) {
+    await asProductionStart(() => registerServices(services, { start: true }));
+    return;
+  }
+  await registerServices(
+    services,
+    opts.startPurpose === "plugin-hooks" ? { forPluginHooks: true } : {}
+  );
+}
+
+/**
+ * Run `start` with the environment a production start reads: `NODE_ENV` set to
+ * production, and the public address a production configuration requires,
+ * unless the test set one. Both are put back once the start ends, so the
+ * instance's later calls run under the test's own environment, as the rest of
+ * the harness does; what a production start decides, it decides during the
+ * start.
+ */
+async function asProductionStart<T>(start: () => Promise<T>): Promise<T> {
+  const previous = {
+    NODE_ENV: process.env.NODE_ENV,
+    NEXT_PUBLIC_APP_URL: process.env.NEXT_PUBLIC_APP_URL,
+  };
+  Object.assign(process.env, { NODE_ENV: "production" });
+  process.env.NEXT_PUBLIC_APP_URL ??= "http://localhost";
+  _resetEnvCache();
+  try {
+    return await start();
+  } finally {
+    for (const [name, value] of Object.entries(previous)) {
+      if (value === undefined) Reflect.deleteProperty(process.env, name);
+      else Object.assign(process.env, { [name]: value });
+    }
+    _resetEnvCache();
+  }
+}
+
+/**
  * The boot itself, split out so a failure anywhere in it can release the
  * database its caller created.
  */
@@ -1102,67 +1196,66 @@ async function bootServices(
   // A consent refusal names the `pluginConsent` option to pass rather than
   // the `nextly.config.ts` line a test has no file to write.
   try {
-    await registerServices(
-      {
-        adapter,
-        // Every generated-file path (migrations, schemas) is derived from this;
-        // left out, it would be the working directory.
-        basePath: dirs.basePath,
-        imageProcessor: getImageProcessor(),
-        logger,
-        // Wire the (freshly reset) global hook registry into the collection
-        // services so the entry/query/mutation/bulk paths run hooks — without it
-        // those services get `hookRegistry: undefined` and any read/bulk-write
-        // through `ctx.services.collections` throws "executeBeforeOperation is not
-        // a function". Mirrors production boot (registerServices always gets one).
-        hookRegistry: getHookRegistry(),
-        plugins: opts.plugins,
-        pluginConsent: opts.pluginConsent,
-        ...(opts.storagePlugins ? { storagePlugins: opts.storagePlugins } : {}),
-        collections: opts.collections,
-        // A site's own widgets and environment reach boot where a site config
-        // puts them.
-        ...adminConfigOf(opts),
-        singles: opts.singles,
-        fieldGroups: opts.fieldGroups,
-        ...(opts.workflows === undefined ? {} : { workflows: opts.workflows }),
-        ...(opts.db === undefined && opts.postgresSchema === undefined
-          ? {}
-          : {
-              db: {
-                migrationsDir: "./migrations",
-                uiSchemaFile: "./ui-schema.json",
-                ...opts.db,
-                ...(opts.postgresSchema === undefined
-                  ? {}
-                  : { postgres: { schema: opts.postgresSchema } }),
-              },
-            }),
-        localization: opts.localization
-          ? normalizeLocalization(opts.localization)
-          : undefined,
-        ...(opts.languageAddresses === undefined
-          ? {}
-          : { languageAddresses: opts.languageAddresses }),
-        security: opts.security,
-        ...(opts.permissions === undefined
-          ? {}
-          : { permissions: opts.permissions }),
-        passwordHasher: opts.passwordHasher,
-        ...(opts.rateLimit === undefined ? {} : { rateLimit: opts.rateLimit }),
-        // Record every event by default so machinery tests are independent of
-        // webhook endpoint setup; suites that exercise the endpoint gate turn this
-        // off. Passed through the config (not set after) so it is published before
-        // plugin init() runs, and boot-time plugin events are recorded too.
-        webhookAuditEnabled: true,
-        // Passed only where a test sets it: the setting chooses no layout, and a site that sets it
-        // is told it is deprecated, which a test of that warning reads.
-        ...(opts.perLanguageStorage === undefined
-          ? {}
-          : { perLanguageStorage: opts.perLanguageStorage }),
-      },
-      opts.startPurpose === "plugin-hooks" ? { forPluginHooks: true } : {}
-    );
+    // The services a start registers, as `getNextly()` would be given them.
+    const services: Parameters<typeof registerServices>[0] = {
+      adapter,
+      // Every generated-file path (migrations, schemas) is derived from this;
+      // left out, it would be the working directory.
+      basePath: dirs.basePath,
+      imageProcessor: getImageProcessor(),
+      logger,
+      // Wire the (freshly reset) global hook registry into the collection
+      // services so the entry/query/mutation/bulk paths run hooks — without it
+      // those services get `hookRegistry: undefined` and any read/bulk-write
+      // through `ctx.services.collections` throws "executeBeforeOperation is not
+      // a function". Mirrors production boot (registerServices always gets one).
+      hookRegistry: getHookRegistry(),
+      plugins: opts.plugins,
+      pluginConsent: opts.pluginConsent,
+      ...(opts.storagePlugins ? { storagePlugins: opts.storagePlugins } : {}),
+      collections: opts.collections,
+      // A site's own widgets and environment reach boot where a site config
+      // puts them.
+      ...adminConfigOf(opts),
+      singles: opts.singles,
+      fieldGroups: opts.fieldGroups,
+      ...(opts.workflows === undefined ? {} : { workflows: opts.workflows }),
+      ...(opts.db === undefined && opts.postgresSchema === undefined
+        ? {}
+        : {
+            db: {
+              migrationsDir: "./migrations",
+              uiSchemaFile: "./ui-schema.json",
+              ...opts.db,
+              ...(opts.postgresSchema === undefined
+                ? {}
+                : { postgres: { schema: opts.postgresSchema } }),
+            },
+          }),
+      localization: opts.localization
+        ? normalizeLocalization(opts.localization)
+        : undefined,
+      ...(opts.languageAddresses === undefined
+        ? {}
+        : { languageAddresses: opts.languageAddresses }),
+      security: opts.security,
+      ...(opts.permissions === undefined
+        ? {}
+        : { permissions: opts.permissions }),
+      passwordHasher: opts.passwordHasher,
+      ...(opts.rateLimit === undefined ? {} : { rateLimit: opts.rateLimit }),
+      // Record every event by default so machinery tests are independent of
+      // webhook endpoint setup; suites that exercise the endpoint gate turn this
+      // off. Passed through the config (not set after) so it is published before
+      // plugin init() runs, and boot-time plugin events are recorded too.
+      webhookAuditEnabled: true,
+      // Passed only where a test sets it: the setting chooses no layout, and a site that sets it
+      // is told it is deprecated, which a test of that warning reads.
+      ...(opts.perLanguageStorage === undefined
+        ? {}
+        : { perLanguageStorage: opts.perLanguageStorage }),
+    };
+    await startServices(services, opts);
   } catch (error) {
     seeding?.settle(error);
     throw namingTestConsentOption(error, opts.pluginConsent);

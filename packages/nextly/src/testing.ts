@@ -26,6 +26,19 @@ export {
 } from "./plugins/test-widget-load";
 
 /**
+ * A plugin's own migration modules applied to a test's database through the
+ * runner `nextly migrate` uses, all of them or up to a named one; with
+ * `createTestNextly`'s `pluginMigrations` option, an instance started on what
+ * they made, as production starts. @experimental
+ */
+export {
+  applyPluginMigrations,
+  type ApplyPluginMigrationsOptions,
+  type AppliedPluginMigrations,
+  type PluginMigrationTarget,
+} from "./plugins/test-plugin-migrations";
+
+/**
  * A plugin's routes that declare neither a permission, `public`, a
  * `principal`, nor `siteWide: false`, and so are refused for every caller.
  * A plugin's own test asserts it is empty.
