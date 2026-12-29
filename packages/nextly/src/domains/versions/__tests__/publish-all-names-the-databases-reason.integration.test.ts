@@ -237,12 +237,9 @@ describe.each(getConfiguredTestDialects())(
         localization: { locales: ["en", "de"], defaultLocale: "en" },
       }));
       const { item: person } = await t.nextly.users.create({
-        data: {
-          email: "owner@example.com",
-          password: "Password123!",
-          name: "Owner",
-          isActive: true,
-        },
+        email: "owner@example.com",
+        password: "Password123!",
+        data: { name: "Owner", isActive: true },
       });
       const owner = String(person.id);
       const stored = async (table: string) =>
