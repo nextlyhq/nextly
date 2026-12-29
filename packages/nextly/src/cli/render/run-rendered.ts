@@ -81,14 +81,15 @@ async function withStandardOutputOnStandardError<T>(
 }
 
 /**
- * `work` done before a run in `mode` starts, for it: what it prints goes where the run's own
- * printing will, so loading what a command is made from can't break the one document either.
+ * `work` with what it prints where a run's own printing goes in `mode`: on standard error where
+ * standard output is kept for the result, and left as it is at a terminal. For a run, and for what
+ * is loaded to find its command before it starts.
  */
 export function printingAsRun<T>(
   mode: OutputMode,
   work: () => Promise<T>
 ): Promise<T> {
-  return mode === "json" ? withStandardOutputOnStandardError(work) : work();
+  return resultAlone(mode) ? withStandardOutputOnStandardError(work) : work();
 }
 
 /** The run's outcome, a thrown error read as a run that could not run (exit 1). */
@@ -164,9 +165,7 @@ export async function runRendered<Result>(args: {
 }): Promise<number> {
   const io: RunIo = { mode: args.mode, childStdio: childStdio(args.mode) };
   if (args.mode === "text") {
-    const outcome = resultAlone(args.mode)
-      ? await withStandardOutputOnStandardError(() => args.run(io))
-      : await args.run(io);
+    const outcome = await printingAsRun(args.mode, () => args.run(io));
     args.renderText(outcome);
     return outcome.exitCode;
   }
