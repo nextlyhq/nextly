@@ -633,27 +633,23 @@ export function configWithLeavingFieldsTranslated<C extends ReloadConfig>(
     const recorded = new Map(
       fieldsStoredOnRow(entry.oldFields).map(f => [f.name, f])
     );
-    return {
-      ...entity,
-      fields: entity.fields.map(f => {
-        if (entry.leaving.has(f.name)) return recorded.get(f.name) ?? f;
-        // A group with no name is layout only: a leaving child of its is put back translated
-        // in place, inside the group, so the retry finds it leaving again.
-        const children = (f as { fields?: unknown }).fields;
-        if (
-          (f as { name?: unknown }).name !== undefined ||
-          !Array.isArray(children)
-        ) {
-          return f;
+    // A group with no name is layout only: a leaving child of its is put back translated in
+    // place, at whatever depth, so the retry finds it leaving again.
+    const restore = <F extends { name?: unknown }>(fields: readonly F[]): F[] =>
+      fields.map(f => {
+        if (typeof f.name === "string") {
+          return entry.leaving.has(f.name)
+            ? ((recorded.get(f.name) as F | undefined) ?? f)
+            : f;
         }
-        const restored = (children as LeavingFieldLike[]).map(c =>
-          entry.leaving.has(c.name) ? (recorded.get(c.name) ?? c) : c
-        );
+        const children = (f as { fields?: unknown }).fields;
+        if (!Array.isArray(children)) return f;
+        const restored = restore(children as { name?: unknown }[]);
         return restored.some((c, i) => c !== children[i])
-          ? ({ ...f, fields: restored } as typeof f)
+          ? { ...f, fields: restored }
           : f;
-      }),
-    };
+      });
+    return { ...entity, fields: restore(entity.fields) };
   });
 }
 
