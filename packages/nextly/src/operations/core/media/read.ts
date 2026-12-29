@@ -166,6 +166,8 @@ const mediaListOperation = defineOperation({
   input: LIST_INPUT,
   output: LIST_OUTPUT,
   level: "read",
+  // The names, alt text and captions people gave the library's files.
+  showsSiteData: true,
   effects: READS,
   doors: ["local", "site"],
   permission: READ_MEDIA,
@@ -236,6 +238,8 @@ const mediaGetOperation = defineOperation({
   input: GET_INPUT,
   output: MEDIA_ITEM.partial(),
   level: "read",
+  // An item's name, alt text and caption are the site's own content.
+  showsSiteData: true,
   effects: READS,
   doors: ["local", "site"],
   permission: READ_MEDIA,

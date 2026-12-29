@@ -165,6 +165,8 @@ describe("the rules' sets, from the operation list", () => {
       "approvals.list",
       "jobs.get",
       "jobs.list",
+      "media.get",
+      "media.list",
     ]);
     const rules = [
       ...claudeRules(sets).allow,
