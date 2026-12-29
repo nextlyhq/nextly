@@ -35,10 +35,22 @@ import {
   translatedFilter,
 } from "../domains/i18n/services/translation-worklist-service";
 import { resolveSingleDocumentId } from "../domains/singles/services/single-document-access";
+import { NEXTLY_ERROR_STATUS } from "../errors/error-codes";
 import type { CollectionsHandler } from "../services/collections-handler";
 import type { ReadCaller } from "../services/dashboard/readable-resources";
 
 import { localizedCollections, localizedSingles } from "./translations";
+
+/**
+ * Whether a read answered that the caller may not read it, or that it is not there for them:
+ * the two answers a count leaves out rather than calling it failed.
+ */
+function isRefusal(statusCode: number | undefined): boolean {
+  return (
+    statusCode === NEXTLY_ERROR_STATUS.FORBIDDEN ||
+    statusCode === NEXTLY_ERROR_STATUS.NOT_FOUND
+  );
+}
 
 /** The caller's access context, as every read below is judged with it. */
 function asCaller(caller: ReadCaller) {
@@ -78,9 +90,7 @@ async function countIn(
   if (result.success === true && result.data !== null) {
     return result.data.totalDocs;
   }
-  return result.statusCode === 403 || result.statusCode === 404
-    ? "refused"
-    : null;
+  return isRefusal(result.statusCode) ? "refused" : null;
 }
 
 /**
@@ -120,9 +130,7 @@ async function singleCounts(
         status: "all",
       });
       if (!result.success) {
-        return result.statusCode === 403 || result.statusCode === 404
-          ? null
-          : failed;
+        return isRefusal(result.statusCode) ? null : failed;
       }
       const overview = ((result.data ?? {}) as Record<string, unknown>)
         ._translations as Record<string, { translated?: boolean }> | undefined;
