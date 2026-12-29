@@ -9,7 +9,7 @@ import { raiseSignal } from "../raise-signal";
 
 /** The worker's own listeners, taken off so each case has the ones it names. */
 let own: NodeJS.SignalsListener[] = [];
-const kill = vi.fn(() => true);
+const kill = vi.fn((): true => true);
 
 beforeEach(() => {
   own = process.listeners("SIGINT");

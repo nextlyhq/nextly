@@ -19,7 +19,7 @@ import { applyPlan } from "./apply";
 import { PLUGIN_ADD_APPLY_STEPS } from "./plan";
 
 let root: string;
-const kill = vi.fn(() => true);
+const kill = vi.fn((): true => true);
 
 beforeEach(() => {
   root = mkdtempSync(join(tmpdir(), "nextly-cancelled-apply-"));
