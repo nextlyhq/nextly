@@ -16,8 +16,9 @@ export const CREATE_MIGRATION_STEP =
   "Before you build or deploy, run `nextly migrate:create` and commit the files it writes: a build refuses a change of the schema or the permissions that no migration records.";
 
 /**
- * Asked as `nextly migrate:check` asks it, of the project's files alone. Where it can't be told, the answer is no: the plugin is added,
- * and a build that does refuse names the command itself.
+ * Asked as `nextly migrate:check` asks it, of the project's files alone. Where
+ * it can't be told, the answer is no: the plugin is added, and a build that
+ * does refuse names the command itself.
  */
 export async function migrationOwed(
   options: { cwd?: string; config?: string },
