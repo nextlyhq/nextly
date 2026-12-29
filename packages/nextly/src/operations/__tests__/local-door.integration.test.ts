@@ -33,6 +33,7 @@ import {
   adapterOf,
   minute,
 } from "../../cli/__tests__/helpers/local-people";
+import { dryRunLines } from "../../cli/dry-run";
 import type { ResolvedPerson } from "../../cli/local-owner/person";
 import type { GateAnswer } from "../../cli/local-owner/setup-only";
 import { CliError } from "../../cli/errors/cli-error";
@@ -53,6 +54,7 @@ import {
   fixtureRunKind,
 } from "../../domains/data/runs/__tests__/helpers/fixture-run-kind";
 import { CORE_OPERATIONS } from "../core";
+import { provideUpgradeCommandLine } from "../core/upgrade";
 import { levelRank } from "../levels";
 import { assembleOperationList, type OperationList } from "../list";
 import type { ApprovalDecider } from "../run/approval";
@@ -247,6 +249,28 @@ async function postCount(n: TestNextly): Promise<number> {
   return (await n.nextly.find({ collection: FIXTURE_POSTS })).items.length;
 }
 
+/**
+ * Hands `upgrade` what the command line's program hands it, with package work that reports one
+ * move: its own asks the npm registry which releases exist, and is held to change nothing by its
+ * own tests. A run that is not a dry run ends the test.
+ */
+function handTheUpgradeItsCommandLine(): void {
+  provideUpgradeCommandLine(() =>
+    Promise.resolve({
+      upgradePackages: args => {
+        if (!args.dryRun) throw new Error("the sweep makes dry runs only");
+        args.report({
+          changes: [{ action: "move", target: "nextly from 1.0.0 to 1.1.0" }],
+        });
+        return Promise.resolve(undefined);
+      },
+      announceStart: () => {},
+      planSteps: report => dryRunLines(report),
+      logger: () => ({ info: () => {} }),
+    })
+  );
+}
+
 describe.each(getConfiguredTestDialects())("the local door (%s)", dialect => {
   it("refuses an editor what they lack, naming the permission, with the operation's code never called and nothing changed", async () => {
     const { n, list, fixtures, ed } = await install(dialect);
@@ -328,6 +352,7 @@ describe.each(getConfiguredTestDialects())("the local door (%s)", dialect => {
     // their plans read the run an ID names, and an example's ID names none.
     const run = await backgroundRun(n);
     const sitesProject = projectSaving("live");
+    handTheUpgradeItsCommandLine();
     const inputs: Record<string, unknown> = {
       [`${FIXTURE_POSTS}.feature`]: { id: postId },
       "jobs.cancel": { id: run },

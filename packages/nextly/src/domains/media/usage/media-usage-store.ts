@@ -715,6 +715,13 @@ export async function listMediaUsage(
 export const MEDIA_USAGE_RECORDED_KEY = "media.usage.recorded:4";
 
 /**
+ * Which rebuild of the record began last. Each writes its own name here before
+ * it takes the mark above away, and sets the mark only while the name is still
+ * its own, so of two that run at once the one that began last completes it.
+ */
+export const MEDIA_USAGE_REBUILD_KEY = "media.usage.rebuild";
+
+/**
  * Which build of the record stands, or `null` while none does: the mark's
  * stored value, which each rebuild writes anew (`rebuiltAt`). Two reads that
  * give the same build saw no rebuild finish between them, so what was read

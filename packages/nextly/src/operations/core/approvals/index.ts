@@ -155,6 +155,8 @@ const approvalsListOperation = defineOperation({
   input: LIST_INPUT,
   output: LIST_OUTPUT,
   level: "read",
+  // A request holds what its run answered, and a summary that names what it was about.
+  showsSiteData: true,
   effects: READS,
   // The requests are kept on the site, under the sign-in its command door resolved.
   doors: ["site"],
@@ -219,6 +221,8 @@ const approvalsGetOperation = defineOperation({
   input: ONE_INPUT,
   output: APPROVAL_REQUEST_VIEW,
   level: "read",
+  // What the run answered is in it, once it ran.
+  showsSiteData: true,
   effects: READS,
   doors: ["site"],
   permission: OWN_APPROVAL_REQUESTS,
