@@ -5,10 +5,18 @@
  * `DUPLICATE`), never the 500 of an unexpected failure. It holds none of the
  * driver's text, and nothing is published. The control is a failure no database
  * raised, which stays the 500.
+ *
+ * Around the commit (the second suite) the reason is named only where it is
+ * certain that nothing was stored. Once stored, the caller is told that the
+ * change was saved. A connection lost while the database commits leaves the
+ * outcome unknown, so the answer never asks to send the change again.
  */
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { runWithRequestCaller } from "../../../auth/caller-scope";
 import { defineCollection, defineSingle, text } from "../../../config";
+import { dispatchCollections } from "../../../dispatcher/handlers/collection-dispatcher";
+import { dispatchSingles } from "../../../dispatcher/handlers/single-dispatcher";
 import {
   errorFromServiceEnvelope,
   type ServiceErrorEnvelope,
@@ -20,6 +28,9 @@ import {
   type TestDialect,
   type TestNextly,
 } from "../../../plugins/test-nextly";
+import { ServiceContainer } from "../../../services/index";
+import { CollectionMutationService } from "../../collections/services/collection-mutation-service";
+import { SingleQueryService } from "../../singles/services/single-query-service";
 
 const PAGES = "reason_pages";
 const HOME = "reason_home";
@@ -163,5 +174,256 @@ describe.each(getConfiguredTestDialects())(
       },
       60_000
     );
+  }
+);
+
+/** Run `work` as the site's owner, signed in, as a REST dispatch is. */
+const asOwner = <T>(owner: string, work: () => Promise<T>) =>
+  runWithRequestCaller(
+    {
+      userId: owner,
+      actor: { type: "user", id: owner },
+      roles: ["super-admin"],
+    },
+    work
+  );
+
+/** The driver's error, as the adapter rejects with it. */
+const driverError = (driver: object) =>
+  Object.assign(new Error("the driver's own text"), driver);
+
+const ASKS_AGAIN = /again|retry|exists/i;
+
+describe.each(getConfiguredTestDialects())(
+  "what a caller is told around the commit (%s)",
+  (dialect: TestDialect) => {
+    const refusals = {
+      postgresql: [{ code: "40P01" }, { code: "23505" }],
+      mysql: [
+        { code: "ER_LOCK_DEADLOCK", errno: 1213 },
+        { code: "ER_DUP_ENTRY", errno: 1062 },
+      ],
+      sqlite: [{ code: "SQLITE_LOCKED" }, { code: "SQLITE_CONSTRAINT_UNIQUE" }],
+    }[dialect];
+    const lost = [
+      { code: "ECONNRESET" },
+      { code: "ETIMEDOUT" },
+      {
+        postgresql: { code: "57P01" },
+        mysql: { code: "PROTOCOL_CONNECTION_LOST" },
+        sqlite: { code: "ECONNRESET" },
+      }[dialect],
+    ];
+
+    async function boot() {
+      const t = (site = await createTestNextly({
+        dialect,
+        collections: [
+          defineCollection({
+            slug: PAGES,
+            localized: true,
+            status: true,
+            fields: fields(),
+          }),
+        ],
+        singles: [
+          defineSingle({
+            slug: HOME,
+            localized: true,
+            status: true,
+            fields: fields(),
+          }),
+        ],
+        localization: { locales: ["en", "de"], defaultLocale: "en" },
+      }));
+      const { item: person } = await t.nextly.users.create({
+        data: {
+          email: "owner@example.com",
+          password: "Password123!",
+          name: "Owner",
+          isActive: true,
+        },
+      });
+      const owner = String(person.id);
+      const stored = async (table: string) =>
+        (
+          await t.adapter.select<{ status: string; title: string }>(table, {
+            columns: ["status", "title"],
+          })
+        )[0];
+      const save = (title: string) =>
+        t.nextly.updateSingle({
+          slug: HOME,
+          data: { title, heading: "h", _overwrite: true },
+          overrideAccess: true,
+        });
+      await save("A");
+      const newEntry = async () =>
+        String(
+          (
+            (
+              await t.nextly.create({
+                collection: PAGES,
+                data: { title: "A", heading: "h" },
+                overrideAccess: true,
+              })
+            ).item as { id: unknown }
+          ).id
+        );
+      return {
+        t,
+        save,
+        newEntry,
+        single: () => stored(`single_${HOME}`),
+        entryStatus: async (id: string) =>
+          (
+            (await t.nextly.findByID({
+              collection: PAGES,
+              id,
+              overrideAccess: true,
+            })) as { status?: string }
+          ).status,
+        publishEntry: (id: string) =>
+          asOwner(owner, () =>
+            dispatchCollections(
+              new ServiceContainer(t.adapter),
+              "publishAllLocales",
+              { collectionName: PAGES, entryId: id } as never,
+              { _overwrite: true }
+            )
+          ),
+        publishSingle: () =>
+          asOwner(owner, () =>
+            dispatchSingles(
+              "publishAllSingleLocales",
+              { slug: HOME } as never,
+              { _overwrite: true }
+            )
+          ),
+      };
+    }
+
+    it("after the commit, says over REST and in the service's own result that an entry's publish was saved, never the refusal", async () => {
+      const { t, newEntry, entryStatus, publishEntry } = await boot();
+      const failsOnce = (driver: object) =>
+        vi
+          .spyOn(
+            CollectionMutationService.prototype as unknown as {
+              readCompanionSlugsAllLocales: () => Promise<unknown>;
+            },
+            "readCompanionSlugsAllLocales"
+          )
+          .mockRejectedValueOnce(driverError(driver));
+      const service = t.getService("collectionsHandler") as unknown as {
+        publishAllLocales(p: object): Promise<Record<string, unknown>>;
+      };
+
+      for (const driver of refusals) {
+        const id = await newEntry();
+        failsOnce(driver);
+        const told = await refusalOf(publishEntry(id));
+        expect([told.code, told.publicMessage]).toEqual([
+          "INTERNAL_ERROR",
+          "The change was saved, but the request could not be completed.",
+        ]);
+        expect(await entryStatus(id)).toBe("published");
+
+        const other = await newEntry();
+        failsOnce(driver);
+        const raw = await service.publishAllLocales({
+          collectionName: PAGES,
+          entryId: other,
+          overrideAccess: true,
+          data: { _overwrite: true },
+        });
+        expect([raw.committed, raw.statusCode, raw.code]).toEqual([
+          true,
+          500,
+          undefined,
+        ]);
+        expect(await entryStatus(other)).toBe("published");
+      }
+    }, 60_000);
+
+    it("after the commit, a Single's save says so too, in the service's own result as well", async () => {
+      const { t, save, single } = await boot();
+      const failsOnce = (driver: object) =>
+        vi
+          .spyOn(SingleQueryService.prototype, "expandRelationshipFields")
+          .mockRejectedValueOnce(driverError(driver));
+      const service = t.getService("singleEntryService") as unknown as {
+        update(
+          slug: string,
+          data: object,
+          options: object
+        ): Promise<Record<string, unknown>>;
+      };
+
+      for (const [n, driver] of refusals.entries()) {
+        failsOnce(driver);
+        const told = await refusalOf(save(`Saved ${n}`));
+        expect([told.code, told.publicMessage]).toEqual([
+          "INTERNAL_ERROR",
+          "The change was saved, but the request could not be completed.",
+        ]);
+        expect((await single())?.title).toBe(`Saved ${n}`);
+
+        failsOnce(driver);
+        const raw = await service.update(
+          HOME,
+          { title: `Raw ${n}`, _overwrite: true },
+          { overrideAccess: true }
+        );
+        expect([raw.committed, raw.statusCode, raw.code]).toEqual([
+          true,
+          500,
+          undefined,
+        ]);
+        expect(String(raw.message)).not.toMatch(ASKS_AGAIN);
+        expect((await single())?.title).toBe(`Raw ${n}`);
+      }
+    }, 60_000);
+
+    it("where the connection is lost while the database commits, never asks to send the change again", async () => {
+      const {
+        t,
+        save,
+        single,
+        newEntry,
+        entryStatus,
+        publishEntry,
+        publishSingle,
+      } = await boot();
+      const { adapter } = t;
+      const transaction = adapter.transaction.bind(adapter);
+      /** The next transaction commits, and its answer never arrives. */
+      const answerLost = (driver: object) =>
+        vi
+          .spyOn(adapter, "transaction")
+          .mockImplementationOnce(async (work, options) => {
+            await transaction(work, options);
+            throw driverError(driver);
+          });
+      const expectUnknown = (told: NextlyError) => {
+        expect([told.code, told.statusCode]).toEqual(["INTERNAL_ERROR", 500]);
+        expect(told.publicMessage).not.toMatch(ASKS_AGAIN);
+      };
+
+      for (const [n, driver] of lost.entries()) {
+        answerLost(driver);
+        expectUnknown(await refusalOf(save(`Lost ${n}`)));
+        expect((await single())?.title).toBe(`Lost ${n}`);
+
+        const id = await newEntry();
+        answerLost(driver);
+        expectUnknown(await refusalOf(publishEntry(id)));
+        expect(await entryStatus(id)).toBe("published");
+      }
+
+      expect((await single())?.status).toBe("draft");
+      answerLost(lost[0]);
+      expectUnknown(await refusalOf(publishSingle()));
+      expect((await single())?.status).toBe("published");
+    }, 60_000);
   }
 );

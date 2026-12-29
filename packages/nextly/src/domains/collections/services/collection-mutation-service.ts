@@ -14722,9 +14722,12 @@ export class CollectionMutationService extends BaseService {
         // A typed error keeps its own status and code. Hardcoding 500 reported
         // a hook's refusal or rate limit as a server fault, and left a boundary
         // nothing to rebuild it from.
-        // What the database refused of its own accord names its reason too.
+        // What the database refused of its own accord names its reason too,
+        // while nothing is published.
         ...errorEnvelopeFields(
-          refusedByDatabase(thrown, this.dialect) ?? thrown
+          refusedByDatabase(thrown, this.dialect, {
+            written: committedWrite,
+          }) ?? thrown
         ),
         committed: committedWrite,
         // Set only once the publish has committed, so its tags flush whatever

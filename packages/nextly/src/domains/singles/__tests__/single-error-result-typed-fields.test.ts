@@ -61,7 +61,6 @@ describe("buildSingleErrorResult records the typed fields", () => {
   it.each([
     ["postgresql", { code: "23505" }, "DUPLICATE", 409],
     ["postgresql", { code: "40P01" }, "CONFLICT", 409],
-    ["postgresql", { code: "08006" }, "DATABASE_ERROR", 500],
     ["mysql", { code: "ER_DUP_ENTRY", errno: 1062 }, "DUPLICATE", 409],
     ["mysql", { code: "ER_LOCK_DEADLOCK", errno: 1213 }, "CONFLICT", 409],
     ["sqlite", { code: "SQLITE_CONSTRAINT_UNIQUE" }, "DUPLICATE", 409],
@@ -75,6 +74,32 @@ describe("buildSingleErrorResult records the typed fields", () => {
       expect(result.message).not.toContain("driver text");
     }
   );
+
+  it.each([
+    ["postgresql", { code: "08006" }],
+    ["postgresql", { code: "ECONNRESET" }],
+    ["mysql", { code: "PROTOCOL_CONNECTION_LOST" }],
+    ["mysql", { code: "ETIMEDOUT" }],
+  ] as const)(
+    "names no reason for a connection %s lost, whose write may be stored: %o",
+    (dialect, driver) => {
+      const raw = Object.assign(new Error("driver text"), driver);
+      const result = buildSingleErrorResult(raw, "Failed", dialect);
+
+      expect(result).toMatchObject({ success: false, statusCode: 500 });
+      expect(result.code).toBeUndefined();
+    }
+  );
+
+  it("names no reason for a statement refused after the write had committed", () => {
+    const raw = Object.assign(new Error("driver text"), { code: "23505" });
+    const result = buildSingleErrorResult(raw, "Failed", "postgresql", {
+      written: true,
+    });
+
+    expect(result).toMatchObject({ success: false, statusCode: 500 });
+    expect(result.code).toBeUndefined();
+  });
 
   it("leaves the typed fields absent for an untyped error", () => {
     const result = buildSingleErrorResult(

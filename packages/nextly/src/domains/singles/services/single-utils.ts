@@ -738,9 +738,11 @@ export function singleWithoutDocumentResult(): SingleResult {
 export function buildSingleErrorResult(
   thrown: unknown,
   defaultMessage: string,
-  dialect: SupportedDialect
+  dialect: SupportedDialect,
+  // Whether the write had committed before this failure (`refusedByDatabase`).
+  { written = false }: { written?: boolean } = {}
 ): SingleResult {
-  const error = refusedByDatabase(thrown, dialect) ?? thrown;
+  const error = refusedByDatabase(thrown, dialect, { written }) ?? thrown;
   // NextlyError — the canonical error class. Use publicMessage so the wire
   // never sees logMessage / cause / stack.
   if (NextlyError.is(error)) {

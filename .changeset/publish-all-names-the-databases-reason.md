@@ -30,3 +30,5 @@
 ---
 
 Publishing every language of an entry or a Single answers what the database refused, as a save does: `CONFLICT` (409) for a deadlock that can be retried and `DUPLICATE` (409) for a value another row holds under a unique index, where it answered `INTERNAL_ERROR` (500). Nothing is published then, as before.
+
+These reasons are given only where it is certain that nothing was stored. Where the connection is lost while a publish of every language, or a Single's save, is being stored, the answer is `INTERNAL_ERROR` (500) and doesn't ask to try again: look at the document first, since the change may be there.
