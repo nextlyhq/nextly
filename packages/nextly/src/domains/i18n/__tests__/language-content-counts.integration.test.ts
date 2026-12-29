@@ -100,6 +100,16 @@ describeEachDialect(
             localized: true,
             fields: [text({ name: "headline", localized: true })],
           }),
+          // Readable, except in Arabic: its document counts in English, and in no other language.
+          defineSingle({
+            slug: "promo",
+            localized: true,
+            access: {
+              read: ({ locales }: { locales?: readonly string[] }) =>
+                !(locales ?? []).includes("ar"),
+            },
+            fields: [text({ name: "headline", localized: true })],
+          }),
         ],
         localization: { locales: ["en", "es", "ar"], defaultLocale: "en" },
       });
@@ -141,13 +151,14 @@ describeEachDialect(
 
     it("counts only what the caller may read, in every language", async () => {
       const t = await boot();
-      // May read Settings, the pages (those the read rule lets through), the guides and the
-      // banner; not the secrets.
+      // May read Settings, the pages (those the read rule lets through), the guides, the banner
+      // and the promo; not the secrets.
       const reader = await userWhoMay(t, "reader", "read", [
         "settings",
         "pages",
         "guides",
         "banner",
+        "promo",
       ]);
       await written(t, "pages", { title: "One", team: "public" }, ["es", "ar"]);
       await written(t, "pages", { title: "Two", team: "public" }, []);
@@ -167,17 +178,23 @@ describeEachDialect(
         locale: "es",
         data: { headline: "Rebajas", _overwrite: true },
       } as never);
+      await t.nextly.updateSingle({
+        slug: "promo",
+        locale: "en",
+        data: { headline: "Free shipping", _overwrite: true },
+      } as never);
 
       const before = await content(reader);
       expect(before.status).toBe(200);
       const counted = (await before.json()) as ContentAnswer;
-      // English: two public pages, the guide and the banner. The guides' rule refuses Arabic, and a
-      // read of translation states is told every language, so the guides count in no other
-      // language: Spanish has one page and the banner of the two pages and the banner, Arabic one
-      // page of the same three. The hidden page and the secrets count nowhere.
+      // English: two public pages, the guide, the banner and the promo. The guides' and the
+      // promo's rules refuse Arabic, and a read of translation states is told every language, so
+      // they count in no other language: Spanish has one page and the banner of the two pages and
+      // the banner, Arabic one page of the same three. The promo still counts in English, read
+      // there alone. The hidden page and the secrets count nowhere.
       expect(counted).toEqual({
         languages: [
-          { code: "en", documents: 4 },
+          { code: "en", documents: 5 },
           { code: "es", translated: 2, of: 3 },
           { code: "ar", translated: 1, of: 3 },
         ],
@@ -191,6 +208,7 @@ describeEachDialect(
         "pages",
         "guides",
         "banner",
+        "promo",
         "secrets",
       ]);
       const insiderBefore = (await (

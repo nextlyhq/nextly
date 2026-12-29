@@ -99,6 +99,46 @@ describe("languageContent", () => {
     });
   });
 
+  it("counts a Single read in the default alone there, and in no other language", () => {
+    expect(
+      languageContent({
+        defaultLocale: "en",
+        locales: ["en", "es"],
+        collections: [collection("pages", 2, { es: 1 })],
+        singles: [
+          { slug: "banner", failed: false, translatedIn: new Set(["es"]) },
+          // Its overview of every language was refused; its default document was read.
+          { slug: "promo", failed: false, translatedIn: null },
+        ],
+      })
+    ).toEqual({
+      languages: [
+        { code: "en", documents: 4 },
+        { code: "es", translated: 2, of: 3 },
+      ],
+      notCounted: [],
+    });
+  });
+
+  it("names a language whose translated documents outnumber what they are out of", () => {
+    // A read rule that answers differently for the two reads can count more translated documents
+    // than documents: no true number, so none is drawn.
+    expect(
+      languageContent({
+        defaultLocale: "en",
+        locales: ["en", "es", "ar"],
+        collections: [collection("pages", 1, { es: 2, ar: 1 })],
+        singles: [],
+      })
+    ).toEqual({
+      languages: [
+        { code: "en", documents: 1 },
+        { code: "ar", translated: 1, of: 1 },
+      ],
+      notCounted: ["es"],
+    });
+  });
+
   it("names every language when a Single's read failed", () => {
     expect(
       languageContent({

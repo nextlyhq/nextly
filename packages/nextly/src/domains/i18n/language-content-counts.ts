@@ -6,7 +6,8 @@
  * numbers (`api/language-content`): which collections and Singles the reader may read in each
  * language, and which of their rows. This module never widens that: a collection the reader may
  * not read in a language contributes nothing to that language, neither to what is translated nor
- * to what it is out of.
+ * to what it is out of. Nor does it draw a number it can tell is untrue: a language whose
+ * translated documents outnumber what they are out of is named as not counted.
  *
  * @module domains/i18n/language-content-counts
  */
@@ -29,8 +30,12 @@ export interface SingleContentCount {
   slug: string;
   /** Its read failed, so nothing is known of it. */
   failed: boolean;
-  /** The languages its one document is translated in. */
-  translatedIn: ReadonlySet<string>;
+  /**
+   * The languages its one document is translated in; `null` when only its default document could
+   * be read, so it counts in the default language and in no other, neither in what is translated
+   * nor in what it is out of.
+   */
+  translatedIn: ReadonlySet<string> | null;
 }
 
 /** The default language's content. */
@@ -83,8 +88,12 @@ export function languageContent(input: {
       });
       continue;
     }
-    // Only the collections the reader may read in this language: the rest are not out of it.
+    // Only the collections and Singles the reader may read in this language: the rest are not out
+    // of it.
     const readable = collections.filter(c => c.translated.has(code));
+    const readableSingles = singles.filter(
+      single => single.translatedIn !== null
+    );
     const translated = readable.map(c => c.translated.get(code) ?? null);
     if (
       readable.some(c => c.documents === null) ||
@@ -94,13 +103,20 @@ export function languageContent(input: {
       notCounted.push(code);
       continue;
     }
-    languages.push({
+    const counted = {
       code,
       translated:
         sum(translated.map(n => n ?? 0)) +
-        singles.filter(single => single.translatedIn.has(code)).length,
-      of: sum(readable.map(c => c.documents ?? 0)) + singles.length,
-    });
+        readableSingles.filter(single => single.translatedIn?.has(code)).length,
+      of: sum(readable.map(c => c.documents ?? 0)) + readableSingles.length,
+    };
+    // A read rule that answers the documents count and the translated count differently can make
+    // the second the larger, which no true count is: name the language rather than draw it.
+    if (counted.translated > counted.of) {
+      notCounted.push(code);
+      continue;
+    }
+    languages.push(counted);
   }
   return { languages, notCounted };
 }

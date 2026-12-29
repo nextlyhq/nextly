@@ -13,8 +13,14 @@
  * A read refused in a language leaves its collection out of that language, out of what it is
  * translated in and out of what it is out of. A read that asks about translation states is told
  * every language, so a read rule that refuses any language refuses its collection's count in every
- * language but the default. That counts less than the caller may read one language at a time, and
- * never more.
+ * language but the default. A Single is the same: when the read of its every language's state is
+ * refused, its default document is read alone and counts in the default language only. That
+ * counts less than the caller may read one language at a time, and never more.
+ *
+ * The documents count is told the default language and a translated count every language, so a
+ * read rule that answers those two differently can count two sets of documents. Telling both the
+ * same languages would need an option on the collection's count read; until then a language whose
+ * translated documents outnumber what they are out of is answered as not counted.
  *
  * Counts only, never rows: per localized collection one count of its documents and one per other
  * language of those translated in it, a bounded number at a time.
@@ -95,7 +101,9 @@ async function countIn(
 
 /**
  * Each localized Single the caller may read that has a document, and the languages it is
- * translated in, from one read of its translation overview as the caller. A Single the caller
+ * translated in, from one read of its translation overview as the caller. That read is told
+ * every language, so a read rule refusing any one refuses it: the default document is then read
+ * alone, and a Single readable there counts in the default language only. A Single the caller
  * may not read, or with no document yet, is left out; one whose read fails is marked failed.
  */
 async function singleCounts(
@@ -119,18 +127,26 @@ async function singleCounts(
         return failed;
       }
       if (id === null) return null;
-      const result = await singleEntries.get(single.slug, {
-        ...asCaller(caller),
-        overrideAccess: false,
-        routeAuthorized: false,
-        locale: defaultLocale,
-        // Every language's state, which tells the read rule every language.
-        translationStatus: true,
-        depth: 0,
-        status: "all",
-      });
+      const read = (translationStatus: boolean) =>
+        singleEntries.get(single.slug, {
+          ...asCaller(caller),
+          overrideAccess: false,
+          routeAuthorized: false,
+          locale: defaultLocale,
+          // Every language's state tells the read rule every language; without it, the default
+          // language alone.
+          translationStatus,
+          depth: 0,
+          status: "all",
+        });
+      const result = await read(true);
       if (!result.success) {
-        return isRefusal(result.statusCode) ? null : failed;
+        if (!isRefusal(result.statusCode)) return failed;
+        const inDefault = await read(false);
+        if (inDefault.success) {
+          return { slug: single.slug, failed: false, translatedIn: null };
+        }
+        return isRefusal(inDefault.statusCode) ? null : failed;
       }
       const overview = ((result.data ?? {}) as Record<string, unknown>)
         ._translations as Record<string, { translated?: boolean }> | undefined;
