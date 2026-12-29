@@ -61,15 +61,18 @@ describe.each(getConfiguredTestDialects())(
       await createEntry("theirs");
 
       // A unique index of the site's own on each table, and a second row in the Single's, whose
-      // title the Single then asks for.
+      // title the Single then asks for. Its id sorts last: a Single is its table's first row, and
+      // MySQL reads them in the order of their ids.
       const [row] = await adapter.select<Record<string, unknown>>(
         `single_${SITE}`
       );
       await adapter.insert(`single_${SITE}`, {
         ...row,
-        id: "another-row",
+        id: "zz-another-row",
         title: "theirs",
-        ...(row !== undefined && "slug" in row ? { slug: "another-row" } : {}),
+        ...(row !== undefined && "slug" in row
+          ? { slug: "zz-another-row" }
+          : {}),
       });
       for (const table of [`single_${SITE}`, `dc_${PAGES}`]) {
         await adapter.executeQuery(

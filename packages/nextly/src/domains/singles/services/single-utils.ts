@@ -752,9 +752,16 @@ function refusedByDatabase(
 export function buildSingleErrorResult(
   thrown: unknown,
   defaultMessage: string,
-  dialect: SupportedDialect
+  dialect: SupportedDialect,
+  // Whether the write had committed before this failure. What the database
+  // refused then is no answer to the write: "please retry" or "already exists"
+  // would read as if nothing had been saved. Left untyped, it is answered as
+  // any failure after a commit is (`afterCommittedWrite`).
+  committed = false
 ): SingleResult {
-  const error = refusedByDatabase(thrown, dialect) ?? thrown;
+  const error = committed
+    ? thrown
+    : (refusedByDatabase(thrown, dialect) ?? thrown);
   // NextlyError — the canonical error class. Use publicMessage so the wire
   // never sees logMessage / cause / stack.
   if (NextlyError.is(error)) {
