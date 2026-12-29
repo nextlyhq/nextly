@@ -103,13 +103,7 @@ import {
 } from "./middleware/rest-limit-gate";
 import { createRestLimits, restLimitCounts } from "./middleware/rest-limits";
 import { createSecurityHeadersMiddleware } from "./middleware/security-headers";
-import { pluginsBeforeBoot } from "./plugins/allowed-parts";
-import { assertDocumentSurfaces } from "./plugins/document-surfaces";
-import { pluginConsentFromConfig } from "./plugins/plugin-consent";
 import { rewrittenRequest } from "./plugins/proxy/rewritten-request";
-import { assertNoRemovedWidgetKeys } from "./plugins/removed-widget-keys";
-import { assertClientConfigs } from "./plugins/validate-client-config";
-import { assertDocumentViews } from "./plugins/validate-document-views";
 import {
   parseRestRoute,
   isPublicEndpoint,
@@ -133,6 +127,7 @@ import {
   resolveAuthorization,
   needsResolvedRoles,
 } from "./route-handler/request/authorization";
+import { checkedPlugins } from "./route-handler/request/checked-plugins";
 import {
   isDevServerRuntime,
   devReloadStream,
@@ -1112,32 +1107,7 @@ export function createDynamicHandlers(options?: {
 }) {
   // Store the config so ensureServicesInitialized() can use it
   if (options?.config) {
-    // Before the config is stored, so no request can be served against a
-    // plugin whose `clientConfig` cannot be delivered. `resolvePlugins` runs
-    // the same check, but service initialisation is lazy and `/api/admin-meta`
-    // is served WITHOUT it — so on an admin's first request that check has not
-    // happened yet, and the failure would land on the branding response
-    // instead of at startup. This module runs when the route file is imported,
-    // which is the earliest deterministic point the config exists.
-    //
-    // Read, as every reader before a boot reads them, with the optional parts
-    // the app lists each plugin for: a route of such a part must be found by
-    // the first request for it, which is what boots the app to serve it.
-    const plugins = pluginsBeforeBoot(
-      options.config.plugins ?? [],
-      pluginConsentFromConfig(options.config)
-    );
-    assertClientConfigs(plugins);
-    // And a plugin still adding widgets through a key Nextly no longer reads,
-    // refused at the same point and for the same reason.
-    assertNoRemovedWidgetKeys(plugins);
-    // And the document views: two screens claiming one address on one
-    // document would leave the admin drawing whichever it reached first.
-    assertDocumentViews(plugins);
-    // And the document actions and panel sections, refused here for the
-    // same reason.
-    assertDocumentSurfaces(plugins);
-    setHandlerConfig(options.config, plugins);
+    setHandlerConfig(options.config, checkedPlugins(options.config));
   }
 
   // Enable Next cache-tag revalidation: every content write now busts the tags
