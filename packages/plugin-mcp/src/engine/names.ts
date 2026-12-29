@@ -270,7 +270,7 @@ export const TOOL_TABLE: readonly ToolTableRow[] = frozenRows([
   },
   {
     name: "list_waiting_for_review",
-    operation: "workflows.waiting.list",
+    operation: "workflows.waiting",
     description: LIST_WAITING_DESCRIPTION,
     pageStatedIn: "meta",
     says: VALUES_ARE_DATA_LINE,

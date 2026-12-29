@@ -147,7 +147,6 @@ export const FIRST_LINE_ARGUMENTS: Readonly<Record<string, readonly string[]>> =
       "posts",
     ],
     "workflows waiting": [],
-    "workflows waiting list": [],
   };
 
 /**

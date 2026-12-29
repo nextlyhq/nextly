@@ -22,7 +22,6 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import type { Command } from "commander";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { _resetEnvCache } from "../../shared/lib/env";
@@ -33,7 +32,6 @@ import {
   NOT_CHECKED,
   READ_ENTITIES,
 } from "./helpers/commands-by-configuration";
-import { hasAction } from "./helpers/first-line-invocations";
 
 const exported = vi.hoisted(() => ({ config: {} as unknown }));
 
@@ -182,33 +180,29 @@ async function run(
 }
 
 describe("the commands the program registers", () => {
-  /**
-   * Each command that does something, as it is typed: `plugins list`, and a group that runs a
-   * command when typed alone (`workflows waiting`) beside the commands under it.
-   */
-  const typed = (command: Command, at: readonly string[]): string[] => {
-    const words = [...at, command.name()];
-    return [
-      ...(hasAction(command) || command.commands.length === 0
-        ? [words.join(" ")]
-        : []),
-      ...command.commands.flatMap(each => typed(each, words)),
-    ];
-  };
+  interface Registered {
+    name(): string;
+    commands: readonly Registered[];
+  }
+  /** Each command that does something, as it is typed: `plugins list`. */
+  const typed = (command: Registered, at: readonly string[]): string[] =>
+    command.commands.length === 0
+      ? [[...at, command.name()].join(" ")]
+      : command.commands.flatMap(each => typed(each, [...at, command.name()]));
 
   it("are each checked for an invalid configuration, or left out with a reason, and once", () => {
-    const commands = createProgram().commands.flatMap(each => typed(each, []));
-    // The command each line runs, the longest its words name; a line that runs none names itself.
+    const commands = (
+      createProgram() as unknown as Registered
+    ).commands.flatMap(each => typed(each, []));
+    // The command each line runs; a line that runs none names itself.
     const run = (lines: ReadonlyArray<readonly string[]>) =>
       new Set(
         lines.map(
           line =>
-            commands
-              .filter(
-                command =>
-                  line.slice(0, command.split(" ").length).join(" ") === command
-              )
-              .sort((a, b) => b.length - a.length)[0] ?? line.join(" ")
+            commands.find(
+              command =>
+                line.slice(0, command.split(" ").length).join(" ") === command
+            ) ?? line.join(" ")
         )
       );
     const lists = [

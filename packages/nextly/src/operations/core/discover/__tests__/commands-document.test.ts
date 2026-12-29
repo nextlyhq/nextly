@@ -319,7 +319,7 @@ describe("a site's command door", () => {
       "content.describe",
       "workflows.get",
       "workflows.status",
-      "workflows.waiting.list",
+      "workflows.waiting",
       "pages.export",
       "pages.import",
       "pages.schedule",

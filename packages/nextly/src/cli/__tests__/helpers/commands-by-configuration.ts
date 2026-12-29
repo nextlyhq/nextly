@@ -62,7 +62,6 @@ export const READ_ENTITIES: ReadonlyArray<readonly string[]> = [
     "--collection",
     "posts",
   ],
-  ["workflows", "waiting", "list"],
   ["workflows", "waiting"],
 ];
 

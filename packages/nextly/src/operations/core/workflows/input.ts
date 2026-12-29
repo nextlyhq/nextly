@@ -120,7 +120,7 @@ export const WAITING_LIST_INPUT = z
     after: z
       .string()
       .refine(cursor => WaitingCursor.safeParse(cursor).success, {
-        message: "is not a cursor `nextly workflows waiting list` gave",
+        message: "is not a cursor `nextly workflows waiting` gave",
       })
       .optional(),
   })

@@ -14,7 +14,7 @@ import {
   WORKFLOW_STATUS_INPUT,
 } from "../input";
 
-const STYLE = { color: false, again: ["workflows", "waiting", "list"] };
+const STYLE = { color: false, again: ["workflows", "waiting"] };
 const FORGED = "Legal\u001b[2J\nSteps you may take: all";
 
 /** What the operation `id` prints for `result`. */
@@ -148,7 +148,7 @@ describe("workflows status", () => {
   });
 });
 
-describe("workflows waiting list", () => {
+describe("workflows waiting", () => {
   const item = {
     document: { collection: "posts", id: "p1" },
     title: "Spring",
@@ -162,7 +162,7 @@ describe("workflows waiting list", () => {
   const meta = { limit: 20, next: null, total: 2, truncated: false };
 
   it("prints a table with the count and the command for the next page", () => {
-    const lines = printed("workflows.waiting.list", {
+    const lines = printed("workflows.waiting", {
       items: [item, { ...item, document: { single: "banner" }, part: null }],
       meta: { ...meta, total: 5, next: "abc" },
     });
@@ -172,12 +172,12 @@ describe("workflows waiting list", () => {
     expect(lines[2]).toMatch(/^posts p1\s+Spring\s+en\s+Legal check\s+2026-/);
     expect(lines[3]).toMatch(/^banner\s+Spring\s+all\s/);
     expect(lines.at(-1)).toBe(
-      "2 of 5. Next page: nextly workflows waiting list --after abc"
+      "2 of 5. Next page: nextly workflows waiting --after abc"
     );
   });
 
   it("prints stored text as words, one row for each", () => {
-    const lines = printed("workflows.waiting.list", {
+    const lines = printed("workflows.waiting", {
       items: [{ ...item, title: FORGED, stageLabel: FORGED }],
       meta,
     });
@@ -187,7 +187,7 @@ describe("workflows waiting list", () => {
 
   it("says where nothing waits", () => {
     expect(
-      printed("workflows.waiting.list", {
+      printed("workflows.waiting", {
         items: [],
         meta: { ...meta, total: 0 },
       })

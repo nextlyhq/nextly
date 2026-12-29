@@ -286,7 +286,7 @@ export const CORE_LEVELS_TABLE: Readonly<Record<string, LevelsRow>> = {
     chatExposed: true,
     personOnly: false,
   },
-  "workflows.waiting.list": {
+  "workflows.waiting": {
     level: "read",
     raises: [],
     effects: PLAIN,

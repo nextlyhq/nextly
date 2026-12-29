@@ -87,7 +87,7 @@ export function reviewStateLines(state: WorkflowStatusOutput): string[] {
   ];
 }
 
-/** The columns `workflows waiting list` prints. */
+/** The columns `workflows waiting` prints. */
 export const WAITING_COLUMNS = [
   "document",
   "title",

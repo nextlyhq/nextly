@@ -4,9 +4,8 @@ description: See a collection's review workflow, where an entry stands in it and
 ---
 
 <Callout type="warn">
-  Experimental. `nextly workflows get`, `status` and `waiting list`, their
-  output and the `review-state` permission kind they declare may change in a
-  later release.
+  Experimental. `nextly workflows get`, `status` and `waiting`, their output and
+  the `review-state` permission kind they declare may change in a later release.
 </Callout>
 
 `nextly workflows` reads [review workflows](/docs/workflows) as you, on this machine or on a saved site with `--site <name>`. It changes nothing.
@@ -14,7 +13,7 @@ description: See a collection's review workflow, where an entry stands in it and
 ```bash
 nextly workflows get --collection posts
 nextly workflows status <id> --collection posts
-nextly workflows waiting list
+nextly workflows waiting
 ```
 
 Each tells you what the admin and the REST API tell you, and an API key what its own permissions let it read. A collection, Single or entry that doesn't exist and one you may not read are answered alike, in the same words. With `--json`, a command prints one JSON document.
@@ -27,9 +26,9 @@ The workflow attached to a collection (`--collection posts`) or a Single (`--sin
 
 Where one document stands in review: an entry by its ID and `--collection`, or a Single by `--single`. Each part (a language, or the part every language shares) has its stage, who it waits for and the steps you may take. A language you may not read the document in is left out. With `--json`, each part also has its `revision`, its `version` and its last move.
 
-## `workflows waiting list`
+## `workflows waiting`
 
-What waits for you, oldest first: the parts assigned to you or your role, and those waiting for anyone who may take their stage's step, where you may. `nextly workflows waiting` is a shorter way to type it, with the same flags.
+What waits for you, oldest first: the parts assigned to you or your role, and those waiting for anyone who may take their stage's step, where you may.
 
 | Flag               | Meaning                                     |
 | ------------------ | ------------------------------------------- |

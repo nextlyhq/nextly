@@ -254,7 +254,6 @@ const READS = [
   "workflows get",
   "workflows status",
   "workflows waiting",
-  "workflows waiting list",
 ];
 
 describe("--dry-run and --apply by what a command does", () => {

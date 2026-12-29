@@ -64,17 +64,13 @@ interface LastingForm {
 }
 
 /**
- * The lasting forms the command list keeps. `nextly types` and `nextly workflows waiting` are
- * each their group's own name: typed alone, the group runs the command they stand for.
+ * The lasting forms the command list keeps. `nextly types` is its group's own name: typed alone,
+ * the group runs `types generate`.
  */
 export const LASTING_FORMS: readonly LastingForm[] = Object.freeze([
   { words: ["add"], target: ["plugins", "add"] },
   { words: ["sync"], target: ["db", "sync"] },
   { words: ["types"], target: ["types", "generate"] },
-  {
-    words: ["workflows", "waiting"],
-    target: ["workflows", "waiting", "list"],
-  },
 ]);
 
 /** Whether two lists of command words are the same words in the same order. */
@@ -128,17 +124,6 @@ function placeOldName<Op extends AliasedOperation>(
   return undefined;
 }
 
-/** The groups that run an operation when typed alone. */
-const runTypedAlone = new WeakSet<Command>();
-
-/**
- * Whether `command` is a group that runs an operation when typed alone: a word after it can only
- * be one of its subcommands, though it declares an argument, whose parser refuses any other word.
- */
-export function runsWhenTypedAlone(command: Command): boolean {
-  return runTypedAlone.has(command);
-}
-
 /**
  * Makes `group`, which runs an operation when typed alone, refuse a word that names none of its
  * subcommands as Commander refuses an unknown command: the same message and nearest suggestion,
@@ -148,7 +133,6 @@ export function runsWhenTypedAlone(command: Command): boolean {
  * matched before arguments are read, so it never reaches the parser.
  */
 function refuseUnknownWords(group: Command): void {
-  runTypedAlone.add(group);
   group.addArgument(
     new Argument("[command]", "one of the commands below").argParser(
       (word: string) => {
@@ -171,32 +155,6 @@ function refuseUnknownWords(group: Command): void {
 }
 
 /**
- * Hands the options typed under `group`, which runs an operation when typed alone, to the
- * subcommand chosen. Commander gives an option both take to the group wherever it is typed, so
- * without this `waiting list --limit 5` would list as if no limit was given. One the subcommand
- * does not take is refused as Commander refuses an unknown option.
- */
-function handOptionsOn(group: Command): void {
-  group.hook("preSubcommand", (_group, subcommand) => {
-    for (const option of group.options) {
-      const name = option.attributeName();
-      if (group.getOptionValueSource(name) !== "cli") continue;
-      if (!subcommand.options.some(each => each.flags === option.flags)) {
-        subcommand.error(
-          `error: unknown option '${option.long ?? option.flags}'`,
-          { code: "commander.unknownOption", exitCode: 1 }
-        );
-      }
-      subcommand.setOptionValueWithSource(
-        name,
-        group.getOptionValue(name),
-        "cli"
-      );
-    }
-  });
-}
-
-/**
  * Makes one lasting form, where the operation it stands for is on the list, or says whose word it
  * would take. A form that is its operation's own group (`nextly types`) runs the operation when
  * the group is typed alone.
@@ -208,18 +166,12 @@ function placeLastingForm<Op extends AliasedOperation>(
   tree: CommandTree<Op>
 ): string | undefined {
   const operation = operations.find(op => sameWords(op.command, form.target));
-  const word = form.words.at(-1);
+  const [word] = form.words;
   if (operation === undefined || word === undefined) return undefined;
   const description = `Same as ${typed(form.target)}: ${operation.summary}`;
-  const parent = form.words
-    .slice(0, -1)
-    .reduce(
-      (at, group) => tree.childNamed(at, group) ?? at.command(group),
-      program
-    );
-  const holder = tree.childNamed(parent, word);
+  const holder = tree.childNamed(program, word);
   if (holder === undefined) {
-    tree.declare(parent.command(word), operation, { description });
+    tree.declare(program.command(word), operation, { description });
     return undefined;
   }
   // Only a group the builder made, found by its own name, takes the action: a command registered
@@ -231,7 +183,6 @@ function placeLastingForm<Op extends AliasedOperation>(
   ) {
     tree.declare(holder, operation, { description });
     refuseUnknownWords(holder);
-    handOptionsOn(holder);
     return undefined;
   }
   return `The lasting form ${typed(form.words)} of ${typed(form.target)} is already answered by "${tree.pathOf(holder)}"`;

@@ -35,7 +35,7 @@ describe("the operations an agent can be served", () => {
         "content.list",
         "workflows.get",
         "workflows.status",
-        "workflows.waiting.list",
+        "workflows.waiting",
       ])
     );
     expect(marked.filter(op => UNCHECKED.includes(op))).toEqual([]);

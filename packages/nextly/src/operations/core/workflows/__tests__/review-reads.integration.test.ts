@@ -1,5 +1,5 @@
 /**
- * `workflows.get`, `workflows.status` and `workflows.waiting.list` on a site with a database,
+ * `workflows.get`, `workflows.status` and `workflows.waiting` on a site with a database,
  * through each door.
  *
  * - each answers what `nextly.workflows` answers the same caller, with every time as text;
@@ -79,10 +79,7 @@ interface Reader {
   readonly site: SiteHandles;
 }
 
-type OperationId =
-  | "workflows.get"
-  | "workflows.status"
-  | "workflows.waiting.list";
+type OperationId = "workflows.get" | "workflows.status" | "workflows.waiting";
 
 /** What a run that ended well answered, or the test fails naming how it ended. */
 function answered<T>(outcome: OperationRunOutcome): T {
@@ -390,7 +387,7 @@ describe.each(getConfiguredTestDialects())(
               collection: "pages",
               id: ids.oldest,
             });
-            await run(who, "workflows.waiting.list");
+            await run(who, "workflows.waiting");
           } finally {
             recorder.uninstall();
           }
@@ -405,7 +402,7 @@ describe.each(getConfiguredTestDialects())(
         const rae = await as("rae");
         const page = async (input: Record<string, unknown>) =>
           answered<WaitingListOutput>(
-            await run(rae, "workflows.waiting.list", input)
+            await run(rae, "workflows.waiting", input)
           );
         const whole = await page({});
         const documents = [
@@ -458,7 +455,7 @@ describe.each(getConfiguredTestDialects())(
 
       it("lists nothing for someone nothing waits for", async () => {
         const read = answered<WaitingListOutput>(
-          await run(await as("nia"), "workflows.waiting.list")
+          await run(await as("nia"), "workflows.waiting")
         );
         expect(read).toEqual({
           items: [],
@@ -480,8 +477,7 @@ describe.each(getConfiguredTestDialects())(
           true
         );
         expect(
-          answered<WaitingListOutput>(await run(key, "workflows.waiting.list"))
-            .items
+          answered<WaitingListOutput>(await run(key, "workflows.waiting")).items
         ).toEqual([]);
 
         // What its owner reads and it does not, answered as a name nothing has.
@@ -513,12 +509,12 @@ describe.each(getConfiguredTestDialects())(
         ],
         [
           "a cursor this list did not give",
-          "workflows.waiting.list",
+          "workflows.waiting",
           { after: "eyJvIjoxfQ" },
         ],
         [
           "who to ask as",
-          "workflows.waiting.list",
+          "workflows.waiting",
           { user: { id: "rae" }, overrideAccess: true },
         ],
       ] as const)(
