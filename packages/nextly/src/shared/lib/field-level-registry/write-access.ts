@@ -12,6 +12,7 @@ import { immutableSystemColumnNames } from "../../../lib/system-columns";
 import { detachData } from "../detach";
 import { pairRowsById, storedIndexOf } from "../row-pairing";
 import { ruleEntryAfterWrite } from "../rule-documents";
+import { sameStoredValue } from "../same-stored-value";
 
 import {
   type CallerGrants,
@@ -74,7 +75,7 @@ async function applyWriteAccessRec(
     const left = await applyNestedWriteAccess(
       data[name],
       entry.fields,
-      level,
+      { ...level, refused: path => level.refused?.(`${name}.${path}`) },
       level.stored?.[name]
     );
     if (left !== undefined) rows[name] = left;
@@ -88,7 +89,10 @@ async function applyWriteAccessRec(
   const sent = detachData({ ...data, ...rows });
   const judged = (name: string) => name in data || removesStored(level, name);
   const denied = await refusedUntilSettled(fns, level, { sent, judged });
-  for (const name of denied) delete data[name];
+  for (const name of denied) {
+    if (changesStored(level, name, sent)) level.refused?.(name);
+    delete data[name];
+  }
   return denied.size > 0 || rowsChanged
     ? levelAsWritten({ ...level, asStored: undefined }, sent, denied)
     : undefined;
@@ -103,6 +107,26 @@ interface WriteLevel {
   stored?: Record<string, unknown>;
   /** Whether the level is written field by field over `stored`, as an entry is; a nested row is written whole. */
   fieldByField: boolean;
+  /** Told each field a rule refuses that the write sends another value for, by its path from this level. */
+  refused?: (path: string) => void;
+}
+
+/**
+ * Whether a refused field is one the write sends to change. A row is written whole, so it names each
+ * field in it: one sent as the row holds it, or left out, changes nothing. An entry's own field is
+ * named to be written. `sent` holds each container as its own rules leave it, whose refusals are
+ * told by themselves.
+ */
+function changesStored(
+  level: WriteLevel,
+  name: string,
+  sent: Record<string, unknown>
+): boolean {
+  if (!(name in sent)) return false;
+  return (
+    level.fieldByField ||
+    !sameStoredValue(level.stored?.[name], sent[name], "json")
+  );
 }
 
 /**
@@ -164,6 +188,7 @@ async function applyNestedWriteAccess(
         ctx: level.ctx,
         stored: storedRows[at],
         fieldByField: false,
+        refused: level.refused,
       })
     );
   }
@@ -238,13 +263,8 @@ function parsedContainer(value: unknown): unknown {
   }
 }
 
-/**
- * Enforce field-level write access: fields the caller may not create or
- * update are stripped from the payload (silent, Payload-parity), never an
- * error. Applies at every depth (group/repeater nesting). `overrideAccess`
- * (trusted server context) bypasses entirely.
- */
-export async function applyFieldWriteAccess(opts: {
+/** What a write is judged by its field rules with. */
+interface FieldWriteAccessInput {
   kind: EntityKind;
   slug: string;
   data: Record<string, unknown>;
@@ -287,7 +307,30 @@ export async function applyFieldWriteAccess(opts: {
    * field by field over `entry`, as an entry is.
    */
   entryWrittenWhole?: boolean;
-}): Promise<void> {
+}
+
+/**
+ * Enforce field-level write access: fields the caller may not create or
+ * update are stripped from the payload (silent, Payload-parity), never an
+ * error. Applies at every depth (group/repeater nesting). `overrideAccess`
+ * (trusted server context) bypasses entirely.
+ */
+export async function applyFieldWriteAccess(
+  opts: FieldWriteAccessInput
+): Promise<void> {
+  await fieldWritesRefused(opts);
+}
+
+/**
+ * {@link applyFieldWriteAccess}, answering what it refused: each field, at any
+ * depth, the write sends another value for than it leaves there, by its path
+ * through named fields (`items.price` for one in a list's rows). A field
+ * inside a group or a list sent as it is stored, or left out, is none.
+ */
+export async function fieldWritesRefused(
+  opts: FieldWriteAccessInput
+): Promise<ReadonlySet<string>> {
+  const refused = new Set<string>();
   // Bypass for a caller that has SAID it is trusted, and only that. The read
   // side gates on the same single condition, and the two must agree: a rule
   // that strips a field from an authenticated writer but not from an
@@ -303,9 +346,9 @@ export async function applyFieldWriteAccess(opts: {
   // An internal writer that needs to set a protected field says so with
   // `overrideAccess: true`; that is a deliberate line in the caller rather
   // than a property of having no session.
-  if (opts.overrideAccess) return;
+  if (opts.overrideAccess) return refused;
   const fns = getFieldFunctions(opts.kind, opts.slug);
-  if (!fns) return;
+  if (!fns) return refused;
   await applyWriteAccessRec(opts.data, fns, {
     operation: opts.operation,
     ctx: {
@@ -328,7 +371,9 @@ export async function applyFieldWriteAccess(opts: {
     asStored: asStoredFor(opts.kind, opts.id),
     stored: opts.entry,
     fieldByField: opts.entryWrittenWhole !== true,
+    refused: path => refused.add(path),
   });
+  return refused;
 }
 
 /**

@@ -24,9 +24,14 @@
  *   keeping the document's status asks nothing more, as the update does;
  * - for each field named, the field's own update rule, which an update
  *   applies by leaving out a field the person may not set: a field it would
- *   leave out answers no. The rules are run over the body the write would
- *   send, as the update runs them over its own: the values `data` gives, the
- *   status the check names, and `null` for a field named only in `fields`,
+ *   leave out answers no, and so does a group or a list in which the body
+ *   sends one another value than is stored there, at any depth. Such a field
+ *   sent as it is stored, or left out of its group, changes nothing and
+ *   answers yes. A field group's own fields are not judged here
+ *   (`fieldPartsHaveEditRules` says whether they have rules). The rules are
+ *   run over the body the write would send, as the update runs them over its
+ *   own: the values `data` gives, the status the check names, and `null` for
+ *   a field named only in `fields`,
  *   laid over the document as it is stored in the write's language, as the
  *   update lays its body over it. A rule reading `data` therefore judges what
  *   it will judge on the write when the check gives the write's values, a
@@ -57,7 +62,7 @@ import {
 } from "../domains/singles/services/single-document-access";
 import { NextlyError } from "../errors";
 import type { CollectionsHandler } from "../services/collections-handler";
-import { applyFieldWriteAccess } from "../shared/lib/field-level-registry";
+import { fieldWritesRefused } from "../shared/lib/field-level-registry";
 
 import type { PluginRouteIdentity } from "./routes/route-types";
 
@@ -211,10 +216,10 @@ function checkedDocument(asked: {
 }
 
 /**
- * Whether every field named survives the field update rules an update
- * applies: the same pass the write runs, as the person, over the body the
- * write would send (see the module docblock). The body is copied first, since
- * the pass removes what it refuses from the object it is handed.
+ * Whether the field update rules an update applies refuse nothing of what is
+ * named, at any depth: the same pass the write runs, as the person, over the
+ * body the write would send (see the module docblock). The body is copied
+ * first, since the pass removes what it refuses from the object it is handed.
  */
 async function fieldsKept(
   identity: PluginRouteIdentity,
@@ -233,6 +238,7 @@ async function fieldsKept(
   const sent = write.data ?? {};
   const fields = [...new Set([...write.fields, ...Object.keys(sent)])];
   if (fields.length === 0) return true;
+  const named = new Set(fields);
   const data: Record<string, unknown> = {
     ...Object.fromEntries(fields.map(field => [field, null])),
     ...structuredClone(sent),
@@ -242,7 +248,7 @@ async function fieldsKept(
   // The document as stored in the write's language, which the update reads
   // its body over, so the rules here read the same document it will.
   const entry = await storedForWriteRules(document, asked.locale);
-  await applyFieldWriteAccess({
+  const refused = await fieldWritesRefused({
     kind: document.kind,
     slug: document.slug,
     data,
@@ -254,7 +260,7 @@ async function fieldsKept(
     ...(asked.id === undefined ? {} : { id: asked.id }),
     ...(entry === null ? {} : { entry }),
   });
-  return fields.every(field => Object.hasOwn(data, field));
+  return ![...refused].some(path => named.has(path.split(".")[0] ?? path));
 }
 
 const IDENTITY_REFUSAL =
