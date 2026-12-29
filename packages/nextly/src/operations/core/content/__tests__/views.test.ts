@@ -10,6 +10,7 @@ import { z } from "zod";
 
 import { commandInput } from "../../../../cli/render/input-flags";
 import { addOperationCommands } from "../../../../cli/render/build";
+import { CORE_GROUP_SINGULARS } from "../../../../cli/render/names";
 import {
   defineCollection,
   defineSingle,
@@ -277,6 +278,90 @@ describe("a collection's own command", () => {
       inputOf("posts", "list", "--collection", "pages")
     ).rejects.toMatchObject({ code: "commander.unknownOption" });
   });
+
+  /** The program of `entities`' commands beside core's reads, and what `nextly <words>` reads. */
+  function programOf(
+    entities: readonly { kind: "collection" | "single"; slug: string }[]
+  ) {
+    const program = new Command("nextly").exitOverride().configureOutput({
+      writeErr: () => {},
+    });
+    const seen: unknown[] = [];
+    addOperationCommands(
+      program,
+      [
+        ...CONTENT_OPERATIONS,
+        ...contentViews(
+          entities.map(each => ({ ...each, fields: [], drafts: false })),
+          CONTENT_OPERATIONS,
+          takenNouns(CORE_OPERATIONS)
+        ),
+      ],
+      () =>
+        Promise.resolve((_operation, command) => {
+          seen.push(commandInput(command));
+        })
+    );
+    const read = async (...words: string[]) => {
+      await program.parseAsync(["node", "nextly", ...words]);
+      return seen.pop();
+    };
+    return { program, read };
+  }
+
+  const collection = (slug: string) => ({ kind: "collection" as const, slug });
+  const single = (slug: string) => ({ kind: "single" as const, slug });
+
+  it.each([
+    ["before", [collection("events"), collection("event")]],
+    ["after", [collection("event"), collection("events")]],
+  ])(
+    "is each collection's own where one is declared %s the other's singular",
+    async (_order, entities) => {
+      const { read } = programOf(entities);
+      for (const slug of ["events", "event"]) {
+        expect(await read("content", slug, "list")).toEqual({
+          collection: slug,
+        });
+        expect(await read("content", slug, "get", "7")).toEqual({
+          collection: slug,
+          id: "7",
+        });
+      }
+    }
+  );
+
+  it("is the Single's own beside a collection of its plural", async () => {
+    const { read } = programOf([collection("events"), single("event")]);
+    expect(await read("content", "event", "get")).toEqual({ single: "event" });
+    expect(await read("content", "events", "get", "7")).toEqual({
+      collection: "events",
+      id: "7",
+    });
+  });
+
+  // From the table itself, so a pair core adds is held too.
+  it.each(Object.entries(CORE_GROUP_SINGULARS))(
+    "is under %s alone, never its singular %s, which another may be called",
+    async (plural, singular) => {
+      const alone = programOf([collection(plural)]);
+      const group = alone.program.commands
+        .find(each => each.name() === "content")
+        ?.commands.find(each => each.name() === plural);
+      expect(group?.aliases()).toEqual([]);
+      await expect(
+        alone.read("content", singular, "list")
+      ).rejects.toMatchObject({ code: "commander.unknownCommand" });
+
+      const both = programOf([collection(plural), collection(singular)]);
+      expect(await both.read("content", singular, "list")).toEqual({
+        collection: singular,
+      });
+      expect(await both.read("content", plural, "list")).toEqual({
+        collection: plural,
+      });
+    }
+  );
 
   it("is reached under content whatever the collection is called", async () => {
     const program = new Command("nextly").exitOverride();
