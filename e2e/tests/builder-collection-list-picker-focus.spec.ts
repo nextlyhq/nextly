@@ -21,6 +21,7 @@ import { expect, type Locator, type Page } from "@playwright/test";
 
 import { canvasRoot, selection } from "./canvas/editor-driver";
 import { gotoAdmin } from "./support/admin";
+import { findSettingField } from "./support/inspector-top";
 import { test } from "./support/test";
 
 const PAGES = "/admin/api/collections/pages/entries";
@@ -114,7 +115,9 @@ async function typingAsTheCollectionsArrive(page: Page): Promise<{
   });
   const list = await addList(page);
   await expect.poll(held.asked, { timeout: 15_000 }).toBe(true);
-  const find = page.getByRole("searchbox", { name: "Find a setting" });
+  // The search row opened from its ⌕, then the field clicked as a person
+  // would before typing.
+  const find = await findSettingField(page);
   await find.click();
   await page.keyboard.type("pad", { delay: 120 });
   const panels = await pressedPanels(page);

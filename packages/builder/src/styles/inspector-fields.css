@@ -1153,17 +1153,30 @@
 }
 
 /*
- * The tab bar, which draws its own edge, so the row adds no line under it.
- * It stays at the top of the panel while a tab
- * scrolls (the block card scrolls away), so the tabs and the panel's options
- * stay in reach and the Style tab's editing bar can stay in view under it.
- * Sticky offsets count from inside the panel's 12px padding, so -0.75rem
- * sets it at the panel's top edge; its own ground hides what scrolls under.
+ * The panel's top, held at the top of the panel while a tab scrolls: the
+ * block's name with the search and its "⋯", the search row while it is open,
+ * and the tabs, so search stays in reach and the Style tab's editing bar can
+ * stay in view under it. Sticky offsets count from inside the panel's 12px
+ * padding, so -0.75rem sets it at the panel's top edge; its own 12px at the
+ * top, drawn back by as much, covers what scrolls under, as its ground does.
+ * Its height is measured into --nx-inspector-head-size, which the editing
+ * bar sticks under.
  */
-.nx-inspector__tabrow {
+.nx-inspector__head {
   position: sticky;
   inset-block-start: -0.75rem;
   z-index: 2;
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  min-width: 0;
+  margin-block-start: -0.75rem;
+  padding-block-start: 0.75rem;
+  background: var(--nx-builder-surface, var(--nx-background));
+}
+
+/* The tab bar, which draws its own edge, so the row adds no line under it. */
+.nx-inspector__tabrow {
   display: flex;
   align-items: stretch;
   gap: 0.25rem;
@@ -1174,30 +1187,6 @@
 .nx-inspector__tabrow > .nx-inspector__tablist {
   flex: 1;
   min-width: 0;
-}
-
-.nx-inspector__options {
-  display: inline-flex;
-  flex: none;
-  align-items: center;
-  justify-content: center;
-  inline-size: var(--nx-builder-control-height);
-  block-size: var(--nx-builder-control-height);
-  padding: 0;
-  border: 0;
-  border-radius: var(--radius-md);
-  background: transparent;
-  color: var(--nx-muted-foreground);
-  cursor: pointer;
-}
-
-.nx-inspector__options:hover {
-  color: var(--nx-foreground);
-}
-
-.nx-inspector__options:focus-visible {
-  outline: 2px solid var(--nx-accent);
-  outline-offset: -2px;
 }
 
 /*

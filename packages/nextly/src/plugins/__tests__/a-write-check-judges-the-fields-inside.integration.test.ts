@@ -53,7 +53,11 @@ const unshown = () => [
     name: "veiled",
     access: { read: notTheEditor, update: notTheEditor },
   }),
-  text({ name: "sealed", hidden: true, access: { update: notTheEditor } }),
+  text({
+    name: "sealed",
+    admin: { hidden: true },
+    access: { update: notTheEditor },
+  }),
   password({ name: "secret", access: { update: notTheEditor } }),
 ];
 const UNSHOWN = { veiled: "stored", sealed: "stored", secret: "stored-pass" };

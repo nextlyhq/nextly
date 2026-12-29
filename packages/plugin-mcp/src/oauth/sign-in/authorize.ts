@@ -40,11 +40,12 @@ export async function authorize(
     return problemPage(400, read.message);
   }
 
-  const state = await connectState(ctx, serving.parts.aiAccess);
-  if (!state.open) return problemPage(403, "AI apps can't connect right now.");
-
   const person = await ctx.auth.currentUser(request);
   if (person === null) {
+    // Nobody is asked to sign in only to be told so. A signed-in person is told
+    // on the consent page, which can also say who may change it.
+    const { open } = await connectState(ctx, serving.parts.aiAccess);
+    if (!open) return problemPage(403, "AI apps can't connect right now.");
     // The request's own address, query and all, so it is read again as it
     // came; the sign-in page returns only to addresses inside the admin.
     const next = new URLSearchParams({ next: `${pathname}${search}` });

@@ -738,7 +738,9 @@ describe("nextly ai setup adds the AI plugin by the same step", () => {
         site.cwd,
         site.env
       );
-      expect(setup.stdout, setup.stdout + setup.stderr).toContain(
+      // Said on the way, so on standard error: standard output is the report's, which a site with
+      // no administrator yet ends without.
+      expect(setup.stderr, setup.stdout + setup.stderr).toContain(
         `${AI} is added.`
       );
       const { scripts } = JSON.parse(

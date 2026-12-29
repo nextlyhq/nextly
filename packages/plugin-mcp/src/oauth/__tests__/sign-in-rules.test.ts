@@ -84,6 +84,27 @@ describe("the addresses of sign-in", () => {
   });
 });
 
+describe("the page a person allows an app on", () => {
+  it("comes with sign-in alone, drawn by itself where nobody may frame it, and is told where the endpoint is", () => {
+    const admin = (parts: Partial<SignInParts>) =>
+      buildMcpPlugin({ enabled: true, path: "/agents" }, parts).contributes
+        ?.admin;
+    expect(admin(everyPart)).toEqual({
+      pages: [
+        {
+          path: "connect",
+          component: "@nextlyhq/plugin-mcp/admin#ConsentPage",
+          section: "none",
+          frame: "solo",
+          forbidsFraming: true,
+        },
+      ],
+      clientConfig: { endpoint: "/agents" },
+    });
+    expect(admin(SHIPPED_SIGN_IN_PARTS)).toBeUndefined();
+  });
+});
+
 describe("the job that forgets apps nobody uses", () => {
   it("comes with sign-in, and runs each night", () => {
     const { jobs, schedules } =
