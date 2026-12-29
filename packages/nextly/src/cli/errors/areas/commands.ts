@@ -8,6 +8,7 @@
  * @module cli/errors/areas/commands
  */
 
+import type { CoreLeftAlone } from "../../../init/core-schema-drift";
 import { CliError } from "../cli-error";
 import { defineCodes } from "../define";
 import { asSentence, deepestMessage } from "../messages";
@@ -332,12 +333,46 @@ export function buildFailed(failures: readonly CliError[]): CliError {
 
 // ── db:sync's core tables ───────────────────────────────────────────────────
 
-/** The existing database's system tables could not be repaired before the sync. */
-export function coreTablesNotReconciled(): CliError {
+/**
+ * An existing database's own Nextly tables are still behind once the sync has tried to bring them
+ * up to date. `notDone` names each table, column and change (`coreElementNames`); `cause` is what
+ * stopped it, where anything did.
+ */
+export function coreTablesNotReconciled(
+  notDone: readonly string[],
+  cause?: unknown
+): CliError {
+  return new CliError(
+    "CORE_TABLES_NOT_RECONCILED",
+    {
+      what: "Nextly's own tables could not be brought up to date, so nothing was synced.",
+      why:
+        asSentence(
+          deepestMessage(cause) ?? "The push made no change for them"
+        ) +
+        (notDone.length > 0 ? ` Not up to date: ${notDone.join("; ")}.` : ""),
+      next: "Fix the cause, then run `nextly db:sync` again.",
+    },
+    cause instanceof Error ? cause : undefined
+  );
+}
+
+/**
+ * A sync left the core tables as they are: the database is stamped staging or production, or may
+ * be, and `left` names what could break a site running an earlier version on it. `notAdded` names
+ * what else is not there yet.
+ */
+export function coreTablesLeftAlone(
+  left: CoreLeftAlone,
+  notAdded: readonly string[]
+): CliError {
   return new CliError("CORE_TABLES_NOT_RECONCILED", {
-    what: "Core tables could not be reconciled.",
-    why: "Creating the system tables this version of Nextly adds failed on the existing database; `--verbose` shows the statement that failed.",
-    next: "Run `nextly migrate` to repair the schema before syncing.",
+    what: "Nextly's own tables were left as they are, so nothing was synced.",
+    why:
+      asSentence(left.because) +
+      ` A site running an earlier version on it could break by: ${left.changes.join("; ")}.` +
+      (notAdded.length > 0 ? ` Not added either: ${notAdded.join("; ")}.` : ""),
+    next: "On a live site's database, run `nextly migrate` with the deploy that brings the new version. On your development database, run `nextly db:sync --production-database`.",
   });
 }
 
