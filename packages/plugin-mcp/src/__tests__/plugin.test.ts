@@ -4,7 +4,10 @@ import { describe, expect, it } from "vitest";
 
 import { iconsTheAdminCannotDraw } from "@nextlyhq/plugin-sdk/testing/admin";
 
-import { mcpPlugin } from "../plugin";
+import { APPS_AUDIT, appsByHandRoutes } from "../oauth/apps-by-hand";
+import { CLIENT_DOCUMENT_LIMIT_RULES } from "../oauth/registry";
+import { buildMcpPlugin, mcpPlugin } from "../plugin";
+import { mcpSchema, mcpSchemaPlugin } from "../schema/definition";
 
 const require = createRequire(import.meta.url);
 const manifest = require("../../package.json") as {
@@ -107,7 +110,43 @@ describe("the plugin is published and inert", () => {
     // decides whether an install answers on the protocol is whether the route
     // exists at all.
     expect(mcpPlugin().contributes).toBeUndefined();
-    expect(mcpPlugin({ enabled: true }).contributes?.routes).toHaveLength(3);
+    // The endpoint's three methods, and nothing beside them.
+    const { contributes } = mcpPlugin({ enabled: true });
+    expect(contributes?.routes?.map(route => route.path)).toEqual([
+      "/mcp",
+      "/mcp",
+      "/mcp",
+    ]);
+  });
+
+  it("asks nothing of a site for AI apps while no sign-in is served", () => {
+    // Over the whole of what the endpoint alone contributes, so a table, a
+    // version to be behind of, an audit kind or a limit added to it fails here.
+    const on = mcpPlugin({ enabled: true });
+    expect(on.schemaVersion).toBeUndefined();
+    expect(Object.keys(on.contributes ?? {})).toEqual(["routes"]);
+    expect(on.init).toBeUndefined();
+    expect(on.capabilities).toBeUndefined();
+  });
+
+  it("brings all that AI apps need together with sign-in, and nothing of it while it is off", () => {
+    // Read from where each part is defined, so one added there and forgotten
+    // in the plugin fails.
+    const on = buildMcpPlugin({ enabled: true }, true);
+    expect(on.schemaVersion).toBe(mcpSchemaPlugin.schemaVersion);
+    expect(on.contributes?.schema).toBe(mcpSchema);
+    expect(on.contributes?.limits).toBe(CLIENT_DOCUMENT_LIMIT_RULES);
+    expect(on.contributes?.audit).toBe(APPS_AUDIT);
+    const places = (routes: { method: string; path: string }[] = []) =>
+      routes.map(({ method, path }) => `${method} ${path}`);
+    expect(places(on.contributes?.routes)).toEqual([
+      ...places(mcpPlugin({ enabled: true }).contributes?.routes),
+      ...places(appsByHandRoutes("/mcp")),
+    ]);
+
+    const off = buildMcpPlugin({}, true);
+    expect(off.schemaVersion).toBeUndefined();
+    expect(off.contributes).toBeUndefined();
   });
 
   it("reports as disabled through the rule core actually applies", () => {

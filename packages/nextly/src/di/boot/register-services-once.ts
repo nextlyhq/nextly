@@ -806,7 +806,10 @@ export async function registerServicesOnce(
   globalForReg.__nextly_pluginTeardown = await initializePlugins(
     {
       ...transformedConfig,
-      plugins: pluginsToInitialize(transformedConfig.plugins ?? []),
+      plugins:
+        options.startPlugins === false
+          ? []
+          : pluginsToInitialize(transformedConfig.plugins ?? []),
     },
     pluginGrants,
     pluginBootContributions,
