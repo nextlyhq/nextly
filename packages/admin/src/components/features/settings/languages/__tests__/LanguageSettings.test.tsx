@@ -23,7 +23,9 @@ import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { render, screen, waitFor, within } from "@admin/__tests__/utils";
+import { LanguageSettings } from "@admin/components/features/settings/languages/LanguageSettings";
 import { LanguagesContent } from "@admin/pages/dashboard/settings/languages/index";
+import type { LanguageContent } from "@admin/services/languagesApi";
 import type {
   DefaultChangeSummary,
   LanguageList,
@@ -33,6 +35,7 @@ import type {
 const api = vi.hoisted(() => ({
   listLanguages: vi.fn(),
   previewDefaultChange: vi.fn(),
+  readLanguageContent: vi.fn(),
   changeLanguages: vi.fn(),
 }));
 const held = vi.hoisted(() => ({ permissions: new Set<string>() }));
@@ -92,6 +95,16 @@ function summary(
   };
 }
 
+/** How much content each language has, as the server counts it for the reader. */
+const CONTENT: LanguageContent = {
+  languages: [
+    { code: "en", documents: 3 },
+    { code: "es", translated: 2, of: 3 },
+    { code: "ar", translated: 1, of: 3 },
+  ],
+  notCounted: [],
+};
+
 /** An error as `fetcher` raises it from the canonical envelope. */
 function validationError(code: string, message: string): Error {
   return Object.assign(new Error("Validation failed."), {
@@ -104,9 +117,11 @@ function validationError(code: string, message: string): Error {
 async function open(
   list: LanguageList = THREE,
   permissions: readonly string[] = ADMIN,
-  preview: (code: string) => DefaultChangeSummary = code => summary("en", code)
+  preview: (code: string) => DefaultChangeSummary = code => summary("en", code),
+  content: () => Promise<LanguageContent> = () => Promise.resolve(CONTENT)
 ) {
   held.permissions = new Set(permissions);
+  api.readLanguageContent.mockImplementation(content);
   api.listLanguages.mockResolvedValue(list);
   api.previewDefaultChange.mockImplementation((code: string) =>
     Promise.resolve(preview(code))
@@ -157,24 +172,27 @@ describe("Settings › Languages", () => {
   it("lists each language with its code, writing direction, fallback and how much content it has", async () => {
     await open();
 
-    // The counts are what making the current default the default touches.
+    // The content is the server's count for this reader: the default's
+    // documents, every other language how many of them it is translated in.
     await waitFor(() =>
-      expect(within(row("Spanish")).getByText("12 items")).toBeInTheDocument()
+      expect(
+        within(row("Spanish")).getByText("2 of 3 translated")
+      ).toBeInTheDocument()
     );
-    expect(api.previewDefaultChange).toHaveBeenCalledWith("en");
+    expect(api.readLanguageContent).toHaveBeenCalled();
 
     const english = within(row("English"));
     expect(english.getByText("en")).toBeInTheDocument();
     expect(english.getByText("Default")).toBeInTheDocument();
     expect(english.getByText("Left to right")).toBeInTheDocument();
     expect(english.getByText("None")).toBeInTheDocument();
-    expect(english.getByText("40 items")).toBeInTheDocument();
+    expect(english.getByText("3 documents")).toBeInTheDocument();
 
     const arabic = within(row("Arabic"));
     expect(arabic.getByText("ar")).toBeInTheDocument();
     expect(arabic.getByText("Right to left")).toBeInTheDocument();
     expect(arabic.getByText("English")).toBeInTheDocument();
-    expect(arabic.getByText("1 item")).toBeInTheDocument();
+    expect(arabic.getByText("1 of 3 translated")).toBeInTheDocument();
     expect(within(row("Spanish")).queryByText("Default")).toBeNull();
   });
 
@@ -210,6 +228,18 @@ describe("Settings › Languages", () => {
       within(row("Arabic")).getByText("Right to left")
     ).toBeInTheDocument();
     expect(within(row("Spanish")).getByText("English")).toBeInTheDocument();
+    // How much content each has, counted for this reader as on an unlocked list.
+    await waitFor(() =>
+      expect(
+        within(row("English")).getByText("3 documents")
+      ).toBeInTheDocument()
+    );
+    expect(
+      within(row("Spanish")).getByText("2 of 3 translated")
+    ).toBeInTheDocument();
+    expect(
+      within(row("Arabic")).getByText("1 of 3 translated")
+    ).toBeInTheDocument();
     // Nothing is offered to change them.
     expect(screen.queryAllByRole("button")).toEqual([]);
   });
@@ -308,9 +338,12 @@ describe("Settings › Languages", () => {
   });
 
   it("confirms a remove, saying what readers and editors lose and that the content is kept", async () => {
-    await open();
+    const queryClient = await open();
+    // The stored count the dialog names is what making the default the default touches.
     await waitFor(() =>
-      expect(within(row("Spanish")).getByText("12 items")).toBeInTheDocument()
+      expect(
+        queryClient.getQueryData(["languages", "default-preview", "en"])
+      ).toBeDefined()
     );
     const user = await choose("Spanish", "Remove…");
 
@@ -660,19 +693,98 @@ describe("Settings › Languages", () => {
     );
   });
 
-  it("counts a language the server lists no translations for as holding none", async () => {
+  it("counts a removed language the server lists no translations for as holding none", async () => {
     // The server's summary names only the languages that hold translation
     // rows; on a site with no translated content it names none at all.
-    await open(THREE, ADMIN, code => ({
-      ...summary("en", code),
-      translationsPerLanguage: { en: 3 },
-    }));
-
-    await waitFor(() =>
-      expect(within(row("English")).getByText("3 items")).toBeInTheDocument()
+    await open(
+      {
+        lockedByConfig: false,
+        languages: [ENGLISH, language("fr", "French", 1, { active: false })],
+      },
+      ADMIN,
+      code => ({
+        ...summary("en", code),
+        translationsPerLanguage: { en: 3 },
+      })
     );
-    expect(within(row("Spanish")).getByText("0 items")).toBeInTheDocument();
-    expect(within(row("Arabic")).getByText("0 items")).toBeInTheDocument();
+
+    const removed = screen.getByRole("list", { name: "Removed languages" });
+    await waitFor(() =>
+      expect(within(removed).getByText("0 items")).toBeInTheDocument()
+    );
+  });
+
+  it("says a language could not be counted, in words, where a read behind it failed", async () => {
+    await open(THREE, READER, undefined, () =>
+      Promise.resolve({
+        languages: [
+          { code: "en", documents: 3 },
+          { code: "ar", translated: 1, of: 3 },
+        ],
+        notCounted: ["es"],
+      })
+    );
+
+    const spanish = await within(row("Spanish")).findByText("Not counted");
+    // Muted, and said in words rather than by its color alone.
+    expect(spanish).toHaveClass("text-muted-foreground");
+    expect(within(row("Spanish")).queryByText(/translated/)).toBeNull();
+    expect(
+      within(row("Arabic")).getByText("1 of 3 translated")
+    ).toBeInTheDocument();
+  });
+
+  it("says every language could not be counted when the count could not be read", async () => {
+    await open(THREE, READER, undefined, () =>
+      Promise.reject(new Error("Server error"))
+    );
+
+    expect(
+      await within(row("English")).findByText("Not counted")
+    ).toBeInTheDocument();
+    expect(within(row("Arabic")).getByText("Not counted")).toBeInTheDocument();
+  });
+
+  it.each([
+    ["an unlocked", false],
+    ["a locked", true],
+  ])(
+    'says there is nothing to translate yet on %s list with no documents, not "0 of 0"',
+    async (_list, lockedByConfig) => {
+      await open({ ...THREE, lockedByConfig }, READER, undefined, () =>
+        Promise.resolve({
+          languages: [
+            { code: "en", documents: 0 },
+            { code: "ar", translated: 0, of: 0 },
+          ],
+          // A language that could not be counted still says so: nothing is known of it.
+          notCounted: ["es"],
+        })
+      );
+
+      expect(
+        await within(row("Arabic")).findByText("Nothing to translate yet")
+      ).toBeInTheDocument();
+      expect(within(row("Arabic")).queryByText(/of 0/)).toBeNull();
+      expect(
+        within(row("English")).getByText("0 documents")
+      ).toBeInTheDocument();
+      expect(
+        within(row("Spanish")).getByText("Not counted")
+      ).toBeInTheDocument();
+      expect(within(row("Spanish")).queryByText(/Nothing/)).toBeNull();
+    }
+  );
+
+  it("draws no Content fact while the counts are being read", async () => {
+    const reading = deferred<LanguageContent>();
+    await open(THREE, READER, undefined, () => reading.promise);
+
+    expect(within(row("Spanish")).queryByText("Content")).toBeNull();
+    reading.resolve(CONTENT);
+    expect(
+      await within(row("Spanish")).findByText("2 of 3 translated")
+    ).toBeInTheDocument();
   });
 
   it("reads correctly on a site with one language: the page is where a second is added", async () => {
@@ -725,5 +837,60 @@ describe("Settings › Languages", () => {
         fallback: ["es"],
       })
     );
+  });
+  it("draws nothing for the translation settings while none exists: no heading, no card, no link", async () => {
+    await open();
+    await within(row("Spanish")).findByText("2 of 3 translated");
+
+    expect(
+      screen.queryByRole("region", { name: "Translation settings" })
+    ).toBeNull();
+    expect(
+      screen.queryByText(/AI translation|Glossary|Style|coming soon/i)
+    ).toBeNull();
+    expect(screen.queryAllByRole("link")).toEqual([]);
+  });
+
+  it("links to a translation setting once one exists, as the board draws it", async () => {
+    held.permissions = new Set(READER);
+    api.readLanguageContent.mockResolvedValue(CONTENT);
+    api.previewDefaultChange.mockResolvedValue(summary("en", "en"));
+    render(
+      <LanguageSettings
+        list={THREE}
+        translationSettings={[
+          {
+            id: "ai-provider",
+            title: "AI translation",
+            description:
+              "OpenAI, with your own key. Suggestions always wait for review.",
+            state: "Key set",
+            action: { label: "Change", href: "/admin/settings/ai" },
+          },
+        ]}
+      />,
+      {
+        queryClient: new QueryClient({
+          defaultOptions: { queries: { retry: false } },
+        }),
+      }
+    );
+
+    const settings = screen.getByRole("region", {
+      name: "Translation settings",
+    });
+    expect(within(settings).getAllByRole("listitem")).toHaveLength(1);
+    expect(within(settings).getByText("AI translation")).toBeInTheDocument();
+    expect(
+      within(settings).getByText(
+        "OpenAI, with your own key. Suggestions always wait for review."
+      )
+    ).toBeInTheDocument();
+    expect(within(settings).getByText("Key set")).toBeInTheDocument();
+    const link = within(settings).getByRole("link", {
+      name: "Change: AI translation",
+    });
+    expect(link).toHaveAttribute("href", "/admin/settings/ai");
+    expect(link).toHaveTextContent("Change");
   });
 });

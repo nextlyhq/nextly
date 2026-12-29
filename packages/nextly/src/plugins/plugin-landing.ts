@@ -23,7 +23,7 @@ import type { AdminPlacement } from "./admin-placement";
 import { pluginCollectionSlugs } from "./plugin-admin-meta";
 import type { PluginDefinition } from "./plugin-context";
 import { ownPageRegistered } from "./plugin-panel";
-import { pluginAdminSlug } from "./plugin-slug";
+import { pluginAdminSlug, pluginPageAddress } from "./plugin-slug";
 import { renamedSlug, retargetedTo } from "./served-collection-slug";
 
 /** Where a collection's list is, ahead of its slug. */
@@ -171,11 +171,14 @@ const NONE_BY_CHOICE: ResolvedPlace = { place: "none", named: true };
  */
 function linkingItemPlaces(
   plugin: PluginDefinition,
-  page: Pick<PluginAdminPage, "path">,
+  page: Pick<PluginAdminPage, "path" | "forbidsFraming">,
   hostOverride: PluginOverride | undefined
 ): ResolvedPlace[] {
-  const path = page.path.replace(/^\/+/, "");
-  const href = `/admin/plugins/${pluginAdminSlug(plugin.name)}/${path}`;
+  const href = pluginPageAddress(
+    pluginAdminSlug(plugin.name),
+    page.path,
+    page.forbidsFraming
+  );
   const links = (to: string) => (to.split(/[?#]/, 1)[0] ?? "") === href;
   return (plugin.contributes?.admin?.menu ?? []).flatMap(item => {
     const linked =

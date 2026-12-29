@@ -27,6 +27,14 @@ type WithErrorHandlerOptions = {
   onError?: OnErrorHook;
   /** Public message used when wrapping unknown errors. Default: generic. */
   internalErrorMessage?: string;
+  /**
+   * The handler authenticates nothing by the session cookie, on any path it
+   * answers, so the origin of a write made with the session is not asked: a
+   * cookie that comes along carries no authority there, and the handler's own
+   * refusal answers the request. For the command door alone; a handler that
+   * reads the session, or hands the request to one that does, never sets it.
+   */
+  readsNoSession?: true;
 };
 
 const DEFAULT_INTERNAL_MESSAGE = "An unexpected error occurred.";
@@ -98,7 +106,10 @@ export function withErrorHandler<TArgs extends unknown[]>(
           // through the router was asked already; asking again gives the
           // same answer and reads nothing for a request from an accepted
           // origin.
-          const crossSite = await checkSessionWriteOrigin(req);
+          const crossSite =
+            options?.readsNoSession === true
+              ? null
+              : await checkSessionWriteOrigin(req);
           if (crossSite) return crossSite;
           // Pins the request for everything this handler reaches, so a hook
           // several layers down is told about the caller without every layer

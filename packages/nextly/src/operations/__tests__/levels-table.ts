@@ -241,6 +241,44 @@ export const CORE_LEVELS_TABLE: Readonly<Record<string, LevelsRow>> = {
     chatExposed: false,
     personOnly: false,
   },
+  // Read the media library as the person: the list, and one item. On a site's door too.
+  "media.list": {
+    level: "read",
+    raises: [],
+    effects: PLAIN,
+    doors: ["local", "site"],
+    chatExposed: false,
+    personOnly: false,
+  },
+  "media.get": {
+    level: "read",
+    raises: [],
+    effects: PLAIN,
+    doors: ["local", "site"],
+    chatExposed: false,
+    personOnly: false,
+  },
+  // An upload is seen by nobody until it is used, so it is a draft; each run stores another file,
+  // and the stored upload's media event reaches webhooks. It reads a file on the person's disk, so
+  // it runs only on their machine.
+  "media.upload": {
+    level: "draft",
+    raises: [],
+    effects: { ...PLAIN, idempotent: false, outside: true },
+    doors: ["local"],
+    chatExposed: false,
+    personOnly: false,
+  },
+  // Removes the item and its files with no media trash to bring them back, so it is critical; the
+  // stored delete's media event reaches webhooks.
+  "media.delete": {
+    level: "critical",
+    raises: [],
+    effects: { ...PLAIN, destroys: true, outside: true },
+    doors: ["local", "site"],
+    chatExposed: false,
+    personOnly: false,
+  },
   // Read a collection's entries, and one entry or a Single, as the person: on a site's door too,
   // and marked for agents, whose tools they are.
   "content.list": {
@@ -261,6 +299,32 @@ export const CORE_LEVELS_TABLE: Readonly<Record<string, LevelsRow>> = {
   },
   // Says what a collection or a Single is made of, as the person may know it.
   "content.describe": {
+    level: "read",
+    raises: [],
+    effects: PLAIN,
+    doors: ["local", "site", "chat"],
+    chatExposed: true,
+    personOnly: false,
+  },
+  // Read review state as whoever asks, on a site's door too, and marked for agents, whose tools they
+  // are.
+  "workflows.get": {
+    level: "read",
+    raises: [],
+    effects: PLAIN,
+    doors: ["local", "site", "chat"],
+    chatExposed: true,
+    personOnly: false,
+  },
+  "workflows.status": {
+    level: "read",
+    raises: [],
+    effects: PLAIN,
+    doors: ["local", "site", "chat"],
+    chatExposed: true,
+    personOnly: false,
+  },
+  "workflows.waiting": {
     level: "read",
     raises: [],
     effects: PLAIN,

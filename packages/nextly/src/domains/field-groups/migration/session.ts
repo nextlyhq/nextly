@@ -41,6 +41,10 @@ import {
 import { isMissingColumnError } from "../../../database/missing-column";
 import { NextlyError } from "../../../errors/nextly-error";
 import { fieldGroupLockColumnTypes } from "../../../schemas/field-group-lock";
+import {
+  raiseSignal,
+  type RaisedSignal,
+} from "../../../shared/lib/raise-signal";
 import type { Logger } from "../../../shared/types";
 
 /** Dialects the migration runs on. */
@@ -724,7 +728,7 @@ export async function withMigrationSession<T>(
       // The same shape the renewal path uses further up, where an in-flight attempt is settled
       // before the claim is released.
       let pendingAcquisition: Promise<unknown> = Promise.resolve();
-      const releaseLegacyOnSignal = (signal: NodeJS.Signals): void => {
+      const releaseLegacyOnSignal = (signal: RaisedSignal): void => {
         legacyReleasedOnSignal = true;
         // SETTLED, not awaited for success: a claim that REJECTED must not hold up the shutdown,
         // and its rejection is already observed by the caller's own await.
@@ -747,7 +751,7 @@ export async function withMigrationSession<T>(
           // failure, and an unobserved rejection would surface instead of letting the process stop.
           .catch(() => undefined)
           .finally(() => {
-            process.kill(process.pid, signal);
+            raiseSignal(signal);
           });
       };
       const onLegacyInterrupt = (): void => releaseLegacyOnSignal("SIGINT");
@@ -958,7 +962,7 @@ export async function withMigrationSession<T>(
   // deliberately from one a contender took. Both leave the row not-ours at the end and only the
   // second is a failure — an interrupt is an orderly shutdown that already signalled its outcome.
   let releasedOnSignal = false;
-  const releaseOnSignal = (signal: NodeJS.Signals): void => {
+  const releaseOnSignal = (signal: RaisedSignal): void => {
     releasedOnSignal = true;
     // The signal is re-raised whether or not the release succeeded: a pool torn
     // down by the same interrupt is the likely failure, and an unobserved
@@ -968,7 +972,7 @@ export async function withMigrationSession<T>(
     void release(adapter, dialect, claim)
       .catch(() => undefined)
       .finally(() => {
-        process.kill(process.pid, signal);
+        raiseSignal(signal);
       });
   };
   const onInterrupt = (): void => releaseOnSignal("SIGINT");

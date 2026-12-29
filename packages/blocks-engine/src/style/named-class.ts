@@ -325,6 +325,56 @@ export function starredLooksOf(
   return starred;
 }
 
+/** Which blocks one block type's ★ look reaches, as {@link starredLookReach} reads them. */
+export interface StarredLookReach<Block> {
+  /** The block type the look is starred for. */
+  readonly type: string;
+  /** The ★ look. */
+  readonly look: NamedClass;
+  /** The type's looks, by id: a block wearing any of them is left out. */
+  readonly lookIds: ReadonlySet<string>;
+  /** The blocks of the type that wear none of them, in the order given. */
+  readonly reached: readonly Block[];
+}
+
+/**
+ * Which of `blocks` each block type's ★ look reaches, by type in type order: the blocks of its
+ * type that wear none of the type's looks (a block's own look aside), among the classes a
+ * compile writes. A ★ look reaches a block without the block naming it, so a reader asking which
+ * styles a page draws with reads it here.
+ *
+ * The one selection of those blocks, so the compiler writing the ★ rule and a reader of the
+ * styles a page draws with reach the same ones.
+ *
+ * @experimental
+ */
+export function starredLookReach<
+  Block extends { readonly type: string; readonly classes: readonly unknown[] },
+>(
+  written: readonly NamedClass[],
+  blocks: readonly Block[]
+): StarredLookReach<Block>[] {
+  const starred = starredLooksOf(written);
+  const reach: StarredLookReach<Block>[] = [];
+  for (const type of [...starred.keys()].sort()) {
+    const look = starred.get(type) as NamedClass;
+    const lookIds = new Set(
+      written
+        .filter(
+          cls => isLook(cls) && !isDefaultLook(cls) && cls.blockType === type
+        )
+        .map(cls => cls.id)
+    );
+    const reached = blocks.filter(
+      block =>
+        block.type === type &&
+        !block.classes.some(id => typeof id === "string" && lookIds.has(id))
+    );
+    reach.push({ type, look, lookIds, reached });
+  }
+  return reach;
+}
+
 /**
  * Whether this record is a class the engine can use at all.
  *

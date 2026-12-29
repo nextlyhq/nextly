@@ -152,10 +152,13 @@ export function mcpPageOf(page: OperationRunPage): McpPage {
   };
 }
 
-/** The status of the command line's refusals that say more exactly than "you may not" what is wrong. */
+/**
+ * The status of the command line's refusals that say more exactly than "you may not" what is wrong:
+ * that of the code a request is refused with for the same reason.
+ */
 const REFUSAL_STATUS: Readonly<Record<string, number>> = Object.freeze({
-  INPUT_REFUSED: 400,
-  SITE_NOT_SIGNED_IN: 401,
+  INPUT_REFUSED: NEXTLY_ERROR_STATUS.VALIDATION_ERROR,
+  SITE_NOT_SIGNED_IN: NEXTLY_ERROR_STATUS.AUTH_REQUIRED,
 });
 
 /**

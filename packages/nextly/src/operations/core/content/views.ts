@@ -16,6 +16,10 @@
  */
 import { z } from "zod";
 
+import {
+  sensitiveFieldPaths,
+  type SensitiveFieldSource,
+} from "../../../domains/webhooks/sensitive-fields";
 import { permissionSlug } from "../../../schemas/_zod/rbac";
 import { addressableFields } from "../../../shared/addressable-fields";
 import type { OperationDefinition } from "../../definition";
@@ -66,23 +70,23 @@ function contentVerb(operation: OperationDefinition): string | undefined {
   return noun === "content" && rest.length === 0 ? verb : undefined;
 }
 
-/** The names of `entity`'s fields that anyone who reads it is shown, for the option's help. */
+/**
+ * The names of `entity`'s fields that anyone who reads it is shown, for the option's help. Which
+ * are hidden is the reads' own rule, asked of the fields as they are declared: a group without a
+ * name hides what is in it, which its fields alone no longer tell.
+ */
 function shownFields(entity: ContentEntity): string[] {
+  const hidden = new Set(
+    sensitiveFieldPaths(entity.fields as readonly SensitiveFieldSource[])
+  );
   return addressableFields(entity.fields).flatMap(each => {
-    const field = each as {
-      name?: unknown;
-      type?: unknown;
-      hidden?: unknown;
-      admin?: { hidden?: unknown };
-      access?: { read?: unknown };
-    };
-    // One that is hidden, or that a rule may withhold, is not named here.
-    const open =
-      field.type !== "password" &&
-      field.hidden !== true &&
-      field.admin?.hidden !== true &&
-      field.access?.read === undefined;
-    return open && typeof field.name === "string" ? [field.name] : [];
+    const field = each as { name?: unknown; access?: { read?: unknown } };
+    // One that a rule may withhold is not named here either.
+    return typeof field.name === "string" &&
+      !hidden.has(field.name) &&
+      field.access?.read === undefined
+      ? [field.name]
+      : [];
   });
 }
 

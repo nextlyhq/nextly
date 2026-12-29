@@ -55,6 +55,8 @@ export async function recordSingleMediaUsage(
      * nothing, so there is nothing to read again.
      */
     heldDraft?: boolean;
+    /** The languages a rebuild reads field groups in besides (`StoredUsageDeps`). */
+    heldLanguages?: readonly string[];
   }
 ): Promise<void> {
   if (single.heldDraft === true) return;
@@ -84,6 +86,7 @@ export async function recordSingleMediaUsage(
       {
         fieldGroupDataService: deps.fieldGroupDataService,
         locales: storedLanguageCodes(deps.localization),
+        heldLanguages: single.heldLanguages,
         maxParams: deps.adapter.getCapabilities().maxParamsPerQuery,
       },
       // A Single is one document, so it has no entry id of its own.

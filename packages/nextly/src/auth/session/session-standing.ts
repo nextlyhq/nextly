@@ -52,6 +52,10 @@ import { getDialectTables } from "../../database/index";
 import { container } from "../../di/container";
 import { NextlyError } from "../../errors/nextly-error";
 import { awaitBootMigrations } from "../../init/boot-migrations-gate";
+import {
+  adapterForReads,
+  readsRoutedOn,
+} from "../../shared/lib/read-transaction-scope";
 import { serializeOnSqlite } from "../../shared/lib/run-adapter-transaction";
 import { SESSION_EPOCH_CLAIM } from "../jwt/claims";
 
@@ -567,17 +571,34 @@ export async function sessionTokenIsCurrent(
   if (typeof userId !== "string" || userId === "") return false;
   const signed = tokenEpoch(claims);
   if (signed === undefined) return false;
-  const standing = await cacheFor(await standingAdapter()).standing(
-    userId,
-    signed
-  );
+  const standing = await standingNow(userId, signed);
   return standingAdmits(standing, claims, options);
 }
 
 /**
- * Whether the account is active, read through the same cache as a session's
- * standing, so the bound and the local refusal on deactivation are the ones
- * sessions have.
+ * The account's standing for a check at `tokenEpoch`: through the process's
+ * cache, or, while the calling flow's reads run on a transaction it holds (a
+ * plugin's `ctx.db.transaction`), read on that transaction as its other reads
+ * are, and kept out of the cache both ways (`readsRoutedOn`). The cache then
+ * neither answers for what the transaction would read nor keeps what only
+ * the transaction sees, such as a deactivation it may yet roll back; and the
+ * read waits for no second connection, which a pool of one never frees.
+ */
+async function standingNow(
+  userId: string,
+  tokenEpoch: number
+): Promise<SessionStanding | null> {
+  const adapter = await standingAdapter();
+  if (readsRoutedOn(adapter)) {
+    return readSessionStanding(userId, adapterForReads(adapter));
+  }
+  return cacheFor(adapter).standing(userId, tokenEpoch);
+}
+
+/**
+ * Whether the account is active, read as a session's standing is
+ * (`standingNow`), so the bound and the local refusal on deactivation are the
+ * ones sessions have.
  *
  * Asked at epoch zero, which every held answer is at least as new as: only
  * the active flag matters here, and ending an account's sessions, as a new
@@ -585,7 +606,7 @@ export async function sessionTokenIsCurrent(
  * for a session.
  */
 export async function accountIsActive(userId: string): Promise<boolean> {
-  const standing = await cacheFor(await standingAdapter()).standing(userId, 0);
+  const standing = await standingNow(userId, 0);
   return standing?.isActive === true;
 }
 

@@ -7,6 +7,7 @@ import { toDbError } from "../../../../database/errors";
 import { NEXTLY_ERROR_STATUS, NextlyError } from "../../../../errors";
 import { withOriginalError } from "../../../../errors/original-error";
 import type { ValidationPublicData } from "../../../../errors/public-data";
+import { refusedByDatabase } from "../../../../errors/refused-by-database";
 import { recordFlattenedError } from "../../../../hooks/side-effect-warnings";
 import type { SupportedDialect } from "../../../../types/database";
 import type { CollectionServiceResult } from "../collection-types";
@@ -39,8 +40,10 @@ export function asMissingItem<T>(
  * Convert any thrown error into the legacy CollectionServiceResult shape.
  *
  * - NextlyError instances pass through (publicMessage / statusCode preserved).
- * - DbErrors map via NextlyError.fromDatabaseError so driver text never reaches
- *   the wire; status & generic message come from §8.2 mapping.
+ * - What the database refused maps via `refusedByDatabase`, so driver text never
+ *   reaches the wire; status & generic message come from §8.2 mapping. Only
+ *   where nothing was stored: not once the write had committed (`written`), nor
+ *   for a lost connection, which leaves that unknown.
  * - Anything else falls back to the caller-supplied default (status 500 unless
  *   overridden) without leaking error.message in cases the spec disallows it.
  *
@@ -51,7 +54,8 @@ export function asMissingItem<T>(
 export function errorToServiceResult<T = unknown>(
   error: unknown,
   fallback: { statusCode?: number; defaultMessage: string },
-  dialect: SupportedDialect
+  dialect: SupportedDialect,
+  { written = false }: { written?: boolean } = {}
 ): CollectionServiceResult<T> {
   if (NextlyError.is(error)) {
     // Kept for the log before the detail is dropped below. The boundary
@@ -98,20 +102,25 @@ export function errorToServiceResult<T = unknown>(
   // Free helper takes dialect explicitly (no `this`) so callers pass
   // `this.dialect` from BaseService. Normalising raw driver errors first
   // is what keeps unique/fk violations from collapsing to INTERNAL_ERROR.
-  const mapped = NextlyError.fromDatabaseError(toDbError(dialect, error));
+  const refused = refusedByDatabase(error, dialect, { written });
+  const mapped =
+    refused ?? NextlyError.fromDatabaseError(toDbError(dialect, error));
   // The mapping is where a unique or FK violation gains the context that says
   // WHICH constraint; the envelope below drops it, so it is kept here too.
   recordFlattenedError(mapped);
   // Both mapped branches carry the provenance too. A driver failure is the
   // case where the chained cause is worth the most — it is the only place the
   // constraint that actually rejected the write is named.
-  if (mapped.code === "INTERNAL_ERROR") {
+  if (refused === undefined) {
     return withOriginalError(
       {
         success: false,
         statusCode: fallback.statusCode ?? 500,
+        // A failure the database gave a reason for never lends its own text.
         message:
-          error instanceof Error ? error.message : fallback.defaultMessage,
+          error instanceof Error && mapped.code === "INTERNAL_ERROR"
+            ? error.message
+            : fallback.defaultMessage,
         data: null,
       },
       mapped
@@ -120,14 +129,14 @@ export function errorToServiceResult<T = unknown>(
   return withOriginalError(
     {
       success: false,
-      statusCode: mapped.statusCode,
+      statusCode: refused.statusCode,
       // Same passthrough as the NextlyError branch: a unique-violation maps to
       // DUPLICATE here, and the code keeps that distinction across the envelope.
-      code: mapped.code,
-      message: mapped.publicMessage,
+      code: refused.code,
+      message: refused.publicMessage,
       data: null,
     },
-    mapped
+    refused
   );
 }
 

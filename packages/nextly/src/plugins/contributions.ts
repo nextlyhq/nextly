@@ -1197,7 +1197,7 @@ export interface PluginContributions<W extends AnyWidget = AnyWidget> {
    */
   events?: Array<{ name: string; durable?: boolean }>;
   /**
-   * @experimental The plugin's own Inbox kinds, each declared with
+   * @public The plugin's own Inbox kinds, each declared with
    * `defineNoticeKind` from `@nextlyhq/plugin-sdk`: what it is for (`activity`,
    * listed in For you, or `operational`, an alert listed in Alerts), the
    * permission a person must hold to receive it, its default channels, its

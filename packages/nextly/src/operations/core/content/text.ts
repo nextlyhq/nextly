@@ -6,6 +6,8 @@
  * @module operations/core/content/text
  * @experimental
  */
+import { printable } from "../../../cli/render/printable";
+
 import type {
   ContentItem,
   DescribedOutputField,
@@ -21,14 +23,6 @@ const LIST_COLUMNS = [
   "_draft",
   "createdAt",
 ] as const;
-
-/**
- * `value` with each control character (an escape sequence, a newline, DEL or a C1 control) as a
- * space, since one would act on the terminal or split a line.
- */
-function printable(value: string): string {
-  return value.replace(/\p{Cc}/gu, " ");
-}
 
 /** A value's own text: nothing for one that is absent, and JSON for an object or a list. */
 function valueText(value: unknown): string {

@@ -5,9 +5,9 @@
  *
  * Each needs the read permission on what it names, decided at the run path's access step before
  * anything is read, and reads as the person. Each is marked for agents: the MCP adapter serves
- * them as the tools `find_entries`, `get_entry` and `describe_collection`. What they do is loaded when one runs
- * (`./read`); this module loads with the command line, so it imports only what declaring them
- * takes.
+ * them as the tools `find_entries`, `get_entry` and `describe_collection`. What they do is loaded
+ * when one runs (`./read`, `./describe`); this module loads with the command line, so it imports
+ * only what declaring them takes.
  *
  * @module operations/core/content
  * @experimental
@@ -61,6 +61,8 @@ const contentListOperation = defineOperation({
   input: LIST_INPUT,
   output: LIST_OUTPUT,
   level: "read",
+  // Its answer is what people wrote, so a coding tool asks before it runs this.
+  showsSiteData: true,
   effects: READS,
   doors: ["local", "site", "chat"],
   chatExposed: true,
@@ -118,6 +120,8 @@ const contentGetOperation = defineOperation({
   input: GET_INPUT,
   output: CONTENT_ITEM,
   level: "read",
+  // Its answer is what people wrote, so a coding tool asks before it runs this.
+  showsSiteData: true,
   effects: READS,
   doors: ["local", "site", "chat"],
   chatExposed: true,
@@ -163,6 +167,8 @@ const contentDescribeOperation = defineOperation({
   input: DESCRIBE_INPUT,
   output: DESCRIBE_OUTPUT,
   level: "read",
+  // The fields a site made in its admin are part of what it holds.
+  showsSiteData: true,
   effects: READS,
   doors: ["local", "site", "chat"],
   chatExposed: true,

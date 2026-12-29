@@ -21,6 +21,7 @@ import {
   repeater,
   richText,
   text,
+  textarea,
 } from "../../../../config";
 import {
   giveRole,
@@ -180,8 +181,8 @@ const collections = [
     dbName: "cr_long",
     fields: [
       text({ name: "title" }),
-      text({ name: "words" }),
-      text({ name: "rest" }),
+      textarea({ name: "words" }),
+      textarea({ name: "rest" }),
     ],
   }),
   defineCollection({
@@ -204,13 +205,13 @@ const collections = [
     slug: THINNED_LONG,
     dbName: "cr_thinned_long",
     hooks: changesPages(withoutDropped),
-    fields: [text({ name: "title" }), text({ name: "words" })],
+    fields: [text({ name: "title" }), textarea({ name: "words" })],
   }),
   defineCollection({
     slug: TURNED,
     dbName: "cr_turned",
     hooks: changesPages(rows => [...rows].reverse()),
-    fields: [text({ name: "title" }), text({ name: "words" })],
+    fields: [text({ name: "title" }), textarea({ name: "words" })],
   }),
   defineCollection({
     slug: ADDED,
@@ -220,14 +221,14 @@ const collections = [
         ? rows
         : [{ ...rows[0], id: "added", title: "Added" }, ...rows]
     ),
-    fields: [text({ name: "title" }), text({ name: "words" })],
+    fields: [text({ name: "title" }), textarea({ name: "words" })],
   }),
   defineCollection({
     slug: NOTED,
     dbName: "cr_noted",
     fields: [
       text({ name: "title" }),
-      text({ name: "words" }),
+      textarea({ name: "words" }),
       text({ name: "kind" }),
       text({
         name: "note",

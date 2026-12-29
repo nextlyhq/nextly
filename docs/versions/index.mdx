@@ -521,6 +521,9 @@ collection's name.
 A rename started while a migration or another schema change is running is refused at once, with
 nothing changed; try it again once that change ends.
 
+Make the call outside any database transaction of your own. A rename runs in one of its own, and
+inside an open one it is refused with nothing changed.
+
 <Callout type="info">
   Changing the `slug` of a code-first collection or Single in your config is not
   a rename. Nextly cannot tell it from removing one entity and adding another,

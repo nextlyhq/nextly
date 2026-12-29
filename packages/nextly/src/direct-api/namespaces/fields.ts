@@ -52,7 +52,13 @@ export function createFieldsNamespace(ctx: NextlyContext): FieldsNamespace {
           logContext: { reason: "describe-names-no-source" },
         });
       }
-      const { user, authenticatedScope } = callAccess(ctx.defaultConfig, args);
+      // Checked, whatever trust the call or its instance asks for: a trusted
+      // call would be the person's it names, and not the key's of the request
+      // it is made in.
+      const { user, authenticatedScope } = callAccess(ctx.defaultConfig, {
+        ...args,
+        overrideAccess: false,
+      });
       // A key that comes with no user acts for no one: it is no visitor either.
       if (user === undefined && authenticatedScope !== undefined) {
         return { kind: "no-such-source" };
