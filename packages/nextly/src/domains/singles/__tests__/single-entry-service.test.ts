@@ -42,6 +42,7 @@ import {
   jsonField,
   componentFieldDef,
 } from "./single-test-helpers";
+import { grantsNamed } from "../../../auth/__tests__/helpers/grants-named";
 
 // ============================================================
 // Test Fixture
@@ -550,9 +551,22 @@ describe("SingleEntryService", () => {
         publicMessage: "bad component field",
         statusCode: 400,
       });
-      ctx.adapter.transaction.mockRejectedValueOnce(
-        Object.assign(new Error("database error"), { cause: validationError })
+      // The real adapter wraps whatever its transaction callback throws. Wrap
+      // every transaction call so, not only the first: the reads before the
+      // save run on the caller's transaction too (`readBeforeTransaction`),
+      // so the first call is one of them, and the save's own write is the one
+      // that throws here.
+      const runOnAdapter = ctx.adapter.transaction.getMockImplementation()!;
+      ctx.adapter.transaction.mockImplementation(
+        async (...args: Parameters<typeof runOnAdapter>) => {
+          try {
+            return await runOnAdapter(...args);
+          } catch (error) {
+            throw Object.assign(new Error("database error"), { cause: error });
+          }
+        }
       );
+      ctx.adapter.update.mockRejectedValueOnce(validationError);
 
       const result = await ctx.service.update(
         "site-settings",
@@ -1327,6 +1341,7 @@ describe("SingleEntryService", () => {
           authenticatedScope: {
             actorType: "apiKey",
             permissions: ["read-site-settings"],
+            grants: grantsNamed(["read-site-settings"]),
           },
         }
       );

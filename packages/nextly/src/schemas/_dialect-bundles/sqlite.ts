@@ -37,6 +37,7 @@ export {
 } from "../plugin-events/sqlite";
 export { nextlyLimitStore } from "../limit-store/sqlite";
 export { nextlyCacheTagExpiries } from "../cache-tag-expiries/sqlite";
+export { nextlyCacheTagStaleMarks } from "../cache-tag-stale-marks/sqlite";
 export { nextlyCliCredentialsSqlite as nextlyCliCredentials } from "../cli-credentials/sqlite";
 export { nextlyCliSignInRequestsSqlite as nextlyCliSignInRequests } from "../cli-sign-in-requests/sqlite";
 export { nextlyDataRunsSqlite as nextlyDataRuns } from "../data-runs/sqlite";

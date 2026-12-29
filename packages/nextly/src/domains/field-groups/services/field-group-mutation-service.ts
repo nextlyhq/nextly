@@ -25,8 +25,10 @@ import type { DynamicFieldGroupRecord } from "../../../schemas/dynamic-field-gro
 import { STORAGE_FORMAT } from "../../../schemas/storage-format";
 import type { FieldGroupRegistryService } from "../../../services/field-groups/field-group-registry-service";
 import { BaseService } from "../../../shared/base-service";
+import { decimalTextAsNumbers } from "../../../shared/lib/decimal-text";
 import {
   keepDeniedAtStored,
+  type ShapeDefinitions,
   type UnreadValues,
 } from "../../../shared/lib/denied-change";
 import {
@@ -46,6 +48,7 @@ import {
   attachFieldValidators,
   callerAccessGrants,
   getFieldFunctions,
+  hasFieldAccessRule,
   type CallerGrants,
   type VisitorGrantsLoader,
 } from "../../../shared/lib/field-level-registry";
@@ -67,6 +70,8 @@ import { isPlainObject } from "../../../shared/lib/plain-copy";
 import {
   assignRepeaterRowIds,
   reachesRepeaterField,
+  type MalformedRowIds,
+  type RowIdOptions,
 } from "../../../shared/lib/repeater-row-ids";
 import { issuesTheReaderMaySee } from "../../../shared/lib/unreadable-field-issues";
 import type { Logger } from "../../../shared/types";
@@ -102,6 +107,7 @@ import {
 } from "../../i18n/runtime/companion-readiness";
 import { withComponentShapes } from "../../i18n/runtime/component-shapes";
 import { fieldsStoredOnRow } from "../../schema/services/field-column-descriptor";
+import { shapeDefinitionsIn } from "../../versions/draft-save";
 import {
   containedComponentResolver,
   type ComponentFieldResolver,
@@ -270,6 +276,19 @@ export interface SaveComponentDataParams {
   exact?: boolean;
 
   /**
+   * See `assignRepeaterRowIds`'s `malformedIds`: `"keep"` for a write restoring a version, which
+   * writes the row ids the version holds, as the entry's own rows keep theirs, and `"renew"` for a
+   * copy's. A restore's write (`exact`) keeps them too.
+   */
+  malformedIds?: MalformedRowIds;
+
+  /**
+   * See `assignRepeaterRowIds`'s `alsoHeld`: the row ids a held change being published carries, its
+   * instances' included, which the publish writes as the system's own.
+   */
+  heldRowIds?: () => ReadonlySet<string>;
+
+  /**
    * The write of the part every language shares, on its own: each instance's
    * shared values and its structures are stored, and no language's text. A
    * text this write holds, or leaves out, inside a group or a repeater says
@@ -429,6 +448,10 @@ interface WriteScope {
   ) => Promise<Record<string, unknown>[]>;
   /** A restore's write: see {@link SaveComponentDataParams.exact}. */
   exact?: boolean;
+  /** See {@link SaveComponentDataParams.malformedIds}. */
+  malformedIds?: MalformedRowIds;
+  /** See {@link SaveComponentDataParams.heldRowIds}. */
+  heldRowIds?: () => ReadonlySet<string>;
   /** See {@link SaveComponentDataParams.sharedPartAlone}. */
   sharedPartAlone?: boolean;
   /** See {@link SaveComponentDataParams.givenIds}. */
@@ -555,6 +578,20 @@ function judgingOf(
 }
 
 /**
+ * How this write treats a row id no text keeps (`assignRepeaterRowIds`'s options): a restore's
+ * write (`exact`) and a write restoring a version keep every one, a copy renews one, and any other
+ * write refuses one its writer introduced; a publish counts its held change's ids as stored.
+ */
+function rowIdOptionsInScope(): RowIdOptions {
+  const scope = writeScope.getStore();
+  return {
+    malformedIds:
+      scope?.exact === true ? "keep" : (scope?.malformedIds ?? "refuse"),
+    alsoHeld: scope?.heldRowIds,
+  };
+}
+
+/**
  * Refuse, in a restore's write ({@link SaveComponentDataParams.exact}), an
  * instance id that is given but is no UUID: the write keeps only a UUID
  * (`keptInstanceId`) and would store the instance under another id, and each
@@ -664,6 +701,8 @@ function newWriteScope(
     | "locale"
     | "select"
     | "exact"
+    | "malformedIds"
+    | "heldRowIds"
     | "sharedPartAlone"
     | "givenIds"
     | "languageGoesWith"
@@ -777,13 +816,16 @@ async function keepContainersAtStored(
   instance: Record<string, unknown>,
   stored: Record<string, unknown>,
   judge: (data: Record<string, unknown>) => Promise<void>,
-  unread: UnreadValues | undefined
+  unread: UnreadValues | undefined,
+  /** What the schema says of the instance's fields, so each instance in them is told by its field. */
+  definitions: ShapeDefinitions
 ): Promise<void> {
   const { kept } = await keepDeniedAtStored({
     update: instance,
     stored,
     applyRules: judge,
     unread,
+    definitions,
   });
   for (const key of Object.keys(instance)) delete instance[key];
   Object.assign(instance, kept);
@@ -1218,7 +1260,7 @@ export class FieldGroupMutationService extends BaseService {
         // of the same fields, so a scalar JSON document has to be written the
         // same way on both sides or a translation reads back differently from
         // the value it was translated from.
-        out[column] = toJsonColumnValue(value);
+        out[column] = toJsonColumnValue(decimalTextAsNumbers(value, field));
       } else {
         out[column] = value;
       }
@@ -1336,6 +1378,8 @@ export class FieldGroupMutationService extends BaseService {
       locale: params.locale,
       select: (tableName: string, options: SelectOptions) =>
         this.adapter.select<Record<string, unknown>>(tableName, options),
+      malformedIds: params.malformedIds,
+      heldRowIds: params.heldRowIds,
     };
     await writeScope.run(
       newWriteScope(undefined, params.access, connection),
@@ -1554,6 +1598,8 @@ export class FieldGroupMutationService extends BaseService {
       select: (tableName: string, options: SelectOptions) =>
         tx.select<Record<string, unknown>>(tableName, options),
       exact: params.exact === true,
+      malformedIds: params.malformedIds,
+      heldRowIds: params.heldRowIds,
       sharedPartAlone: params.sharedPartAlone === true,
       ...(params.givenIds === undefined ? {} : { givenIds: params.givenIds }),
       languageGoesWith: params.languageGoesWith !== false,
@@ -3445,6 +3491,9 @@ export class FieldGroupMutationService extends BaseService {
         ...(assembledFromStorage ? { assembledFromStorage: true } : {}),
         componentFields: nested,
         fieldGroupRow: true,
+        // Where its decimals are kept as floating-point numbers (SQLite), their bounds are as exact
+        // as those numbers.
+        dialect: this.adapter.dialect,
         // A field type that reads the library judges this instance with the
         // host write's context, as it judges the host's own field.
         ...instanceValidationWrite(write, componentFields),
@@ -3507,10 +3556,15 @@ export class FieldGroupMutationService extends BaseService {
     // with the stored instance's rows on an update and fresh on a create.
     // The instance's own id is not a field and is left as the save path set
     // it.
-    // A restore's write (`exact`) writes what a version holds: never refused for a row id.
-    assignRepeaterRowIds(instance, stored, componentFields, reach, {
-      malformedIds: writeScope.getStore()?.exact === true ? "keep" : "refuse",
-    });
+    // A restore's write (`exact`), and a write restoring a version, write what they hold: never
+    // refused for a row id (`rowIdOptionsInScope`).
+    assignRepeaterRowIds(
+      instance,
+      stored,
+      componentFields,
+      reach,
+      rowIdOptionsInScope()
+    );
     return "written";
   }
 
@@ -3661,6 +3715,20 @@ export class FieldGroupMutationService extends BaseService {
       });
     }
     if (access.overrideAccess) return new Set();
+    // The instance as it is stored, in the write's language. An existing
+    // instance is written key by key, so its rules read `data` as this with
+    // the save laid over it (`applyFieldWriteAccess`'s `entry`): a rule
+    // reading a field the save leaves out reads its stored value. Its
+    // translated values are read whole where an update rule can read them.
+    const whole =
+      mode === "update" && storedId !== undefined
+        ? await this.storedInstance(
+            slug,
+            storedId,
+            componentFields,
+            hasFieldAccessRule("fieldGroup", slug, "update")
+          )
+        : undefined;
     const judge = (data: Record<string, unknown>) =>
       applyFieldWriteAccess({
         kind: "fieldGroup",
@@ -3675,11 +3743,13 @@ export class FieldGroupMutationService extends BaseService {
         // single field group's row is updated whatever id is sent.
         id: mode === "update" ? storedId : undefined,
         grants: access.grants,
+        ...(whole === undefined ? {} : { entry: whole }),
       });
+    // Its containers, from the same read (`storedContainerValues`).
     const stored =
-      mode === "update" && storedId !== undefined
-        ? await this.storedContainerValues(slug, storedId, componentFields)
-        : undefined;
+      whole === undefined
+        ? undefined
+        : storedContainers(whole, componentFields);
     if (!stored || storedId === undefined) {
       await judge(instance);
       return new Set();
@@ -3696,7 +3766,16 @@ export class FieldGroupMutationService extends BaseService {
       access,
       executor: writeScope.getStore()?.executor,
     });
-    await keepContainersAtStored(instance, stored, judge, unread);
+    const nested = await this.nestedComponentsOf(
+      componentFields as FieldConfig[]
+    );
+    await keepContainersAtStored(
+      instance,
+      stored,
+      judge,
+      unread,
+      shapeDefinitionsIn(componentFields, slug => nested?.(slug))
+    );
     // The stored hashes the write may put back, so the hashing pass leaves
     // them as they are: at every depth, as the hashing pass reaches them.
     return storedPasswordValues(
@@ -3732,7 +3811,13 @@ export class FieldGroupMutationService extends BaseService {
   private async storedInstance(
     slug: string,
     instanceId: string,
-    componentFields: readonly FieldConfig[]
+    componentFields: readonly FieldConfig[],
+    /**
+     * Whether every translated value is read, a plain one included, as a
+     * field rule reads them; otherwise only where a container is translated
+     * (`translatedRow`), which is all the restoring of containers reads.
+     */
+    everyTranslated = false
   ): Promise<Record<string, unknown>> {
     const instance = {
       ...storedFieldValues(
@@ -3744,7 +3829,8 @@ export class FieldGroupMutationService extends BaseService {
     const translated = await this.translatedRow(
       slug,
       instanceId,
-      componentFields
+      componentFields,
+      everyTranslated
     );
     if (translated) {
       fillCompanionFields({
@@ -3767,7 +3853,9 @@ export class FieldGroupMutationService extends BaseService {
   private async translatedRow(
     slug: string,
     instanceId: string,
-    componentFields: readonly FieldConfig[]
+    componentFields: readonly FieldConfig[],
+    /** Read though no container is translated, for every translated value. */
+    everyTranslated = false
   ): Promise<
     | {
         row: Record<string, unknown> | undefined;
@@ -3779,6 +3867,7 @@ export class FieldGroupMutationService extends BaseService {
     const scope = writeScope.getStore();
     if (!scope || !this.localization) return undefined;
     if (
+      !everyTranslated &&
       !componentFields.some(field =>
         Array.isArray((field as { fields?: unknown }).fields)
       )
@@ -3987,8 +4076,10 @@ export class FieldGroupMutationService extends BaseService {
         continue;
       }
 
+      // A decimal in a group or a repeater of the row is stored as JSON's number; the row's own
+      // decimal columns keep their text.
       result[columnName] = shouldTreatAsJson(field)
-        ? toJsonColumnValue(value)
+        ? toJsonColumnValue(decimalTextAsNumbers(value, field))
         : value;
     }
 

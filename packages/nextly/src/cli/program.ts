@@ -17,10 +17,12 @@ import {
   setNonInteractive,
 } from "../domains/schema/migrate/can-prompt";
 import { CORE_OPERATIONS } from "../operations/core";
+import { provideUpgradeCommandLine } from "../operations/core/upgrade";
 import type { OperationDefinition } from "../operations/definition";
 import { getCoreVersion } from "../plugins/core-version";
 
 import { registerAddCommand } from "./commands/add.command";
+import { registerAgentsSetupCommand } from "./commands/agents-setup.command";
 import { registerAISetupCommand } from "./commands/ai-setup.command";
 import { registerAIStatusCommand } from "./commands/ai-status.command";
 import { registerAICommand } from "./commands/ai-test.command";
@@ -53,12 +55,13 @@ import { registerMigrateResolveCommand } from "./commands/migrate-resolve.comman
 import { registerMigrateStatusCommand } from "./commands/migrate-status.command";
 import { registerMigrateCommand } from "./commands/migrate.command";
 import { createPermissionsCleanupCommand } from "./commands/permissions-cleanup.command";
+import { registerPlanCommands } from "./commands/plan.command";
 import { registerPluginsCommand } from "./commands/plugins.command";
 import { registerPruneCommand } from "./commands/prune.command";
 import { registerRepairColumnsCommand } from "./commands/repair-columns.command";
 import { registerSetupTokenCommand } from "./commands/setup-token.command";
 import { registerTrashCommand } from "./commands/trash.command";
-import { registerUpgradeCommand } from "./commands/upgrade.command";
+import { loadUpgradeCommandLine } from "./commands/upgrade-command-line";
 import { createUsersCommand } from "./commands/users-create.command";
 import { registerWebhooksPruneCommand } from "./commands/webhooks-prune.command";
 import { registerWhoamiCommand } from "./commands/whoami.command";
@@ -69,6 +72,7 @@ import { addExitCodesHelp } from "./exit-codes";
 import { declareFirstLine, ownLine } from "./first-line";
 import { printFirstLine } from "./first-line-print";
 import { beginLocalOwnerRun } from "./local-owner/setup-only";
+import { enterSetUpProject } from "./project-entry";
 import { addOperationCommands } from "./render/build";
 import { outputModeOf } from "./render/output-mode";
 import { agentDetectedIn, jsonHintFor, promptsOff } from "./render/terminal";
@@ -192,6 +196,9 @@ ${pc.bold("Documentation:")}
   // Then a command for each operation on the list, run through the one run path as the person
   // the command line acts as. The runner loads only when a built command runs.
   const operations = options.operations ?? CORE_OPERATIONS;
+  // `nextly upgrade` is handed its package work here, which a running site's build, reading core's
+  // list too, must never reach.
+  provideUpgradeCommandLine(loadUpgradeCommandLine);
   addOperationCommands(program, operations, () =>
     import("../operations/run/cli").then(runner =>
       runner.operationCommandRunner(operations)
@@ -205,6 +212,9 @@ ${pc.bold("Documentation:")}
   refuseHelpForUnknownCommands(program);
 
   program.hook("preAction", async (thisCommand, actionCommand) => {
+    // A command that works from the root of a set-up project enters it first, so the environment
+    // files read next are the project's (`project-entry.ts`).
+    await enterSetUpProject(thisCommand, actionCommand);
     // First, before anything a command loads: only an action reaches this
     // hook, so `--help`, `--version` and an unknown command never run it.
     await options.beforeAction?.(thisCommand);
@@ -318,9 +328,6 @@ function registerCommands(program: Command): void {
   registerI18nRestoreCommand(program);
   registerI18nConvertZonedDatesCommand(program);
 
-  // Plan B — one-shot bookkeeping consolidation.
-  registerUpgradeCommand(program);
-
   // Reports the code in a project that a change in Nextly affects, changing
   // no file (experimental).
   registerCodemodsCommand(program);
@@ -342,9 +349,15 @@ function registerCommands(program: Command): void {
   // Signing this command line in to a live site, and out (experimental).
   registerLoginCommands(program);
 
+  // Several commands sent to a live site as one plan, approved once (experimental).
+  registerPlanCommands(program);
+
   // The local MCP server a coding tool starts: loads `@nextlyhq/plugin-mcp`'s `./stdio` export
   // from the project (experimental).
   registerMcpCommand(program);
+
+  // Sets up the coding tools in use: each one's MCP file and its permission rules (experimental).
+  registerAgentsSetupCommand(program);
 }
 
 /**

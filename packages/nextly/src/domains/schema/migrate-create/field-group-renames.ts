@@ -35,6 +35,7 @@ import type {
   RecordedEntitySettings,
 } from "./entity-settings";
 import type { RenameDecision } from "./prompt-renames";
+import { pairsSharingAField } from "./rename-pairing";
 
 /** Where each kind's declarations sit in a snapshot's settings record. */
 const RECORD_KEYS: Record<I18nTransitionKind, keyof EntitySettingsRecord> = {
@@ -186,9 +187,7 @@ function refuseOneFieldTwoNames(
   slug: string,
   accepted: readonly RenameCandidate[]
 ): void {
-  const seen = (side: (c: RenameCandidate) => string) =>
-    accepted.some((c, i) => accepted.findIndex(o => side(o) === side(c)) !== i);
-  if (!seen(c => c.fromColumn) && !seen(c => c.toColumn)) return;
+  if (pairsSharingAField(accepted).length === 0) return;
   const pairs = accepted.map(c => `"${c.fromColumn}" → "${c.toColumn}"`);
   const message =
     `The renames accepted for "${slug}" give a field group more than one name ` +

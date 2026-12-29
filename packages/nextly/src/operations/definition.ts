@@ -145,6 +145,23 @@ export interface OperationToolNameAlias {
 }
 
 /**
+ * The flags a command keeps for work it no longer does, and how a run given
+ * one ends: before anything is read, changing nothing, with `refusal`'s error
+ * and exit 1.
+ *
+ * @experimental
+ */
+export interface OperationRetiredFlags {
+  /**
+   * Each flag as a command line declares it: `--force-unlock`, `-f, --force`,
+   * `--target-table-name <name>`.
+   */
+  readonly flags: readonly string[];
+  /** The error the run ends with: what the flag did, and what does that work now. */
+  refusal(this: void): Promise<Error>;
+}
+
+/**
  * What a secret field holds on a dry run, which reads no secret and sends none: a placeholder,
  * never a value anyone gave. A dry-run operation's input schema must accept it in each secret
  * field, which the start-up checks hold, or every dry run of it would be refused.
@@ -632,6 +649,20 @@ export interface OperationDefinition<
   readonly level: RiskLevel;
   /** The cases that raise this run's level above `level`. */
   readonly raise?: readonly OperationRaise<SchemaOutput<In>>[];
+  /**
+   * Whether the answer of an operation that only reads shows what the site
+   * holds: content, media, people, settings, or what another operation's run
+   * answered. `false` where it shows only the project's own files and names
+   * from its schema. A coding tool set up with
+   * `nextly agents setup` runs a read marked `false` without asking its
+   * person, and asks before any other.
+   *
+   * Each of core's reads says which. A plugin's read that leaves it out counts
+   * as one that shows it. Not read on an operation that may write.
+   *
+   * @experimental
+   */
+  readonly showsSiteData?: boolean;
   readonly effects: OperationEffects;
   readonly doors: readonly Door[];
   /**
@@ -705,12 +736,22 @@ export interface OperationDefinition<
    * Fields of the input its command takes as words after its own, in this
    * order: `["name", "url"]` makes `nextly sites add <name> <url>`. Each names
    * a text field of the input, which then takes no flag of its own, and each
-   * word is required. Left out, the command takes its input through flags
-   * alone.
+   * word is required, but the last where the input may leave it out
+   * (`nextly upgrade [version]`). Left out, the command takes its input
+   * through flags alone.
    *
    * @experimental
    */
   readonly positional?: readonly string[];
+  /**
+   * Flags its command took for work it no longer does, still accepted so a run
+   * given one ends saying where that work went rather than as a flag it does
+   * not know. Hidden from help and from the command list, never input, and
+   * taken by no other door. Left out on an operation that has none.
+   *
+   * @experimental
+   */
+  readonly retiredFlags?: OperationRetiredFlags;
   /** At least one. */
   readonly examples: readonly [
     OperationExample<SchemaInput<In>>,

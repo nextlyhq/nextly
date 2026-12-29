@@ -580,3 +580,61 @@ describe("the grants a boot decides", () => {
     ).toBeUndefined();
   });
 });
+
+describe("a setup transformer that throws", () => {
+  /** A plugin whose `setup` throws `error`. */
+  const throwing = (name: string, error: unknown): PluginDefinition => ({
+    name,
+    version: "1.0.0",
+    nextly: ">=0.0.0",
+    setup: () => {
+      throw error;
+    },
+  });
+
+  /** What `resolveBootPlugins` rejected with, whatever it is. */
+  async function rejected(plugin: PluginDefinition): Promise<unknown> {
+    try {
+      await resolveBootPlugins(serviceConfig([plugin], []));
+    } catch (error) {
+      return error;
+    }
+    throw new Error("the boot did not fail");
+  }
+
+  it("keeps a plain error's message as it was, with the plugin's error as its cause", async () => {
+    const thrown = new Error("cannot read the theme");
+    const error = await rejected(throwing("@test/plain-setup", thrown));
+
+    expect(error).not.toBeInstanceOf(NextlyError);
+    expect((error as Error).message).toBe(
+      'Plugin "@test/plain-setup" setup transformer failed: cannot read the theme'
+    );
+    expect((error as Error).cause).toBe(thrown);
+  });
+
+  it("wraps a coded error, its code and log context logged and the error itself its cause", async () => {
+    const thrown = new NextlyError({
+      code: "THEME_MISSING",
+      publicMessage: "An unexpected error occurred.",
+      logMessage: "Add a theme before the plugin starts.",
+      logContext: { theme: "dark" },
+    });
+    const error = await rejected(throwing("@test/coded-setup", thrown));
+
+    expect(error).toBeInstanceOf(NextlyError);
+    const started = error as NextlyError;
+    expect(started.code).toBe("INTERNAL_ERROR");
+    expect(started.publicMessage).toBe("An unexpected error occurred.");
+    expect(started.cause).toBe(thrown);
+    expect(started.logContext).toEqual({
+      reason: "plugin-setup-failed",
+      plugin: "@test/coded-setup",
+      pluginCode: "THEME_MISSING",
+      pluginLogContext: { theme: "dark" },
+    });
+    expect(started.logMessage).toBe(
+      'Plugin "@test/coded-setup" setup transformer failed: Add a theme before the plugin starts.'
+    );
+  });
+});

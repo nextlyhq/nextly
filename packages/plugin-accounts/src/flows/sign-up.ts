@@ -154,6 +154,8 @@ async function createAndMint(
 async function undoSignUp(deps: FlowDeps, accountId: string): Promise<void> {
   await deps.db.transaction(async tx => {
     await deps.core.secrets.voidFor({ subject: accountId }, { tx });
+    // Reported to core alone, never announced: an account whose sign-up is
+    // undone was never one any other plugin could hold data for.
     if (await deleteUnverifiedAccount(tx, accountId))
       await reportAccountDeleted(deps, tx, accountId);
   });

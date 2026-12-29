@@ -125,6 +125,34 @@ export interface PageStructuredDataHints {
   faqSection?: boolean;
 }
 
+/**
+ * @experimental Entries of one collection that one field of a page links to,
+ * by id, and that a provider needs to describe the page.
+ */
+export interface PageRelatedRequest {
+  /**
+   * The page's field holding the links; a dotted path reaches into a group or
+   * a single field group (`credits.author`), never into a list. Its entries
+   * are read only where a visitor may read it.
+   */
+  field: string;
+  collection: string;
+  ids: readonly string[];
+}
+
+/** Entries of one collection, by id. */
+type EntriesById = Readonly<Record<string, Readonly<Record<string, unknown>>>>;
+
+/**
+ * @experimental The entries a provider asked for, by the page's field, then
+ * collection and id, as a visitor reads them. A field no visitor may read is
+ * absent. So is an entry no visitor may read, and one that does not exist: the
+ * two are not told apart.
+ */
+export type PageRelatedEntries = Readonly<
+  Record<string, Readonly<Record<string, EntriesById>>>
+>;
+
 /** @experimental What a resolver is asked about one page. */
 export interface PageMetadataInput {
   /**
@@ -150,6 +178,14 @@ export interface PageMetadataInput {
    * never with its head, which it cannot change.
    */
   readonly structuredDataHints?: PageStructuredDataHints;
+  /**
+   * The entries the resolver's `related` asked for about this page. A field
+   * visitors may not read is absent, and so is an entry they may not read; a
+   * collection nothing could be read of is absent from its field. Absent as a
+   * whole where the resolver has no `related`, or it or the answer made with
+   * these failed.
+   */
+  readonly related?: PageRelatedEntries;
 }
 
 /**
@@ -287,10 +323,19 @@ export type StructuredDataNode = { [key: string]: StructuredDataValue };
  * `resolve` answers one page. `tags` names the cache tags the answer depends on
  * beyond the page's own document, such as the provider's settings, so that a
  * change to them expires every page whose head they decided.
+ *
+ * `related` names the entries the page links to that `resolve` needs, where the
+ * route read only their ids: core reads them as a visitor, at most 100 of a
+ * collection and only through fields a visitor may read, and hands them to
+ * `resolve` as `input.related`, so a change to one refreshes the page. Asked
+ * before `resolve`, and left out by a provider that needs none.
  */
 export interface PageMetadataResolver {
   resolve(
     input: PageMetadataInput
   ): PageMetadataAnswer | Promise<PageMetadataAnswer>;
   tags?(input: PageMetadataInput): readonly string[];
+  related?(
+    input: PageMetadataInput
+  ): readonly PageRelatedRequest[] | Promise<readonly PageRelatedRequest[]>;
 }

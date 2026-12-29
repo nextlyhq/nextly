@@ -218,7 +218,7 @@ type Writer = "refused" | "allowed";
  */
 const CLASSIFIED: Record<"keptByPart" | "keptWhole", Record<Known, number>> = {
   keptByPart: {
-    swappedBackByParts: 128,
+    swappedBackByParts: 120,
     nestedPutBack: 192,
     swappedBackHeld: 0,
   },
@@ -245,6 +245,18 @@ const REFUSED_WITH: Partial<Record<Known, string>> = {
 };
 type Known = keyof typeof KNOWN;
 
+/**
+ * Whether the refused writer's change leaves the stored instance itself, on the instance: the row's
+ * update rule keeps a value the stored instance holds.
+ */
+function keepsStoredInstance(row: Row): boolean {
+  return (
+    row.depth === "on the instance" &&
+    (row.rule === "update" || row.rule === "both") &&
+    row.live === "set"
+  );
+}
+
 /** The known bug the writer's half of the row meets, if any. */
 function knownFailure(
   row: Row,
@@ -252,9 +264,16 @@ function knownFailure(
   keptByPart: boolean
 ): Known | undefined {
   const byParts = row.path === "publish parts";
-  // Refused for every writer, as if more than one language were publishing.
-  if (byParts && row.arrival === "kind swap without ids")
+  // Refused as if more than one language were publishing, for every writer but the refused one
+  // whose swap back lands on a stored instance holding a value its update rule keeps: the field
+  // rules keep that instance as it is, so the publish carries no change to combine, and goes live.
+  if (
+    byParts &&
+    row.arrival === "kind swap without ids" &&
+    !(writer === "refused" && keepsStoredInstance(row))
+  ) {
     return "swappedBackByParts";
+  }
   // Kept whole, a kind swapped back without ids, held, is judged without its translated default.
   if (
     row.path === "held, published" &&

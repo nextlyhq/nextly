@@ -296,6 +296,9 @@ const jobsListOperation = defineOperation({
   input: LIST_INPUT,
   output: LIST_OUTPUT,
   level: "read",
+  // On the person's own machine a failed run is listed with its step's own message, which can
+  // quote a value the step was given.
+  showsSiteData: true,
   effects: READS,
   doors: ["local", "site", "chat"],
   chatExposed: true,
@@ -375,6 +378,8 @@ const jobsGetOperation = defineOperation({
   input: ONE_INPUT,
   output: JOB.partial(),
   level: "read",
+  // A finished run's result is what its operation answered.
+  showsSiteData: true,
   effects: READS,
   doors: ["local", "site", "chat"],
   chatExposed: true,

@@ -19,10 +19,11 @@
 import { FieldShell, Switch } from "@nextlyhq/ui";
 import { useId, type JSX } from "react";
 
-import {
-  SettingsSection,
-  SwitchFieldPending,
-} from "@admin/components/features/settings";
+// Each from its own module, not the settings index: the index also re-exports
+// `SettingsRow`, whose form-field wiring would bring react-hook-form into the
+// Background Jobs page, which draws no form.
+import { SettingsSection } from "@admin/components/features/settings/SettingsSection";
+import { SwitchFieldPending } from "@admin/components/features/settings/SwitchFieldPending";
 import { Lock } from "@admin/components/icons";
 import { toast } from "@admin/components/ui";
 import {

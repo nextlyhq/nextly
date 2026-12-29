@@ -317,6 +317,8 @@ interface PageReads {
   workflow: Workflow;
   shown: (stage: string) => StagePresentation;
   parts: readonly (string | null)[];
+  /** Whether the collection keeps translations, as `pendingPartsOf` needs to place a draft's slot. */
+  localized: boolean;
   stateOf: ReadonlyMap<string, ReviewState>;
   pendingByEntry: ReadonlyMap<string, Set<string | null>>;
   main: ReadonlyMap<string, MainRow>;
@@ -336,7 +338,10 @@ function listedPartsOf(
 ): { review: RowPartReview; input: WaitingPartInput }[] {
   const row = page.main.get(id);
   if (!row) return [];
-  const pending = pendingPartsOf(page.pendingByEntry.get(id) ?? new Set());
+  const pending = pendingPartsOf(
+    page.pendingByEntry.get(id) ?? new Set(),
+    page.localized
+  );
   return page.parts.map((part, index) => {
     const state = page.stateOf.get(partKeyOf(id, part)) ?? null;
     const placement = partPlacement(page.workflow, state, {
@@ -416,6 +421,7 @@ export async function rowReviewStatesOf(
     workflow,
     shown: await readStagePresentation(adapter, workflow),
     parts,
+    localized: table.localized,
     stateOf,
     pendingByEntry,
     main,

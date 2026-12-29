@@ -17,7 +17,6 @@ import {
   type SiteTokenSet,
 } from "@nextlyhq/blocks-engine";
 import { apiErrorMessage, writePluginRoute } from "@nextlyhq/plugin-sdk/admin";
-import { useCan } from "@nextlyhq/plugin-sdk/client";
 import {
   useCallback,
   useContext,
@@ -52,6 +51,7 @@ import {
   useHeldSiteStyle,
 } from "../../site-style-client";
 import { useStoredSiteStyle } from "../../site-style-read";
+import { useMayChangeDesign } from "../editor-rights";
 
 import { StyleRevisionContext } from "./site-style-history";
 
@@ -227,7 +227,7 @@ export function useDesignChanges(
   const held = useHeldSiteStyle();
   const history = useContext(SiteStyleHistoryContext);
   const { rewritten: rewrittenHere } = useContext(StyleRevisionContext);
-  const mayChange = useCan("update-site-style");
+  const mayChange = useMayChangeDesign();
   const items = useMemo(
     () => designChangeItems(data, defaults),
     [data, defaults]

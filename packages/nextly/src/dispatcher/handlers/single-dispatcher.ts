@@ -228,6 +228,7 @@ import {
 import {
   assertLabelRequestValid,
   autosaveForDocument,
+  discardSharedChangesForDocument,
   discardWorkingDraftForDocument,
   takeLiveSharedValuesForDocument,
   getAutosaveForDocument,
@@ -626,6 +627,25 @@ export const SINGLE_VERSION_METHODS: Record<
         version: versionInputOfQuery(p),
       });
       return respondMutation("Working draft discarded.", item);
+    },
+  },
+  discardSingleSharedChanges: {
+    execute: async (_svc, p) => {
+      const slug = String(p.slug ?? "");
+      // The document id comes from the live row, as for a discard: it is what the authorization
+      // checks are made against.
+      const entryId = await requireLiveSingleId(slug);
+      const item = await discardSharedChangesForDocument({
+        scopeKind: "single",
+        slug,
+        entryId,
+        user: requireAuthenticatedUser(),
+        // `?locale=` names the language whose pending work it is; empty is the default language.
+        locale: typeof p.locale === "string" && p.locale ? p.locale : null,
+        // The version the pending work was read at, from the query: a DELETE carries no body.
+        version: versionInputOfQuery(p),
+      });
+      return respondMutation("Shared changes discarded.", item);
     },
   },
   takeLiveSingleSharedValues: {

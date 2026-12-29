@@ -12,17 +12,22 @@
  */
 import { describe, expect, it } from "vitest";
 
-import { currentFieldGroupTypeKey } from "../../../domains/field-groups/storage/field-group-type-key";
+import {
+  currentFieldGroupTypeKey,
+  readFieldGroupType,
+} from "../../../domains/field-groups/storage/field-group-type-key";
 import { NextlyError } from "../../../errors";
 import {
   declaredFieldNames,
   keepDeniedAtStored,
+  namedApart,
   keepPendingWhereDenied,
   pathsKeptFromCaller,
   resolvePromotedDocument,
   storedProvenance,
   type ShapeDefinitions,
 } from "../denied-change";
+import { idForKind } from "../id-for-kind";
 
 /** Removes the named top-level or nested paths, as the field rules would. */
 function denies(...paths: string[]) {
@@ -74,8 +79,41 @@ function severalAt([owner, name]: [
 ]): ShapeDefinitions {
   const here = (at: string | undefined, path: readonly string[]) =>
     at === owner && path.join(".") === name;
-  return { oneOfSeveral: here, holdsGroups: here };
+  return byType({ oneOfSeveral: here, holdsGroups: here });
 }
+
+/**
+ * `definitions` naming each instance's field group by the type it names, in a field that holds
+ * field groups: these schemas declare no field of one field group whose instances name none.
+ */
+function byType(
+  definitions: Omit<ShapeDefinitions, "groupOf" | "judgesInstances">
+): ShapeDefinitions {
+  return {
+    ...definitions,
+    judgesInstances: true,
+    groupOf: (owner, path, value) =>
+      definitions.holdsGroups(owner, path) &&
+      typeof value === "object" &&
+      value !== null &&
+      !Array.isArray(value)
+        ? readFieldGroupType(value)
+        : undefined,
+  };
+}
+
+/**
+ * A schema that says nothing to narrow any field: every field holds field groups and offers
+ * several, each instance of the type it names. What the cases here judge without a schema of
+ * their own.
+ */
+const ANY_SHAPE = byType({ oneOfSeveral: () => true, holdsGroups: () => true });
+
+/** A schema in which no field holds field groups: a value that names one is the field's own. */
+const NO_GROUPS = byType({
+  oneOfSeveral: () => false,
+  holdsGroups: () => false,
+});
 
 function resolve(
   input: Partial<Parameters<typeof resolvePromotedDocument>[0]> & {
@@ -86,6 +124,7 @@ function resolve(
   return resolvePromotedDocument({
     applyRules: allow,
     slug: "posts",
+    definitions: ANY_SHAPE,
     ...input,
   });
 }
@@ -102,7 +141,12 @@ describe("keepDeniedAtStored, rows sent without ids beside stored rows the rules
 
   it("refuses a save, asking for the rows' ids", async () => {
     await expect(
-      keepDeniedAtStored({ update, stored, applyRules: denySecret })
+      keepDeniedAtStored({
+        definitions: ANY_SHAPE,
+        update,
+        stored,
+        applyRules: denySecret,
+      })
     ).rejects.toMatchObject({
       code: "VALIDATION_ERROR",
       publicData: {
@@ -127,6 +171,7 @@ describe("keepDeniedAtStored, rows sent without ids beside stored rows the rules
     };
     await expect(
       keepDeniedAtStored({
+        definitions: ANY_SHAPE,
         update: { lines: [{ secret: "A" }] },
         stored: { lines: [{ id: "s" }] },
         applyRules: denySecretOnNewRows,
@@ -154,6 +199,7 @@ describe("keepDeniedAtStored, rows sent without ids beside stored rows the rules
     };
     await expect(
       keepDeniedAtStored({
+        definitions: ANY_SHAPE,
         update: { lines: [{ secret: "A" }] },
         stored: { lines: [{ id: "s" }] },
         applyRules: denySecretOnNewRows,
@@ -233,13 +279,13 @@ describe("keepDeniedAtStored, rows sent without ids beside stored rows the rules
     });
 
     it("saves one sent without its id as the stored instance inside a field group's instance", async () => {
-      const definitions: ShapeDefinitions = {
+      const definitions: ShapeDefinitions = byType({
         oneOfSeveral: (owner, path) =>
           owner === "stand" && path.join(".") === "lead",
         holdsGroups: (owner, path) =>
           (owner === undefined && path.join(".") === "stand") ||
           (owner === "stand" && path.join(".") === "lead"),
-      };
+      });
       const denyStandLeadSecret = (document: Record<string, unknown>) => {
         const stand = document.stand as Record<string, unknown> | undefined;
         for (const row of (stand?.lead ?? []) as Record<string, unknown>[]) {
@@ -273,6 +319,7 @@ describe("keepDeniedAtStored, rows sent without ids beside stored rows the rules
     it("is a list like any other where the field is not one that holds one", async () => {
       await expect(
         keepDeniedAtStored({
+          definitions: NO_GROUPS,
           update: zoneUpdate,
           stored: zoneStored,
           applyRules: denyLeadSecret,
@@ -299,6 +346,7 @@ describe("keepDeniedAtStored, rows sent without ids beside stored rows the rules
     };
     await expect(
       keepDeniedAtStored({
+        definitions: ANY_SHAPE,
         update: { parents: [{ id: "p", kids: [{ secret: "S" }] }] },
         stored: { parents: [{ id: "p", kids: [{ id: "c" }] }] },
         applyRules: denySecretOnNewKids,
@@ -326,6 +374,7 @@ describe("keepDeniedAtStored, rows sent without ids beside stored rows the rules
     };
     await expect(
       keepDeniedAtStored({
+        definitions: ANY_SHAPE,
         update: { parents: [{ kids: [{ words: "copy" }] }] },
         stored: { parents: [{ kids: [{ id: "c", secret: "S" }] }] },
         applyRules: denyKidSecret,
@@ -349,6 +398,7 @@ describe("keepDeniedAtStored, rows sent without ids beside stored rows the rules
       return Promise.resolve();
     };
     const { kept } = await keepDeniedAtStored({
+      definitions: ANY_SHAPE,
       update: { rows: [{ id: "a", kind: "private" }] },
       stored: { rows: [{ id: "a", kind: "public", secret: "S" }] },
       applyRules: rules,
@@ -358,6 +408,7 @@ describe("keepDeniedAtStored, rows sent without ids beside stored rows the rules
 
   it("never refuses a list the rules restore whole, saving the rest", async () => {
     const { kept } = await keepDeniedAtStored({
+      definitions: ANY_SHAPE,
       update: { box: { title: "new", lines: [{ words: "x" }] } },
       stored: { box: { title: "old", lines: [{ id: "s", words: "s" }] } },
       applyRules: denies("box.lines"),
@@ -369,6 +420,7 @@ describe("keepDeniedAtStored, rows sent without ids beside stored rows the rules
 
   it("keeps them beside the stored rows on a restore or a field rewrite, never refusing", async () => {
     const { kept } = await keepDeniedAtStored({
+      definitions: ANY_SHAPE,
       update,
       stored,
       applyRules: denySecret,
@@ -391,6 +443,7 @@ describe("rows named alike in every document the publish judges", () => {
 
   it("judges a list stored without ids by place, though the held copy has since been given ids", async () => {
     const promoted = await resolvePromotedDocument({
+      definitions: ANY_SHAPE,
       applyRules: deniesInRows("lines", "secret"),
       slug: "posts",
       live: { lines: [{ secret: "A", label: "x" }] },
@@ -401,6 +454,7 @@ describe("rows named alike in every document the publish judges", () => {
 
   it("keeps a row's key where the rules strip the row's own id field", async () => {
     const promoted = await resolvePromotedDocument({
+      definitions: ANY_SHAPE,
       applyRules: deniesInRows("lines", "id"),
       slug: "posts",
       live: { lines: [{ id: "a", label: "old" }] },
@@ -414,6 +468,7 @@ describe("rows named alike in every document the publish judges", () => {
     // them is no change of the row: only `lines.#a.id` is denied, and it is unchanged.
     const sent = { lines: [{ id: "a", text: "new" }] };
     const promoted = await resolvePromotedDocument({
+      definitions: ANY_SHAPE,
       applyRules: deniesInRows("lines", "id"),
       slug: "posts",
       live: { lines: [{ id: "a", text: "old" }] },
@@ -431,6 +486,7 @@ describe("rows named alike in every document the publish judges", () => {
     // id of the live one is removed with it.
     await expect(
       resolvePromotedDocument({
+        definitions: ANY_SHAPE,
         applyRules: deniesInRows("lines", "id"),
         slug: "posts",
         live: { lines: [{ id: "a", text: "old" }] },
@@ -449,6 +505,7 @@ describe("rows named alike in every document the publish judges", () => {
   it("refuses a protected list changed into an object holding its rows' keys", async () => {
     await expect(
       resolvePromotedDocument({
+        definitions: ANY_SHAPE,
         applyRules: denies("payload"),
         slug: "posts",
         live: { payload: [{ id: "a", value: "x" }] },
@@ -460,6 +517,7 @@ describe("rows named alike in every document the publish judges", () => {
   it("names an object's key that starts as a row key does by the key itself", async () => {
     await expect(
       resolvePromotedDocument({
+        definitions: ANY_SHAPE,
         applyRules: denies("payload"),
         slug: "posts",
         live: { payload: { "#a": "x" } },
@@ -486,6 +544,7 @@ describe("keepDeniedAtStored, a resend inside rows that repeat an id", () => {
     };
     await expect(
       keepDeniedAtStored({
+        definitions: ANY_SHAPE,
         update: {
           parents: [
             { id: "a", kids: [] },
@@ -509,10 +568,20 @@ describe("keepDeniedAtStored, a resend inside rows that repeat an id", () => {
 });
 
 describe("storedProvenance: the rows the restoration put back, and the update's own", () => {
+  it("takes a row past the rows the rules left, which no restoration put back, for the caller's", () => {
+    // Fails closed: told as stored, the row's values would skip the rules that judge a writer's.
+    const restored = { rows: [{ id: "a" }, { id: "b" }, { n: 2.5 }] };
+    const permitted = { rows: [{ id: "a" }, { id: "b" }] };
+    expect([...storedProvenance(restored, permitted, new Set()).paths]).toEqual(
+      []
+    );
+  });
+
   const denyRowsField = (field: string) => deniesInRowsOf("rows", field);
 
   it("records only the stored row put back, never the caller's new row", async () => {
     const { kept, permitted, restoredRows } = await keepDeniedAtStored({
+      definitions: ANY_SHAPE,
       update: { rows: [{ id: "a" }, { words: "new" }] },
       stored: { rows: [{ id: "s", secret: "kept" }, { id: "a" }] },
       applyRules: denyRowsField("secret"),
@@ -538,6 +607,7 @@ describe("storedProvenance: the rows the restoration put back, and the update's 
     "records the protected id and the stored row kept, never a new row %s",
     async (_, added) => {
       const { kept, permitted, restoredRows } = await keepDeniedAtStored({
+        definitions: ANY_SHAPE,
         update: { rows: [{ id: "a", quantity: 1 }, added] },
         stored: {
           rows: [
@@ -673,13 +743,13 @@ describe("resolvePromotedDocument", () => {
 
     it("takes a one-of-several field's instance sent without its id for the live one in a field group's instance", async () => {
       // `cards` holds instances of `card`, whose own `lead` offers several field groups.
-      const definitions: ShapeDefinitions = {
+      const definitions: ShapeDefinitions = byType({
         oneOfSeveral: (owner, path) =>
           owner === "card" && path.join(".") === "lead",
         holdsGroups: (owner, path) =>
           (owner === undefined && path.join(".") === "cards") ||
           (owner === "card" && path.join(".") === "lead"),
-      };
+      });
       const denyLeadSecret = (document: Record<string, unknown>) => {
         for (const card of (document.cards ?? []) as Record<
           string,
@@ -1229,6 +1299,7 @@ describe("resolvePromotedDocument", () => {
         before: { title: "new", settings: [hero] },
         live: { title: "old", settings: hero },
         applyRules: denies("settings"),
+        definitions: NO_GROUPS,
       })
     ).rejects.toMatchObject({ code: "VALIDATION_ERROR" });
   });
@@ -1588,6 +1659,7 @@ describe("keepDeniedAtStored", () => {
     const key = currentFieldGroupTypeKey;
     const stored = { panel: { settings: [{ [key]: "hero", label: "old" }] } };
     const { kept } = await keepDeniedAtStored({
+      definitions: ANY_SHAPE,
       update: { panel: { settings: { [key]: "hero", label: "new" } } },
       stored,
       applyRules: denies("panel.settings"),
@@ -1608,6 +1680,7 @@ describe("keepDeniedAtStored", () => {
     // A container written whole: the update swaps the rows and sends a
     // forged `locked` on one. Each row keeps its own stored value.
     const { kept } = await keepDeniedAtStored({
+      definitions: ANY_SHAPE,
       update: {
         rows: [
           { id: "b", heading: "b2", locked: "forged" },
@@ -1633,6 +1706,7 @@ describe("keepDeniedAtStored", () => {
     // One id names one stored row: the first row sent with it is that row,
     // and a later one repeating it is new, so it takes none of its values.
     const { kept } = await keepDeniedAtStored({
+      definitions: ANY_SHAPE,
       update: {
         rows: [
           { id: "a", heading: "a2" },
@@ -1654,6 +1728,7 @@ describe("keepDeniedAtStored", () => {
     // the first stored row with it, the second the second. Neither stored row
     // is left over to be put back beside the rows sent.
     const { kept } = await keepDeniedAtStored({
+      definitions: ANY_SHAPE,
       update: {
         rows: [
           { id: "a", heading: "x" },
@@ -1681,6 +1756,7 @@ describe("keepDeniedAtStored", () => {
     // judged as the update leaves it, not with the siblings of whichever row
     // sits at its index, so its child stays.
     const { kept } = await keepDeniedAtStored({
+      definitions: ANY_SHAPE,
       update: {
         rows: [
           { id: "a", mode: "open" },
@@ -1715,6 +1791,7 @@ describe("keepDeniedAtStored", () => {
     // A row without an id, added ahead of rows that keep theirs, is new: the
     // stored row at its index is the one the next row names, not this one.
     const { kept } = await keepDeniedAtStored({
+      definitions: ANY_SHAPE,
       update: {
         rows: [
           { heading: "new" },
@@ -1743,6 +1820,7 @@ describe("keepDeniedAtStored", () => {
     // whole with `b` set and `a` left out, which as the update leaves it the
     // rule denies, so the stored `a` stays rather than being cleared.
     const { kept } = await keepDeniedAtStored({
+      definitions: ANY_SHAPE,
       update: { g: { b: "x" } },
       stored: { g: { a: "old" } },
       applyRules: document => {
@@ -1759,6 +1837,7 @@ describe("keepDeniedAtStored", () => {
     // The group is written whole without `inner`, whose `locked` the writer
     // may not change: leaving `inner` out would delete it.
     const { kept } = await keepDeniedAtStored({
+      definitions: ANY_SHAPE,
       update: { g: { other: "x" } },
       stored: { g: { other: "o", inner: { heading: "h", locked: "L" } } },
       applyRules: document => {
@@ -1779,6 +1858,7 @@ describe("keepDeniedAtStored", () => {
     // `b` holds a value the writer may not change, so leaving it out of a
     // list written whole would delete it; `c` holds none, and goes.
     const { kept } = await keepDeniedAtStored({
+      definitions: ANY_SHAPE,
       update: { rows: [{ id: "a", heading: "a2" }] },
       stored: {
         rows: [
@@ -1802,6 +1882,7 @@ describe("keepDeniedAtStored", () => {
     // list written whole: judged with `a`'s own new mode, it is denied and
     // stays, rather than judged with the inserted row's.
     const { kept } = await keepDeniedAtStored({
+      definitions: ANY_SHAPE,
       update: {
         rows: [{ heading: "new" }, { id: "a", mode: "closed" }],
       },
@@ -1826,6 +1907,7 @@ describe("keepDeniedAtStored", () => {
     // `c` carries `locked` only as an empty value: there is nothing the writer
     // may not change, so leaving `c` out removes it.
     const { kept } = await keepDeniedAtStored({
+      definitions: ANY_SHAPE,
       update: { rows: [{ id: "a", heading: "a2" }] },
       stored: {
         rows: [
@@ -1843,6 +1925,7 @@ describe("keepDeniedAtStored", () => {
     // The control: rows that cannot be told apart keep the value at their
     // index, as they always have.
     const { kept } = await keepDeniedAtStored({
+      definitions: ANY_SHAPE,
       update: {
         rows: [{ heading: "x2" }, { heading: "y2", locked: "forged" }],
       },
@@ -1864,6 +1947,7 @@ describe("keepDeniedAtStored", () => {
 
 it("storedProvenance marks the restored paths, with the values the row holds", async () => {
   const { kept, permitted, restoredRows } = await keepDeniedAtStored({
+    definitions: ANY_SHAPE,
     update: { meta: { label: "edited" }, rows: [{ id: "b", n: 2 }] },
     stored: {
       meta: { label: "kept", rating: 2.5 },
@@ -1899,6 +1983,7 @@ it("pathsKeptFromCaller names the values kept over a different one, or over none
     other: { label: "new", sealed: "same" },
   };
   const { kept, permitted, restoredRows } = await keepDeniedAtStored({
+    definitions: ANY_SHAPE,
     update,
     stored: {
       card: { label: "old", locked: "keep", hidden: "keep" },
@@ -1970,9 +2055,11 @@ describe("keepDeniedAtStored keeps what the writer may not read", () => {
     stored: Record<string, unknown>,
     reads: (document: Record<string, unknown>) => Promise<void>,
     rules: (document: Record<string, unknown>) => Promise<void> = allow,
-    openedFields: ReadonlySet<string> = new Set(["meta", "rows"])
+    openedFields: ReadonlySet<string> = new Set(["meta", "rows"]),
+    definitions: ShapeDefinitions = ANY_SHAPE
   ): Promise<Record<string, unknown>> {
     const { kept } = await keepDeniedAtStored({
+      definitions,
       update,
       stored,
       applyRules: rules,
@@ -2025,7 +2112,10 @@ describe("keepDeniedAtStored keeps what the writer may not read", () => {
       const kept = await saved(
         { meta: { lead: shaped(sentAs, quote({ words: "b" })) } },
         stored,
-        hidesSecret
+        hidesSecret,
+        allow,
+        new Set(["meta"]),
+        severalAt([undefined, "meta.lead"])
       );
       const lead = (kept.meta as { lead: unknown }).lead;
       expect(Array.isArray(lead) ? lead[0] : lead).toEqual(
@@ -2066,7 +2156,10 @@ describe("keepDeniedAtStored keeps what the writer may not read", () => {
       const kept = await saved(
         { meta: { lead: shaped(sentAs, quote("q2", { words: "new" })) } },
         stored,
-        hidesSecret
+        hidesSecret,
+        allow,
+        new Set(["meta"]),
+        severalAt([undefined, "meta.lead"])
       );
       const lead = (kept.meta as { lead: unknown }).lead;
       expect(Array.isArray(lead) ? lead[0] : lead).toEqual(
@@ -2413,6 +2506,7 @@ describe("keepDeniedAtStored keeps what the writer may not read", () => {
 
   it("keeps what the pending change its editors are shown holds, over the row's", async () => {
     const { kept } = await keepDeniedAtStored({
+      definitions: ANY_SHAPE,
       update: {
         rows: [
           { id: "a", label: "A2" },
@@ -2452,6 +2546,90 @@ describe("keepDeniedAtStored keeps what the writer may not read", () => {
     ).toEqual({ rows: [{ id: "a", [type]: "quote" }] });
   });
 
+  // A field that offers `quote` alone: an instance of any other kind is of none it offers.
+  const OFFERS_QUOTE: ShapeDefinitions = {
+    ...ANY_SHAPE,
+    groupOf: (_owner, _path, value) =>
+      readFieldGroupType(value) === "quote" ? "quote" : undefined,
+  };
+  it.each([
+    ["the kind stored, under its id", "card", "a", true],
+    ["no kind, as a read gives it", undefined, undefined, true],
+    ["another kind it does not offer", "note", "a", false],
+    ["a kind it offers", "quote", "a", false],
+    ["the kind stored, under another id", "card", "b", false],
+  ])(
+    "keeps a hidden value of an instance of a kind its field does not offer, sent %s: %s, %s, kept %s",
+    async (_what, kind, id, keeps) => {
+      const type = currentFieldGroupTypeKey;
+      const stored = { spot: { [type]: "card", id: "a", secret: "s" } };
+      const sent = {
+        spot: {
+          ...(kind === undefined ? {} : { [type]: kind, id }),
+          words: "w",
+        },
+      };
+      const { kept } = await keepDeniedAtStored({
+        definitions: OFFERS_QUOTE,
+        update: sent,
+        stored,
+        applyRules: allow,
+        unread: {
+          stored,
+          openStored: document => document,
+          // A read gives nothing an instance of such a kind holds.
+          applyRules: document => {
+            document.spot = {};
+            return Promise.resolve();
+          },
+        },
+      });
+      expect(kept).toEqual(
+        keeps ? { spot: { ...stored.spot, words: "w" } } : sent
+      );
+    }
+  );
+
+  // Rows stored before rows were given ids pair by place, where they are of one kind.
+  it.each([
+    ["the same kind", "quote", [{ kind: "quote", words: "w", seal: "s" }]],
+    [
+      "another kind",
+      "card",
+      [
+        { kind: "quote", seal: "s" },
+        { kind: "card", words: "w" },
+      ],
+    ],
+  ])(
+    "keeps a refused value stored without ids where a row of %s is sent in its place",
+    async (_what, kind, expected) => {
+      const type = currentFieldGroupTypeKey;
+      const row = ({ kind: of, ...more }: Record<string, unknown>) => ({
+        [type]: of,
+        ...more,
+      });
+      const rowsOfSeveral = byType({
+        oneOfSeveral: () => false,
+        holdsGroups: (_owner, path) => path.join(".") === "rows",
+      });
+      const { kept } = await keepDeniedAtStored({
+        definitions: rowsOfSeveral,
+        replacedAsNew: rowsOfSeveral,
+        update: { rows: [row({ kind, words: "w" })] },
+        stored: { rows: [row({ kind: "quote", seal: "s" })] },
+        // A quote's seal is not this writer's to change.
+        applyRules: document => {
+          for (const each of document.rows as Record<string, unknown>[]) {
+            if (each[type] === "quote") delete each.seal;
+          }
+          return Promise.resolve();
+        },
+      });
+      expect(kept).toEqual({ rows: expected.map(row) });
+    }
+  );
+
   it("keeps a value its writer may neither read nor change, whatever they send there", async () => {
     expect(
       await saved(
@@ -2475,6 +2653,7 @@ describe("keepDeniedAtStored keeps what the writer may not read", () => {
   it("names what it kept as the row's own", async () => {
     const stored = { meta: { note: "n", secret: "s" } };
     const { kept, permitted, restoredRows } = await keepDeniedAtStored({
+      definitions: ANY_SHAPE,
       update: { meta: { note: "m" } },
       stored,
       applyRules: allow,
@@ -2525,6 +2704,7 @@ describe("one instance, stored in one shape and sent in the other", () => {
     "keeps its denied value, stored as %s",
     async (_what, stored, sent, written) => {
       const { kept } = await keepDeniedAtStored({
+        definitions: ANY_SHAPE,
         update: { spot: sent },
         stored: { spot: stored },
         applyRules: denied,
@@ -2556,6 +2736,7 @@ describe("one instance, stored in one shape and sent in the other", () => {
     async (_what, live, changed) => {
       await expect(
         resolvePromotedDocument({
+          definitions: ANY_SHAPE,
           before: { spot: changed },
           live: { spot: live },
           applyRules: denied,
@@ -2567,6 +2748,7 @@ describe("one instance, stored in one shape and sent in the other", () => {
 
   it("leaves a list of other records a list", async () => {
     const { kept } = await keepDeniedAtStored({
+      definitions: ANY_SHAPE,
       update: { links: { href: "new" } },
       stored: { links: [{ href: "old", locked: "kept" }] },
       applyRules: () => Promise.resolve(),
@@ -2666,6 +2848,7 @@ describe("resolvePromotedDocument judges a pending value by the document it prod
     const pending = { kind: "private", guarded: "new" };
     const callerSupplied = { kind: "public" };
     const out = await resolvePromotedDocument({
+      definitions: ANY_SHAPE,
       slug: "posts",
       applyRules: kindRule,
       before: { ...pending, ...callerSupplied },
@@ -2682,6 +2865,7 @@ describe("resolvePromotedDocument judges a pending value by the document it prod
     let refused: unknown;
     try {
       await resolvePromotedDocument({
+        definitions: ANY_SHAPE,
         slug: "posts",
         applyRules: kindRule,
         before: { ...pending, ...callerSupplied },
@@ -2712,6 +2896,7 @@ describe("resolvePromotedDocument judges a pending value by the document it prod
     let refused: unknown;
     try {
       await resolvePromotedDocument({
+        definitions: ANY_SHAPE,
         slug: "posts",
         applyRules: denyRunbook,
         // The caller's group replaced the pending one; the gate kept the live runbook there.
@@ -2745,6 +2930,7 @@ describe("resolvePromotedDocument judges a pending value by the document it prod
     let refused: unknown;
     try {
       await resolvePromotedDocument({
+        definitions: ANY_SHAPE,
         slug: "posts",
         applyRules: rules,
         before: { kind: "public", ops: { note: "caller" } },
@@ -2780,6 +2966,7 @@ describe("resolvePromotedDocument judges a pending value by the document it prod
     let refused: unknown;
     try {
       await resolvePromotedDocument({
+        definitions: ANY_SHAPE,
         slug: "posts",
         applyRules: rules,
         before: { kind: "private", ops: { note: "caller" } },
@@ -2813,6 +3000,7 @@ describe("resolvePromotedDocument judges a pending value by the document it prod
     let refused: unknown;
     try {
       await resolvePromotedDocument({
+        definitions: ANY_SHAPE,
         slug: "posts",
         applyRules: rules,
         before: { kind: "public", ops: { mode: "deny" } },
@@ -2845,6 +3033,7 @@ describe("resolvePromotedDocument judges a pending value by the document it prod
     let refused: unknown;
     try {
       await resolvePromotedDocument({
+        definitions: ANY_SHAPE,
         slug: "posts",
         applyRules: rules,
         before: { kind: "public", ops: { mode: "deny" } },
@@ -2872,6 +3061,7 @@ describe("resolvePromotedDocument judges a pending value by the document it prod
     ) as Record<string, unknown>;
     const callerSupplied = { kind: "public", payload: {} };
     const refused = await resolvePromotedDocument({
+      definitions: ANY_SHAPE,
       slug: "posts",
       applyRules: rules,
       before: { kind: "public", payload: {} },
@@ -2898,6 +3088,7 @@ describe("resolvePromotedDocument judges a pending value by the document it prod
     let refused: unknown;
     try {
       await resolvePromotedDocument({
+        definitions: ANY_SHAPE,
         slug: "posts",
         applyRules: rules,
         before: { kind: "public", ops: { note: "caller" } },
@@ -2929,6 +3120,7 @@ describe("resolvePromotedDocument judges a pending value by the document it prod
     let refused: unknown;
     try {
       await resolvePromotedDocument({
+        definitions: ANY_SHAPE,
         slug: "posts",
         applyRules: rules,
         before: { box: { zone: { [type]: "open" } } },
@@ -2957,6 +3149,7 @@ describe("resolvePromotedDocument judges a pending value by the document it prod
     const pending = { kind: "private", guarded: "old" };
     const callerSupplied = { kind: "public" };
     const out = await resolvePromotedDocument({
+      definitions: ANY_SHAPE,
       slug: "posts",
       applyRules: rules,
       before: { kind: "public", guarded: "old" },
@@ -2985,6 +3178,7 @@ describe("resolvePromotedDocument judges a pending value by the document it prod
     let written: unknown;
     try {
       written = await resolvePromotedDocument({
+        definitions: ANY_SHAPE,
         slug: "posts",
         applyRules: rules,
         before: { kind: "public", guarded: "new" },
@@ -3002,5 +3196,554 @@ describe("resolvePromotedDocument judges a pending value by the document it prod
         refused as { publicData?: { errors?: { path: string }[] } }
       ).publicData?.errors?.map(e => e.path)
     ).toContain("guarded");
+  });
+});
+
+describe("resolvePromotedDocument, a field's one instance replaced by another", () => {
+  // The save removes the live instance, in every language, and creates the new one: the judge
+  // asks each of its own rules (the create rule of the new instance, the update rule of the live
+  // one), and never compares one instance's value with the other's at the same path.
+  const LIVE_ID = "first";
+  /** The field group's rules on `lead`, as the save tells them: a new instance's create rule, the live one's update rule. */
+  const rulesOf =
+    (deny: { create?: string[]; update?: string[] }) =>
+    (document: Record<string, unknown>): Promise<void> => {
+      const lead = document.lead as Record<string, unknown> | undefined;
+      if (lead !== undefined && lead !== null) {
+        const denied = lead.id === LIVE_ID ? deny.update : deny.create;
+        for (const key of denied ?? []) delete lead[key];
+      }
+      return Promise.resolve();
+    };
+  const live = {
+    lead: { id: LIVE_ID, _componentType: "gem", words: "first", note: "live" },
+  };
+  const several = severalAt([undefined, "lead"]);
+  const pathsOf = (error: unknown) =>
+    (
+      error as { publicData?: { errors?: { path: string }[] } }
+    ).publicData?.errors?.map(issue => issue.path);
+
+  it("lets a new instance replace the live one where the create rule denies a value it leaves empty, and writes it without the live one's", async () => {
+    const replacement = {
+      lead: { id: "second", _componentType: "gem", words: "new", note: null },
+    };
+    const written = await resolve({
+      before: replacement,
+      live,
+      pending: replacement,
+      applyRules: rulesOf({ create: ["note"] }),
+      definitions: several,
+    });
+    // The live instance's value goes with it. The new instance is written as the save creates
+    // it, without the value its create rule denies: never with the live instance's in its place.
+    expect(written).toEqual({
+      lead: { id: "second", _componentType: "gem", words: "new" },
+    });
+  });
+
+  it("refuses a new instance carrying a value its create rule denies", async () => {
+    const replacement = {
+      lead: { id: "second", _componentType: "gem", words: "new", note: "x" },
+    };
+    const refused = await resolve({
+      before: replacement,
+      live,
+      pending: replacement,
+      applyRules: rulesOf({ create: ["note"] }),
+      definitions: several,
+    }).catch((error: unknown) => error);
+    expect(pathsOf(refused)).toEqual(["lead.note"]);
+  });
+
+  it("refuses a replacement that removes a value the live instance's update rule keeps, though the new one holds the same", async () => {
+    // The live instance and its value go: removing a value the update rule keeps is refused, as
+    // the save keeps such an instance, whatever the new instance holds at the same path.
+    for (const note of [null, "live"]) {
+      const replacement = {
+        lead: { id: "second", _componentType: "gem", words: "new", note },
+      };
+      const refused = await resolve({
+        before: replacement,
+        live,
+        pending: replacement,
+        callerSupplied: replacement,
+        applyRules: rulesOf({ update: ["note"] }),
+        definitions: several,
+      }).catch((error: unknown) => error);
+      expect(pathsOf(refused), String(note)).toEqual(["lead.note"]);
+    }
+  });
+
+  it("judges an edit of the live instance by path: a kept value left as it is changes nothing, and one changed is refused", async () => {
+    const edit = {
+      lead: {
+        id: LIVE_ID,
+        _componentType: "gem",
+        words: "edited",
+        note: "live",
+      },
+    };
+    await expect(
+      resolve({
+        before: edit,
+        live,
+        pending: edit,
+        applyRules: rulesOf({ update: ["note"] }),
+        definitions: several,
+      })
+    ).resolves.toEqual(edit);
+    const changed = { lead: { ...edit.lead, note: "other" } };
+    const refused = await resolve({
+      before: changed,
+      live,
+      pending: changed,
+      applyRules: rulesOf({ update: ["note"] }),
+      definitions: several,
+    }).catch((error: unknown) => error);
+    expect(pathsOf(refused)).toEqual(["lead.note"]);
+  });
+
+  it("judges a field of one field group by path, whatever id its instance comes with", async () => {
+    // Such a field's one instance is updated in place under any id, so it is no replacement.
+    const one: ShapeDefinitions = byType({
+      oneOfSeveral: () => false,
+      holdsGroups: (owner, path) =>
+        owner === undefined && path.join(".") === "lead",
+    });
+    const sent = {
+      lead: { id: "second", _componentType: "gem", words: "new", note: null },
+    };
+    const refused = await resolve({
+      before: sent,
+      live,
+      pending: sent,
+      applyRules: rulesOf({ create: ["note"] }),
+      definitions: one,
+    }).catch((error: unknown) => error);
+    expect(pathsOf(refused)).toEqual(["lead.note"]);
+  });
+});
+
+describe("keepDeniedAtStored, a field's one instance replaced by another", () => {
+  // The rules deny `seal` on a new instance (one live does not hold), as a create rule does.
+  const denySealOnNew = (document: Record<string, unknown>): Promise<void> => {
+    const lead = document.lead as Record<string, unknown> | undefined;
+    if (lead !== undefined && lead.id !== "first") delete lead.seal;
+    return Promise.resolve();
+  };
+  const stored = {
+    lead: { id: "first", _componentType: "gem", words: "old", seal: "s" },
+  };
+  const update = {
+    lead: { id: "second", _componentType: "gem", words: "new", seal: "x" },
+  };
+  const several = severalAt([undefined, "lead"]);
+
+  it("keeps the new instance as the field-group save writes it: a denied value left out, none of the stored one's", async () => {
+    const { kept } = await keepDeniedAtStored({
+      definitions: ANY_SHAPE,
+      update,
+      stored,
+      applyRules: denySealOnNew,
+      replacedAsNew: several,
+    });
+    expect(kept).toEqual({
+      lead: { id: "second", _componentType: "gem", words: "new" },
+    });
+  });
+
+  it("pairs it with the stored one by path where it is not asked to", async () => {
+    // A judgement of a write that keeps a denied value at the row's, as an inline container's is.
+    const { kept } = await keepDeniedAtStored({
+      definitions: ANY_SHAPE,
+      update,
+      stored,
+      applyRules: denySealOnNew,
+    });
+    expect(kept).toEqual({
+      lead: { id: "second", _componentType: "gem", words: "new", seal: "s" },
+    });
+  });
+
+  it("keeps an edit of the stored instance paired with it, a denied value kept at the row's", async () => {
+    const denySeal = (document: Record<string, unknown>): Promise<void> => {
+      const lead = document.lead as Record<string, unknown> | undefined;
+      if (lead !== undefined) delete lead.seal;
+      return Promise.resolve();
+    };
+    const { kept } = await keepDeniedAtStored({
+      definitions: ANY_SHAPE,
+      update: { lead: { ...update.lead, id: "first" } },
+      stored,
+      applyRules: denySeal,
+      replacedAsNew: several,
+    });
+    expect(kept).toEqual({
+      lead: { id: "first", _componentType: "gem", words: "new", seal: "s" },
+    });
+  });
+});
+
+describe("keepDeniedAtStored, the live instance held back in place of another held one", () => {
+  it("keeps the live instance at live's values, though the held change it is laid over holds another", async () => {
+    // A held change put another kind in the field's place; this save holds the live instance back,
+    // by its id, with a value its writer may not change: kept at live's, as a save of it keeps it.
+    const denyGuard = (document: Record<string, unknown>): Promise<void> => {
+      const lead = document.lead as Record<string, unknown> | undefined;
+      if (lead !== undefined) delete lead.guard;
+      return Promise.resolve();
+    };
+    const live = {
+      lead: { id: "first", _componentType: "gem", words: "old", guard: "v" },
+    };
+    const held = {
+      lead: { id: "other", _componentType: "stone", words: "t" },
+    };
+    const several = severalAt([undefined, "lead"]);
+    const { kept } = await keepDeniedAtStored({
+      definitions: ANY_SHAPE,
+      update: {
+        lead: { id: "first", _componentType: "gem", words: "back", guard: "w" },
+      },
+      stored: held,
+      live,
+      applyRules: denyGuard,
+      replacedAsNew: several,
+    });
+    expect(kept).toEqual({
+      lead: { id: "first", _componentType: "gem", words: "back", guard: "v" },
+    });
+  });
+});
+
+describe("keepDeniedAtStored, inside the live instance held back in place of another held one", () => {
+  // `lead` offers several field groups on the document, and so does `inner` on a `gem`.
+  const nested: ShapeDefinitions = byType({
+    oneOfSeveral: (owner, path) =>
+      (owner === undefined && path.join(".") === "lead") ||
+      (owner === "gem" && path.join(".") === "inner"),
+    holdsGroups: (owner, path) =>
+      (owner === undefined && path.join(".") === "lead") ||
+      (owner === "gem" && path.join(".") === "inner"),
+  });
+  const innerOf = (document: Record<string, unknown>) => {
+    const lead = document.lead as Record<string, unknown> | undefined;
+    const inner = lead?.inner;
+    return (Array.isArray(inner) ? inner[0] : inner) as
+      | Record<string, unknown>
+      | undefined;
+  };
+  // Live reads the inner instance in a list of one; the held change holds another kind in `lead`.
+  const live = {
+    lead: {
+      id: "first",
+      _componentType: "gem",
+      words: "old",
+      inner: [{ id: "m0", _componentType: "chip", seal: "s0" }],
+    },
+  };
+  const held = { lead: { id: "other", _componentType: "stone", words: "t" } };
+
+  it("keeps a value inside it its writer may not change at live's, the inner instance sent by itself", async () => {
+    const denySeal = (document: Record<string, unknown>): Promise<void> => {
+      const inner = innerOf(document);
+      if (inner !== undefined) delete inner.seal;
+      return Promise.resolve();
+    };
+    const { kept } = await keepDeniedAtStored({
+      definitions: ANY_SHAPE,
+      update: {
+        lead: {
+          id: "first",
+          _componentType: "gem",
+          words: "back",
+          inner: { id: "m0", _componentType: "chip", seal: "x" },
+        },
+      },
+      stored: held,
+      live,
+      applyRules: denySeal,
+      replacedAsNew: nested,
+    });
+    expect(innerOf(kept)).toEqual({
+      id: "m0",
+      _componentType: "chip",
+      seal: "s0",
+    });
+  });
+
+  it("keeps a new instance inside it as new: nothing of live's inner instance kept in it", async () => {
+    // A value the rules deny on a new inner instance (one live does not hold), as a create rule.
+    const denySealOnNew = (
+      document: Record<string, unknown>
+    ): Promise<void> => {
+      const inner = innerOf(document);
+      if (inner !== undefined && inner.id !== "m0") delete inner.seal;
+      return Promise.resolve();
+    };
+    const { kept } = await keepDeniedAtStored({
+      definitions: ANY_SHAPE,
+      update: {
+        lead: {
+          id: "first",
+          _componentType: "gem",
+          words: "back",
+          inner: { id: "m1", _componentType: "chip", seal: "x" },
+        },
+      },
+      stored: held,
+      live,
+      applyRules: denySealOnNew,
+      replacedAsNew: nested,
+    });
+    expect(innerOf(kept)).toEqual({ id: "m1", _componentType: "chip" });
+  });
+});
+
+// A list `rows` of cards and heroes, each holding one button or link in `lead`.
+describe("a row of another kind than the stored one under its id", () => {
+  const type = currentFieldGroupTypeKey;
+  const definitions = (judgesInstances = true): ShapeDefinitions => ({
+    ...byType({
+      oneOfSeveral: (owner, path) => owner !== undefined && path[0] === "lead",
+      holdsGroups: (owner, path) =>
+        path.length === 1 &&
+        path[0] === (owner === undefined ? "rows" : "lead"),
+    }),
+    judgesInstances,
+  });
+
+  it("is judged as created in place of the live one by a publish", async () => {
+    // A card's note is not the publisher's to set; the live hero under its id holds the same one.
+    await expect(
+      resolvePromotedDocument({
+        before: { rows: [{ id: "a", [type]: "card", note: "same" }] },
+        live: { rows: [{ id: "a", [type]: "hero", note: "same" }] },
+        slug: "posts",
+        definitions: definitions(false),
+        applyRules: document => {
+          for (const row of document.rows as Record<string, unknown>[]) {
+            if (row[type] === "card") delete row.note;
+          }
+          return Promise.resolve();
+        },
+      })
+    ).rejects.toMatchObject({ code: "VALIDATION_ERROR" });
+  });
+
+  it("gives the instance it holds no id of the stored row's", async () => {
+    const lead = (more: Record<string, unknown>) => ({
+      lead: [{ [type]: "button", ...more }],
+    });
+    const update = { rows: [{ [type]: "card", ...lead({ label: "x" }) }] };
+    const { kept } = await keepDeniedAtStored({
+      definitions: definitions(),
+      replacedAsNew: definitions(),
+      update,
+      // Stored before rows were given ids, so the two pair by place.
+      stored: { rows: [{ [type]: "hero", ...lead({ id: "b", label: "y" }) }] },
+      applyRules: allow,
+    });
+    expect(kept).toEqual(update);
+  });
+
+  it("is named apart once, and any other document is given back as it is", () => {
+    const stored = {
+      rows: [
+        { id: "a", [type]: "hero" },
+        { id: "b", [type]: "card" },
+      ],
+    };
+    const own = {
+      rows: [
+        { id: "b", [type]: "card" },
+        { id: "c", [type]: "hero" },
+      ],
+    };
+    expect(namedApart(own, stored, definitions())).toBe(own);
+    const sent = { rows: [{ id: "a", [type]: "card" }, ...own.rows] };
+    expect(namedApart(sent, stored, definitions(false))).toBe(sent);
+    const named = namedApart(sent, stored, definitions());
+    const [row] = named.rows as Record<string, unknown>[];
+    expect(row.id).not.toBe("a");
+    // Named already, against the same document or the one a save of it leaves.
+    expect(namedApart(named, stored, definitions())).toBe(named);
+    expect(namedApart(named, named, definitions())).toBe(named);
+    // Sent again under the first id, it is the row the save before named.
+    const again = namedApart(
+      sent,
+      { rows: [...stored.rows, row] },
+      definitions()
+    );
+    expect((again.rows as Record<string, unknown>[])[0].id).toBe(row.id);
+  });
+});
+
+// What names an instance's kind says nothing where no field holds field groups: the document
+// itself, a plain group, a repeater's row.
+describe("a type key where no field holds field groups", () => {
+  const type = currentFieldGroupTypeKey;
+  const definitions = byType({
+    oneOfSeveral: () => false,
+    holdsGroups: (_owner, path) => path.at(-1) === "rows",
+  });
+  const rows = (kind: string) => ({ rows: [{ id: "a", [type]: kind }] });
+
+  it.each([
+    ["the document", (level: Record<string, unknown>) => level],
+    ["a group", (level: Record<string, unknown>) => ({ box: level })],
+    [
+      "a repeater's row",
+      (level: Record<string, unknown>) => ({ lines: [{ id: "l", ...level }] }),
+    ],
+  ])("names a row of another kind apart all the same, in %s", (_where, at) => {
+    const sent = at({ [type]: "any", ...rows("card") });
+    const named = namedApart(sent, at(rows("hero")), definitions);
+    expect(named).not.toBe(sent);
+    expect(JSON.stringify(named)).not.toContain('"id":"a"');
+  });
+
+  it.each([
+    ["sent", { [type]: "any" }, {}],
+    ["stored", {}, { [type]: "any" }],
+    ["sent and stored as two", { [type]: "any" }, { [type]: "other" }],
+  ])(
+    "keeps a hidden value of a group and of a repeater's row, %s",
+    async (_what, sent, stored) => {
+      const level = { id: "1", words: "w", secret: "s", ...stored };
+      const live = { box: level, lines: [level] };
+      const { kept } = await keepDeniedAtStored({
+        definitions,
+        update: {
+          // A group's own `id` is a field like any other.
+          box: { id: "2", words: "x", ...sent },
+          lines: [{ id: "1", words: "x", ...sent }],
+        },
+        stored: live,
+        applyRules: allow,
+        unread: {
+          stored: live,
+          openStored: document => document,
+          applyRules: document => {
+            delete (document.box as Record<string, unknown>).secret;
+            for (const row of document.lines as Record<string, unknown>[]) {
+              delete row.secret;
+            }
+            return Promise.resolve();
+          },
+        },
+      });
+      expect(kept.box).toMatchObject({ words: "x", secret: "s" });
+      expect(kept.lines).toMatchObject([{ words: "x", secret: "s" }]);
+    }
+  );
+});
+
+describe("the id a row of another kind is given", () => {
+  const type = currentFieldGroupTypeKey;
+  const definitions = byType({
+    oneOfSeveral: () => false,
+    holdsGroups: (_owner, path) => path.at(-1) === "rows",
+  });
+  const card = { rows: [{ id: "a", [type]: "card" }] };
+  /** Heroes stored under "a" and under each of the first `taken` ids a card sent as "a" is given. */
+  const heroes = (taken: number) => {
+    const ids = ["a"];
+    while (ids.length <= taken) {
+      ids.push(idForKind(ids[ids.length - 1], "card"));
+    }
+    return { ids, rows: ids.map(id => ({ id, [type]: "hero" })) };
+  };
+
+  it("is one no row of another kind is stored under", () => {
+    const { ids, rows } = heroes(2);
+    const named = namedApart(card, { rows }, definitions);
+    const [{ id }] = named.rows as { id: string }[];
+    expect(ids).not.toContain(id);
+    expect(id).toBe(idForKind(ids[2], "card"));
+    // The same for every save that sends it.
+    expect(namedApart(card, { rows }, definitions)).toEqual(named);
+  });
+
+  it("is none another row of the list is sent under, and the same for one sent again", () => {
+    const own = idForKind("a", "card");
+    const hero = { id: "a", [type]: "hero" };
+    const kept = { id: own, [type]: "card", words: "kept" };
+    const both = { rows: [...card.rows, kept] };
+    const named = namedApart(both, { rows: [hero, kept] }, definitions);
+    const [added, same] = named.rows as Record<string, unknown>[];
+    expect(same).toBe(kept);
+    expect(added.id).toBe(idForKind(own, "card"));
+    // Whichever of the two is sent first.
+    const turned = namedApart(
+      { rows: [...both.rows].reverse() },
+      { rows: [hero, kept] },
+      definitions
+    );
+    expect(turned.rows).toEqual([kept, added]);
+    // Sent again as before, each is the row the save before stored it as.
+    const stored = { rows: [hero, added, kept] };
+    expect(namedApart(both, stored, definitions)).toEqual(named);
+    // Two sent under one id stay two under one, for the write to refuse or to tell apart.
+    const twice = { rows: [...card.rows, ...card.rows] };
+    const ids = (
+      namedApart(twice, { rows: [hero] }, definitions).rows as Record<
+        string,
+        unknown
+      >[]
+    ).map(row => row.id);
+    expect(ids).toEqual([own, own]);
+  });
+
+  it("is one of its own for each row sent under another id, in whichever order they are sent", () => {
+    const next = idForKind("a", "card");
+    const stored = {
+      rows: ["a", next].map(id => ({ id, [type]: "hero" })),
+    };
+    const sent = ["a", next].map(id => ({ id, [type]: "card", words: id }));
+    const byWords = (document: Record<string, unknown>) =>
+      Object.fromEntries(
+        (document.rows as Record<string, string>[]).map(row => [
+          row.words,
+          row.id,
+        ])
+      );
+    const named = namedApart({ rows: sent }, stored, definitions);
+    const ids = byWords(named);
+    expect(new Set([...Object.values(ids), "a", next]).size).toBe(4);
+    const turned = namedApart(
+      { rows: [...sent].reverse() },
+      stored,
+      definitions
+    );
+    expect(byWords(turned)).toEqual(ids);
+    // Sent again as before, over what that save stored.
+    const after = {
+      rows: [...stored.rows, ...(named.rows as Record<string, unknown>[])],
+    };
+    expect(byWords(namedApart({ rows: sent }, after, definitions))).toEqual(
+      ids
+    );
+  });
+
+  it("is refused, naming the row, where each it could be given is another row's", () => {
+    expect(() =>
+      namedApart(card, { rows: heroes(20).rows }, definitions)
+    ).toThrow(expect.objectContaining({ code: "VALIDATION_ERROR" }));
+    // Another row it is sent beside counts as one stored.
+    const beside = heroes(20)
+      .rows.slice(1)
+      .map(row => ({ ...row, [type]: "card" }));
+    expect(() =>
+      namedApart(
+        { rows: [...card.rows, ...beside] },
+        { rows: heroes(0).rows },
+        definitions
+      )
+    ).toThrow(expect.objectContaining({ code: "VALIDATION_ERROR" }));
+    // One sent under an id of its own keeps it, whatever the ids derived from it name.
+    const free = { rows: heroes(20).rows.slice(1) };
+    expect(namedApart(card, free, definitions)).toBe(card);
   });
 });

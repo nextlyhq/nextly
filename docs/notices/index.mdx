@@ -163,6 +163,34 @@ While an alert of a critical kind is open, the Inbox button carries a red mark a
 readers ("Inbox, 1 critical alert"), even when nothing is unread. A stopped release, a release
 that missed its time, and email that isn't sending are critical.
 
+### Done
+
+You can file a notice away as **Done**, so it leaves both tabs and every count. An alert that is
+still open can't be marked Done: it stays until it is fixed. A Done notice can be moved back.
+
+### Kinds at a glance
+
+Every kind core records, with its tab and who it reaches. Each person's switches and each kind's
+email timing are in [Notification settings](#notification-settings); the sections below say when
+each is recorded and when an alert is fixed.
+
+| Kind                                         | Tab     | Reaches                                                                              | Critical                                      |
+| -------------------------------------------- | ------- | ------------------------------------------------------------------------------------ | --------------------------------------------- |
+| Assigned to you, Approved, Changes requested | For you | The people a workflow names (see [Workflows](/docs/workflows))                       | no                                            |
+| Release stopped, Release missed its time     | Alerts  | The release's creator and everyone who may publish releases                          | yes                                           |
+| Background job failed                        | Alerts  | Everyone who receives [system alerts](#system-alerts) and may manage background jobs | no                                            |
+| Scheduled work isn't running                 | Alerts  | Everyone who receives system alerts and may manage background jobs                   | once a scheduled release or publish is missed |
+| Email isn't sending                          | Alerts  | Everyone who receives system alerts and may open the email settings                  | yes                                           |
+| Webhook delivery failed, Webhook disabled    | Alerts  | Every super admin and everyone who may manage webhooks                               | no                                            |
+| API key expiring                             | Alerts  | The key's creator and every super admin                                              | no                                            |
+| Plugin event abandoned                       | Alerts  | Every super admin                                                                    | no                                            |
+| Someone took over your edit                  | For you | The person whose edit was taken over                                                 | no                                            |
+| Invite accepted                              | For you | The person who sent the invite, while they may read the users list                   | no                                            |
+| Translations out of date                     | For you | The people who wrote the translation, while they may edit it                         | no                                            |
+| Schema changed                               | For you | Every super admin                                                                    | no                                            |
+| Approval waiting                             | For you | The person a request asks to approve it                                              | no                                            |
+| System alerts changed                        | For you | Each super admin, once, after the upgrade that moved [system alerts](#system-alerts) | no                                            |
+
 ### Who a release alert reaches
 
 When a release stops, or misses its time, its creator and every person who may publish releases
@@ -486,11 +514,6 @@ changes ever reaches the Inbox.
 Its email is off by default; you can turn it on in your notification settings, and it then goes
 at most hourly, naming the items you haven't read.
 
-### Done
-
-You can file a notice away as **Done**, so it leaves both tabs and every count. An alert that is
-still open can't be marked Done: it stays until it is fixed. A Done notice can be moved back.
-
 ### Repeats and groups
 
 The same notice recorded again changes nothing if it says the same, so a repeat never makes a read
@@ -512,6 +535,8 @@ admin's browser tab, and every minute while it is open.
 A plugin that hides the admin's `notifications` control, through `hide` or `hideDefaults` in its
 `contributes.admin.header`, hides the Inbox button. The Inbox page still opens at `/admin/inbox`.
 
+### How long notices are kept
+
 The Inbox keeps a notice for 90 days after it was last recorded: its first report, its latest
 replacement, or, for an alert, when it was fixed, whichever is latest. A notice marked Done is kept
 for a year from when it was marked Done, and an open alert is kept for as long as it is open. These
@@ -523,118 +548,10 @@ moves to the top of its tab. A person's notices are deleted with their account.
 
 ## A plugin's own kinds
 
-A plugin adds its own kinds of notice. It declares each one with `defineNoticeKind` from
-`@nextlyhq/plugin-sdk`, lists them in `contributes.notices`, and records and fixes them from its
-server code through `ctx.notices`. These are experimental.
-
-```ts
-import { defineNoticeKind, definePlugin } from "@nextlyhq/plugin-sdk";
-import { z } from "nextly/zod";
-
-// For you: told to the people the plugin names.
-export const invoicePaid = defineNoticeKind({
-  key: "acme-billing.invoice-paid",
-  intent: "activity",
-  label: "Invoice paid",
-  subjectType: "invoice",
-  data: z.object({ number: z.string() }),
-  render: data => ({ title: `Invoice ${data.number} was paid` }),
-  audience: { action: "update", resource: "settings" },
-  channels: { inApp: true, email: true, emailTiming: "ifUnread" },
-});
-
-// Alerts: told to everyone who holds the audience, open until fixed.
-export const paymentsFailing = defineNoticeKind({
-  key: "acme-billing.payments-failing",
-  intent: "operational",
-  label: "Payments failing",
-  subjectType: "gateway",
-  data: z.object({ gateway: z.string() }),
-  render: data => ({ title: `Payments through ${data.gateway} are failing` }),
-  audience: { action: "update", resource: "settings" },
-  channels: { inApp: true, email: false },
-});
-
-export default definePlugin({
-  name: "@acme/billing",
-  version: "1.0.0",
-  nextly: ">=0.0.0",
-  contributes: { notices: [invoicePaid, paymentsFailing] },
-  init(ctx) {
-    // Told once an invoice is paid. Recorded from `afterCommit`, once the
-    // write is over: a record is refused inside the write's transaction.
-    ctx.hooks.on<{
-      id: string;
-      number: string;
-      ownerId: string;
-      status: string;
-    }>("afterUpdate", "invoices", async hook => {
-      const invoice = hook.data;
-      if (invoice?.status !== "paid" || hook.originalData?.status === "paid")
-        return;
-      await hook.afterCommit?.(() =>
-        ctx.notices?.record(invoicePaid, {
-          to: [invoice.ownerId],
-          actor: hook.user?.id ?? null,
-          subjectId: invoice.id,
-          occurrence: "paid",
-          data: { number: invoice.number },
-        })
-      );
-    });
-  },
-});
-```
-
-Each kind says:
-
-- **What it is for**, `intent`: `activity`, listed in For you, or `operational`, an alert listed in
-  Alerts until it is fixed. There is no other intent: a kind that advertises has nothing to declare.
-- **Who may receive it**, `audience`: the permission a person must hold. A plugin's kind always
-  names one. A For-you item goes only to the people the plugin names who hold it (and whom the
-  kind's `visible` lets see it: while an item is recorded, `visible` is also handed that item's
-  subject and data, so a kind can leave out someone who may not see that one subject); an alert
-  goes to everyone who holds it, and the plugin names nobody. The person whose act it reports
-  (`actor`) is never told.
-- **How it reaches people by default**, `channels`: in the app on or off, and email on, off or
-  `"never"`. Each person can change both in their settings, where the plugin's kinds are listed
-  under the plugin's name. A plugin's item is emailed once, an hour after it was first recorded,
-  and only if the person hasn't read it, marked it Done, or seen the alert fixed by then
-  (`emailTiming: "ifUnread"`, the one timing a plugin's kind may use). A repeat that changes it
-  brings it back unread in the Inbox, without a second email.
-- **What it is about**, `subjectType`, such as `invoice`. A kind's key and subject type are permanent
-  once items of it exist: stored items keep both, and are fixed by both. A different subject needs a
-  new key, and a dev reload that changes a kind's subject type under the same key is refused.
-- **Its words**: `label`, the name people choose it by, and `render`, its text. In the Inbox its
-  items carry the plugin's name as their source.
-- **For an alert, how it is fixed**: the plugin calls `ctx.notices.resolve(kind, { subjectId })`
-  when the problem is over, and may give `resolve` in the kind, asked when someone opens their
-  alerts, for a subject fixed some other way.
-
-The site refuses to start, naming the plugin and the kind, when a plugin declares a kind with any
-other intent (`promotional` included), a key that doesn't start with the plugin's slug and a dot
-(`acme-billing.` for `@acme/billing`) or that uses one of core's namespaces, a key declared twice,
-an audience permission the site doesn't have (a Schema Builder collection's included, as one can
-be deleted while the site runs), a kind that sets `critical`, an email timing other than
-`ifUnread`, an email that always goes (`email: "always"` or `emailAlwaysReason`), an alert with
-`check`, `quietRepeat` or `criticalWhen` (core's alerts alone have those), or more than 10 kinds.
-A plugin's kind is never critical and its email is never locked on, so a person can always turn
-either off.
-
-`ctx.notices` records and fixes only the plugin's own kinds. A call that fails (another plugin's
-kind, data its schema refuses, the database) rejects and is logged with the plugin and the kind;
-nothing else is undone. Each person's item is written on its own, so the plugin's own write stands.
-
-A record is never made inside a transaction: it reads whom it reaches first, and writes each
-person's item on its own. Inside one, a record is refused: a `ctx.db.transaction` callback, an
-`onInTransaction` hook, and an ordinary hook that runs inside the write's own transaction, such as
-`beforeCreate` or `afterUpdate` before the write commits. Record once the transaction is over: from
-the hook's `afterCommit`, as the example above does, or from a subscriber to an event the plugin
-emitted with `tx`, which runs then. A fix may be made inside one: pass `tx`, the handle the callback or in-transaction hook
-receives, to `ctx.notices.resolve`, and the fix stands or falls with that transaction; without
-`tx`, a fix inside a transaction is refused. A
-plugin's items follow every rule on this page: read state, settings, repeats and groups, Done and how
-long they are kept.
+A plugin can add its own kinds of notice: it declares each with `defineNoticeKind` from
+`@nextlyhq/plugin-sdk`, lists them in `contributes.notices`, and records and fixes them through
+`ctx.notices`. Its items follow every rule on this page. See
+[A plugin's own Inbox kinds](/docs/notices/plugins) for a worked example and the rules.
 
 ## Reading notices
 
@@ -655,8 +572,9 @@ someone else. API keys are refused, since a notice belongs to a person's own inb
 | `POST /api/notices/done` with `{ "ids": ["…"] }`                                                          | How many were marked Done. Refused if one of them is an alert still open                                                         |
 | `POST /api/notices/undone` with `{ "ids": ["…"] }`                                                        | How many were moved back from Done                                                                                               |
 
-`tab` is `for-you` or `alerts`, or `done` for the Done notices instead of the tabs (`done=true`
-says the same); leave it out for both tabs. Alerts lists open alerts before fixed ones.
+`tab` is `for-you` or `alerts`, or `done` for the Done notices instead of the tabs; leave it out
+for both tabs. `done=true` is an older spelling of `tab=done`: it still works, but it is deprecated
+and may be removed at 1.0, so ask for `tab=done`. Alerts lists open alerts before fixed ones.
 `unread=true` lists only unread notices, `open=true` only alerts still open, and `kind` only one
 kind's notices: a kind you may not receive lists nothing, as a kind with no notices does. With
 `kind`, `group` (a row's `group.key`) lists the notices that row stands for, each on its own. The count's
@@ -667,11 +585,6 @@ A settings row has the kind's `kind`, `label` and `tab`, `critical`, your `inApp
 `defaults`, `overridden` (whether you set either switch yourself, which "Reset to defaults" undoes), its `emailTiming` (`immediate`, `ifUnread`, `hourly` or `daily`, or `null` for a kind that
 is never emailed), what is `locked`, and `siteEmail` (`on`, `off` or `partly-off`).
 
-`tab`, `open`, `done`, `kind`, `group`, the count's fields, `/kinds`, `/settings`, `/unread`, `/done`
-and `/undone`, and the fields below
-other than `title`, `body`, `kind`, `subject`, `createdAt` and `readAt` are experimental: they may
-change until the Inbox is complete.
-
 Each notice has its `title` and optional `body`, its `kind`, and its `subject`: its `type`, `id`,
 a `link` into the admin, and `gone: true` once the subject no longer exists. It also has its
 `intent` (`activity` for For you, `operational` for an alert), `critical`, `createdAt` and
@@ -679,7 +592,9 @@ a `link` into the admin, and `gone: true` once the subject no longer exists. It 
 and `group` (`{ key, count }` for a row that stands for a group, otherwise `null`; `key` is an
 opaque identifier of the group, the same for every row of it).
 
-From server code, the Direct API does the same for a person you name:
+From server code, the Direct API does the same for a person you name. It has the REST filters,
+with `done: true` for the Done notices. Its `count` answers one number, filtered as you ask, and its
+`counts` answers the Inbox's four at once, as `GET /api/notices/count` does.
 
 ```ts
 import { getNextly } from "nextly";
@@ -693,7 +608,7 @@ const { items, meta } = await nextly.notices.find({ userId, unread: true });
 const unread = await nextly.notices.count({ userId, unread: true });
 await nextly.notices.markRead({ userId, all: true });
 
-// Experimental: one tab at a time, the Inbox's counts, unread again, and Done.
+// One tab at a time, the Inbox's counts, unread again, and Done.
 const openAlerts = await nextly.notices.find({
   userId,
   tab: "alerts",
@@ -712,7 +627,7 @@ const { items: forYouItems } = await nextly.notices.find({
 await nextly.notices.markDone({ userId, ids: [forYouItems[0].id] });
 await nextly.notices.markUndone({ userId, ids: [forYouItems[0].id] });
 
-// Experimental: the kinds the person may receive, and one kind's Done notices.
+// The kinds the person may receive, and one kind's Done notices.
 const kinds = await nextly.notices.kinds({ userId });
 const doneOfOneKind = await nextly.notices.find({
   userId,
@@ -720,7 +635,7 @@ const doneOfOneKind = await nextly.notices.find({
   kind: kinds[0].key,
 });
 
-// Experimental: the person's notification settings.
+// The person's notification settings.
 // `items`: one row per kind the person may receive, all on one page.
 const { items: settings } = await nextly.notices.settings.get({ userId });
 // `inApp`, `email` or both, as booleans: a change naming neither is refused.

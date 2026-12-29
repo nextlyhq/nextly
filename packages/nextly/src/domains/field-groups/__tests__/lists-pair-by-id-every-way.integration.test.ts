@@ -11,7 +11,10 @@
  * - a field-group list the entity's own rules keep from the writer is never refused for its ids:
  *   it is not written, and the rest of the save is;
  * - a field-group list inside a field group's instance, resent without ids beside a protected
- *   stored instance, is refused for the ids as one on the document is;
+ *   stored instance, is refused for the ids as one on the document is, its instance sent without
+ *   its own id and its rule reading the id included, and its rule reading what the list holds,
+ *   judged as the list is written;
+ * - a copy of an instance sent under a repeat of its id is refused, and takes nothing;
  * - a version restore of rows saved without ids is never refused for them.
  */
 // Set before the harness boots: signing API keys reads it once.
@@ -123,6 +126,26 @@ describeEachDialect("lists pair by id", dialect => {
         fields: [fieldGroup({ name: "lead", components: ["gem", "pearl"] })],
       }),
       fieldGroup({ name: "stand", component: "stand" }),
+      // Instances holding a list of instances with a protected value; and the same list, which the
+      // holding field group's own rule keeps from the writer.
+      fieldGroup({ name: "decks", component: "deck", repeatable: true }),
+      fieldGroup({ name: "vaults", component: "vault", repeatable: true }),
+      // A field group whose list of instances its rule lets change only on a stored instance.
+      fieldGroup({ name: "locker", component: "locker" }),
+      // A field group whose list of instances its rule lets change only while it holds several.
+      fieldGroup({ name: "drawer", component: "drawer" }),
+      // A list whose instances' value only the maker may set on a new one, which the entity's rule
+      // lets change only while the cards list holds an instance.
+      fieldGroup({
+        name: "tiles",
+        component: "tile",
+        repeatable: true,
+        access: {
+          update: ({ data }) =>
+            ((data as { cards?: unknown[] } | undefined)?.cards?.length ?? 0) >
+            0,
+        },
+      }),
     ];
 
     beforeAll(async () => {
@@ -149,6 +172,29 @@ describeEachDialect("lists pair by id", dialect => {
             fields: [text({ name: "words" })],
           }),
           defineFieldGroup({
+            slug: "deck",
+            fields: [
+              text({ name: "label" }),
+              fieldGroup({
+                name: "badges",
+                component: "card",
+                repeatable: true,
+              }),
+            ],
+          }),
+          defineFieldGroup({
+            slug: "vault",
+            fields: [
+              text({ name: "label" }),
+              fieldGroup({
+                name: "badges",
+                component: "card",
+                repeatable: true,
+                access: { update: notTheWriter },
+              }),
+            ],
+          }),
+          defineFieldGroup({
             slug: "stand",
             fields: [
               fieldGroup({ name: "lead", components: ["gem", "pearl"] }),
@@ -162,6 +208,39 @@ describeEachDialect("lists pair by id", dialect => {
                 component: "card",
                 repeatable: true,
               }),
+            ],
+          }),
+          defineFieldGroup({
+            slug: "locker",
+            fields: [
+              fieldGroup({
+                name: "items",
+                component: "card",
+                repeatable: true,
+                access: { update: ({ id }) => typeof id === "string" },
+              }),
+            ],
+          }),
+          defineFieldGroup({
+            slug: "drawer",
+            fields: [
+              fieldGroup({
+                name: "items",
+                component: "card",
+                repeatable: true,
+                access: {
+                  update: ({ data }) =>
+                    ((data as { items?: unknown[] } | undefined)?.items
+                      ?.length ?? 0) > 1,
+                },
+              }),
+            ],
+          }),
+          defineFieldGroup({
+            slug: "tile",
+            fields: [
+              text({ name: "words" }),
+              text({ name: "secret", access: { create: notTheWriter } }),
             ],
           }),
           defineFieldGroup({
@@ -457,6 +536,74 @@ describeEachDialect("lists pair by id", dialect => {
         }
       );
 
+      it("refuses a copy of an instance sent under a repeat of its id, which takes nothing of the stored one", async () => {
+        const path = await made(entity, {
+          decks: [{ label: "one", badges: [{ words: "b", secret: "S" }] }],
+        });
+        const before = await live(path, "decks");
+        const writer = await documentRequests(t, WRITER);
+        const [deck] = (await writer.read(path, "en", "&draft=1"))
+          .decks as Doc[];
+        const answer = await writer.save(path, "en", {
+          title: "two",
+          decks: [deck, { ...deck, label: "copy", badges: [] }],
+          status: "published",
+        });
+        // One id names one instance: the repeat is refused before any instance pairs.
+        expect(answer.status, JSON.stringify(answer.json)).toBe(400);
+        expect(JSON.stringify(answer.json)).toContain("ROW_ID_REPEATED");
+        expect(await live(path, "decks")).toEqual(before);
+      });
+
+      it("saves the rest where an instance's own rule keeps a list of it, sent without ids, from the writer", async () => {
+        const path = await made(entity, {
+          vaults: [{ label: "one", badges: [{ words: "b", secret: "S" }] }],
+        });
+        const before = await live(path, "vaults");
+        const writer = await documentRequests(t, WRITER);
+        const [vault] = (await writer.read(path, "en", "&draft=1"))
+          .vaults as Doc[];
+        const answer = await writer.save(path, "en", {
+          title: "two",
+          vaults: [
+            {
+              ...vault,
+              label: "edited",
+              badges: (vault.badges as Doc[]).map(({ id: _id, ...row }) => row),
+            },
+          ],
+          status: "published",
+        });
+        expect(answer.status, JSON.stringify(answer.json)).toBeLessThan(300);
+        const [after] = await live(path, "vaults");
+        expect(after.label).toBe("edited");
+        expect(after.badges).toEqual(before[0]?.badges);
+      });
+
+      it("refuses a list resent without ids whose new instances would land blank, its rule judged as the document is written", async () => {
+        // Sent, the cards list is empty, so the rule keeps the tiles from the writer and the create
+        // rules' guard would stand aside; written, the protected card is put back and the rule
+        // lets the tiles change, so the copy would land without the value only the maker may set.
+        // The guard asks the rule of the document as written, as the save does: refused.
+        const path = await made(entity, {
+          cards: [{ words: "c", secret: "s" }],
+          tiles: [{ words: "t", secret: "S" }],
+        });
+        const writer = await documentRequests(t, WRITER);
+        const read = await writer.read(path, "en", "&draft=1");
+        const answer = await writer.save(path, "en", {
+          title: "two",
+          cards: [],
+          tiles: (read.tiles as Doc[]).map(({ id: _id, ...row }) => row),
+          status: "published",
+        });
+        expect(answer.status, JSON.stringify(answer.json)).toBe(400);
+        expect(JSON.stringify(answer.json)).toContain("values you can't set");
+        expect(await live(path, "tiles")).toEqual([
+          expect.objectContaining({ words: "t", secret: "S" }),
+        ]);
+      });
+
       it("refuses a field group's own list resent without ids beside a protected stored instance", async () => {
         const path = await made(entity, {
           shelf: { items: [{ words: "x", secret: "s" }] },
@@ -476,6 +623,56 @@ describeEachDialect("lists pair by id", dialect => {
         const after = (
           await (await documentRequests(t, MAKER)).read(path, "en")
         ).shelf as Doc;
+        expect(after.items).toHaveLength(1);
+      });
+
+      it("refuses the same where the instance is sent without its id and its list's rule reads the id", async () => {
+        // A field's one instance is the stored one whatever id it is sent with: its rules are told
+        // the stored id, as the save tells them, so the list is written and refused for its ids.
+        const path = await made(entity, {
+          locker: { items: [{ words: "x", secret: "s" }] },
+        });
+        const writer = await documentRequests(t, WRITER);
+        const { id: _id, ...read } = (await writer.read(path, "en", "&draft=1"))
+          .locker as Doc;
+        const answer = await writer.save(path, "en", {
+          title: "two",
+          locker: {
+            ...read,
+            items: (read.items as Doc[]).map(({ id: _row, ...row }) => row),
+          },
+          status: "published",
+        });
+        expect(answer.status, JSON.stringify(answer.json)).toBe(400);
+        expect(JSON.stringify(answer.json)).toContain("ROW_ID_REQUIRED");
+        const after = (
+          await (await documentRequests(t, MAKER)).read(path, "en")
+        ).locker as Doc;
+        expect(after.items).toHaveLength(1);
+      });
+
+      it("refuses the same where the list's rule reads what the list holds, judged as it is written", async () => {
+        // Sent, the list holds one instance, which the rule refuses; written, it holds the stored
+        // instance put back beside it, which the rule allows. The id guard asks the rule of the list
+        // as written, as the save does, so the two never part: refused for the missing ids.
+        const path = await made(entity, {
+          drawer: { items: [{ words: "x", secret: "s" }] },
+        });
+        const writer = await documentRequests(t, WRITER);
+        const read = (await writer.read(path, "en", "&draft=1")).drawer as Doc;
+        const answer = await writer.save(path, "en", {
+          title: "two",
+          drawer: {
+            ...read,
+            items: (read.items as Doc[]).map(({ id: _row, ...row }) => row),
+          },
+          status: "published",
+        });
+        expect(answer.status, JSON.stringify(answer.json)).toBe(400);
+        expect(JSON.stringify(answer.json)).toContain("ROW_ID_REQUIRED");
+        const after = (
+          await (await documentRequests(t, MAKER)).read(path, "en")
+        ).drawer as Doc;
         expect(after.items).toHaveLength(1);
       });
     });

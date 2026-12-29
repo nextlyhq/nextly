@@ -252,7 +252,7 @@ const press = (name: string | RegExp) =>
   fireEvent.click(screen.getByRole("button", { name }));
 
 describe("the bar a Rich text is offered", () => {
-  it("is served with B, I, Link, the two colors, Clear formatting, H2, H3, bullets, numbers, quote and Turn into", async () => {
+  it("is served with B, I, Link, Word style, the two colors, Clear formatting, H2, H3, bullets, numbers, quote and Turn into", async () => {
     const { attach, element } = await openRichText();
     expect(attach).toHaveBeenCalledTimes(1);
     expect(formatBar.get().target?.element).toBe(element);
@@ -261,6 +261,7 @@ describe("the bar a Rich text is offered", () => {
       "bold",
       "italic",
       "link",
+      "wordStyle",
       "colour",
       "highlight",
       "clear",

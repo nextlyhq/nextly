@@ -1,6 +1,6 @@
 /**
  * One meaning per flag, on every command the program defines: no command shows
- * a `--force` but `init` (and `upgrade`, until that command changes), none
+ * a `--force` but `init`, none
  * offers both `--dry-run` and `--apply`, and every global option reaches every
  * command through the program's one definition. A hidden option is a spelling
  * still answered, honoured for a release or refused with a notice, and only the
@@ -96,17 +96,14 @@ describe("the flag vocabulary", () => {
     expect(paths.length).toBeGreaterThan(30);
   });
 
-  it("shows --force or -f on init alone, upgrade aside", () => {
-    // upgrade's old flags, its -f/--force among them, are replaced when the
-    // command changes, so its visible --force is left to that change.
-    const shown = paths.filter(
-      name =>
-        name !== "upgrade" &&
-        named(name).options.some(
-          option =>
-            !option.hidden &&
-            flagsOf(option).some(flag => flag === "--force" || flag === "-f")
-        )
+  it("shows --force or -f on init alone", () => {
+    // upgrade's -f/--force is one of its hidden flags, kept only to say where its work went.
+    const shown = paths.filter(name =>
+      named(name).options.some(
+        option =>
+          !option.hidden &&
+          flagsOf(option).some(flag => flag === "--force" || flag === "-f")
+      )
     );
     expect(shown).toEqual(["init"]);
   });
@@ -150,6 +147,7 @@ describe("the flag vocabulary", () => {
  */
 const WRITES = [
   "add",
+  "agents setup",
   "ai setup",
   "api-keys request",
   "approvals reject",
@@ -176,6 +174,7 @@ const WRITES = [
   "migrate:down",
   "migrate:resolve",
   "permissions:cleanup",
+  "plan run",
   "plugins add",
   "plugins install",
   "plugins uninstall",
@@ -205,6 +204,8 @@ const PREVIEWS = [
   "users:clear-plaintext-passwords",
 ];
 const READS = [
+  // A group: run alone, it prints its help.
+  "agents",
   // A key test sends each provider and role the smallest request that proves
   // it and records what it spent; it changes nothing of the site, so a dry
   // run would be a test that tests nothing.
@@ -233,6 +234,7 @@ const READS = [
   "media",
   "migrate:check",
   "migrate:status",
+  "plan",
   "plugins",
   "plugins info",
   "plugins list",

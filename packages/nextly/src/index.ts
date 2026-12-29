@@ -109,8 +109,10 @@ export {
 
 // A plugin's own Inbox kinds, declared once and listed in its
 // `contributes.notices`: the declaration core's kinds use, typed for what a
-// plugin may declare. Re-exported by the plugin SDK as `defineNoticeKind`.
+// plugin may declare. Re-exported by the plugin SDK as `defineNoticeKind`, and
+// `AnyPluginNoticeKind`, any kind as that list holds it, as `AnyNoticeKind`.
 export {
+  type AnyPluginNoticeKind,
   definePluginNoticeKind,
   type NoticeEmailTiming,
   type NoticeIntent,
@@ -809,8 +811,13 @@ export type {
 } from "./auth/cli-credentials/ai-app-passes";
 export type {
   AiAppConsent,
+  AiAppPassHold,
   AiAppPassTokens,
 } from "./auth/cli-credentials/service";
+export type { AiAppCeiling } from "./auth/cli-credentials/ai-app-ceiling";
+// The site's AI access as `ctx.auth.aiAccess` answers it. @experimental too.
+export type { PluginAiAccess } from "./auth/plugin-ai-access";
+export type { AIAccessLevel } from "./domains/ai/ai-contract";
 // The AI settings summary's schema, the one shape core reads a provider's
 // summary with and the AI plugin's settings operation publishes as its
 // output. @experimental while the AI contract settles.
@@ -881,6 +888,11 @@ export { listPageNumber, listPageOf } from "./runtime/routing/slug-param";
 // those reads, such as a plugin's page metadata.
 // @experimental
 export { nextlyTags } from "./runtime/cache/nextly-tags";
+
+// The entries a page links to, as a visitor reads them: what a page-metadata
+// provider is handed as `input.related`, for a screen that previews the page.
+// @experimental
+export { readRelatedEntries } from "./runtime/seo/related-entries";
 
 // One entry's own tag, without its collection's: what a write to that entry
 // expires, for a read that names one record by its id and should refresh
@@ -1220,6 +1232,14 @@ export type { PluginDeleteCheck } from "./plugins/entry-delete-access";
 // The same question for a write: the update gate, the publish gate where it
 // puts the document live, and each named field's update rule.
 export { mayWriteEntry } from "./plugins/entry-write-access";
+// The person a plugin's notice kind reads as, asked about by id: core's own
+// notices' reader, so a plugin's notice and core's are read as one person.
+// Here for `@nextlyhq/plugin-sdk` to publish.
+export { noticeReaderFor } from "./plugins/notice-reader";
+// A plugin's notice kind kept addressed to its audience's collection through
+// `.rename()`, the served slug read by core's own lookup. Here for
+// `@nextlyhq/plugin-sdk` to publish.
+export { withRenamedNoticeKind } from "./plugins/renamed-notice-kind";
 export type { PluginWriteCheck } from "./plugins/entry-write-access";
 
 // Auth extensibility (D71/D57) — pluggable strategies + auth-flow hooks +

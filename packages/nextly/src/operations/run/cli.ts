@@ -117,6 +117,7 @@ import {
   DETACHED_EXIT_CODE,
   interruptibleWait,
   progressLine,
+  startedLines,
 } from "../../cli/render/wait";
 import {
   askBeforeRun,
@@ -141,6 +142,7 @@ import { canPrompt } from "../../domains/schema/migrate/can-prompt";
 import { getEventBus } from "../../events/event-bus";
 import { JOBS_OPERATION_IDS } from "../core/jobs";
 import type { Door, OperationDefinition, OperationPlan } from "../definition";
+import { commandLineDoors } from "../doors";
 import { assembleOperationList, type OperationList } from "../list";
 import { passesRunHere } from "../long/drive";
 import { followRun, type FollowEnd } from "../long/follow";
@@ -168,11 +170,6 @@ type CommandRunner = (
   command: Command
 ) => Promise<void>;
 
-/** The doors `operation` runs on from the command line: never a chat app's. */
-function cliDoorsOf(operation: OperationDefinition): Door[] {
-  return operation.doors.filter(door => door !== "chat");
-}
-
 /** A run that ends before anything is read: its exit code and the refusal that ends it. */
 function endedEarly(
   door: Door,
@@ -198,7 +195,7 @@ function endedEarly(
 function doorOf(
   operation: OperationDefinition
 ): { door: Door } | { outcome: RunOutcome<unknown> } {
-  const doors = cliDoorsOf(operation);
+  const doors = commandLineDoors(operation);
   const database = runDatabaseTarget();
   if (
     database !== undefined &&
@@ -240,6 +237,38 @@ function doorOf(
     };
   }
   return { door: "local" };
+}
+
+/**
+ * The refusal of a run given a flag its command keeps for work it no longer does
+ * (`retiredFlags`), before anything is read: the flag is taken only so the run can say what does
+ * that work now, and the run changes nothing (exit 1). Undefined where no such flag was typed.
+ */
+async function retiredFlagGiven(
+  operation: OperationDefinition,
+  command: Command
+): Promise<RunOutcome<unknown> | undefined> {
+  const retired = operation.retiredFlags;
+  if (retired === undefined) return undefined;
+  const given = command.options.some(
+    option =>
+      retired.flags.includes(option.flags) &&
+      command.getOptionValueSource(option.attributeName()) === "cli"
+  );
+  if (!given) return undefined;
+  // A refusal that can't be made still ends the run here, with what stopped it.
+  const error: unknown = await retired
+    .refusal()
+    .catch((failure: unknown) => failure);
+  // Project work names no database; any other run names the one it would have used.
+  return operation.permission.kind === "project"
+    ? {
+        exitCode: RUN_EXIT_CODES.invalid,
+        result: null,
+        errors: [error],
+        target: documentTargetOf("local", undefined),
+      }
+    : endedEarly("local", RUN_EXIT_CODES.invalid, error);
 }
 
 /**
@@ -481,6 +510,20 @@ async function followHere(
  * run (exit 1).
  */
 async function commandOutcome(
+  list: () => Promise<OperationList>,
+  operation: OperationDefinition,
+  command: Command,
+  keepPlan: (plan: ShownPlan) => void
+): Promise<RunOutcome<unknown>> {
+  // First: a flag kept only to say where its work went ends the run before anything is read.
+  return (
+    (await retiredFlagGiven(operation, command)) ??
+    runOutcome(list, operation, command, keepPlan)
+  );
+}
+
+/** `commandOutcome` once no retired flag was given: the run, by where it reaches. */
+async function runOutcome(
   list: () => Promise<OperationList>,
   operation: OperationDefinition,
   command: Command,
@@ -904,7 +947,7 @@ async function savedSiteOutcome(
   projectFolder: string,
   keepPlan: (plan: ShownPlan) => void
 ): Promise<RunOutcome<unknown>> {
-  const doors = cliDoorsOf(operation);
+  const doors = commandLineDoors(operation);
   if (!doors.includes("site")) {
     // Named by `NEXTLY_SITE`: `--site` on such a command is refused before its action runs.
     return endedEarly(
@@ -1037,19 +1080,6 @@ async function bootedFor<T>(
     () => getEventBus().runCaused(cause, ask)
   );
   return value;
-}
-
-/**
- * What a person reads of a background run started and not waited for: its ID, and how to follow
- * it, on the saved site `site` where it was started there.
- */
-function startedLines(id: string, site: string | undefined): string[] {
-  const where = site === undefined ? "" : ` --site ${site}`;
-  return [
-    `Runs in the background as ${id}.`,
-    `  Check it:  nextly jobs get ${id}${where}`,
-    `  Cancel it: nextly jobs cancel ${id}${where}`,
-  ];
 }
 
 /** The lines a plan shows as text: its ID and level, what it would do and what it sets off. */

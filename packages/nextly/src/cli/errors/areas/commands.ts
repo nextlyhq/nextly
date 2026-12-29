@@ -116,6 +116,29 @@ export const COMMAND_CODES = defineCodes({
     cause:
       "`nextly media reindex-usage` was run from outside the project `--cwd` names, or given a configuration from outside it, so the database it would rebuild or the content it would read may be another project's.",
   },
+  CODE_DIFFERS_FROM_DATABASE: {
+    cause:
+      "The project's code describes the fields of a collection, Single or field group differently than the database holds them, so the command changed nothing.",
+  },
+  MEDIA_REINDEX_UNDECLARED_CONTENT: {
+    cause:
+      "The database holds a collection or Single with a `json` field, or media used in a language, that the project's code does not declare, so `nextly media reindex-usage` changed nothing.",
+  },
+  MEDIA_REINDEX_OVERTAKEN: {
+    cause:
+      "Another run of `nextly media reindex-usage` began while this one was reading, so this one did not mark the record complete.",
+    from: [
+      {
+        code: "CONFLICT",
+        reason: "media-usage-rebuild-overtaken",
+        describe: () => ({
+          what: "The record was not marked complete: another run of `nextly media reindex-usage` began while this one was reading.",
+          why: "The run that began last emptied the record this one was filling, so only that one can complete it.",
+          next: "Let the other run end. If it was stopped, run `nextly media reindex-usage` again.",
+        }),
+      },
+    ],
+  },
   SETUP_IN_PROGRESS: {
     cause:
       "Another setup holds this install's setup claim, so the command changed nothing.",
@@ -485,6 +508,48 @@ export function mediaReindexOutsideProject(
           next: "Run the command from that config's project, or pass a config inside this one.",
         }
   );
+}
+
+/**
+ * The project's code and the database describe the content differently, found
+ * before anything was changed: `consequence` is what going on would do, and
+ * `differences` names each type and the fields that differ, one a line.
+ */
+export function codeDiffersFromDatabase(
+  consequence: string,
+  differences: readonly string[]
+): CliError {
+  return new CliError("CODE_DIFFERS_FROM_DATABASE", {
+    what: "Nothing was changed: this project's code and the database describe the content differently.",
+    why: [consequence, ...differences].join("\n"),
+    next: "Run it from the code this database was deployed from.",
+  });
+}
+
+/**
+ * `nextly media reindex-usage` found content only the database holds: `types`
+ * names each type with its `json` fields, and `languages` those media is used
+ * in that the code does not list.
+ */
+export function mediaReindexUndeclaredContent(
+  types: readonly string[],
+  languages: readonly string[]
+): CliError {
+  return new CliError("MEDIA_REINDEX_UNDECLARED_CONTENT", {
+    what: "Nothing was changed: the database holds content this project's code does not declare.",
+    why: [
+      "The record could miss media that is in use:",
+      ...types.map(
+        type => `only code says which media these \`json\` fields use: ${type}`
+      ),
+      ...(languages.length === 0
+        ? []
+        : [
+            `media is used in languages this code does not list: ${languages.map(code => `\`${code}\``).join(", ")}`,
+          ]),
+    ].join("\n"),
+    next: "If your deployed code has removed them, run this again with `--accept-removed`; if not, run it from the deployed code.",
+  });
 }
 
 // ── nextly setup-token and nextly users:create-admin ───────────────────────

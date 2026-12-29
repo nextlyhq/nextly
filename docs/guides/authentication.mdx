@@ -364,9 +364,11 @@ Nextly supports API keys via the `Authorization: Bearer nx_live_...` header (no 
 
 | Type          | Permissions                                                            |
 | ------------- | ---------------------------------------------------------------------- |
-| `read-only`   | Only the `read-*` slugs from the creator's roles.                      |
+| `read-only`   | Only the permissions of the creator's roles that read.                 |
 | `full-access` | All permissions of the creator's roles.                                |
 | `role-based`  | Permissions of an explicitly chosen role (independent of the creator). |
+
+A key is judged on the permissions it holds, by action and resource, as a person is.
 
 A key created by a Super Admin copies the whole permission catalogue rather than the role's rows, because the Super Admin's power is a bypass and the role only holds the permissions that existed when the install was set up: a `read-only` key of theirs can read every collection, including one added later, and still cannot write. A role that inherits Super Admin counts, the same way it counts everywhere else.
 

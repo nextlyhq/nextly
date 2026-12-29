@@ -6,9 +6,11 @@
  * Part of `scripts/check-doc-samples.mjs`, which re-exports it.
  */
 
+import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
+import { pageOf } from "./diagnostics.mjs";
 import { ROOT } from "./samples.mjs";
 
 /**
@@ -57,21 +59,95 @@ export const readBaseline = () => {
 };
 
 /**
- * What a finding IS, for the baseline to hold: the fence it landed on and the
- * message, with neither the line number nor any absolute path.
+ * A sample's source as its key reads it: line endings made `\n`, and blank
+ * lines at the very start and end dropped. Nothing else is touched.
  *
- * The FENCE is kept and the line number dropped. A line moves whenever anything
- * above it on the page is edited, so keying on it makes the baseline churn on
- * every edit and stop being read. The message ALONE is one step short of an
- * identity, though: two fences on one page can carry the same message, so
- * fixing it in one while introducing it in the other leaves that page's count
- * for that message unchanged and the newly broken fence is accepted. A fence
- * ordinal moves only when a TypeScript fence is added, removed or reordered,
- * which is exactly when its diagnostics deserve another look.
+ * Those two differ between a checkout on Windows and one elsewhere, and around
+ * a fence's delimiters, without the code changing. Spaces at the end of a line
+ * are KEPT: inside a multiline string or template literal they are part of its
+ * value, so a sample whose only change is one of them is a different sample.
+ * Indentation is kept for the same reason, and because a sample a reader
+ * copies is the code as written.
+ */
+export function normalisedSource(source) {
+  const lines = source.replace(/\r\n?/g, "\n").split("\n");
+  const blank = line => /^[ \t]*$/.test(line);
+  let start = 0;
+  let end = lines.length;
+  while (start < end && blank(lines[start])) start += 1;
+  while (end > start && blank(lines[end - 1])) end -= 1;
+  return lines.slice(start, end).join("\n");
+}
+
+/**
+ * The key a sample's findings are held by: `@` and the first 12 hex digits of
+ * the SHA-256 of its normalised source.
+ *
+ * Twelve digits, because the key only has to tell apart the samples of one
+ * page, which number in the tens.
+ */
+export function contentKeyOf(source) {
+  const digest = createHash("sha256")
+    .update(normalisedSource(source))
+    .digest("hex");
+  return `@${digest.slice(0, 12)}`;
+}
+
+/**
+ * Each extracted sample's content key, by the `page#fence` a finding names it
+ * with. Read from the sample's source as written, before the extractor trims
+ * it, so a change to the first line's indentation still changes the key.
+ */
+export function sampleKeys(samples) {
+  return new Map(
+    samples.map(sample => [
+      `${sample.file}#${String(sample.index)}`,
+      contentKeyOf(sample.source ?? sample.code),
+    ])
+  );
+}
+
+/**
+ * Where each content key sits on its page now, as fence ordinals, for the
+ * report. A page can hold the same sample twice, so a key can sit at more than
+ * one place.
+ */
+export function positionsByKey(samples) {
+  const keys = sampleKeys(samples);
+  const positions = new Map();
+  for (const sample of samples) {
+    const key = keys.get(`${sample.file}#${String(sample.index)}`);
+    const page = positions.get(sample.file) ?? new Map();
+    page.set(key, [...(page.get(key) ?? []), sample.index]);
+    positions.set(sample.file, page);
+  }
+  return positions;
+}
+
+/**
+ * What a finding IS, for the baseline to hold: the content of the sample it
+ * landed on and the message, with neither a position nor any absolute path.
+ * The page is the key the baseline files it under.
+ *
+ * Not the line number, and not the fence's ordinal either. Both move when
+ * anything above them on the page changes, so two pull requests that each
+ * edit one page broke the shared branch when both landed: each rewrote the
+ * baseline for its own numbering, and the merge of the two held neither. A
+ * sample's content moves only when that sample is edited, which is exactly
+ * when its findings deserve another look. The message alone is one step short
+ * of an identity: two samples on one page can carry the same message, so
+ * fixing it in one while breaking the other would leave that page's count for
+ * the message unchanged.
+ *
+ * A finding located in a fence takes the content key `keys` holds for that
+ * fence, and throws when it holds none: such a finding would otherwise be held
+ * by something other than its sample, which is the drift this exists to
+ * prevent. A diagnostic the compiler could not attribute to a fence carries an
+ * absolute path or `?` instead, and is held by its message alone.
  *
  * Absolute paths are stripped because they differ between a laptop and CI.
  */
-export function identityOf(line, root = ROOT) {
+export function identityOf(line, keys, root = ROOT) {
   const cut = line.indexOf("  ");
   const where = cut === -1 ? "" : line.slice(0, cut);
   const message = (cut === -1 ? line : line.slice(cut + 2))
@@ -79,14 +155,70 @@ export function identityOf(line, root = ROOT) {
     .join("<root>/")
     .replace(/\s+/g, " ")
     .trim();
-  // `docs/x.mdx#3:12` becomes `#3`. A diagnostic the compiler could not
-  // attribute to a fence carries an absolute path or `?` instead, and gets no
-  // prefix rather than an invented one.
   const hash = where.indexOf("#");
   if (hash === -1) return message;
   const colon = where.indexOf(":", hash);
-  const fence = colon === -1 ? where.slice(hash) : where.slice(hash, colon);
-  return `${fence} ${message}`;
+  const origin = colon === -1 ? where : where.slice(0, colon);
+  const key = keys.get(origin);
+  if (key === undefined) {
+    throw new Error(
+      `doc samples: a finding names ${origin}, which is not a sample the audit extracted, so it has no identity to be held by`
+    );
+  }
+  return `${key} ${message}`;
+}
+
+/**
+ * What each page is failing ON, not just how many times, from an audit: each
+ * finding's identity with how often it occurs, per page.
+ *
+ * A count is a weak invariant: a change that removes one finding and
+ * introduces a different one leaves it equal, so neither the worse nor the
+ * better branch fires and a newly broken sample is accepted. Identities close
+ * that, and they are held by each sample's content, so samples added or moved
+ * elsewhere on a page leave every other sample's findings matched.
+ *
+ * Everything the audit set aside ratchets alongside the findings, each marked
+ * with why. They are NOT findings: they do not raise a page's count and no
+ * page is charged for them. What they now cannot do is change without anybody
+ * noticing, which is what let three separate buckets absorb a newly broken
+ * sample while every number the gate reads stood still.
+ */
+export function fingerprintOf({ byFile, setAside, samples }) {
+  const keys = sampleKeys(samples);
+  const fingerprint = {};
+  const count = (file, key) => {
+    fingerprint[file] = fingerprint[file] ?? {};
+    fingerprint[file][key] = (fingerprint[file][key] ?? 0) + 1;
+  };
+  for (const [file, lines] of byFile) {
+    fingerprint[file] = fingerprint[file] ?? {};
+    for (const line of lines) count(file, identityOf(line, keys));
+  }
+  for (const d of setAside) {
+    count(pageOf(d.text), `${d.mark} ${identityOf(d.text, keys)}`);
+  }
+  return fingerprint;
+}
+
+/** The content key inside an identity, or null for one held by message alone. */
+const KEY_IN_IDENTITY = /@[0-9a-f]{12}(?= )/;
+
+/**
+ * A held identity as a person reads it: the page, where its sample sits on the
+ * page now, and the message. The content key is for matching only and is not
+ * shown. A key no sample on the page carries any more says so, since a sample
+ * that was edited or removed has no position to give.
+ */
+export function located(file, identity, positions) {
+  const key = identity.match(KEY_IN_IDENTITY)?.[0];
+  if (key === undefined) return `${file}: ${identity}`;
+  const text = identity.replace(`${key} `, "");
+  const at = positions.get(file)?.get(key) ?? [];
+  if (at.length === 0) {
+    return `${file} (no sample on the page has this content now): ${text}`;
+  }
+  return `${at.map(index => `${file}#${String(index)}`).join(", ")}: ${text}`;
 }
 
 /**
@@ -102,6 +234,10 @@ export function identityOf(line, root = ROOT) {
  *
  * `only` narrows every part to a single page. The repository-wide totals are
  * skipped in that mode because they are not one page's to answer for.
+ *
+ * `locate` turns a page and a held identity into the line the report shows, so
+ * a person reads where the sample is now rather than its content key
+ * ({@link located}). The default shows the identity as held.
  */
 export function compareToBaseline({
   baseline,
@@ -109,6 +245,7 @@ export function compareToBaseline({
   counted,
   fingerprint,
   only = null,
+  locate = (file, identity) => `${file}: ${identity}`,
 }) {
   const mine = file => only === null || file === only;
 
@@ -169,14 +306,14 @@ export function compareToBaseline({
     if (!mine(file)) continue;
     for (const [message, n] of Object.entries(counts)) {
       const was = (held[file] ?? {})[message] ?? 0;
-      if (n > was) appeared.push(`${file}: ${message}`);
+      if (n > was) appeared.push(locate(file, message));
     }
   }
   for (const [file, counts] of Object.entries(held)) {
     if (!mine(file)) continue;
     for (const [message, was] of Object.entries(counts)) {
       const now = (fingerprint[file] ?? {})[message] ?? 0;
-      if (now < was) gone.push(`${file}: ${message}`);
+      if (now < was) gone.push(locate(file, message));
     }
   }
 

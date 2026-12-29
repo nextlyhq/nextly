@@ -16,6 +16,7 @@ import { randomUUID } from "node:crypto";
 
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
+import { perLanguageStorageSuite } from "../../../__tests__/storage-layout";
 import { defineCollection, defineSingle, text, upload } from "../../../config";
 import {
   createTestNextly,
@@ -29,6 +30,9 @@ import {
   planMediaUsageReindex,
   reindexMediaUsage,
 } from "../usage/reindex-usage";
+
+// Written for per-language storage, as every installation now runs it.
+perLanguageStorageSuite();
 
 type Doc = Record<string, unknown>;
 

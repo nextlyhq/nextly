@@ -37,6 +37,7 @@ import {
   CHANGE_SETTINGS,
   READ_SETTINGS,
 } from "../lib/permissions/system-policy";
+import { USER_FIELDS_ROUTE_REQUIREMENT } from "../lib/permissions/user-fields-route";
 import type { PageProps } from "../lib/routing";
 import type { RouteSection } from "../types/route-section";
 
@@ -175,6 +176,9 @@ const WorkflowDetailPage = lazyRoute(
 );
 const LanguagesPage = lazyRoute(
   () => import("./dashboard/settings/languages/index")
+);
+const AIAccessPage = lazyRoute(
+  () => import("./dashboard/settings/ai/access/index")
 );
 const EnvironmentsPage = lazyRoute(
   () => import("./dashboard/settings/environments/index")
@@ -354,6 +358,9 @@ const BUILDER_FIELD_GROUPS_NAME = "Field Groups";
  * word its page heading gives it.
  */
 const GENERAL_SETTINGS_NAME = "General Settings";
+
+/** What the AI access page is called where its menu group does not name it. */
+const AI_ACCESS_NAME = "AI access";
 
 /**
  * The user fields screens are reached from the Users page rather than from an
@@ -967,6 +974,16 @@ export const routeConfig: Record<string, RouteConfig> = {
     superAdminOnly: true,
     section: overridableBy("settings"),
   },
+  // Read by anyone who may use the admin, as its route answers them, so no
+  // permission is asked here; who may change the level is decided on the page.
+  [ROUTES.SETTINGS_AI_ACCESS]: {
+    component: AIAccessPage,
+    // Listed as "Access" under its group's heading. Alone in a tab it takes
+    // the name its page heading gives it.
+    screenName: AI_ACCESS_NAME,
+    type: "private",
+    section: overridableBy("settings"),
+  },
   // Read by whoever may read settings, as the languages route is; changing
   // them is decided on the page.
   [ROUTES.SETTINGS_LANGUAGES]: {
@@ -1061,8 +1078,9 @@ export const routeConfig: Record<string, RouteConfig> = {
     component: UserFieldsPage,
     screenName: USER_FIELDS_NAME,
     type: "private",
-    requiresBuilder: true,
-    requiredPermission: READ_SETTINGS,
+    // Declared once, beside the permissions, so the rail's check reads it
+    // without this table (`userFieldsOpenTo`).
+    ...USER_FIELDS_ROUTE_REQUIREMENT,
     section: builderSection("settings"),
   },
   // The pages a field was once created and edited on, and where the user

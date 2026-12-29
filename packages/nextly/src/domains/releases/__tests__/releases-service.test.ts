@@ -25,6 +25,7 @@ import type {
 } from "../services/releases-service";
 
 import { READY_CHECKS } from "./helpers/ready-checks";
+import { grantsNamed } from "../../../auth/__tests__/helpers/grants-named";
 
 const ADMIN = { userId: "u1" };
 const ANON = { userId: null };
@@ -1521,7 +1522,11 @@ describe("ReleasesService honours a scoped API key over its owner", () => {
   const KEY = (permissions: string[]) => ({
     userId: "owner",
     overrideAccess: false,
-    authenticatedScope: { actorType: "apiKey" as const, permissions },
+    authenticatedScope: {
+      actorType: "apiKey" as const,
+      permissions,
+      grants: grantsNamed(permissions),
+    },
   });
 
   it("allows a key holding the grant even when its owner does not", async () => {
@@ -1555,6 +1560,7 @@ describe("ReleasesService carries the key scope into the DOCUMENT check", () => 
     const scope = {
       actorType: "apiKey" as const,
       permissions: ["create-content-releases"],
+      grants: grantsNamed(["create-content-releases"]),
     };
     const { svc, deps } = service({ holds: [] });
     await svc.addMember("r1", MEMBER, {
@@ -1581,6 +1587,7 @@ describe("ReleasesService carries the key scope into the DOCUMENT check", () => 
         authenticatedScope: {
           actorType: "apiKey",
           permissions: ["create-content-releases"],
+          grants: grantsNamed(["create-content-releases"]),
         },
       })
     ).rejects.toMatchObject({ code: "FORBIDDEN" });
@@ -1763,6 +1770,7 @@ describe("ReleasesService.update renames a release under its own permission", ()
         authenticatedScope: {
           actorType: "apiKey",
           permissions: ["update-content-releases"],
+          grants: grantsNamed(["update-content-releases"]),
         },
         apiKeyId: "k1",
       }
@@ -1789,6 +1797,7 @@ describe("ReleasesService.update renames a release under its own permission", ()
           authenticatedScope: {
             actorType: "apiKey",
             permissions: ["update-content-releases"],
+            grants: grantsNamed(["update-content-releases"]),
           },
         }
       )

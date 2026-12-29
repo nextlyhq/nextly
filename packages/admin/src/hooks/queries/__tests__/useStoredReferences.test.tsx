@@ -37,6 +37,18 @@ const FIELDS = [
   { name: "pages", type: "relationship", relationTo: "pages", hasMany: true },
 ] as never[];
 
+/** A field group with a link that may name several collections. */
+const LINKED_FIELDS = [
+  {
+    name: "card",
+    type: "fieldGroup",
+    fieldGroup: "card",
+    componentFields: [
+      { name: "link", type: "relationship", relationTo: ["pages", "notes"] },
+    ],
+  },
+] as never[];
+
 const pageA = { id: "a", title: "Page A" };
 
 /** A query result as the hook reads one. */
@@ -276,6 +288,36 @@ describe("useWithStoredReferences", () => {
     expect(result.current.document).toBeUndefined();
     expect(refetch).toHaveBeenCalled();
   });
+
+  it.each([
+    ["an entry", ["entries", "detail", "posts", "e"]],
+    ["a Single", ["singles", "document", "detail", "home"]],
+  ])(
+    "opens %s whose waiting change holds the entry a link names",
+    (_, documentKey) => {
+      const refetch = vi.fn();
+      const link = { relationTo: "pages", value: pageA };
+      const stored = { relationTo: "pages", value: { id: "a", title: "Then" } };
+      const { result } = renderHook(() =>
+        useWithStoredReferences({
+          fields: LINKED_FIELDS,
+          documentKey,
+          populated: read({ updatedAt: "v1", card: { link } }, { refetch }),
+          stored: read(
+            { updatedAt: "v1", card: { link: stored } },
+            { refetch }
+          ),
+          scope: "e",
+        })
+      );
+      expect(result.current).toMatchObject({
+        isLoading: false,
+        error: null,
+        document: { card: { link } },
+      });
+      expect(refetch).not.toHaveBeenCalled();
+    }
+  );
 
   it("does not hand over a merge made for another language", () => {
     const { result, rerender } = renderHook(

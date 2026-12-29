@@ -9,6 +9,8 @@ import type { FieldDefinition } from "@nextly/schemas/dynamic-collections";
 
 import type { AuthenticatedScope } from "../../../../auth/authenticated-scope";
 import type { RequestActor } from "../../../../auth/request-actor";
+import type { DeferredRowId } from "../../../../shared/lib/repeater-row-ids";
+import type { InstancesPutBack } from "../../../field-groups/field-group-write-access";
 import type { ComponentSchemas } from "../../../versions/restore-snapshot";
 import type { FieldSources } from "../../../versions/restored-from";
 import type { UserContext } from "../collection-types";
@@ -27,7 +29,7 @@ export interface WorkingDraftWriteContext {
     values: ReadonlyMap<string, unknown>;
     sent: Record<string, unknown>;
     /** See `keepDeniedAtStoredOnUpdate`'s `putBack`. */
-    putBack: ReadonlySet<string>;
+    putBack: InstancesPutBack;
   };
   collectionHasStatus: boolean;
   /** The entry's own table, whose version counter a held edit moves. */
@@ -76,6 +78,11 @@ export interface WorkingDraftWriteContext {
    * live later, could leave the entry outside the filter.
    */
   updateFilters?: readonly FilteredWriteCheck[];
+  /**
+   * The row ids no text keeps that the save's walk kept for this judgement (`deferred`): each the
+   * held change it saves onto does not hold is refused once that change is read.
+   */
+  deferredRowIds?: readonly DeferredRowId[];
   /**
    * The translatable fields this save wrote, which the locale split moved
    * out of `updatePayload`: what makes a save touch its language's draft.

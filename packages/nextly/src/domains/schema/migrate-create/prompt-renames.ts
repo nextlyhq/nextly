@@ -11,13 +11,21 @@
 // Non-interactive (CI / piped stdin):
 //   - Default behaviour: decline all (conservative). A declined field-group
 //     rename is warned about, since no data-loss consent will name it.
-//   - With `--accept-renames`: accept all (advanced; documented).
+//   - With `--accept-renames`: accept all (advanced; documented). Where that
+//     gives a field more than one name, the run is refused before anything is
+//     written (`rename-pairing.ts`).
+//
+// At a terminal, a field an accepted answer has paired is not asked about
+// again, and a pair whose field has another candidate is suggested as a new
+// field rather than a rename.
 
 import * as p from "@clack/prompts";
 
 import { migrationCreateCancelled } from "../../../cli/errors/areas/migrate-create";
 import { answered } from "../../../cli/utils/prompt-cancelled";
 import type { RenameCandidate } from "../pipeline/pushschema-pipeline-interfaces";
+
+import { pairedFields, sharesAField } from "./rename-pairing";
 
 export interface RenameDecision {
   candidate: RenameCandidate;
@@ -74,35 +82,63 @@ export async function promptRenames(
   candidates: RenameCandidate[],
   opts: PromptRenamesOptions = {}
 ): Promise<RenameDecision[]> {
+  if (opts.nonInteractive) {
+    return candidates.map(c =>
+      decidedWithoutAsking(c, opts.autoAccept === true)
+    );
+  }
   const decisions: RenameDecision[] = [];
+  const ambiguous = sharesAField(candidates);
+  const paired = pairedFields();
   for (const c of candidates) {
-    if (opts.nonInteractive) {
-      const accepted = opts.autoAccept === true;
-      // A declined column rename drops the column, which the data-loss consent then asks about. A
-      // declined field-group rename drops nothing, so nothing else would say its rows are left
-      // where nothing reads them.
-      if (!accepted && c.fieldGroupTables !== undefined) {
-        p.log.warn(
-          `Field group ${c.tableName}.${c.fromColumn} → ${c.toColumn} is not applied as a rename: its rows in ${c.fieldGroupTables.join(", ")} stay under "${c.fromColumn}", where nothing reads them, and "${c.toColumn}" starts empty. If it is a rename, run migrate:create at a terminal to answer, or pass --accept-renames.`
-        );
-      }
-      if (accepted && !c.preservesValues) {
-        p.log.warn(
-          `Accepted rename ${c.tableName}.${c.fromColumn} → ${c.toColumn} changes the stored values: ${c.valueChangeReason ?? "the stored values change"}`
-        );
-      }
-      decisions.push({ candidate: c, accepted });
-      continue;
-    }
-    const answer = await p.confirm({
-      message: renamePromptMessage(c),
-      initialValue: c.defaultSuggestion === "rename",
-    });
-    // Ctrl+C mid-prompt is not a decline: the run ends as interrupted, exit
-    // 130, saying in the shape that no migration was written.
-    if (p.isCancel(answer)) p.cancel("Cancelled by user.");
-    const accepted = await answered(answer, migrationCreateCancelled());
+    // A field is renamed once: where an accepted answer has paired it, its other pairs are not
+    // asked about, and stay a field removed and one added.
+    const accepted = !paired.taken(c) && (await askedAbout(c, ambiguous(c)));
+    if (accepted) paired.take(c);
     decisions.push({ candidate: c, accepted });
   }
   return decisions;
+}
+
+/**
+ * A pair decided where nobody can be asked: every one accepted with `--accept-renames`, else
+ * declined. Where accepting gives a field two names, the run is refused before anything is
+ * written (`rename-pairing.ts`).
+ */
+function decidedWithoutAsking(
+  c: RenameCandidate,
+  accepted: boolean
+): RenameDecision {
+  // A declined column rename drops the column, which the data-loss consent then asks about. A
+  // declined field-group rename drops nothing, so nothing else would say its rows are left
+  // where nothing reads them.
+  if (!accepted && c.fieldGroupTables !== undefined) {
+    p.log.warn(
+      `Field group ${c.tableName}.${c.fromColumn} → ${c.toColumn} is not applied as a rename: its rows in ${c.fieldGroupTables.join(", ")} stay under "${c.fromColumn}", where nothing reads them, and "${c.toColumn}" starts empty. If it is a rename, run migrate:create at a terminal to answer, or pass --accept-renames.`
+    );
+  }
+  if (accepted && !c.preservesValues) {
+    p.log.warn(
+      `Accepted rename ${c.tableName}.${c.fromColumn} → ${c.toColumn} changes the stored values: ${c.valueChangeReason ?? "the stored values change"}`
+    );
+  }
+  return { candidate: c, accepted };
+}
+
+/** The operator's answer to one pair at a terminal. */
+async function askedAbout(
+  c: RenameCandidate,
+  hasOtherCandidates: boolean
+): Promise<boolean> {
+  const answer = await p.confirm({
+    message: renamePromptMessage(c),
+    // Where a field has more than one candidate, which one it became cannot be told from the
+    // names, so the suggestion is a new field: a wrong rename puts values under the other field
+    // without a word, while a removed field is asked about again by the data-loss consent.
+    initialValue: !hasOtherCandidates && c.defaultSuggestion === "rename",
+  });
+  // Ctrl+C mid-prompt is not a decline: the run ends as interrupted, exit
+  // 130, saying in the shape that no migration was written.
+  if (p.isCancel(answer)) p.cancel("Cancelled by user.");
+  return answered(answer, migrationCreateCancelled());
 }
