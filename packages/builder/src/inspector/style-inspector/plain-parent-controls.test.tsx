@@ -36,6 +36,7 @@ import {
 } from "vitest";
 
 import { useEditorState, type EditorState } from "../../store/editor-state";
+import { findSettingField } from "../find-a-setting.fixture";
 import { InspectorPanel } from "../inspector-panel";
 
 beforeAll(() => {
@@ -274,12 +275,9 @@ describe("Inside its parent", () => {
 describe("Inside its parent, by the settings search", () => {
   it("finds Height by its name in Size, leaving Width out", () => {
     mount({ display: "flex" });
-    fireEvent.change(
-      screen.getByRole("searchbox", { name: "Find a setting" }),
-      {
-        target: { value: "height" },
-      }
-    );
+    fireEvent.change(findSettingField(), {
+      target: { value: "height" },
+    });
     const height = screen
       .getAllByRole("radiogroup", { name: "Height", hidden: true })
       .map(group =>
