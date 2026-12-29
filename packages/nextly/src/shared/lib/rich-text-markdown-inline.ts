@@ -295,6 +295,8 @@ interface Boundary {
   readonly opens: string;
 }
 
+const NO_BOUNDARY: Boundary = { closes: "", opens: "" };
+
 /** For each piece and mark, where the unbroken stretch of the mark ends. */
 function stretchesOf(pieces: readonly Piece[]): Map<Mark, number[]> {
   const ends = new Map<Mark, number[]>();
@@ -501,6 +503,34 @@ export function longestBacktickRun(text: string): number {
   return longest;
 }
 
+/** The Markdown of a stretch of inline content as it grows. */
+interface Written {
+  readonly parts: string[];
+  /** Whether nothing stands yet on the line it has come to. */
+  lineIsEmpty: boolean;
+}
+
+function append(written: Written, text: string): void {
+  if (text === "") return;
+  written.parts.push(text);
+  written.lineIsEmpty = false;
+}
+
+/** Goes on to the next line of the same paragraph. */
+function appendLineEnd(written: Written): void {
+  written.parts.push("\\\n");
+  written.lineIsEmpty = true;
+}
+
+/** Finished Markdown. A `!` straight before a link would make it an image. */
+function appendAtom(written: Written, text: string): void {
+  const { parts } = written;
+  if (text.startsWith("[") && parts.at(-1)?.endsWith("!")) {
+    parts.push(`${parts.pop()?.slice(0, -1) ?? ""}\\!`);
+  }
+  append(written, text);
+}
+
 function writeInline(
   source: readonly Piece[],
   mode: InlineMode,
@@ -510,56 +540,63 @@ function writeInline(
   const boundaries = boundariesOf(pieces);
   const edges = settleEdges(pieces, boundaries);
   const lastContent = pieces.findLastIndex(piece => piece.kind !== "break");
-  const out: string[] = [];
-  let lineIsEmpty = true;
-  const write = (text: string): void => {
-    if (text === "") return;
-    out.push(text);
-    lineIsEmpty = false;
-  };
+  const written: Written = { parts: [], lineIsEmpty: true };
 
   pieces.forEach((piece, i) => {
-    write((boundaries[i]?.closes ?? "") + (boundaries[i]?.opens ?? ""));
-    if (piece.kind === "break") {
-      // A backslash at the end of a block is a plain character.
-      if (mode !== "paragraph" || i > lastContent) write("<br>");
-      else {
-        out.push("\\\n");
-        lineIsEmpty = true;
+    const { closes, opens } = boundaries[i] ?? NO_BOUNDARY;
+    append(written, closes + opens);
+    switch (piece.kind) {
+      case "break":
+        // A backslash at the end of a block is a plain character.
+        if (mode === "paragraph" && i <= lastContent) appendLineEnd(written);
+        else append(written, "<br>");
+        break;
+      case "code":
+        // Where a table reads a backslash before a pipe, a code span cannot
+        // say that the backslash is its own.
+        if (piece.text.includes("\\|")) conversion.cellRefused = true;
+        append(written, writeCodeSpan(piece.text));
+        break;
+      case "atom":
+        appendAtom(written, piece.text);
+        break;
+      case "text": {
+        const isLast = i === pieces.length - 1;
+        append(
+          written,
+          writeTextInPlace(piece.text, mode, {
+            edges: edges[i],
+            startsLine: written.lineIsEmpty,
+            endsBlock: isLast && !boundaries[i + 1]?.closes,
+          })
+        );
       }
-    } else if (piece.kind === "code") {
-      // Where a table reads a backslash before a pipe, a code span cannot
-      // say that the backslash is its own.
-      if (piece.text.includes("\\|")) conversion.cellRefused = true;
-      write(writeCodeSpan(piece.text));
-    } else if (piece.kind === "atom") {
-      // A `!` straight before a link would make it an image.
-      if (piece.text.startsWith("[") && out.at(-1)?.endsWith("!")) {
-        out.push(`${out.pop()?.slice(0, -1) ?? ""}\\!`);
-      }
-      write(piece.text);
-    } else {
-      // A space at the start of a line, or at the end of the block, is
-      // dropped by every reader unless it is a reference.
-      const isEdge = mode !== "label";
-      const atEnd =
-        isEdge && i === pieces.length - 1 && !boundaries[i + 1]?.closes;
-      write(
-        writeText(piece.text, {
-          inLabel: mode === "label",
-          startsBlock: mode === "paragraph" && lineIsEmpty,
-          encodeFirst:
-            edges[i]?.first.encoded === true ||
-            (isEdge && lineIsEmpty && /^[ \t]/.test(piece.text)),
-          encodeLast:
-            edges[i]?.last.encoded === true ||
-            (atEnd && /[ \t]$/.test(piece.text)),
-        })
-      );
     }
   });
-  write(boundaries.at(-1)?.closes ?? "");
-  return out.join("");
+  append(written, boundaries.at(-1)?.closes ?? "");
+  return written.parts.join("");
+}
+
+/**
+ * One text piece where it stands. A space at the start of a line, or at the
+ * end of the block, is dropped by every reader unless it is a reference; the
+ * words of a link are neither.
+ */
+function writeTextInPlace(
+  text: string,
+  mode: InlineMode,
+  place: { edges: Edges | undefined; startsLine: boolean; endsBlock: boolean }
+): string {
+  const { edges, startsLine, endsBlock } = place;
+  const inLabel = mode === "label";
+  const losesFirst = !inLabel && startsLine && /^[ \t]/.test(text);
+  const losesLast = !inLabel && endsBlock && /[ \t]$/.test(text);
+  return writeText(text, {
+    inLabel,
+    startsBlock: mode === "paragraph" && startsLine,
+    encodeFirst: losesFirst || edges?.first.encoded === true,
+    encodeLast: losesLast || edges?.last.encoded === true,
+  });
 }
 
 /** One text piece, its first and last character as references where asked. */

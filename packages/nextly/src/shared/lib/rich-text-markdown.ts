@@ -213,10 +213,10 @@ interface Item {
  */
 function itemsOf(node: StoredNode): Item[] {
   const items: Item[] = [];
+  const isCheckList = node.listType === "check";
   for (const child of childrenOf(node)) {
     if (child === null || child === undefined) continue;
-    const isItem = isPlainRecord(child) && child.type === "listitem";
-    const nodes = isItem ? [...childrenOf(child)] : [child];
+    const nodes = isListItem(child) ? [...childrenOf(child)] : [child];
     const previous = items.at(-1);
     const isNested =
       nodes.length > 0 && nodes.every(inner => typeOf(inner) === "list");
@@ -224,14 +224,23 @@ function itemsOf(node: StoredNode): Item[] {
       for (const inner of nodes) previous.nodes.push(inner);
       continue;
     }
-    const box = isItem && typeof child.checked === "boolean";
-    const checked =
-      box || (isItem && !isNested && node.listType === "check")
-        ? isItem && child.checked === true
-        : undefined;
-    items.push({ nodes, checked });
+    // An item that only holds a list has no box unless one is stored for it.
+    items.push({ nodes, checked: boxOf(child, isCheckList && !isNested) });
   }
   return items;
+}
+
+const isListItem = (node: unknown): node is StoredNode =>
+  isPlainRecord(node) && node.type === "listitem";
+
+/**
+ * Whether an item's box is ticked, or `undefined` when it has none.
+ * `isExpected` is whether it has one even where none is stored.
+ */
+function boxOf(child: unknown, isExpected: boolean): boolean | undefined {
+  if (!isListItem(child)) return undefined;
+  const hasBox = isExpected || typeof child.checked === "boolean";
+  return hasBox ? child.checked === true : undefined;
 }
 
 /** The largest number Markdown reads as an item's: nine digits. */
@@ -304,20 +313,8 @@ function writeItem(item: Item, marker: string, place: Place): string {
  * fence is longer than any run of backticks inside.
  */
 function writeCode(node: StoredNode): string | undefined {
-  let code = "";
-  for (const child of childrenOf(node)) {
-    if (child === null || child === undefined) continue;
-    const type = typeOf(child);
-    if (type === "linebreak") code += "\n";
-    else {
-      const text =
-        type === "code-highlight" || type === "text" || type === "tab"
-          ? textOf((child as StoredNode).text)
-          : undefined;
-      if (text === undefined) return undefined;
-      code += text;
-    }
-  }
+  const code = codeOf(node);
+  if (code === undefined) return undefined;
   const lines = code.replace(/\r\n?/g, "\n");
   const fence = "`".repeat(Math.max(3, longestBacktickRun(lines) + 1));
   // The language is one word on the fence's line, where references are read.
@@ -327,6 +324,31 @@ function writeCode(node: StoredNode): string | undefined {
   return `${fence}${language}\n${lines === "" ? "" : `${lines}\n`}${fence}`;
 }
 
+/** What a code block holds, or `undefined` when a node in it is not code. */
+function codeOf(node: StoredNode): string | undefined {
+  let code = "";
+  for (const child of childrenOf(node)) {
+    if (child === null || child === undefined) continue;
+    const text = codeIn(child);
+    if (text === undefined) return undefined;
+    code += text;
+  }
+  return code;
+}
+
+/** The nodes a code block keeps its text in. */
+const CODE_TEXT: ReadonlySet<unknown> = new Set([
+  "code-highlight",
+  "text",
+  "tab",
+]);
+
+function codeIn(child: unknown): string | undefined {
+  if (!isPlainRecord(child)) return undefined;
+  if (child.type === "linebreak") return "\n";
+  return CODE_TEXT.has(child.type) ? textOf(child.text) : undefined;
+}
+
 const HEADER_ROW = 1;
 
 /**
@@ -334,20 +356,11 @@ const HEADER_ROW = 1;
  * or a cell with more in it than lines of text.
  */
 function writeTable(node: StoredNode, place: Place): string | undefined {
+  const stored = childrenOf(node);
   const rows: string[][] = [];
-  let hasHeader = false;
-  for (const row of childrenOf(node)) {
-    if (!isPlainRecord(row) || row.type !== "tablerow") return undefined;
-    const cells: string[] = [];
-    for (const cell of childrenOf(row)) {
-      if (!isPlainRecord(cell) || cell.type !== "tablecell") return undefined;
-      const text = writeCell(cell, below(place));
-      if (text === undefined) return undefined;
-      cells.push(text);
-      if (rows.length === 0 && Number(cell.headerState) & HEADER_ROW) {
-        hasHeader = true;
-      }
-    }
+  for (const row of stored) {
+    const cells = cellsOf(row, place);
+    if (cells === undefined) return undefined;
     rows.push(cells);
   }
   const width = rows.reduce((most, row) => Math.max(most, row.length), 0);
@@ -356,10 +369,30 @@ function writeTable(node: StoredNode, place: Place): string | undefined {
     `|${cells.map(cell => ` ${cell} |`).join("")}`;
   // GitHub's tables always have a header row, and a row longer than it loses
   // its last cells. A table without one gets an empty row in its place.
-  const header = hasHeader ? (rows.shift() ?? []) : [];
+  const header = isHeaderRow(stored[0]) ? (rows.shift() ?? []) : [];
   const padded = Array.from({ length: width }, (_, i) => header[i] ?? "");
   return [padded, padded.map(() => "---"), ...rows].map(writeRow).join("\n");
 }
+
+/** A row's cells, or `undefined` when it holds what a GitHub table cannot. */
+function cellsOf(row: unknown, place: Place): string[] | undefined {
+  if (!isPlainRecord(row) || row.type !== "tablerow") return undefined;
+  const cells: string[] = [];
+  for (const cell of childrenOf(row)) {
+    if (!isPlainRecord(cell) || cell.type !== "tablecell") return undefined;
+    const text = writeCell(cell, below(place));
+    if (text === undefined) return undefined;
+    cells.push(text);
+  }
+  return cells;
+}
+
+/** Whether a cell of the row is marked as heading its column. */
+const isHeaderRow = (row: unknown): boolean =>
+  isPlainRecord(row) &&
+  childrenOf(row).some(
+    cell => isPlainRecord(cell) && (Number(cell.headerState) & HEADER_ROW) !== 0
+  );
 
 const isMerged = (span: unknown): boolean =>
   span !== undefined && span !== null && span !== 1;
