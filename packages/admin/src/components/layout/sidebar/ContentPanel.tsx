@@ -4,8 +4,10 @@
  * Views, lists across all the reader's content (`ContentViews`: Recently
  * edited, Drafts, Scheduled for a reader of releases, and Waiting for my
  * review where reviews can wait for the reader); the person's Recent items
- * (`RecentItems`), hidden when they have none; then the Content menu's
- * headings as the server arranges them for the reader (`ContentCollections`).
+ * (`RecentItems`), hidden when they have none; Pinned (`PinnedItems`), the
+ * collections and Singles the person pinned, in pin order, a pinned item not
+ * drawn again in its group; then the Content menu's headings as the server
+ * arranges them for the reader (`ContentCollections`).
  * Each
  * of the site's groups holds its collections and Singles together; the types
  * that name none sit under Collections and then Singles; a plugin placed in
@@ -36,6 +38,7 @@ import {
 import { ContentCollections } from "./ContentCollections";
 import { ContentViews } from "./ContentViews";
 import { useContentFolds } from "./lib/content-folds";
+import { PinnedItems, pinnedKey, usePinnedItems } from "./PinnedItems";
 import { PanelGhostRows } from "./RailColumn";
 import { RECENT_IN_PANEL, RecentItems } from "./RecentItems";
 import { PaletteSearchBox } from "./SidebarSearch";
@@ -131,6 +134,13 @@ export function ContentPanel({
 
   // How many plugin menu items each heading lists, beside its types.
   const pluginTotals = usePluginMatchCounts("");
+  // The person's pins the panel lists, oldest pin first, and their keys,
+  // which their groups leave out.
+  const pinnedItems = usePinnedItems({
+    collections: collections.items,
+    singles: singles.items,
+  });
+  const pinnedKeys = new Set(pinnedItems.map(pinnedKey));
 
   return (
     <div className="space-y-4 px-4 py-6">
@@ -169,23 +179,27 @@ export function ContentPanel({
           // the review scope or the recent items are on their way.
           <PanelGhostRows />
         ) : (
-          <ContentCollections
-            groups={groups.data ?? []}
-            listed={{
-              collections: collections.items,
-              singles: singles.items,
-              plugin: pluginTotals,
-            }}
-            available={{ collections: hasCollections, singles: hasSingles }}
-            // Complete, not merely loaded: counts are drawn only once every
-            // page of a kind has arrived.
-            complete={{
-              collections: collections.isComplete,
-              singles: singles.isComplete,
-            }}
-            isActive={isActive}
-            folds={folds}
-          />
+          <>
+            <PinnedItems items={pinnedItems} isActive={isActive} />
+            <ContentCollections
+              groups={groups.data ?? []}
+              listed={{
+                collections: collections.items,
+                singles: singles.items,
+                plugin: pluginTotals,
+              }}
+              available={{ collections: hasCollections, singles: hasSingles }}
+              // Complete, not merely loaded: counts are drawn only once every
+              // page of a kind has arrived.
+              complete={{
+                collections: collections.isComplete,
+                singles: singles.isComplete,
+              }}
+              isActive={isActive}
+              folds={folds}
+              pinned={pinnedKeys}
+            />
+          </>
         )}
       </nav>
     </div>

@@ -18,7 +18,8 @@
  *
  * A send made while a file still uploads is held, the send button saying so,
  * and made once every upload ends; a send with a file that failed is held
- * until it is tried again or removed.
+ * until it is tried again or removed. A field a condition hides holds no
+ * send (`condition-script`), and holds it again once it shows.
  *
  * @module form-provider/upload-script
  */
@@ -28,6 +29,14 @@
  * the `data-forms-*` values the form's description put on the file input.
  */
 export const UPLOAD_SCRIPT = `
+// File inputs whose field a condition hides now, kept by the conditions'
+// part of this module: their files hold no send, since a send leaves a
+// hidden field's answer out and a visitor can't reach them to try again.
+const uploadsOutOfSight = new WeakSet();
+// What runs on a form just before a send its uploads held is made again,
+// added to by the conditions' part: a field reading an upload's answer is
+// judged on it first, so the browser asks for what the server will.
+const uploadsBeforeSend = [];
 const UPLOAD_STYLE_ID = "nextly-forms-files-style";
 const UPLOAD_STYLE = [
   ".nx-forms-files{list-style:none;margin:.5em 0 0;padding:0;display:grid;gap:.375em}",
@@ -67,15 +76,22 @@ function uploadReason(request) {
   } catch {}
   return "";
 }
-// The code the route refused the file with (\`SIZE_EXCEEDED\`), if any.
-function uploadCode(request) {
+// The route's refusal of the file itself, as its entry under
+// \`data.errors\` gives it: its code (\`SIZE_EXCEEDED\`) and its own words, each
+// "" where it gives none.
+function uploadRefusal(request) {
   try {
     const error = JSON.parse(request.responseText).error;
     const listed = error && error.data && Array.isArray(error.data.errors) ? error.data.errors : [];
     const entry = listed.find(item => item && item.path === "file");
-    return entry && typeof entry.code === "string" ? entry.code : "";
+    if (entry) {
+      return {
+        code: typeof entry.code === "string" ? entry.code : "",
+        message: typeof entry.message === "string" ? entry.message : "",
+      };
+    }
   } catch {}
-  return "";
+  return { code: "", message: "" };
 }
 function uploadButton(words, label) {
   const button = document.createElement("button");
@@ -155,10 +171,12 @@ function uploadField(input) {
   function settle() {
     if (!held || replacing || rows.some(row => row.state === "uploading")) return;
     releaseSend();
-    if (rows.some(row => row.state === "failed")) {
+    // A failed file holds the send only while its field shows.
+    if (!uploadsOutOfSight.has(input) && rows.some(row => row.state === "failed")) {
       say("Your form was not sent. Some files were not uploaded: try them again or remove them.");
       return;
     }
+    for (const before of uploadsBeforeSend) before(form);
     // Called on the form, as a control named \`requestSubmit\` or \`submit\`
     // would stand in the form's own property of that name.
     if (HTMLFormElement.prototype.requestSubmit) HTMLFormElement.prototype.requestSubmit.call(form);
@@ -218,7 +236,11 @@ function uploadField(input) {
       // limits) stands however often it is sent; a busy or failing server,
       // or too many uploads at once, may pass.
       const passing = request.status === 429 || request.status >= 500;
-      const reason = uploadCode(request) === "SIZE_EXCEEDED" ? tooLarge : uploadReason(request);
+      // A file too large is named by the route's own words where it gives
+      // them: they hold the field's limit now, which an author may have
+      // lowered since the page was drawn, in the language its address names.
+      const refused = uploadRefusal(request);
+      const reason = refused.code === "SIZE_EXCEEDED" ? refused.message || tooLarge : uploadReason(request);
       fail(row, reason || (passing ? "The upload did not finish." : "This file was not accepted."), passing);
     });
     request.addEventListener("error", () => {
@@ -299,6 +321,12 @@ function uploadField(input) {
   // Before any other listener on the form, so a held send reaches none of
   // them; the send made once the uploads end reaches them all.
   form.addEventListener("submit", event => {
+    // Hidden, its files hold no send; one they held is let go, so the end of
+    // its upload doesn't make it again after this one.
+    if (uploadsOutOfSight.has(input)) {
+      if (held) releaseSend();
+      return;
+    }
     const uploading = rows.some(row => row.state === "uploading");
     const failed = rows.find(row => row.state === "failed");
     if (!uploading && !failed) return;

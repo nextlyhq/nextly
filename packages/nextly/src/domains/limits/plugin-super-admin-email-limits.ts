@@ -8,7 +8,9 @@
  * - **Per dedupe key:** once in 30 days for one plugin's event. The key is
  *   held for 10 minutes while its email is being sent, so two calls with it
  *   at once admit one and the other spends nothing, and for 30 days once
- *   `sent` says it was: a send that never finished frees its key.
+ *   `sent` says it was: a send that never finished frees its key. Whether it
+ *   was sent is asked before the key is held and again once it is, so a call
+ *   that stood still between the two finds what another sent meanwhile.
  *
  * All are reserved in one update of the site's limit store, so on the
  * database store every instance counts the same budget, decided atomically.
@@ -151,20 +153,28 @@ export function createPluginSuperAdminEmailLimits(
   // The history step each admitted reservation took, given back with it.
   const histories = new WeakMap<AdmittedReservation, AdmittedReservation>();
   const keyOf = (...parts: string[]) => parts.join(KEY_SEPARATOR);
+  /** The refusal of a dedupe key already sent, or null where it wasn't. Counts nothing. */
+  const sentAlready = async (
+    key: string
+  ): Promise<Exclude<LimitReservation, { status: "admitted" }> | null> => {
+    const read = await limiter.check([{ rule: DEDUPE_RULE, key }]);
+    if (read.status !== "ok") return read;
+    const [{ wouldAdmit, retryAfterMs }] = read.entries;
+    const refusedBy = [DEDUPE_RULE];
+    return wouldAdmit
+      ? null
+      : { status: "refused", retryAfterMs, refusedBy, entries: [] };
+  };
   return {
     reserve: async (plugin, event, perDay, dedupeKey) => {
       const eventKey = keyOf(plugin, event);
-      if (dedupeKey !== undefined) {
-        // Read, not counted: a key counts as sent only once its email is
-        // queued. A call sending it at this moment is met below.
-        const key = keyOf(eventKey, dedupeKey);
-        const read = await limiter.check([{ rule: DEDUPE_RULE, key }]);
-        if (read.status !== "ok") return read;
-        const [{ wouldAdmit, retryAfterMs }] = read.entries;
-        const refusedBy = [DEDUPE_RULE];
-        if (!wouldAdmit) {
-          return { status: "refused", retryAfterMs, refusedBy, entries: [] };
-        }
+      const sentKey =
+        dedupeKey === undefined ? undefined : keyOf(eventKey, dedupeKey);
+      // Read, not counted: a key counts as sent only once its email is
+      // queued. A call sending it at this moment is met below.
+      if (sentKey !== undefined) {
+        const refusal = await sentAlready(sentKey);
+        if (refusal !== null) return refusal;
       }
       // The decision, in one update: the declared allowance, the plugin's,
       // and the hold on the dedupe key. Nothing is counted unless all have room,
@@ -173,11 +183,21 @@ export function createPluginSuperAdminEmailLimits(
       const decided = await limiter.reserve([
         { rule: eventRule(perDay), key: eventKey },
         { rule: "plugin", key: plugin },
-        ...(dedupeKey === undefined
+        ...(sentKey === undefined
           ? []
-          : [{ rule: SENDING_RULE, key: keyOf(eventKey, dedupeKey) }]),
+          : [{ rule: SENDING_RULE, key: sentKey }]),
       ]);
       if (decided.status !== "admitted") return decided;
+      // Asked again now that this call holds the key: another may have sent it
+      // since, and its hold have ended. While this call's own hold lasts, no
+      // other can send it.
+      if (sentKey !== undefined) {
+        const refusal = await sentAlready(sentKey);
+        if (refusal !== null) {
+          await limiter.release(decided.reservation);
+          return refusal;
+        }
+      }
       // The admitted send in every other allowance's 24 hours too, room or
       // none, so a plugin update that changes `perDay` judges by every send
       // already made. Refusing nothing, this answers only when the store

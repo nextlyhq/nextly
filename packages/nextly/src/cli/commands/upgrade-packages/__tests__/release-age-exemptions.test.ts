@@ -161,11 +161,11 @@ describe.skipIf(process.platform === "win32")(
   "nextly upgrade with pnpm",
   () => {
     it("leaves each Nextly exemption naming only the release it moved to", async () => {
-      await upgrade();
+      const upgraded = await upgrade();
 
       // POPULATION CONTROL: the stand-in moved the packages and added the new
       // version beside the old one, as pnpm 12 does, before the command read it.
-      expect(lines).toContain(`Every Nextly package is at ${NEW}.`);
+      expect(upgraded).toMatchObject({ moved: true, version: NEW });
       expect(workspaceFile()).toBe(`packages: []
 # Nextly releases install the day they are published.
 minimumReleaseAgeExclude:
@@ -213,9 +213,9 @@ allowBuilds:
       writeFileSync(join(folder, "pnpm-workspace.yaml"), WORKSPACE);
       vi.stubEnv("WORKSPACE_FILE", join(folder, "pnpm-workspace.yaml"));
 
-      await upgrade();
+      const upgraded = await upgrade();
 
-      expect(lines).toContain(`Every Nextly package is at ${NEW}.`);
+      expect(upgraded).toMatchObject({ moved: true, version: NEW });
       expect(
         readFileSync(join(folder, "pnpm-workspace.yaml"), "utf8")
       ).toContain(`  - 'nextly@${OLD} || ${NEW}' # the CMS\n`);
@@ -229,9 +229,9 @@ allowBuilds:
         `sharedWorkspaceLockfile: false\n${WORKSPACE}`
       );
 
-      await upgrade();
+      const upgraded = await upgrade();
 
-      expect(lines).toContain(`Every Nextly package is at ${NEW}.`);
+      expect(upgraded).toMatchObject({ moved: true, version: NEW });
       expect(workspaceFile()).toContain(
         `  - 'nextly@${OLD} || ${NEW}' # the CMS\n`
       );

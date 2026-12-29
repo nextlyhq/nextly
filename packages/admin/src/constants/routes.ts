@@ -201,6 +201,9 @@ export const ROUTES = {
   // Plugin emails: the emails plugins may send the site's owners, each
   // turned off or on by an owner. Owners only.
   SETTINGS_PLUGIN_EMAILS: "/admin/settings/plugin-emails",
+  // Settings › AI › Access: how far AI agents and apps may reach the site,
+  // read by anyone who may use the admin and changed by who manages AI access.
+  SETTINGS_AI_ACCESS: "/admin/settings/ai/access",
 
   // Plugin routes
   PLUGINS: "/admin/plugins",

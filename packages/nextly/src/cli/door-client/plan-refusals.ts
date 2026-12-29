@@ -3,10 +3,10 @@
  * itself, its size, and the commands it names. Each says what to fix; nothing is sent to the site
  * after any of them. And one after it was sent: a plan that got no answer may have run in part.
  *
- * @module cli/errors/areas/plans
+ * @module cli/door-client/plan-refusals
  * @experimental
  */
-import { CliError } from "../cli-error";
+import { CliError } from "../errors/cli-error";
 
 /** The words that run the command, as each message names it. */
 const PLAN_RUN = "`nextly plan run`";

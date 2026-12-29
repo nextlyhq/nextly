@@ -86,6 +86,7 @@ export type {
   DatabaseCapabilities,
   ExactCollation,
   PoolStats,
+  TransactionIsolationReport,
 } from "./capabilities";
 
 // ============================================================

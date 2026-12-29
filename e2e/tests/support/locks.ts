@@ -67,6 +67,8 @@ export const LOCK = {
   languages: "languages",
   /** Users, roles and the user schema, and readers of the roles list. */
   usersRoles: "users-roles",
+  /** The site's AI access level, one setting for every agent and AI app. */
+  aiAccess: "ai-access",
   /** Email templates, including core's Welcome email, and counts of them. */
   email: "email",
   /**

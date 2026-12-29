@@ -1198,6 +1198,21 @@ export type {
 } from "@nextlyhq/admin/kit/core";
 
 /**
+ * The bar and card of a page that asks one thing (@experimental), as the
+ * admin's own approval page draws them: the site's mark, which leads back to
+ * the admin, its name and who is signed in, over one card holding `children`.
+ *
+ * For a page the plugin declares with `frame: "solo"`, which is drawn outside
+ * the admin's rail, panel and top bar. The frame draws the page's `main`, so
+ * inside the admin's own frame the page would have two. It draws no heading:
+ * the page draws its own `h1` first in the card. `children` may be a function,
+ * told the site's name and the person's display name. With `nextPersonOpens`,
+ * a path inside the admin, the bar lets another person sign in and begin there.
+ */
+export { ApprovalFrame } from "@nextlyhq/admin/kit/plugin-parts";
+export type { ApprovalFrameProps } from "@nextlyhq/admin/kit/plugin-parts";
+
+/**
  * Add to "Choose what to publish…" (@experimental), the dialog that publishes
  * a document's chosen languages and shared fields as stored, past the
  * editor's own Publish, so a `useBeforeDocumentAction` question never reaches
