@@ -7069,10 +7069,10 @@ export class CollectionMutationService extends BaseService {
       params.locale ?? undefined
     );
     if (deniedUnderLock) throw errorFromServiceEnvelope(deniedUnderLock);
-    // The pending change and the live row it is taken onto, read as committed now
-    // (`lockingReads`): on MySQL a plain read answers from the transaction's first snapshot,
-    // which may hold an older pending change or live row than the ones this lock guards. So is
-    // the live shared document the change is brought up to date with.
+    // The pending change and the live row it is taken onto, read as committed now (`lockingReads`):
+    // at REPEATABLE READ a plain read answers from the transaction's first snapshot, which may hold
+    // an older pending change or live row than the ones this lock guards. So is the live shared
+    // document the change is brought up to date with.
     const current = lockingReads(tx, this.dialect);
     const pending = await new VersionsRepository(current).findWorkingDraft(
       ref,
@@ -7703,8 +7703,8 @@ export class CollectionMutationService extends BaseService {
     if ((args.collection as { status?: boolean }).status !== true) {
       return configured;
     }
-    // As committed now (`lockingReads`): the languages showing the entry decide whose rules
-    // are asked, and a read from the transaction's first snapshot on MySQL could ask fewer.
+    // As committed now (`lockingReads`): the languages showing the entry decide whose rules are
+    // asked, and a read from the transaction's first snapshot at REPEATABLE READ could ask fewer.
     const current = lockingReads(tx, this.dialect);
     const main = await current.selectOne<{ status?: unknown }>(tableName, {
       columns: ["status"],
@@ -7819,8 +7819,8 @@ export class CollectionMutationService extends BaseService {
       field: args.field,
       translatedIn,
       liveValue: liveBefore.value,
-      // As committed now, under the rewrite's lock (`lockingReads`): the drafts decide which
-      // copies the rewrite changes, and a plain read on MySQL answers from the transaction's
+      // As committed now, under the rewrite's lock (`lockingReads`): the drafts decide which copies
+      // the rewrite changes, and a plain read at REPEATABLE READ answers from the transaction's
       // first snapshot, which a draft saved since is not in.
       workingDrafts: await new VersionsRepository(
         lockingReads(tx, this.dialect)
@@ -7946,8 +7946,8 @@ export class CollectionMutationService extends BaseService {
     // status included: a draft translation is never recorded as published.
     const recorded = { ...parentRow };
     if (translatedIn !== null && args.languageStatusTable) {
-      // The language's status as committed now (`lockingReads`), so the version records the
-      // status the language has, not one from the transaction's first snapshot on MySQL.
+      // The language's status as committed now (`lockingReads`), so the version records the status
+      // the language has, not one from the transaction's first snapshot at REPEATABLE READ.
       const inLanguage = await readCompanionLocaleStatus(
         lockingReads(tx, this.dialect).getDrizzle(),
         args.languageStatusTable.table,
@@ -8493,9 +8493,9 @@ export class CollectionMutationService extends BaseService {
    * companion row has none. Through the shared typed reader on the write
    * transaction, so it sees the transaction's own writes and is ordered behind
    * the main-row lock taken before it. A locking read (`lockingReads`): it
-   * decides whether the write moves the language, and on MySQL a plain read
-   * answers from the transaction's first snapshot, which may predate another
-   * writer's publish of it.
+   * decides whether the write moves the language, and at REPEATABLE READ a
+   * plain read answers from the transaction's first snapshot, which may predate
+   * another writer's publish of it.
    */
   private readLocaleStatus(
     tx: TransactionContext,
@@ -13180,9 +13180,9 @@ export class CollectionMutationService extends BaseService {
           const lockedStatusRaw = (lockedRow as { status?: unknown }).status;
           lockedPreviousStatus =
             typeof lockedStatusRaw === "string" ? lockedStatusRaw : null;
-          // The working drafts this publish promotes, consumes or refuses on, and the parts'
-          // state its value rules judge, read as committed now (`lockingReads`), as the row above
-          // is: on MySQL a plain read answers from the transaction's first snapshot, so the
+          // The working drafts this publish promotes, consumes or refuses on, and the parts' state
+          // its value rules judge, read as committed now (`lockingReads`), as the row above is: at
+          // REPEATABLE READ a plain read answers from the transaction's first snapshot, so the
           // publish could promote an older draft and consume a newer one saved since. So are the
           // other reads below that decide what goes live, what each promotion is judged and laid
           // on, whether the review gate lets it through, and what the version records.
@@ -13206,14 +13206,15 @@ export class CollectionMutationService extends BaseService {
             );
           }
 
-          // The committed pre-publish row in the main-table schema shape, read on
-          // the TRANSACTION connection (never the pool: the transaction already
-          // holds a connection, and a pooled read would wait on itself against a
-          // one-connection pool and deadlock). This is the concurrency-correct
-          // event pre-image. Read after the lock, so on a retry it reflects the
-          // concurrent winner just like the pre-read did. As committed now
-          // (`current`): on MySQL a plain read answers from the transaction's
-          // first snapshot, and the languages going live are judged on it below.
+          // The committed pre-publish row in the main-table schema shape, read
+          // on the TRANSACTION connection (never the pool: the transaction
+          // already holds a connection, and a pooled read would wait on itself
+          // against a one-connection pool and deadlock). This is the
+          // concurrency-correct event pre-image. Read after the lock, so on a
+          // retry it reflects the concurrent winner just like the pre-read did.
+          // As committed now (`current`): at REPEATABLE READ a plain read
+          // answers from the transaction's first snapshot, and the languages
+          // going live are judged on it below.
           const [lockedSchemaRow] = (await current
             .getDrizzle<typeof this.db>()
             .select()
@@ -13227,10 +13228,10 @@ export class CollectionMutationService extends BaseService {
           // locale that was already live. Read under the lock and inside the
           // retry so it reflects the state this publish actually overwrites;
           // what goes live, each language's outcome and the events all read it.
-          // As committed now (`current`), as the locked row is: on MySQL a plain
-          // read answers from the transaction's first snapshot, where a language
-          // another writer published since is still a draft, and the shared part
-          // could be taken down beneath it.
+          // As committed now (`current`), as the locked row is: at REPEATABLE
+          // READ a plain read answers from the transaction's first snapshot,
+          // where a language another writer published since is still a draft,
+          // and the shared part could be taken down beneath it.
           const priorCompanionStatuses = await this.priorCompanionStatusesOnTx(
             current,
             {
@@ -13304,9 +13305,9 @@ export class CollectionMutationService extends BaseService {
             fields,
             ...promotes,
             parts: params.parts,
-            // As committed now (`current`): on MySQL a plain read answers from the
-            // transaction's first snapshot, which may hold fewer languages than
-            // the publish puts live, and one added since would go live unasked.
+            // As committed now (`current`): at REPEATABLE READ a plain read answers from the
+            // transaction's first snapshot, which may hold fewer languages than the publish puts
+            // live, and one added since would go live unasked.
             tx: current,
             asked: askedLanguages,
           });
@@ -17251,11 +17252,11 @@ export class CollectionMutationService extends BaseService {
       );
       // One language reads its own row, as a write of it always has; several
       // read every translation's status in one statement. As committed now
-      // (`lockingReads`): the status decides whether a save is held as a
-      // draft or written live, and on MySQL a plain read answers from the
+      // (`lockingReads`): the status decides whether a save is held as a draft
+      // or written live, and at REPEATABLE READ a plain read answers from the
       // transaction's first snapshot, which may predate another writer's
-      // publish of the language. A caller's transaction can take that
-      // snapshot well before this write's row lock.
+      // publish of the language. A caller's transaction can take that snapshot
+      // well before this write's row lock.
       if (translated.length === 1) {
         statusByLanguage.set(
           translated[0],
@@ -19459,12 +19460,12 @@ export class CollectionMutationService extends BaseService {
     let priorWorkingDraftDocument: Record<string, unknown> | undefined;
 
     // The working drafts this save accumulates onto and rewrites, read under the update's row lock
-    // as committed now (`current`, `lockingReads`): on MySQL a plain read answers from the
-    // transaction's first snapshot, so the save would be laid over a draft older than one another
-    // writer saved since, writing that draft's other fields back over the newer one's. The live
-    // document the save is built on, judged by and recorded as its change's base, and the stored
-    // field-group values a denied held value is kept at, are read through it too, so a first held
-    // save is not built on a live value another writer has since replaced. What is written
+    // as committed now (`current`, `lockingReads`): at REPEATABLE READ a plain read answers from
+    // the transaction's first snapshot, so the save would be laid over a draft older than one
+    // another writer saved since, writing that draft's other fields back over the newer one's. The
+    // live document the save is built on, judged by and recorded as its change's base, and the
+    // stored field-group values a denied held value is kept at, are read through it too, so a first
+    // held save is not built on a live value another writer has since replaced. What is written
     // through it is written on the transaction itself.
     const current = lockingReads(tx, this.dialect);
     const draftRepo = new VersionsRepository(current);
@@ -21991,14 +21992,14 @@ export class CollectionMutationService extends BaseService {
           // The adapter owns the dialect specifics and no-ops where row locking
           // does not exist.
           await tx.lockRow(tableName, params.entryId);
-          // The row this write is decided by (its status: held or live, and
-          // the rest read below) is read as committed now (`lockingReads`): on
-          // MySQL a plain read answers from the snapshot the transaction's
-          // first read took, which may predate another writer's publish, and
-          // inside a caller's transaction that first read can come well
-          // before this lock. Elsewhere the view is the transaction itself.
-          // The other reads below that judge the save (the review gate, a held
-          // expectation, the shared change going live, the relations it
+          // The row this write is decided by (its status: held or live, and the
+          // rest read below) is read as committed now (`lockingReads`): at
+          // REPEATABLE READ a plain read answers from the snapshot the
+          // transaction's first read took, which may predate another writer's
+          // publish, and inside a caller's transaction that first read can come
+          // well before this lock. Elsewhere the view is the transaction
+          // itself. The other reads below that judge the save (the review gate,
+          // a held expectation, the shared change going live, the relations it
           // requires) or that it records (the revision, the version) read
           // through it too, except those of a translation row the write may
           // insert, which stay on `tx` (see the prior status below).
@@ -22170,9 +22171,9 @@ export class CollectionMutationService extends BaseService {
           let captureBeforeRestore: (() => Promise<void>) | undefined;
           if (preUpdateRow) {
             // Every part of it read as committed now (`current`): it feeds the update's diff, a
-            // restore's undo snapshot and the live document a promotion is laid over, and on MySQL
-            // a plain read answers from the transaction's first snapshot, which may predate the
-            // values this write replaces.
+            // restore's undo snapshot and the live document a promotion is laid over, and at
+            // REPEATABLE READ a plain read answers from the transaction's first snapshot, which may
+            // predate the values this write replaces.
             const stored = await this.storedDocumentOnTx(current, {
               row: preUpdateRow as Record<string, unknown>,
               collectionName: params.collectionName,
@@ -22409,9 +22410,9 @@ export class CollectionMutationService extends BaseService {
           storeAsWorkingDraft = holdDecision.hold;
           // A held save writes no translation row, so its language is judged again here as
           // committed now (`current`). The check above reads the language plainly, as a write that
-          // inserts the row must (a locking read of a row not there yet takes a gap lock); on MySQL
-          // that plain read answers from the transaction's first snapshot, where another writer's
-          // change of the language is not yet made.
+          // inserts the row must (a locking read of a row not there yet takes a gap lock); at
+          // REPEATABLE READ that plain read answers from the transaction's first snapshot, where
+          // another writer's change of the language is not yet made.
           if (storeAsWorkingDraft) {
             await refuseIfMainMoved(
               current,
@@ -22796,9 +22797,9 @@ export class CollectionMutationService extends BaseService {
               entryId: params.entryId,
             };
             // The draft promoted is read as committed now (`current`): it is the one folded into
-            // the live row and then consumed, and a read from the transaction's first snapshot on
-            // MySQL could fold an older draft and consume a newer one saved since. Only reads go
-            // through it; what the promotion writes is written on `tx`, as before.
+            // the live row and then consumed, and a read from the transaction's first snapshot at
+            // REPEATABLE READ could fold an older draft and consume a newer one saved since. Only
+            // reads go through it; what the promotion writes is written on `tx`, as before.
             const promoteRepo = new VersionsRepository(current);
             // Under the same key the read overlay and the store use. Kept by
             // part, the change is this language's draft with the shared draft
@@ -22859,9 +22860,9 @@ export class CollectionMutationService extends BaseService {
               if (documentLocalized) {
                 // The shared links and components the change is judged against are read as
                 // committed now (`sharedOn: current`): nothing else guards them, and a plain read
-                // on MySQL answers from the transaction's first snapshot, where a shared change
-                // another language published since is not yet made. Such a read can take a gap
-                // lock, so two publishes of different entries can rarely deadlock, which fails
+                // at REPEATABLE READ answers from the transaction's first snapshot, where a shared
+                // change another language published since is not yet made. Such a read can take a
+                // gap lock, so two publishes of different entries can rarely deadlock, which fails
                 // loudly. The schemas it reads stay on `tx`.
                 const { live, shared, views, byHand } =
                   await this.liveSharedDocument(tx, {
@@ -22902,8 +22903,8 @@ export class CollectionMutationService extends BaseService {
                   outOfDateShared = leftOverRefused(leftOver, live);
                   throw new SharedValuesOutOfDateError();
                 }
-                // The base the promoted change began from, as committed now (`current`), as
-                // the change itself is read: on MySQL a plain read answers from the
+                // The base the promoted change began from, as committed now (`current`), as the
+                // change itself is read: at REPEATABLE READ a plain read answers from the
                 // transaction's first snapshot, where a change saved since has no base, and its
                 // shared edit would be refused as behind the live value.
                 const stale = await outOfDateSharedFields(current, {
@@ -23136,8 +23137,8 @@ export class CollectionMutationService extends BaseService {
 
           // The write locale's prior `_status`, for the status events: as read
           // under the row lock with the prior document, never read again here.
-          // On MySQL a plain read answers from the transaction's first
-          // snapshot, and an event judged on that would be left out where
+          // At REPEATABLE READ a plain read answers from the transaction's
+          // first snapshot, and an event judged on that would be left out where
           // another writer moved the language since. Only when the write names
           // this locale's status (companion `_status` is present only when
           // `status` was explicitly in the patch).
@@ -23374,15 +23375,14 @@ export class CollectionMutationService extends BaseService {
           // are completed from current state so a scalar-only edit does not drop
           // existing relations. Status prefers the new value, else the prior one.
           {
-            // Read on the transaction handle. Every update reaches this block
-            // now that the assembly serves the outbox as well as versioning, and
-            // a pooled read here would take a second connection while this
-            // transaction still holds its own — enough to stall against a small
-            // pool — besides being unable to see this transaction's own UPDATE.
-            // As committed now (`current`), with its translations and relations
-            // below: a held save writes no live row, and on MySQL a plain read
-            // answers from the transaction's first snapshot, so the draft would be
-            // built on a live value another writer has since replaced.
+            // Read on the transaction handle. Every update reaches this block now that the assembly
+            // serves the outbox as well as versioning, and a pooled read here would take a second
+            // connection while this transaction still holds its own — enough to stall against a
+            // small pool — besides being unable to see this transaction's own UPDATE. As committed
+            // now (`current`), with its translations and relations below: a held save writes no
+            // live row, and at REPEATABLE READ a plain read answers from the transaction's first
+            // snapshot, so the draft would be built on a live value another writer has since
+            // replaced.
             const freshRows = await currentRows()
               .select()
               .from(schema)
@@ -24961,9 +24961,9 @@ export class CollectionMutationService extends BaseService {
     >,
     asked: readonly string[]
   ): Promise<CollectionServiceResult | null> {
-    // As committed now (`lockingReads`): on MySQL a plain read answers from the transaction's
-    // first snapshot, where a language added since is missing, and the delete would remove it
-    // unasked.
+    // As committed now (`lockingReads`): at REPEATABLE READ a plain read answers from the
+    // transaction's first snapshot, where a language added since is missing, and the delete would
+    // remove it unasked.
     const locked = await this.languagesToDelete({
       ...entry,
       tx: lockingReads(tx, this.dialect),

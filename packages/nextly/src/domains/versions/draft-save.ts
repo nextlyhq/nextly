@@ -87,9 +87,9 @@ export interface DraftSaveInput {
   /**
    * The handle the working draft is read and stored through, when it is not `tx`: a view of the
    * same transaction whose reads answer what is stored now (`lockingReads`), for a save that
-   * accumulated onto the draft as it stands now. The row it rewrites is then read as it stands
-   * too: whether there is one, and the revision the rewrite advances. Read from the transaction's
-   * first snapshot on MySQL, a draft another writer saved since would be rewritten with its
+   * accumulated onto the draft as it stands now. The row it rewrites is then read as it stands too:
+   * whether there is one, and the revision the rewrite advances. Read from the transaction's first
+   * snapshot at REPEATABLE READ, a draft another writer saved since would be rewritten with its
    * revision unmoved. The version is recorded on `tx` either way. Absent: `tx`.
    */
   workingDraftOn?: VersionsDbApi;

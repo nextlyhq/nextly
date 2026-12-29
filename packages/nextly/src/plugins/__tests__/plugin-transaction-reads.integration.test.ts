@@ -6,8 +6,8 @@
  * write the work makes joins the transaction and goes back with it. A save's
  * own checks under its row lock still decide: the version a save is judged
  * by is read under the lock, so another writer's save committed after the
- * plugin's first read is still found, though a plain read on MySQL answers
- * from the transaction's snapshot.
+ * plugin's first read is still found, though a plain read at REPEATABLE READ
+ * answers from the transaction's snapshot.
  *
  * PostgreSQL and MySQL are the evidence: a read through the pool there runs
  * on another connection, blind to the transaction's writes. SQLite has one
@@ -67,9 +67,8 @@ afterEach(async () => {
 
 /**
  * Opens the next transaction the adapter begins as REPEATABLE READ on MySQL,
- * by name: MySQL's default level, named so the case keeps proving what it
- * proves under a snapshot whatever level Nextly's own MySQL transactions
- * take. Elsewhere nothing changes.
+ * by name, so the case keeps proving what it proves under a snapshot whatever
+ * level Nextly's own MySQL transactions take. Elsewhere nothing changes.
  */
 function nextTransactionRepeatableRead(
   t: TestNextly,
@@ -277,9 +276,9 @@ describe.each(getConfiguredTestDialects())(
     }, 60_000);
 
     // A second connection, as below. The status a save is held or made live
-    // by is read under its row lock as committed now: on MySQL a plain read
-    // there would answer from the snapshot the transaction's first read took,
-    // from before another writer's publish. The plugin's transaction is opened
+    // by is read under its row lock as committed now: at REPEATABLE READ a
+    // plain read there would answer from the snapshot the transaction's first
+    // read took, from before another writer's publish. The transaction is opened
     // REPEATABLE READ on MySQL by name (`nextTransactionRepeatableRead`), so
     // the case keeps proving the read under the lock whatever level Nextly's
     // own MySQL transactions take. Under READ COMMITTED (PostgreSQL) the save

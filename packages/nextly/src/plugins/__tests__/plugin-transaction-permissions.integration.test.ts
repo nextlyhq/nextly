@@ -61,9 +61,8 @@ afterEach(async () => {
 
 /**
  * Opens the next transaction the adapter begins as REPEATABLE READ on MySQL,
- * by name: MySQL's default level, named so the case keeps proving what it
- * proves under a snapshot whatever level Nextly's own MySQL transactions
- * take. Elsewhere nothing changes.
+ * by name, so the case keeps proving what it proves under a snapshot whatever
+ * level Nextly's own MySQL transactions take. Elsewhere nothing changes.
  */
 function nextTransactionRepeatableRead(
   t: TestNextly,
