@@ -75,6 +75,18 @@ describe("a page nobody may frame", () => {
     ).toBeUndefined();
   });
 
+  it("is drawn on its own at that address where it declares that as well", () => {
+    const page = { ...connect.pages![0]!, frame: "solo" as const };
+    renderHook(() =>
+      usePluginPageRegistration([{ ...connect, pages: [page] }], true)
+    );
+    expect(resolveRoute(ALLOW, "")).toMatchObject({
+      pluginComponentPath: "@acme/connect/admin#Allow",
+      requiredPermission: "use-connect",
+      frame: "solo",
+    });
+  });
+
   it("is held, not called missing, while the plugins aren't known yet", () => {
     expect(isPluginPageAddress(ALLOW)).toBe(true);
     expect(isPluginPageAddress("/admin/alone")).toBe(false);

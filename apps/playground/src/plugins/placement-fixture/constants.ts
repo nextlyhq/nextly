@@ -28,11 +28,13 @@ export const PLACED_PAGES = {
 
 /**
  * The unplaced plugin's pages: a hub, a page reached only from it, and a page
- * nobody may frame, at the address kept for such pages.
+ * drawn on its own, outside the admin's frame, and one nobody may frame, at the
+ * address kept for such pages.
  */
 export const UNPLACED_PAGES = {
   hub: "hub",
   hidden: "hidden",
+  solo: "solo",
   unframed: "unframed",
 } as const;
 
@@ -45,4 +47,5 @@ export function pageHref(slug: string, path: string): string {
 export const COMPONENTS = {
   page: "playground/placement-fixture#Page",
   hub: "playground/placement-fixture#Hub",
+  solo: "playground/placement-fixture#Solo",
 } as const;
