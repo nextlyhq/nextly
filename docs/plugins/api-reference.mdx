@@ -74,7 +74,7 @@ interface PluginContributions {
   dashboard?: DashboardContribution; // @experimental: { widgets?, suggest?, alternatives?, attention? } — see Dashboard widgets below
   admin?: {
     menu?: PluginMenuItem[]; // { label, to, icon?, order?, requiredPermission? (one, or a list: any one is enough), children? }
-    pages?: PluginAdminPage[]; // { path, component, requiredPermission? (one, or a list: any one is enough), startupReads? }
+    pages?: PluginAdminPage[]; // { path, component, requiredPermission? (one, or a list: any one is enough), startupReads?, forbidsFraming? }
     settings?: { component: ComponentPath };
     settingsGroups?: PluginSettingsGroup[]; // @experimental: { id, label, after? }, groups of the Settings menu you host pages in
     settingsPages?: PluginSettingsPage[]; // @experimental: { group, path, label, component, icon?, order?, requiredPermission? }, at /admin/settings/<group>/<path>
@@ -139,7 +139,7 @@ interface PluginContext {
   };
   db: PluginDatabase & { raw: PluginRawDatabase }; // typed, owner-checked; .raw = Drizzle builder + transaction, the live instance only with capabilities.db.rawSql AND db.rawSqlPlugins
   dialect: SupportedDialect; // "postgresql" | "mysql" | "sqlite"; read when accessed; @experimental
-  auth: PluginAuthApi; // always present; completeLogin needs the boot's login grant: capabilities.auth.login or a determineUser hook, AND the auth.loginPlugins listing; aiAppPasses needs capabilities.auth.aiAppPasses AND the auth.aiAppPassPlugins listing
+  auth: PluginAuthApi; // always present; completeLogin needs the boot's login grant: capabilities.auth.login or a determineUser hook, AND the auth.loginPlugins listing; aiAppPasses and aiAccess need capabilities.auth.aiAppPasses AND the auth.aiAppPassPlugins listing
   settings?: PluginSettingsApi; // with contributes.settings
   fetch?: typeof fetch; // with a non-empty capabilities.net.outbound
   audit?: PluginAuditApi; // with contributes.audit
@@ -953,6 +953,9 @@ const consent = await passes.beginConsent(request, {
   redirectUri,
   codeChallenge, // S256 only
   scope: "content:read", // optional, kept and read back as given
+  // What the person allowed: "read" or "draft", and the only collections the
+  // app may work in. Leave `collections` out when they named none.
+  ceiling: { level: "draft", collections: ["posts", "pages"] },
 });
 // consent.grantCode is a one-use code, good for 10 minutes. At the token
 // endpoint, the app's code is exchanged:
@@ -963,6 +966,7 @@ const tokens = await passes.issue(code, {
 });
 // On every call at the door:
 const checked = await passes.check(accessToken, { audience });
+if (checked.ok) checked.pass.ceiling; // what this pass's person allowed
 // When the app renews, at the revocation endpoint, and when the connection is
 // revoked:
 await passes.rotate(refreshToken, { clientId });
@@ -972,11 +976,43 @@ await passes.end({ connectionId });
 
 `beginConsent` refuses anything but a POST that passes the admin's cross-site check, and an audience the plugin did not register. An audience is made by core from the door's canonical path (a leading slash; no trailing slash, query, fragment, percent-encoding, empty, `.` or `..` segment) joined to `NEXT_PUBLIC_APP_URL`, at most 512 UTF-8 bytes; `registerAudience` throws for a path that is not canonical, for an audience another plugin registered, and once every plugin's `init` has run. It reads the person from the admin session on the request, with the checks `currentUser` makes, and refuses a session signed before the person's sessions were last ended, even in the few seconds another instance's change takes to reach this one. It refuses a connection id that already has a pass, a second consent racing the first included. A plugin exchanges, checks, renews, ends and revokes only passes for audiences it registered: another plugin's code or token is refused by `issue`, `check` and `rotate` as an unknown one, ending nothing, and changes nothing at `end` or `revoke`. `audience` is the resource the pass is for, as the app named it in its `resource` parameter, at most 512 characters; every access token is signed for it as its `aud` claim, and `check` accepts a token only for the audience the door serves.
 
+`ceiling` is required, and records what the person allowed: a `level`, `read` or `draft`, and, when they named any, `collections`, 1 to 500 different collection slugs. `check` answers it as `pass.ceiling`, with the collections in alphabetical order, and your door holds the app to it. `beginConsent` refuses anything else as `invalid`, a key it does not know included, so a limit core cannot record is never dropped in silence.
+
+A pass belongs to the plugin that began it, by the plugin's name. No other plugin can exchange, check, renew, end or revoke it, even one that registers the same audience later. A plugin whose name is longer than 255 UTF-8 bytes can't begin a pass: `beginConsent` answers `invalid`, and the server log says why. A pass whose record names no plugin or no ceiling is refused, and its person connects the app again; its connection can still be ended.
+
+An existing database needs `nextly migrate` to hold both. Until then the command line keeps working, every AI-app pass is refused, `beginConsent` throws an error that names `nextly migrate`, and `end` and `revoke` still end a connection.
+
 The code is bound to the app that asked for it. `issue` exchanges it only for the same `clientId` and `redirectUri`, with the PKCE verifier whose SHA-256 is the `codeChallenge`. `rotate` renews only for that `clientId`. Any other client, address or verifier ends the connection, as a code or refresh token used twice does, so a wrong redeemer cannot try again. `check`, `issue` and `rotate` answer the pass's `clientId` and `scope`.
 
 The access token lasts 15 minutes, and `check` answers its expiry as `pass.expiresAt`. The refresh token is replaced on every use and ends 30 days after its last use, and the pass ends 90 days after consent. `check` refuses the next call once the connection is ended, the person is deactivated or an administrator sets their password, or the person no longer holds a role they held at consent.
 
-`revoke` takes an access token, a refresh token or a one-use code and ends that pass's connection. Anything else changes nothing and answers the same, so a revocation endpoint answers 200 whatever it is given. Each other answer is `{ ok: true, ... }` or `{ ok: false, reason }`; answer every refusal alike, as an invalid or expired token. An AI-app pass is refused at the command line's door, by the admin and by the REST API.
+`revoke` takes an access token, a refresh token or a one-use code and ends that pass's connection. Anything else changes nothing and answers the same, so a revocation endpoint answers 200 whatever it is given. Each other answer is `{ ok: true, ... }` or `{ ok: false, reason }`; answer every refusal alike, as an invalid or expired token, except `ai-access-off` and `person-not-allowed`, described next. An AI-app pass is refused at the command line's door, by the admin and by the REST API.
+
+The site's AI access setting holds for these passes too. While it is Off, `beginConsent`, `issue`, `check` and `rotate` refuse with the reason `ai-access-off`, and so they do when the setting can't be read. That refusal spends and ends nothing: the connection stands, and the same code or token works once AI access is back on. So answer it as "try again later", with a 503, and never as `invalid_grant` or an invalid token, or the app throws away a refresh token that is still good. It is given only for a code or token that is good; any other is refused as at any level. `end` and `revoke` work at every level.
+
+A site also decides who may connect AI apps. Until it chooses, that is people with a built-in role, a plugin's role based on a built-in one included, and super admins; a role the site made itself doesn't count, since customers may hold one. A person who may not is refused the same way, with the reason `person-not-allowed`: nothing is spent or ended, and what they connected works again once they may. When AI access is off as well, the reason is `ai-access-off`. Losing a role held at consent is different, and still ends the connection.
+
+`mayConnect` answers it for the person signed in to the admin on a request, so your consent page can say so before it fetches anything:
+
+```ts
+if (!(await passes.mayConnect(request))) {
+  // Say that this account can't connect AI apps on this site.
+}
+```
+
+It answers only who, not whether AI access is off. It is false with nobody signed in, and when it can't be read. `beginConsent` decides again by itself.
+
+`ctx.auth.aiAccess()` answers how the AI access setting stands now, for the same plugins that have `aiAppPasses`:
+
+```ts
+const { level, paused } = await ctx.auth.aiAccess!();
+// level: "off" | "read-only" | "drafts" | "full", what is in force now
+// paused: always false in this version
+```
+
+Still tell `paused` from `off` in what your door says: a later version sets it while an owner has paused every agent, with `level` then `off`.
+
+Use it to show how things stand and to close your door early. It is not the guard, since core refuses by itself. It is read on every call, so don't keep the answer. It rejects when the setting can't be read: treat that, and a level you don't know, as `off`.
 
 ### `ctx.filters.decide`
 

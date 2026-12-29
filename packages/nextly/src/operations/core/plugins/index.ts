@@ -127,6 +127,7 @@ const pluginsSearchOperation = defineOperation({
   input: INPUT,
   output: OUTPUT,
   level: "read",
+  showsSiteData: false,
   effects: {
     destroys: false,
     idempotent: true,

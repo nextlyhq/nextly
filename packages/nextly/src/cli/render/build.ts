@@ -14,7 +14,8 @@
 import type { Command } from "commander";
 
 import { NextlyError } from "../../errors/nextly-error";
-import type { Door, OperationDefinition } from "../../operations/definition";
+import type { OperationDefinition } from "../../operations/definition";
+import { onCommandLine } from "../../operations/doors";
 import { DATABASE_LINE, declareFirstLine, type FirstLine } from "../first-line";
 import { lazyAction } from "../lazy-action";
 import {
@@ -44,18 +45,6 @@ export type BuiltOperation = Pick<
     /** The help line of its group, where the group is made for it and core gives it none. */
     readonly groupSummary?: string;
   };
-
-/**
- * The doors the CLI is: on the person's machine, in a deploy pipeline, and in
- * front of a saved site with `--site`. An operation on none of them (one only
- * chat apps reach) gets no command, since every run of it would be refused.
- */
-const CLI_DOORS: ReadonlySet<Door> = new Set<Door>(["local", "deploy", "site"]);
-
-/** Whether the CLI reaches `operation` through any of its doors. */
-function onCliDoor(operation: Pick<BuiltOperation, "doors">): boolean {
-  return operation.doors.some(door => CLI_DOORS.has(door));
-}
 
 /**
  * The first line a built command starts with, from its operation's permission: project work opens
@@ -225,7 +214,7 @@ export function addOperationCommands<Op extends BuiltOperation>(
 ): void {
   lastProgram = program;
   const taken: string[] = [];
-  const reachable = operations.filter(onCliDoor);
+  const reachable = operations.filter(onCommandLine);
   // Each built command takes `--site`; one whose operation is not on the site
   // door refuses it before any action runs.
   addSiteFlag(

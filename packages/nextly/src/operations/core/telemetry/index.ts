@@ -108,6 +108,7 @@ const telemetryStatusOperation = defineOperation({
   input: NO_INPUT,
   output: STATUS,
   level: "read",
+  showsSiteData: false,
   effects: {
     destroys: false,
     idempotent: true,

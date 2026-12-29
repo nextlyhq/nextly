@@ -490,6 +490,37 @@ const doorsProblems: DefinitionCheck = op => {
   return problems;
 };
 
+/**
+ * What a read says of its answer: whether it shows what the site holds, a yes or a no. Core's own
+ * reads must say it, so a new one can't be let past a coding tool's person by being forgotten; a
+ * plugin's that doesn't is taken as a yes (`showsWhatTheSiteHolds`).
+ */
+const siteDataMarkProblems: DefinitionCheck = (op, contributor) => {
+  if (op.showsSiteData === undefined) {
+    return contributor.kind === "core" && !mayWrite(op)
+      ? [
+          "it only reads and does not say whether its answer shows what the site holds (showsSiteData)",
+        ]
+      : [];
+  }
+  return typeof op.showsSiteData === "boolean"
+    ? []
+    : [
+        `its mark for showing what the site holds is ${quoted(op.showsSiteData)}, not true or false`,
+      ];
+};
+
+/**
+ * Whether the answer of a read may show what the site holds: yes unless it says it doesn't.
+ *
+ * @experimental
+ */
+export function showsWhatTheSiteHolds(
+  op: Pick<OperationDefinition, "showsSiteData">
+): boolean {
+  return op.showsSiteData !== false;
+}
+
 /** The chat mark: a yes or a no, and a yes only with the chat door. */
 const chatMarkProblems: DefinitionCheck = op => {
   if (op.chatExposed === undefined) return [];
@@ -1213,6 +1244,7 @@ const DEFINITION_CHECKS: readonly DefinitionCheck[] = [
   effectsProblems,
   doorsProblems,
   chatMarkProblems,
+  siteDataMarkProblems,
   deployDoorProblems,
   permissionProblems,
   dryRunProblems,

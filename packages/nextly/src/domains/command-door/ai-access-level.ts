@@ -44,17 +44,22 @@ export const AI_ACCESS_META_PREFIX = "ai-access.";
 export const AI_ACCESS_META_KEY = `${AI_ACCESS_META_PREFIX}level`;
 
 /**
- * The stored record, parsed at the database boundary. `changeId` is the
- * change that wrote it, random per attempt, so a request can tell its own
- * write from another's that stored the same level in the same instant.
- * `changedBy` is who changed it last; `via` how (only Settings writes it).
+ * What every stored AI setting says of the change that wrote it. `changeId` is
+ * random per attempt, so a request can tell its own write from another's that
+ * stored the same value in the same instant. `changedBy` is who changed it
+ * last; `via` how (only Settings writes it).
  */
-const StoredAIAccessSchema = z.object({
+export const STORED_SETTING_CHANGE = {
   changeId: z.string(),
-  level: z.enum(AI_ACCESS_LEVELS),
   changedAt: z.string(),
   changedBy: z.object({ type: z.string(), id: z.string() }).nullable(),
   via: z.literal("settings"),
+};
+
+/** The stored record, parsed at the database boundary. */
+const StoredAIAccessSchema = z.object({
+  ...STORED_SETTING_CHANGE,
+  level: z.enum(AI_ACCESS_LEVELS),
 });
 
 /** @experimental The stored record. */
