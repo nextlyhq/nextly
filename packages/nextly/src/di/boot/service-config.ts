@@ -168,6 +168,12 @@ export interface NextlyServiceConfig {
      */
     postgres?: { schema?: string };
     /**
+     * Forwarded for the same reason as `postgres`: the MySQL adapter is built
+     * here and applies `transactionIsolation`, which comes from
+     * `nextly.config.ts` (`database/mysql-transaction-isolation`).
+     */
+    mysql?: { transactionIsolation?: "read committed" | "repeatable read" };
+    /**
      * Forwarded with the whole block: what every transaction opened through
      * REST, the admin, plugin routes and the Direct API is held to
      * (`database/transaction-bounds`).
