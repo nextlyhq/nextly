@@ -33,7 +33,7 @@ const twoKeys = mysqlTable(
   table => [primaryKey({ columns: [table.a, table.b] })]
 );
 
-const db = drizzle({ client: {} as never });
+const db = drizzle({ client: { config: {} } as never });
 const adapter = (sortsJsonInMemory: boolean | undefined): ReadingAdapter =>
   ({
     transactionOpenInFlow: () => true,
@@ -64,7 +64,7 @@ describe("a sorted read whose rows are joined to their keys", () => {
       .limit(10)
       .offset(20);
     expect(sqlOf(read)).toBe(
-      "select `nx_sorted_rows`.`id`, `nx_sorted_rows`.`title`, `nx_sorted_rows`.`layout` from `pages` left join `pages` `nx_sorted_rows` on `nx_sorted_rows`.`id` = `pages`.`id` where (`pages`.`title` = ? and exists (select 1 from `tr` where `_parent` = `pages`.`id`)) order by `pages`.`title` is null, `pages`.`title` desc, `pages`.`id` asc limit ? offset ?"
+      "select `nx_sorted_rows`.`id`, `nx_sorted_rows`.`title`, `nx_sorted_rows`.`layout` from `pages` left join `pages` `nx_sorted_rows` on `nx_sorted_rows`.`id` = `pages`.`id` where ((`pages`.`title` = ?) and (exists (select 1 from `tr` where `_parent` = `pages`.`id`))) order by `pages`.`title` is null, `pages`.`title` desc, `pages`.`id` asc limit ? offset ?"
     );
   });
 });

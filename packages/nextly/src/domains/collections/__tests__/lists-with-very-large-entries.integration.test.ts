@@ -245,7 +245,7 @@ describe.each(getConfiguredTestDialects())(
       it("sorts what a filter on a list of links, and a search, find", async () => {
         const tagged = await t.nextly.find({
           collection: PAGES,
-          where: { tags: { contains: tag } },
+          where: { tags: { equals: tag } },
           sort: "-title",
           limit: 50,
           depth: 0,
@@ -254,16 +254,24 @@ describe.each(getConfiguredTestDialects())(
         expect(ids(tagged.items)).toEqual(ids(byTitle(want, true)));
         expect(tagged.meta.total).toBe(want.length);
 
-        const found = await t.nextly.find({
-          collection: PAGES,
-          search: "alpha",
+        const handler = t.getService("collectionsHandler");
+        const found = await handler.listEntries({
+          collectionName: PAGES,
+          search: "bravo",
           sort: "title",
           limit: 2,
+          countUpTo: 2,
           depth: 0,
+          overrideAccess: true,
         });
-        const alphas = entries[PAGES].filter(({ title }) => title === "Alpha");
-        expect(ids(found.items)).toEqual(ids(byTitle(alphas)).slice(0, 2));
-        expect(found.meta.total).toBe(alphas.length);
+        const bravos = entries[PAGES].filter(({ title }) => title === "Bravo");
+        const page = found.data as {
+          docs: { id: string }[];
+          totalDocs: number;
+          totalCapped?: boolean;
+        };
+        expect(ids(page.docs)).toEqual(ids(byTitle(bravos)).slice(0, 2));
+        expect(page).toMatchObject({ totalDocs: 2, totalCapped: true });
       });
 
       it("sorts by a translated field in the language read, one with no translation last", async () => {
