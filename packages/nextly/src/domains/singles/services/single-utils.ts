@@ -16,6 +16,7 @@
  */
 
 import type { FieldConfig } from "../../../collections/fields/types";
+import { toDbError } from "../../../database/errors";
 import { NextlyError } from "../../../errors";
 import { errorEnvelopeFields } from "../../../errors/from-service-envelope";
 import { addressableFields } from "../../../shared/addressable-fields";
@@ -32,6 +33,7 @@ import {
   storageTypeToken,
 } from "../../../shared/lib/plugin-storage";
 import type { Logger } from "../../../shared/types";
+import type { SupportedDialect } from "../../../types/database";
 import { decodeEachLanguage } from "../../i18n/read-in-language";
 import { getFieldType } from "../../schema/field-types/field-type-registry";
 import { relationshipStoresJson } from "../../schema/services/field-column-descriptor";
@@ -692,8 +694,10 @@ export function normalizeUploadFields(
  * Build a failure SingleResult from an arbitrary error.
  *
  * Recognises NextlyError (canonical throw type) — exposes `statusCode` and
- * `publicMessage`. Falls back to the generic shape for non-NextlyError errors
- * so unknown failures don't leak driver text onto the wire.
+ * `publicMessage`. A failure the database raised for a reason it names is
+ * answered by that reason (`refusedByDatabase`). Falls back to the generic
+ * shape for any other error so unknown failures don't leak driver text onto the
+ * wire.
  *
  * Used only by the legacy result-shape callers (single-mutation-service,
  * single-query-service). Once those migrate to throw-based handlers,
@@ -731,10 +735,33 @@ export function singleWithoutDocumentResult(): SingleResult {
   return { success: true, statusCode: 200 };
 }
 
-export function buildSingleErrorResult(
+/**
+ * What the database refused, for a failure it raised for a reason of its own: a value taken, a
+ * constraint, a deadlock to retry. Undefined for any other failure, and for an error already
+ * typed. An entry's save reads its failures through the same mapping (`errorToServiceResult`).
+ */
+function refusedByDatabase(
   error: unknown,
-  defaultMessage: string
+  dialect: SupportedDialect
+): NextlyError | undefined {
+  if (NextlyError.is(error)) return undefined;
+  const mapped = NextlyError.fromDatabaseError(toDbError(dialect, error));
+  return mapped.code === "INTERNAL_ERROR" ? undefined : mapped;
+}
+
+export function buildSingleErrorResult(
+  thrown: unknown,
+  defaultMessage: string,
+  dialect: SupportedDialect,
+  // Whether the write had committed before this failure. What the database
+  // refused then is no answer to the write: "please retry" or "already exists"
+  // would read as if nothing had been saved. Left untyped, it is answered as
+  // any failure after a commit is (`afterCommittedWrite`).
+  committed = false
 ): SingleResult {
+  const error = committed
+    ? thrown
+    : (refusedByDatabase(thrown, dialect) ?? thrown);
   // NextlyError — the canonical error class. Use publicMessage so the wire
   // never sees logMessage / cause / stack.
   if (NextlyError.is(error)) {

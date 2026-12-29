@@ -1973,7 +1973,11 @@ export class SingleMutationService extends BaseService {
       const refused = await this.staleRefusalAfterRollback(params, stale);
       if (refused) {
         return {
-          ...buildSingleErrorResult(refused, "Failed to take the live values"),
+          ...buildSingleErrorResult(
+            refused,
+            "Failed to take the live values",
+            this.adapter.dialect
+          ),
           data: undefined,
         };
       }
@@ -1986,7 +1990,8 @@ export class SingleMutationService extends BaseService {
               trusted: fieldTrustOf(params),
             })
           ),
-          "Failed to take the live values"
+          "Failed to take the live values",
+          this.adapter.dialect
         ),
         data: undefined,
       };
@@ -2337,7 +2342,8 @@ export class SingleMutationService extends BaseService {
         return {
           ...buildSingleErrorResult(
             refused,
-            "Failed to discard the shared changes"
+            "Failed to discard the shared changes",
+            this.adapter.dialect
           ),
           data: undefined,
         };
@@ -2351,7 +2357,8 @@ export class SingleMutationService extends BaseService {
               trusted: fieldTrustOf(params),
             })
           ),
-          "Failed to discard the shared changes"
+          "Failed to discard the shared changes",
+          this.adapter.dialect
         ),
         data: undefined,
       };
@@ -3740,7 +3747,11 @@ export class SingleMutationService extends BaseService {
             : (rawOptions.locale ?? this.localization?.defaultLocale ?? null),
       });
     } catch (error) {
-      return buildSingleErrorResult(error, "Failed to update Single document");
+      return buildSingleErrorResult(
+        error,
+        "Failed to update Single document",
+        this.adapter.dialect
+      );
     }
     // An accepted suggestion's claims are server code's own, over the body's.
     const provenanceClaims = rawOptions.acceptance
@@ -4149,7 +4160,8 @@ export class SingleMutationService extends BaseService {
               },
             },
           }),
-          "Failed to update Single document"
+          "Failed to update Single document",
+          this.adapter.dialect
         );
       }
 
@@ -9214,7 +9226,8 @@ export class SingleMutationService extends BaseService {
               },
             },
           }),
-          "Failed to update Single document"
+          "Failed to update Single document",
+          this.adapter.dialect
         );
       }
       // A translation table dropped after its `ready` verdict was remembered,
@@ -9227,7 +9240,8 @@ export class SingleMutationService extends BaseService {
       if (translationsGone) {
         return buildSingleErrorResult(
           translationsGone,
-          "Failed to update Single document"
+          "Failed to update Single document",
+          this.adapter.dialect
         );
       }
       this.logger.error("Failed to update Single document", { slug, error });
@@ -9244,7 +9258,9 @@ export class SingleMutationService extends BaseService {
             }),
             { written: committedWrite }
           ),
-          "Failed to update Single document"
+          "Failed to update Single document",
+          this.adapter.dialect,
+          committedWrite
         ),
         eventRecorded,
         revalidationIntent,
@@ -10947,7 +10963,8 @@ export class SingleMutationService extends BaseService {
               authenticatedScope: call.authenticatedScope,
             },
           }),
-          "Failed to rewrite the field"
+          "Failed to rewrite the field",
+          this.adapter.dialect
         );
         return { ...refused, data: undefined };
       }
@@ -10964,7 +10981,9 @@ export class SingleMutationService extends BaseService {
             }),
             { written: committed }
           ),
-          "Failed to rewrite the field"
+          "Failed to rewrite the field",
+          this.adapter.dialect,
+          committed
         ),
         data: undefined,
         committed,
