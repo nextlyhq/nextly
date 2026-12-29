@@ -22,6 +22,7 @@
  *
  * @module shared/lib/dropped-container-fields
  */
+import { instanceHeld } from "../../domains/field-groups/one-instance";
 import {
   extractFieldGroupReferences,
   isFieldGroupFieldType,
@@ -432,16 +433,20 @@ function componentDrops(
   // fields.
   const fieldsOf = (instance: Values) =>
     instanceFields(field, instance, walk.components) ?? [];
-  if (Array.isArray(stored)) {
-    rowDrops(written, stored, at, walk, fieldsOf);
+  // A field holding one instance takes it whole or in a list of one, which
+  // its write stores as the instance (`instanceHeld`): both sides are read so.
+  const one = (field as { repeatable?: unknown }).repeatable !== true;
+  const held = one ? instanceHeld(stored) : stored;
+  const sent = one ? instanceHeld(written) : written;
+  if (Array.isArray(held)) {
+    rowDrops(sent, held, at, walk, fieldsOf);
     return;
   }
-  if (!isValues(stored)) return;
+  if (!isValues(held)) return;
   const sameKind =
-    isValues(written) &&
-    readFieldGroupType(written) === readFieldGroupType(stored);
-  if (sameKind) levelDrops(fieldsOf(stored), written, stored, at, walk);
-  else everythingIn(fieldsOf(stored), stored, at, walk);
+    isValues(sent) && readFieldGroupType(sent) === readFieldGroupType(held);
+  if (sameKind) levelDrops(fieldsOf(held), sent, held, at, walk);
+  else everythingIn(fieldsOf(held), held, at, walk);
 }
 
 /** Each stored row or instance the written list drops, or keeps with less. */

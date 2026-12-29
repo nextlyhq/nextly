@@ -6,6 +6,7 @@
  */
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
+import { writeFieldGroupType } from "../../../domains/field-groups/storage/field-group-type-key";
 import {
   clearFieldTypes,
   registerFieldType,
@@ -309,5 +310,70 @@ describe("what a write drops inside a component held in a row", () => {
       components
     );
     expect(dropped.map(d => d.path)).toEqual(["sections[0].card.body"]);
+  });
+});
+
+describe("what a write drops inside a zone of one instance held in a row", () => {
+  const card = [
+    { name: "body", type: "page" },
+    { name: "caption", type: "text" },
+  ];
+  const withBlock = [
+    {
+      name: "sections",
+      type: "repeater",
+      fields: [
+        {
+          name: "block",
+          type: "component",
+          components: ["card", "quote"],
+        },
+      ],
+    },
+  ];
+  const components = (slug: string) =>
+    slug === "card" || slug === "quote" ? card : undefined;
+  const typed = (instance: Record<string, unknown>) => {
+    writeFieldGroupType(instance, "card");
+    return instance;
+  };
+  const aCard = (body: string) => typed({ body, caption: "c" });
+  // Read back as one instance: a value its stored read gives whole.
+  const stored = new Map([
+    ["sections", held([{ id: "r1", block: aCard("locked") }])],
+  ]);
+
+  it("keeps the instance sent back unchanged in a list of one, as its write stores it", () => {
+    const dropped = droppedFields(
+      { sections: [{ id: "r1", block: [aCard("locked")] }] },
+      withBlock,
+      stored,
+      components
+    );
+    expect(dropped).toEqual([]);
+  });
+
+  it("still reports the instance taken by an empty list, or its field left out", () => {
+    const emptied = droppedFields(
+      { sections: [{ id: "r1", block: [] }] },
+      withBlock,
+      stored,
+      components
+    );
+    expect(emptied.map(d => d.path)).toEqual(["sections[0].block.body"]);
+    const leftOut = droppedFields(
+      {
+        sections: [
+          {
+            id: "r1",
+            block: [typed({ caption: "c" })],
+          },
+        ],
+      },
+      withBlock,
+      stored,
+      components
+    );
+    expect(leftOut.map(d => d.path)).toEqual(["sections[0].block.body"]);
   });
 });
