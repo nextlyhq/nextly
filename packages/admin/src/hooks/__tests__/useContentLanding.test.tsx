@@ -494,6 +494,22 @@ describe("where a click on Content lands, as the page has it", () => {
     });
   });
 
+  it("passes over a pinned collection removed from code, which Pinned does not draw", () => {
+    // Pinned leaves it out, and so do the headings Content lands on. Fails
+    // where neither does: the removed collection, pinned first, would open
+    // instead of Pages.
+    state.readableCollections = [
+      { id: "9", name: "retired", label: "Retired", removedFromCode: true },
+      ...state.readableCollections,
+    ] as unknown as ApiCollection[];
+    state.sidebarCollections = state.readableCollections;
+    state.pinned = ["retired"];
+    expect(landing()).toEqual({
+      status: "settled",
+      landing: { kind: "open", href: "/admin/collections/pages" },
+    });
+  });
+
   it("opens a valid kept list without waiting for the pins", () => {
     state.pinsLoaded = false;
     state.preferences.data.contentLastList = "collection:pages";

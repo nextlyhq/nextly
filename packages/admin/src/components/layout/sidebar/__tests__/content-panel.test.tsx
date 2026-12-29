@@ -1111,6 +1111,18 @@ describe("ContentPanel — Pinned", () => {
     expect(outline().slice(0, 2)).toEqual(["Authors", "Collections 1"]);
   });
 
+  it("hides Pinned when its only pin is a collection removed from code, which stays under Removed", async () => {
+    lists.collections = [
+      { id: "c1", name: "posts", label: "Posts" },
+      { id: "c9", name: "retired", label: "Retired", removedFromCode: true },
+    ];
+    pinsRead([{ targetType: "collection-list", targetSlug: "retired" }]);
+    await renderPanel();
+
+    expect(within(contentNav()).queryByText("Pinned")).toBeNull();
+    expect(heading("Removed")).toBeTruthy();
+  });
+
   it("draws Pinned before the Views' place and the headings", async () => {
     scope.reviews = true;
     pinsRead([{ targetType: "collection-list", targetSlug: "authors" }]);

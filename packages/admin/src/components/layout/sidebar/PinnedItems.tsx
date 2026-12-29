@@ -12,6 +12,7 @@ import { type JSX, useId, useMemo } from "react";
 
 import { DynamicCollectionNav } from "@admin/components/features/dashboard/DynamicCollectionNav";
 import { DynamicSingleNav } from "@admin/components/features/dashboard/DynamicSingleNav";
+import { isRemovedFromCode } from "@admin/components/features/entries/removed-from-code-notice";
 import { useDashboardPins } from "@admin/hooks/queries/useDashboardPins";
 import type { ApiCollection, ApiSingle } from "@admin/types/entities";
 
@@ -30,7 +31,8 @@ export function pinnedKey(item: PinnedItem): string {
 
 /**
  * The person's panel pins the panel lists for them, oldest pin first: whole
- * collections and Singles, each once.
+ * collections and Singles, each once. A collection removed from code is left
+ * out: the panel lists it under Removed, and View all pins still lists its pin.
  */
 export function usePinnedItems(listed: {
   collections: readonly ApiCollection[];
@@ -40,7 +42,11 @@ export function usePinnedItems(listed: {
   const shown = pins.data?.shown;
   const { collections, singles } = listed;
   return useMemo(() => {
-    const collectionSlugs = new Set(collections.map(c => c.name));
+    // Pinned and where Content lands both read this list, so a removed
+    // collection is passed over by both, and never draws an empty Pinned.
+    const collectionSlugs = new Set(
+      collections.filter(c => !isRemovedFromCode(c)).map(c => c.name)
+    );
     const singleSlugs = new Set(singles.map(s => s.slug));
     // The server answers newest first; Pinned lists them in pin order.
     return [...(shown ?? [])].reverse().flatMap((pin): PinnedItem[] => {
