@@ -382,6 +382,7 @@ export const commandsListOperation = defineOperation({
   input: INPUT,
   output: CommandsDocumentSchema,
   level: "read",
+  showsSiteData: false,
   effects: READS_ONLY,
   doors: ["local"],
   permission: DISCOVERY_PERMISSION,

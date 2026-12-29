@@ -6113,6 +6113,11 @@ export class SingleMutationService extends BaseService {
           }
           // Set on every attempt, so the one that commits decides.
           heldEditCommitted = holdEdit;
+          // A held save is built on the row as read under the lock: the live
+          // document its draft is laid over, and what it answers and tells.
+          if (holdEdit && preRow?.id === existingDoc.id) {
+            existingDoc = preRow as SingleDocument;
+          }
           // A held change keeps no junction links, so one that changes them is refused rather
           // than kept without them: a publish of it would never put them live.
           if (holdEdit) {

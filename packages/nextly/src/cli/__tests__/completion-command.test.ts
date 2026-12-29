@@ -30,16 +30,13 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
-import {
-  CI_MARKERS,
-  DEPLOY_BUILD_MARKERS,
-  detectAgent,
-} from "@nextlyhq/telemetry";
+import { CI_MARKERS, DEPLOY_BUILD_MARKERS } from "@nextlyhq/telemetry";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { COMPLETION_SHELLS } from "../../operations/core/discover/completion-scripts";
 import type { CompletionShell } from "../../operations/core/discover/completion-scripts";
 
+import { asPerson } from "./helpers/person-environment";
 import { ENTRY_ENV, NEXTLY_RUN_TIMEOUT, runNextly } from "./helpers/run-nextly";
 
 const ENTRY = realpathSync(
@@ -131,9 +128,9 @@ function usageEnv(imports: string[]): Record<string, string | undefined> {
   ]) {
     for (const name of names) env[name] = undefined;
   }
-  for (const [name, value] of Object.entries(process.env)) {
-    if (detectAgent({ [name]: value }).run_by === "agent")
-      env[name] = undefined;
+  const person = asPerson(process.env);
+  for (const name of Object.keys(process.env)) {
+    if (!(name in person)) env[name] = undefined;
   }
   return env;
 }
