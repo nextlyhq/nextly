@@ -38,6 +38,7 @@ import {
 } from "@nextlyhq/plugin-sdk";
 
 import { BLOCKS_AUDIT, blockedAppsRoutes } from "./blocks/routes";
+import { connectedAppsSource } from "./connections/source";
 import { APPS_AUDIT, appsByHandRoutes } from "./oauth/apps-by-hand";
 import { FORGET_SCHEDULE, forgetJob } from "./oauth/document-rows";
 import { CLIENT_DOCUMENT_LIMIT_RULES } from "./oauth/registry";
@@ -206,9 +207,9 @@ interface AiApps {
 /**
  * What AI apps signing in need of a site: the tables, their migrations and the
  * version they reach, the routes of apps added by hand, blocked apps and
- * sign-in, what those record and reserve, the job that forgets apps nobody
- * uses, and the passes asked of core. One group, so a site has all of it or
- * none.
+ * sign-in, what those record and reserve, the connections core lists and
+ * revokes, the job that forgets apps nobody uses, and the passes asked of
+ * core. One group, so a site has all of it or none.
  *
  * A production start is refused while a plugin's migrations are behind the
  * version it declares. A site that serves the endpoint to API keys alone uses
@@ -255,6 +256,7 @@ function aiAppsOf(
     ],
     contributes: {
       schema: mcpSchema,
+      connections: [connectedAppsSource(serving)],
       // Only sign-in meets apps that publish their own details.
       jobs: [forgetJob(() => started)],
       schedules: [FORGET_SCHEDULE],
