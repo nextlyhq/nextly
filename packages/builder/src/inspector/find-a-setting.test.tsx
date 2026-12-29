@@ -396,6 +396,21 @@ describe("Set here", () => {
     document.activeElement?.matches(".nx-settings-search__toggle") === true &&
     document.activeElement.isConnected;
 
+  it("keeps the row and the focus in the field when Escape meets an empty field", () => {
+    mount();
+    fireEvent.click(toggle());
+    const field = search();
+    field.focus();
+    fireEvent.keyDown(field, { key: "Escape" });
+    // The row stays for the filter in force, so the field keeps the focus
+    // rather than handing it to the header's button.
+    expect(screen.getByRole("searchbox", { name: "Find a setting" })).toBe(
+      field
+    );
+    expect(showAll()).not.toBeNull();
+    expect(document.activeElement).toBe(field);
+  });
+
   it("keeps focus on a drawn control when Show all settings turns the last filter off", () => {
     mount();
     closedWhileSetHere();

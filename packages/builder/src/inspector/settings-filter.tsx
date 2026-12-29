@@ -356,7 +356,8 @@ export function SettingsSearchRow({
               if (event.key !== "Escape") return;
               // Kept from the canvas, which would take Escape as leaving the
               // block: a query is cleared, and an empty row closes, its
-              // button taking the focus back.
+              // button taking the focus back. With "Set here" on, the row
+              // stays drawn for the filter, so the field keeps the focus.
               event.preventDefault();
               event.stopPropagation();
               if (query !== "") {
@@ -364,7 +365,7 @@ export function SettingsSearchRow({
                 return;
               }
               setSearchOpen(false);
-              opener.current?.focus();
+              if (!onlyChanged) opener.current?.focus();
             }}
           />
           {query === "" ? null : (
