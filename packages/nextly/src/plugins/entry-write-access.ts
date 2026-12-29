@@ -293,7 +293,7 @@ async function fieldsKept(
     },
     () => shownTo(identity, document, asked.locale)
   );
-  return ![...refused].some(path => named.has(path.split(".")[0] ?? path));
+  return !refused.some(([field]) => named.has(String(field)));
 }
 
 const IDENTITY_REFUSAL =

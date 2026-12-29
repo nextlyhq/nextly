@@ -5,7 +5,9 @@
  * - every wrong name, shape, choice and link is told at once, by its path, with what is needed;
  * - a field kept from the writer is answered as one that isn't there, whatever they give it;
  * - a field they may read and not change is told, by a rule on the entry, a group, a row and an
- *   item of a field group, one that asks about a field they can't see among them;
+ *   item of a field group, one that asks about a field they can't see among them; one in a group,
+ *   a row or an item that is given as they read it changes nothing, and isn't told;
+ * - a name is a field's own letter for letter, at every level, or is told as unknown;
  * - a group given in part, and a row given by its ID, are completed; saved, nothing else of the
  *   entry has changed at any depth: neither a hidden value, nor one a rule withholds, a password,
  *   a link or a date, for rows that moved too;
@@ -833,6 +835,74 @@ describe.each(getConfiguredTestDialects())(
           data,
         });
         expect(adas).toMatchObject({ kind: "checked", problems: [] });
+      });
+
+      it("is no field in a group or a row that is given as she reads it, though she may not change it", async () => {
+        const seen = await read(ed(), target);
+        const [first, ...rest] = rowsIn(seen, "parts");
+        const [z1, ...others] = rowsIn(seen, "zone");
+        const { seo, card } = seen as Record<string, Item>;
+        const locked = ({ locked: value }: Item) => ({ locked: value });
+        for (const each of [seo, first, card, z1]) {
+          expect(each.locked).toEqual(expect.any(String));
+        }
+        const keep = (rows: Item[]) => rows.map(({ id }) => ({ id }));
+        const data = (change: Item) => ({
+          seo: { ...locked(seo), ...change },
+          parts: [...keep(rest), { id: first.id, ...locked(first), ...change }],
+          card: { ...locked(card), ...change },
+          zone: [{ id: z1.id, ...locked(z1), ...change }, ...keep(others)],
+        });
+        expect(await told({ ...target, data: data({}) })).toEqual([]);
+        const refused = await told({ ...target, data: data({ locked: "x" }) });
+        expect(refused.map(([path]) => path).sort()).toEqual([
+          "card.locked",
+          `parts[${rest.length}].locked`,
+          "seo.locked",
+          "zone[0].locked",
+        ]);
+        // One of the entry's own is given to be written, whatever its value.
+        expect(await told({ ...target, data: locked(seen) })).toEqual([
+          ["locked", "FIELD_NOT_YOURS_TO_CHANGE"],
+        ]);
+      });
+
+      it("is every name but a field's own, letter for letter", async () => {
+        const [first, ...rest] = rowsIn(await read(ed(), target), "parts");
+        const keep = rest.map(({ id }) => ({ id }));
+        for (const name of [
+          "Shown",
+          "SHOWN",
+          "shown ",
+          "constructor",
+          "seo.shown",
+        ]) {
+          const { problems } = await checked({
+            ...target,
+            data: {
+              [name]: "x",
+              seo: { [name]: "x" },
+              parts: [{ id: first.id, [name]: "x" }, ...keep],
+              card: { [name]: "x" },
+            },
+          });
+          expect(problems.map(({ code }) => code)).toEqual(
+            Array(4).fill("UNKNOWN_FIELD")
+          );
+        }
+        // Only an item of a field group says which one it is.
+        expect(
+          await told({
+            ...target,
+            data: {
+              seo: { _componentType: CARD },
+              parts: [{ id: first.id, _componentType: CARD }, ...keep],
+            },
+          })
+        ).toEqual([
+          ["seo._componentType", "FIELD_NOT_SET_HERE"],
+          ["parts[0]._componentType", "FIELD_NOT_SET_HERE"],
+        ]);
       });
 
       it("is a link that leads to nothing she may read", async () => {

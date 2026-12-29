@@ -32,6 +32,7 @@ import {
 } from "../../../shared/lib/entry-validation";
 import {
   applyFieldWriteAccess,
+  fieldWritesRefused,
   type EntityKind,
 } from "../../../shared/lib/field-level-registry";
 import { isFieldGroupFieldType } from "../../field-groups/storage/field-group-field-type";
@@ -447,7 +448,7 @@ async function judgedItem(
     { scope, steps: [] },
     judging
   );
-  await askTheRules(scope, judged, held.stored, judging);
+  await askTheRules(scope, judged, held, judging);
   return judged;
 }
 
@@ -576,7 +577,9 @@ async function judgedLevel(
       continue;
     }
     if (!top && ROW_KEYS.has(name)) {
-      if (name === "_componentType") judged[name] = value;
+      // Only an item of a field group says which one it is.
+      const item = place.scope.kind === "fieldGroup" && !place.steps.length;
+      if (item && name === "_componentType") judged[name] = value;
       else if (value !== seen?.[name]) {
         problem(
           judging,
@@ -603,56 +606,60 @@ async function judgedLevel(
   return judged;
 }
 
-/** Whether `steps` still lead somewhere in `value`. */
-function leads(value: unknown, steps: Steps): boolean {
-  let at = value;
-  for (const step of steps) {
-    if (typeof at !== "object" || at === null || !Object.hasOwn(at, step)) {
-      return false;
-    }
-    at = (at as Record<string | number, unknown>)[step];
-  }
-  return true;
+/** Whether `steps` go through the place `each` stands for, or end there. */
+const leadsTo = (each: Steps, steps: Steps): boolean =>
+  each.every((step, at) => step === steps[at]);
+
+/** What the field rules of an entity are asked with: a copy of `data`, which they take from. */
+function ruled(
+  { kind, slug }: Pick<Scope, "kind" | "slug">,
+  data: Item,
+  stored: unknown,
+  { operation, entryId, asked: { caller } }: Judging
+) {
+  const top = kind !== "fieldGroup";
+  return {
+    kind,
+    slug,
+    data: detachData(data),
+    operation,
+    ...(caller === undefined
+      ? {}
+      : {
+          user: caller.user,
+          authenticatedScope: caller.authenticatedScope,
+        }),
+    ...(top && entryId !== undefined ? { id: entryId } : {}),
+    ...(isItem(stored) ? { entry: stored } : {}),
+    ...(top ? {} : { entryWrittenWhole: true }),
+  };
 }
+
+/** Asks field rules, told the language that is written, as the save tells them. */
+const inWriteLanguage = <T>(
+  { locale }: Judging,
+  ask: () => Promise<T>
+): Promise<T> => withRuleLanguage(registeredWriteLanguagesFor(locale), ask);
 
 /** `data` as the rules of an entity leave it for the writer: without what they may not write. */
 async function leftByTheRules(
-  { kind, slug }: Pick<Scope, "kind" | "slug">,
+  scope: Pick<Scope, "kind" | "slug">,
   data: Item,
   stored: unknown,
   judging: Judging
 ): Promise<Item> {
-  const { operation, entryId, locale } = judging;
-  const { caller } = judging.asked;
-  const left = detachData(data);
-  const top = kind !== "fieldGroup";
-  // Told the language that is written, as the save tells them.
-  await withRuleLanguage(registeredWriteLanguagesFor(locale), () =>
-    applyFieldWriteAccess({
-      kind,
-      slug,
-      data: left,
-      operation,
-      ...(caller === undefined
-        ? {}
-        : {
-            user: caller.user,
-            authenticatedScope: caller.authenticatedScope,
-          }),
-      ...(top && entryId !== undefined ? { id: entryId } : {}),
-      ...(isItem(stored) ? { entry: stored } : {}),
-      ...(top ? {} : { entryWrittenWhole: true }),
-    })
-  );
-  return left;
+  const write = ruled(scope, data, stored, judging);
+  await inWriteLanguage(judging, () => applyFieldWriteAccess(write));
+  return write.data;
 }
 
 /** Whether `left` still has everything `value` has, at any depth. */
 function hasAllOf(left: unknown, value: unknown): boolean {
   if (typeof value !== "object" || value === null) return true;
+  if (typeof left !== "object" || left === null) return false;
   return Object.entries(value).every(
     ([name, inner]) =>
-      leads(left, [name]) && hasAllOf((left as Item)[name], inner)
+      Object.hasOwn(left, name) && hasAllOf((left as Item)[name], inner)
   );
 }
 
@@ -693,22 +700,26 @@ async function mayClear(
 
 /**
  * What the rules of `scope` say of `judged`, asked as a save asks them: which fields the writer may
- * change, and what a value must be. Told of what the writer named alone; anything else came from
- * the entry, and is the save's to judge.
+ * change, and what a value must be. A field in a group or a row that is given as the writer reads
+ * it changes nothing, and is no problem. Told of what the writer named alone; anything else came
+ * from the entry, and is the save's to judge.
  */
 async function askTheRules(
   scope: Scope,
   judged: Item,
-  stored: unknown,
+  { seen, stored }: Held,
   judging: Judging
 ): Promise<void> {
-  const left = await leftByTheRules(scope, judged, stored, judging);
+  const places = await inWriteLanguage(judging, () =>
+    fieldWritesRefused(ruled(scope, judged, stored, judging), () =>
+      Promise.resolve(isItem(seen) ? seen : "none")
+    )
+  );
   const refused: Steps[] = [];
   for (const { steps } of scope.named) {
-    const within = refused.some(each =>
-      each.every((step, at) => step === steps[at])
-    );
-    if (within || !leads(judged, steps) || leads(left, steps)) continue;
+    // A field named before those inside it, which its own refusal covers.
+    if (refused.some(each => leadsTo(each, steps))) continue;
+    if (!places.some(place => pathOf(place) === pathOf(steps))) continue;
     refused.push(steps);
     problem(
       judging,
@@ -793,7 +804,7 @@ export async function judgeInput(input: InputToJudge): Promise<JudgedInput> {
     { scope, steps: [] },
     judging
   );
-  await askTheRules(scope, data, held.stored, judging);
+  await askTheRules(scope, data, held, judging);
   for (const id of judging.remove) {
     if (judging.removed.has(id)) continue;
     problem(
