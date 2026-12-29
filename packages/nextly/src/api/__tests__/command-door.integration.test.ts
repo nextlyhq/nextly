@@ -247,6 +247,23 @@ for (const dialect of getConfiguredTestDialects()) {
       );
     });
 
+    it("answers a session cookie 404 like any other request while it is shut", async () => {
+      const cookie = { cookie: `nextly_session=${session}` };
+      const refusal = async (headers: Record<string, string>) => {
+        const response = await call("POST", headers);
+        return { status: response.status, message: await messageOf(response) };
+      };
+      const shut = { status: 404, message: "Not found." };
+      // Off, as a fresh site is.
+      expect(await refusal(bearer(signIn))).toEqual(shut);
+      expect(await refusal(cookie)).toEqual(shut);
+      expect(await refusal({ ...bearer(signIn), ...cookie })).toEqual(shut);
+      // Locked off, whatever is stored.
+      await storeLevel("full");
+      bootWith("off");
+      expect(await refusal(cookie)).toEqual(shut);
+    });
+
     it("takes a CLI sign-in and an agent pass by bearer, and refuses a session cookie", async () => {
       await storeLevel("read-only");
       for (const token of [signIn, pass]) {
@@ -262,6 +279,22 @@ for (const dialect of getConfiguredTestDialects()) {
       expect(cookieOnly.status).toBe(401);
       expect(cookieOnly.headers.get("www-authenticate")).toBe("Bearer");
       expect(cookieOnly.headers.get("cache-control")).toBe("no-store");
+      // Beside a token the cookie changes nothing: the token's caller is answered.
+      const both = await call("POST", {
+        ...bearer(signIn),
+        cookie: `nextly_session=${session}`,
+      });
+      expect(both.status).toBe(404);
+      expect(await messageOf(both)).toBe(
+        "No operation by that ID runs through this door."
+      );
+      // Another site's browser is refused by the door itself.
+      const elsewhere = await call("POST", {
+        ...bearer(signIn),
+        cookie: `nextly_session=${session}`,
+        origin: "https://elsewhere.example",
+      });
+      expect(elsewhere.status).toBe(403);
     });
 
     it("refuses an AI-app pass by bearer", async () => {

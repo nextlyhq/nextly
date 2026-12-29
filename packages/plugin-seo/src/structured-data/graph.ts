@@ -339,7 +339,7 @@ async function pageDateOf(
   read: DetailRead
 ): Promise<string | undefined> {
   if (dateOf(read.value) === undefined) return undefined;
-  const dayOnly = keepsDayAlone(await facts.declared(), read.field);
+  const dayOnly = await keepsDayAlone(await facts.declared(), read.field);
   return dateOf(read.value, { dayOnly });
 }
 

@@ -17,8 +17,14 @@
  * is still open and reads what that write committed, rather than reading
  * the document as it was and writing that over the write's record.
  *
+ * Two rebuilds may run at once. The one that began last empties the record
+ * under the other, so only it may mark the record complete: the other ends
+ * saying so, before the next collection or Single it would read.
+ *
  * @module domains/media/usage/reindex-usage
  */
+
+import { randomUUID } from "node:crypto";
 
 import type { DrizzleAdapter } from "@nextlyhq/adapter-drizzle";
 
@@ -27,7 +33,11 @@ import { MEDIA_USAGE_TABLE } from "../../../schemas/media-usage/table-name";
 
 import { indexKeptAddresses } from "./address-uses";
 import { recordEmailTemplateUsage } from "./email-template-usage";
-import { lockDocument, MEDIA_USAGE_RECORDED_KEY } from "./media-usage-store";
+import {
+  lockDocument,
+  MEDIA_USAGE_REBUILD_KEY,
+  MEDIA_USAGE_RECORDED_KEY,
+} from "./media-usage-store";
 
 /** What the rebuild reads and writes through. */
 export interface ReindexUsageDeps {
@@ -52,8 +62,15 @@ export interface ReindexUsageDeps {
   };
   /** Where the record's completeness is kept. */
   meta: {
-    set(key: string, value: unknown): Promise<void>;
-    delete(key: string): Promise<void>;
+    upsert(key: string, value: unknown, executor?: unknown): Promise<void>;
+    delete(key: string, executor?: unknown): Promise<void>;
+    get<T>(key: string): Promise<T | null>;
+    compareAndSet(
+      key: string,
+      expected: unknown,
+      next: unknown,
+      executor?: unknown
+    ): Promise<boolean>;
   };
   /** Told each collection's and Single's progress. */
   say?: (line: string) => void;
@@ -103,6 +120,18 @@ async function rebuildTemplates(
   }
 }
 
+/** The refusal of a rebuild another began after. */
+function overtaken(): NextlyError {
+  return NextlyError.conflict({
+    message:
+      "Another run of `nextly media reindex-usage` began while this one was reading, so this one did not mark the record complete. The other completes it when it ends; run this again if it was stopped.",
+    logContext: {
+      reason: "media-usage-rebuild-overtaken",
+      table: MEDIA_USAGE_TABLE,
+    },
+  });
+}
+
 /**
  * Empty the record, read every collection entry, Single and email template
  * into it, and mark it complete. Refused, changing nothing, before
@@ -113,10 +142,26 @@ export async function reindexMediaUsage(
 ): Promise<ReindexUsageResult> {
   const { adapter } = deps;
   await assertUsageTableExists(adapter);
-  await deps.meta.delete(MEDIA_USAGE_RECORDED_KEY);
-  await adapter.delete(MEDIA_USAGE_TABLE, {
-    and: [{ column: "id", op: "IS NOT NULL" }],
+  const rebuild = { rebuild: randomUUID() };
+  // One transaction, the name first: a rebuild that begins or ends meanwhile
+  // waits for the name's row, so no other's rows are ever emptied after it has
+  // begun, and no mark another set stands over a record emptied here.
+  await adapter.transaction(async tx => {
+    const db = tx.getDrizzle();
+    await deps.meta.upsert(MEDIA_USAGE_REBUILD_KEY, rebuild, db);
+    await deps.meta.delete(MEDIA_USAGE_RECORDED_KEY, db);
+    await tx.delete(MEDIA_USAGE_TABLE, {
+      and: [{ column: "id", op: "IS NOT NULL" }],
+    });
   });
+  // Stops a rebuild another has overtaken before it writes much of what it
+  // reads over what the other wrote.
+  const assertLast = async (): Promise<void> => {
+    const last = await deps.meta.get<{ rebuild?: unknown }>(
+      MEDIA_USAGE_REBUILD_KEY
+    );
+    if (last?.rebuild !== rebuild.rebuild) throw overtaken();
+  };
   // Every address a Replace kept a file for, indexed before any document is
   // read, so content still naming one is recorded as its item's use however
   // long ago the Replace was.
@@ -124,11 +169,13 @@ export async function reindexMediaUsage(
 
   let documents = 0;
   for (const slug of await deps.collections.slugs()) {
+    await assertLast();
     const read = await deps.collections.rebuild(slug);
     deps.say?.(`Collection ${slug}: ${read} entr${read === 1 ? "y" : "ies"}.`);
     documents += read;
   }
   for (const slug of await deps.singles.slugs()) {
+    await assertLast();
     if (await deps.singles.rebuild(slug)) {
       deps.say?.(`Single ${slug}.`);
       documents += 1;
@@ -138,9 +185,27 @@ export async function reindexMediaUsage(
   deps.say?.(`Email templates: ${templates}.`);
   documents += templates;
 
-  await deps.meta.set(MEDIA_USAGE_RECORDED_KEY, {
-    rebuiltAt: new Date().toISOString(),
+  // One statement asks whether this rebuild is still the last to begin and
+  // claims its end, and the mark commits with it: a rebuild that begins now
+  // waits for the claimed row, then takes the mark away.
+  const rebuiltAt = new Date().toISOString();
+  const completed = await adapter.transaction(async tx => {
+    const db = tx.getDrizzle();
+    const ended = { ...rebuild, rebuiltAt };
+    if (
+      !(await deps.meta.compareAndSet(
+        MEDIA_USAGE_REBUILD_KEY,
+        rebuild,
+        ended,
+        db
+      ))
+    ) {
+      return false;
+    }
+    await deps.meta.upsert(MEDIA_USAGE_RECORDED_KEY, ended, db);
+    return true;
   });
+  if (!completed) throw overtaken();
   const rows = await adapter.count(MEDIA_USAGE_TABLE);
   return { documents, rows };
 }
@@ -149,7 +214,7 @@ export async function reindexMediaUsage(
  * Refuses, changing nothing, a rebuild before `nextly migrate` has created the
  * record's table: the rebuild and its plan alike.
  */
-async function assertUsageTableExists(
+export async function assertUsageTableExists(
   adapter: Pick<ReindexUsageDeps["adapter"], "tableExists">
 ): Promise<void> {
   if (await adapter.tableExists(MEDIA_USAGE_TABLE)) return;

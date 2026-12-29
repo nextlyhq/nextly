@@ -1,0 +1,28 @@
+---
+title: CODE_DIFFERS_FROM_DATABASE
+description: "The project's code describes the fields of a collection, Single or field group differently than the database holds them, so the command changed nothing."
+---
+
+## Cause
+
+The project's code describes the fields of a collection, Single or field group differently than the database holds them, so the command changed nothing.
+
+The command works on the content the database stores, with the project's code beside it: which media a `json` value names, for one, is declared in code. It compares the two first, field by field, and stops where they differ, naming each type and field: only in the code, only in the database, or different in the two. Only what decides where a field's values are stored and which media they hold counts: its type, whether it is stored, translated or holds several values, what it relates to, and its inner fields. Labels, lengths, validation, admin settings and the order of fields are no difference, and a type made in the Schema Builder is not compared. Nothing was changed.
+
+One thing can't be compared, because the database does not store it: whether a `json` field names its media (`mediaReferences`). `nextly media reindex-usage` tells you which of your `json` fields name none.
+
+## Fix
+
+- Check out the code this database was deployed from, and run the command there.
+- If this is the deployed code, its last change to these fields has no migration yet: run `nextly migrate:create`, deploy it, then run the command again.
+- If it is the deployed code and `nextly migrate:create` finds nothing to write, [report it](https://github.com/nextlyhq/nextly/issues) with the types and fields the message names.
+
+## Example
+
+```text
+✗ Nothing was changed: this project's code and the database describe the content differently.
+  Why:  The record could miss media that is in use:
+        collection `posts`: only in the code: `subtitle`; only in the database: `hero`
+  Next: Run it from the code this database was deployed from.
+  Docs: https://nextlyhq.com/docs/cli/errors/code-differs-from-database  (CODE_DIFFERS_FROM_DATABASE)
+```
