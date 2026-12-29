@@ -25,7 +25,10 @@ import {
   useSetPinned,
 } from "@admin/hooks/queries/useDashboardPins";
 import { isApiError } from "@admin/lib/api/parseApiError";
-import { recallPreference } from "@admin/lib/device-memory/device-memory";
+import {
+  deviceMemorySession,
+  recallPreference,
+} from "@admin/lib/device-memory/device-memory";
 import {
   DEVICE_PIN_KEYS,
   DEVICE_PINS_LEFT_KEY,
@@ -129,10 +132,14 @@ export function useSidebarPins({ storageKey }: UseSidebarPinsOptions): {
     const leftover = recallPreference(DEVICE_PINS_LEFT_KEY) === "1";
     const now = lastRead.current;
     if (leftover && (leftoverAwaitsRead || now === undefined)) return;
+    // Read before the code is fetched: someone else may be signed in by the
+    // time it arrives, and these pins are not theirs.
+    const session = deviceMemorySession();
     moving = import("./move-this-devices-pins")
       .then(({ moveThisDevicesPins }) =>
         moveThisDevicesPins(queryClient, {
           into: leftover ? now : undefined,
+          session,
           viewAllPins: VIEW_ALL_PINS,
         })
       )

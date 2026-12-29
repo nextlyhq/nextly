@@ -298,6 +298,40 @@ describe("the code of the move", () => {
   });
 });
 
+describe("someone else confirmed while the move's code is on its way", () => {
+  const MOVE = "../move-this-devices-pins";
+
+  afterEach(() => vi.doUnmock(MOVE));
+
+  it("saves the earlier person's pins to nobody", async () => {
+    window.localStorage.setItem(SINGLES, JSON.stringify(["homepage"]));
+    const writes = vi.fn<() => Promise<unknown>>().mockResolvedValue({});
+    server.write = writes;
+    let arrive: () => void = () => undefined;
+    const coming = new Promise<void>(resolve => (arrive = resolve));
+    const arrived = vi.fn();
+    vi.doMock(MOVE, async importOriginal => {
+      await coming;
+      arrived();
+      return importOriginal();
+    });
+
+    await renderPins(SINGLES, newClient());
+    const { confirmLabels } = await import(
+      "@admin/lib/device-memory/device-memory"
+    );
+    const labels = { permissionVersion: "1", schemaVersion: "1" };
+    confirmLabels({ ...labels, user: "ana" });
+    // A host app replaced the cookie: no sign-out, so nothing was forgotten.
+    confirmLabels({ ...labels, user: "ben" });
+    arrive();
+
+    await waitFor(() => expect(arrived).toHaveBeenCalled());
+    await new Promise(resolve => setTimeout(resolve, 50));
+    expect(writes).not.toHaveBeenCalled();
+  });
+});
+
 describe("device pins the server has no room for", () => {
   it("are kept on the device, and the first move that leaves some over says so once, with View all pins", async () => {
     window.localStorage.setItem(

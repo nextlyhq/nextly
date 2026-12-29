@@ -75,7 +75,16 @@ function showNotMoved(
  */
 export async function moveThisDevicesPins(
   queryClient: QueryClient,
-  { into, viewAllPins }: { into?: PinsRead; viewAllPins: ToastAction }
+  {
+    into,
+    session,
+    viewAllPins,
+  }: {
+    into?: PinsRead;
+    /** The session the move was asked for in, before this code was fetched. */
+    session: number;
+    viewAllPins: ToastAction;
+  }
 ): Promise<"moved" | "left" | "nothing" | "later"> {
   let room: number | undefined;
   if (into !== undefined) {
@@ -88,12 +97,16 @@ export async function moveThisDevicesPins(
   }
   let saved = false;
   let notMoved = 0;
-  const result = await moveDevicePinsOnce(async target => {
-    const answer = await pinOnServer(target);
-    if (answer === "kept") saved = true;
-    if (answer === "full") notMoved += 1;
-    return answer;
-  }, room);
+  const result = await moveDevicePinsOnce(
+    async target => {
+      const answer = await pinOnServer(target);
+      if (answer === "kept") saved = true;
+      if (answer === "full") notMoved += 1;
+      return answer;
+    },
+    room,
+    session
+  );
   if (saved) await invalidatePins(queryClient);
   // Said once: on the first move that leaves pins over, never on a move of
   // the leftovers.

@@ -68,11 +68,13 @@ function devicePins(key: DevicePinKey): string[] {
  * each target however often it is asked. Resolves the same way once the
  * signed-in person changes (another tab signed out, or in as someone else):
  * no pin is sent after it, since the session would save the earlier person's
- * choices to the next person's account, and nothing is marked done.
+ * choices to the next person's account, and nothing is marked done. A caller
+ * that waited for something first gives the `session` it began in.
  */
 export async function moveDevicePinsOnce(
   pin: (target: MovedPin) => Promise<PinAnswer>,
-  room?: number
+  room?: number,
+  session: number = deviceMemorySession()
 ): Promise<"moved" | "left" | "nothing" | "later"> {
   if (recallPreference(DEVICE_PINS_MOVED_KEY) === "1") return "nothing";
   const keys = devicePinKeys();
@@ -82,8 +84,7 @@ export async function moveDevicePinsOnce(
       target: { targetType: DEVICE_PIN_KEYS[key], targetSlug: slug },
     }))
   );
-  // The session the pins were read in: they are its person's alone.
-  const session = deviceMemorySession();
+  // The pins are the person's alone whose session this is.
   const sameSession = () => deviceMemorySession() === session;
   // The slugs left on the device for want of room, by the key they were kept
   // under. A first move sends every pin, since one already on the server is
