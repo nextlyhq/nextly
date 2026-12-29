@@ -1275,9 +1275,10 @@ describe.each(getConfiguredTestDialects())(
         try {
           const { problems } = await checked({ ...target, data });
           expect(problems).toHaveLength(count * 4);
-          // The entry's own read asks for the texts of each item of a zone by itself.
+          // The entry's own read asks for the texts of each item of a zone by itself, and whether
+          // rights that are kept still hold is asked again after a time.
           return recorder.statements.filter(
-            each => !each.includes("chk_card_locales")
+            each => !/chk_card_locales|nextly_rbac_epoch/.test(each)
           ).length;
         } finally {
           recorder.uninstall();

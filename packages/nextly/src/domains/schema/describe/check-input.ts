@@ -2,7 +2,8 @@
  * `nextly.fields.check`: what a change of an entry, or a new one, would be refused for, and the
  * whole of what to save where it would not be. It reads the entry as the caller, its waiting draft
  * where they may see it, and looks up the links they gave as the caller too, so nothing in an
- * answer tells more than their own reads and their own save do. It writes nothing.
+ * answer tells more than their own reads and their own save do. It writes nothing. A link to a
+ * person, of the site's users, is judged by its shape alone, as the save judges it.
  *
  * The save's own gates are asked, in its order: the language, who may create or change this entry,
  * the names, the field rules, and the values, required ones as this save asks for them. Left to
@@ -30,16 +31,19 @@ import {
   type FieldsCaller,
 } from "../../../runtime/routing/visitor-fields";
 import { registeredContentSnapshot } from "../../../services/lib/registered-content-slugs";
+import {
+  documentIdOf,
+  readDocumentIn,
+  type TranslatedDocument,
+} from "../../i18n/pipeline/document-access";
 import { isValidLocale } from "../../i18n/resolve-locale";
 import { singleEditable } from "../../singles/services/single-document-access";
 
 import { openedSource } from "./describe-source";
-import {
-  judgeInput,
-  MEDIA,
-  type InputProblem,
-  type LinkGiven,
-} from "./judge-input";
+import type { EntryChanged, LinkGiven } from "./input-judging";
+import { MEDIA } from "./input-links";
+import type { InputProblem } from "./input-places";
+import { judgeInput } from "./judge-input";
 
 /** What `fields.check` answers. */
 export type CheckedInput =
@@ -48,7 +52,8 @@ export type CheckedInput =
       /**
        * What to save: the fields given, their groups and lists completed from the entry as the
        * caller reads it. Only whole without problems. It is for saving: it can hold fields marked
-       * hidden, so don't show it or hand it to an app.
+       * hidden, and values as they are stored, before a read hook changes them or leaves them out,
+       * so don't show it or hand it to an app.
        */
       readonly data: Record<string, unknown>;
       readonly problems: readonly InputProblem[];
@@ -74,11 +79,6 @@ export interface InputToCheck {
 /** How many links one lookup asks about. */
 const LINKS_ASKED = 100;
 
-type Read = (asked: {
-  readonly user: FieldsCaller["user"] | undefined;
-  readonly overrideAccess: boolean;
-}) => Promise<object | null>;
-
 /** `value` as JSON holds it, a time as text, as a change of it is given. */
 const asJson = (value: object): Record<string, unknown> =>
   JSON.parse(JSON.stringify(value)) as Record<string, unknown>;
@@ -90,43 +90,62 @@ const actingAs = <T>(
 ): Promise<T> =>
   runWithCallerScope(caller?.authenticatedScope, operation, caller?.user.id);
 
-/** The entry a change is made to: as the caller reads it, and as it is stored. */
-async function entryOf({ source, caller, id, locale }: InputToCheck) {
-  const nextly = await getCachedNextly();
-  const { kind, slug } = source;
-  const asked = {
-    depth: 0,
-    // The words the next save builds on.
-    draft: true,
-    status: "all" as const,
-    ...(locale === undefined ? {} : { locale }),
-    // Another language's words are not this one's, and would be saved as if they were.
-    fallbackLocale: false as const,
-    showHiddenFields: true,
+/**
+ * The entry a change is made to: as the caller reads it, and as it is stored. The words the next
+ * save builds on, its waiting draft among them, and no other language's, which would be saved as if
+ * they were this one's. No read hook runs: what one makes of a value is not what is stored, and
+ * would be saved in its place.
+ */
+async function entryOf({
+  source: { kind, slug },
+  caller,
+  id,
+  locale,
+}: InputToCheck): Promise<EntryChanged | undefined> {
+  const document: TranslatedDocument =
+    kind === "single" ? { kind, slug } : { kind, slug, id: id ?? "" };
+  const storedId = await documentIdOf(document);
+  if (storedId === null) return unsavedSingle(slug, caller);
+  const asStored = { hooksWaived: true, draft: true };
+  const seen = await readDocumentIn(document, { ...caller }, locale, asStored);
+  if (seen === null) return undefined;
+  const trusted = { overrideAccess: true };
+  const stored = await readDocumentIn(document, trusted, locale, asStored);
+  return {
+    // The one it is stored under, however it was named.
+    id: typeof seen.id === "string" ? seen.id : storedId,
+    seen: asJson(seen),
+    stored: stored ?? seen,
   };
-  const read: Read = as =>
-    kind === "single"
-      ? nextly.findSingle({ slug, createIfMissing: false, ...asked, ...as })
-      : nextly.findByID({ collection: slug, id: id ?? "", ...asked, ...as });
-  let seen: object | null;
+}
+
+/** A Single nobody has opened, for a caller who may read it: it is made by its first save. */
+async function unsavedSingle(
+  slug: string,
+  caller: FieldsCaller | undefined
+): Promise<EntryChanged | undefined> {
+  const nextly = await getCachedNextly();
   try {
-    seen = await actingAs(caller, () =>
-      read({ user: caller?.user, overrideAccess: false })
+    await actingAs(caller, () =>
+      nextly.findSingle({
+        slug,
+        createIfMissing: false,
+        status: "all",
+        user: caller?.user,
+        overrideAccess: false,
+      })
     );
   } catch (error) {
     if (isMissOrDenied(error)) return undefined;
     throw error;
   }
-  // A Single nobody has opened has nothing yet, and is made by its first save.
-  if (seen === null) return { id: undefined, seen: {}, stored: {} };
-  const stored = await read({ user: undefined, overrideAccess: true });
-  return { id, seen: asJson(seen), stored: asJson(stored ?? seen) };
+  return { id: undefined, seen: {}, stored: {} };
 }
 
-/** Those of `links` that lead to nothing the caller may read. */
+/** Those of `links` that lead to nothing the caller may read, in the language of the change. */
 async function deadLinks(
   links: readonly LinkGiven[],
-  caller: FieldsCaller | undefined
+  { caller, locale }: InputToCheck
 ): Promise<LinkGiven[]> {
   const nextly = await getCachedNextly();
   const { kinds } = await registeredContentSnapshot();
@@ -146,6 +165,9 @@ async function deadLinks(
               limit: ids.length,
               depth: 0,
               select: { id: true },
+              // As the entry is read: a read rule can ask about a translated word.
+              ...(locale === undefined ? {} : { locale }),
+              fallbackLocale: false,
               ...as,
             })
           ).items;
@@ -156,7 +178,7 @@ async function deadLinks(
   };
   const dead: LinkGiven[] = [];
   for (const collection of new Set(links.map(link => link.collection))) {
-    // People and the like are no content, and are not looked up here.
+    // People are no content: a link to one is not looked up, here or by the save.
     if (collection !== MEDIA && !kinds.has(collection)) continue;
     const mine = links.filter(link => link.collection === collection);
     const ids = [...new Set(mine.map(({ id }) => id))];
@@ -251,7 +273,7 @@ export async function checkInput(input: InputToCheck): Promise<CheckedInput> {
       ...(entry === undefined ? {} : { entry }),
     })
   );
-  const dead = await deadLinks(links, caller);
+  const dead = await deadLinks(links, input);
   return {
     kind: "checked",
     data,

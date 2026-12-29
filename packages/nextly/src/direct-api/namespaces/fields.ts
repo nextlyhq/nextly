@@ -63,7 +63,8 @@ export interface FieldsNamespace {
    * its path and with what is needed there, and the data with its groups and lists completed from
    * the entry as the caller reads it, its waiting draft where they may see it. Save that with the
    * `_rev` the change was made from. That `data` is for saving: it can hold fields marked hidden,
-   * so don't show it or hand it to an app.
+   * and values as they are stored, before a read hook changes them or leaves them out, so don't
+   * show it or hand it to an app.
    *
    * A field is judged against what `describe` tells the caller of, so one kept from them is
    * answered as one that isn't there. Somebody who may read the entry and not save it is answered
