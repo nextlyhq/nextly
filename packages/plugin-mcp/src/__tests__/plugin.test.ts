@@ -6,7 +6,9 @@ import { iconsTheAdminCannotDraw } from "@nextlyhq/plugin-sdk/testing/admin";
 
 import { APPS_AUDIT, appsByHandRoutes } from "../oauth/apps-by-hand";
 import { CLIENT_DOCUMENT_LIMIT_RULES } from "../oauth/registry";
+import { SIGN_IN_AUDIT } from "../oauth/sign-in/audit";
 import { signInRoutes } from "../oauth/sign-in/routes";
+import { TOKEN_LIMIT_RULES } from "../oauth/sign-in/token-limits";
 import { buildMcpPlugin, mcpPlugin } from "../plugin";
 import { mcpSchema, mcpSchemaPlugin } from "../schema/definition";
 
@@ -141,8 +143,14 @@ describe("the plugin is published and inert", () => {
     expect(on.init).toBeTypeOf("function");
     expect(on.schemaVersion).toBe(mcpSchemaPlugin.schemaVersion);
     expect(on.contributes?.schema).toBe(mcpSchema);
-    expect(on.contributes?.limits).toBe(CLIENT_DOCUMENT_LIMIT_RULES);
-    expect(on.contributes?.audit).toBe(APPS_AUDIT);
+    expect(on.contributes?.limits).toEqual({
+      ...CLIENT_DOCUMENT_LIMIT_RULES,
+      ...TOKEN_LIMIT_RULES,
+    });
+    expect(on.contributes?.audit?.kinds).toEqual([
+      ...APPS_AUDIT.kinds,
+      ...SIGN_IN_AUDIT.kinds,
+    ]);
     const places = (routes: { method: string; path: string }[] = []) =>
       routes.map(({ method, path }) => `${method} ${path}`);
     expect(places(on.contributes?.routes)).toEqual([

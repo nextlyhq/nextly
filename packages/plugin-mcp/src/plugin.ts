@@ -12,10 +12,10 @@
  * Beside the endpoint is AI apps signing in with OAuth (`oauth/`): the table
  * of apps the site knows (`mcp__apps`), the rules a client ID and a return
  * address are held to, apps a person who manages AI access adds by hand, and
- * the steps by which a person connects one (`oauth/sign-in/`). A site is given
- * all of it together, and only with every part sign-in needs
- * (`oauth/sign-in/parts.ts`). This version doesn't bring them all, so a site
- * has none of it yet: no table, no migration, no route.
+ * the authorization server (`oauth/sign-in/`). A site is given all of it
+ * together, and only with every part sign-in needs (`oauth/sign-in/parts.ts`).
+ * This version doesn't bring them all, so a site has none of it yet: no table,
+ * no migration, no route.
  *
  * Installing the package still changes nothing. The endpoint exists only once
  * an operator passes `enabled: true`, and while it is off the plugin
@@ -38,6 +38,7 @@ import {
 import { APPS_AUDIT, appsByHandRoutes } from "./oauth/apps-by-hand";
 import { CLIENT_DOCUMENT_LIMIT_RULES } from "./oauth/registry";
 import { signInAddress, type SignInAddress } from "./oauth/sign-in/address";
+import { SIGN_IN_AUDIT } from "./oauth/sign-in/audit";
 import {
   completeSignInParts,
   SHIPPED_SIGN_IN_PARTS,
@@ -49,6 +50,7 @@ import {
   passesOf,
   type SignInServing,
 } from "./oauth/sign-in/serving";
+import { TOKEN_LIMIT_RULES } from "./oauth/sign-in/token-limits";
 import { mcpSchema, mcpSchemaPlugin } from "./schema/definition";
 import { resolveAllowedHosts } from "./transport/allowed-hosts";
 import { mcpEndpointRoutes } from "./transport/endpoint";
@@ -239,9 +241,9 @@ function aiAppsOf(
     ],
     contributes: {
       schema: mcpSchema,
-      // What a client metadata document fetch reserves on.
-      limits: CLIENT_DOCUMENT_LIMIT_RULES,
-      audit: APPS_AUDIT,
+      // What a client metadata document fetch, and a token request, reserve on.
+      limits: { ...CLIENT_DOCUMENT_LIMIT_RULES, ...TOKEN_LIMIT_RULES },
+      audit: { kinds: [...APPS_AUDIT.kinds, ...SIGN_IN_AUDIT.kinds] },
     },
   };
 }
