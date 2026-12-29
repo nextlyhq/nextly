@@ -308,8 +308,11 @@ export class SingleEntryService extends BaseService {
    */
   // Reached only through the DI container, which the dead-code gate cannot trace.
   // fallow-ignore-next-line unused-class-member
-  async rebuildMediaUsage(slug: string): Promise<boolean> {
-    return this.mutationService.rebuildMediaUsage(slug);
+  async rebuildMediaUsage(
+    slug: string,
+    heldLanguages: readonly string[]
+  ): Promise<boolean> {
+    return this.mutationService.rebuildMediaUsage(slug, heldLanguages);
   }
 
   /**

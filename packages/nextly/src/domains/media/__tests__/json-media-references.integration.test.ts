@@ -136,7 +136,7 @@ describe.each(getConfiguredTestDialects())(
         t.getService("collectionService") as {
           rebuildMediaUsage: (slug: string) => Promise<number>;
         }
-      ).rebuildMediaUsage("surveys");
+      ).rebuildMediaUsage("surveys", []);
       expect(await uses(t, mediaId)).toEqual([
         { slug: "surveys", documentId: String(created.item.id) },
       ]);
