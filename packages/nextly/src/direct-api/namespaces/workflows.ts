@@ -9,13 +9,13 @@
  * may not approve or request changes, and no read check holds it back. A checked call (the
  * default) names who it is for, as a REST request is signed in, one naming nobody is refused,
  * and is held to the same read check and step rules as that request. One made for an API key is
- * made as the key its scope names, or, beside a scope built by hand, the one `apiKeyId` names.
+ * made as the key its scope was made for, which an `apiKeyId` beside it has to name; beside a
+ * scope built by hand, the key is the one `apiKeyId` names.
  *
  * @module direct-api/namespaces/workflows
  */
 import type { PaginationMeta } from "../../api/response-shapes";
 import type { NamedRefusal } from "../../api/workflows";
-import { keyOfScope } from "../../auth/authenticated-scope";
 import type { WorkflowFallback } from "../../domains/workflows/registry";
 import type {
   DocumentReview,
@@ -40,16 +40,18 @@ import type { NextlyContext } from "./context";
 import {
   accessOptions,
   checkedCaller,
+  checkedScope,
+  keyRecordedFor,
   mergeConfig,
-  requestsKeyIdFor,
   runAsCaller,
 } from "./helpers";
 
 /** Who a call is made for, beyond the Direct API's own options. */
 export interface WorkflowCallArgs extends DirectAPIConfig, RunAsPrincipal {
   /**
-   * The API key a checked call is made for, by its id, beside a scope built by hand. A scope
-   * authentication made for a key says which key it is, and the id given with it is not read.
+   * The API key a checked call is made for, by its id: needed beside a scope built by hand. A
+   * scope authentication made for a key says which key it is, so the id may be left out there,
+   * and one that names another key is refused (`AUTH_REQUIRED`).
    */
   apiKeyId?: string;
 }
@@ -224,24 +226,20 @@ export function createWorkflowsNamespace(
   async function prepared(args: WorkflowCallArgs) {
     const operations = await import("../../api/workflows");
     const auth = checkedCaller(defaultConfig, args);
+    if (auth === null) {
+      return { operations: operations.workflowOperations, asker: null };
+    }
     // The trimmed caller answers the permission checks; the read checks are asked as the user the
     // call names, whole, as `nextly.find` and `nextly.versions` read for it, so a read hook deciding
     // on a claim, a name or an email gives one answer through every door.
-    const access = accessOptions(mergeConfig(defaultConfig, args));
-    const asker =
-      auth === null
-        ? null
-        : await operations.workflowAskerOf(
-            auth,
-            // Where the request's own key decides, the asker is that key. A
-            // scope authentication made for a key names it itself, so the
-            // call is recorded as the key it is judged by, whatever id is
-            // given beside it: the id is for a scope built by hand.
-            requestsKeyIdFor(defaultConfig, args) ??
-              keyOfScope(access.authenticatedScope)?.keyId ??
-              args.apiKeyId,
-            access.user
-          );
+    const asker = await operations.workflowAskerOf(
+      auth,
+      keyRecordedFor(checkedScope(defaultConfig, args), args.apiKeyId, {
+        reason: "workflow-key-scope-not-from-named-key",
+        userId: auth.userId,
+      }),
+      accessOptions(mergeConfig(defaultConfig, args)).user
+    );
     return { operations: operations.workflowOperations, asker };
   }
 
