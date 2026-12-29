@@ -442,6 +442,23 @@ export function anyFieldGroupHasAccessRule(
   return fieldGroupsWithRule(operation).next().done !== true;
 }
 
+/**
+ * Whether a field group's own fields declare a create or update rule, at any depth, that may refuse
+ * a write: one written as `true` refuses nobody.
+ */
+export function fieldGroupMayRefuseWrite(slug: string): boolean {
+  const mayRefuse = (rule: FieldAccessFn | undefined) =>
+    rule !== undefined && literalRules.get(rule) !== true;
+  const holdsOne = (fns: Record<string, FieldFunctions>): boolean =>
+    Object.values(fns).some(
+      ({ access, fields }) =>
+        mayRefuse(access?.create) ||
+        mayRefuse(access?.update) ||
+        (fields !== undefined && holdsOne(fields))
+    );
+  return holdsOne(getFieldFunctions("fieldGroup", slug) ?? {});
+}
+
 /** Each registered field group with a read rule on a field, at any depth, by its slug. */
 export function fieldGroupsWithReadRules(): Map<
   string,

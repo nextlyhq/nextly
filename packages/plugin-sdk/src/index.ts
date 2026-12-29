@@ -1510,10 +1510,22 @@ export type {
  *   the same of a write: the update gate, the lifecycle gate only where the
  *   status the write names moves the document into or out of published (as
  *   core's update decides it), and each named field's update rule, for an
- *   entry or a Single.
+ *   entry or a Single. A group or a list answers no where the body sends a
+ *   field inside it the person may not set, otherwise than they are shown it.
  */
 export { mayDeleteEntry, mayWriteEntry } from "nextly";
 export type { PluginDeleteCheck, PluginWriteCheck } from "nextly";
+
+/**
+ * @experimental Whether one field of a collection holds a field group, itself
+ *   or at any depth inside it, whose own fields declare a create or update
+ *   rule. The save applies those to each instance by itself, keeping a part
+ *   the person may not set as it is stored, and `mayWriteEntry` does not judge
+ *   them. For a caller that must have a value stored whole. Goes away once a
+ *   write check judges them.
+ */
+export { fieldPartsHaveEditRules } from "nextly";
+export type { FieldPartsCheck } from "nextly";
 
 /**
  * Admin UI contributions (P5, D19–D23) — `contributes.admin` author surface.
