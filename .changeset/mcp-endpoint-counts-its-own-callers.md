@@ -29,6 +29,6 @@
 "@nextlyhq/module-specifiers": patch
 ---
 
-The MCP endpoint counts an agent's calls itself: 300 reads and 300 changes a minute for one API key or signed-in person. Connecting and listing the tools count as nothing, and none of it is taken from a signed-in person's REST budget. Past the limit a call answers with a tool error that says which limit was reached and when to try again, with `Retry-After`. An API key's own hourly limit (`apiKeys.rateLimit`) holds as before.
+The MCP endpoint counts an agent's calls itself: 300 reads and 300 changes a minute for one API key or signed-in person. Connecting and listing the tools count as nothing, and none of it is taken from a signed-in person's REST budget. Past the limit a call answers with a tool error that says which limit was reached and when to try again, with `Retry-After`. A signed-in person may send 1,200 requests a minute of any kind. An API key's own hourly limit (`apiKeys.rateLimit`) holds as before.
 
 For plugin authors: a route can declare `rateLimit: "handler"` when its handler counts its callers with `ctx.limits` (experimental).

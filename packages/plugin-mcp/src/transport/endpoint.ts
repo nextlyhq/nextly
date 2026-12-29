@@ -25,7 +25,12 @@ import type {
   RouteMethod,
 } from "@nextlyhq/plugin-sdk";
 
-import { countUnavailable, refusalOfCalls } from "../limits/call-limits";
+import {
+  countUnavailable,
+  MOST_REQUESTS_A_MINUTE,
+  refusalOfCalls,
+  waitOfRequests,
+} from "../limits/call-limits";
 import { registerInitialContext } from "../tools/initial-context";
 import { registerWorkflowTools } from "../tools/workflows";
 
@@ -194,6 +199,25 @@ async function jsonBodyOf(request: Request): Promise<unknown> {
   }
 }
 
+/**
+ * The answer to a request past what one person may send, whatever it asks: a
+ * JSON-RPC error with no `id`, as the address guard answers, since the request
+ * hasn't been read.
+ */
+function tooManyRequests(seconds: number): Response {
+  return Response.json(
+    {
+      jsonrpc: "2.0",
+      error: {
+        code: -32000,
+        message: `Limit reached: this site's MCP endpoint takes at most ${MOST_REQUESTS_A_MINUTE} requests a minute from one person. Try again in ${seconds} ${seconds === 1 ? "second" : "seconds"}.`,
+      },
+      id: null,
+    },
+    { status: 429, headers: { "Retry-After": String(seconds) } }
+  );
+}
+
 /** `response`, saying when to try again. */
 function withRetryAfter(response: Response, seconds: number): Response {
   const headers = new Headers(response.headers);
@@ -250,6 +274,11 @@ export function mcpEndpointRoutes(options: EndpointOptions): PluginRoute[] {
     // protocol at all, or the check is an audit trail rather than a gate.
     const refused = refuseUnlessAddressedHere(request, options.allowedHosts);
     if (refused) return refused;
+
+    // Then the request itself, once and for good, before its body is read. Only
+    // a POST is counted here: the others are under the site's REST limit.
+    const wait = request.method === "POST" ? await waitOfRequests(ctx) : null;
+    if (wait !== null) return tooManyRequests(wait);
 
     // The body bound is the library's to apply, since it reads the body; it is
     // stated here so a larger request is refused at a size this door chose.

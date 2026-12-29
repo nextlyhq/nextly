@@ -1,10 +1,16 @@
 /**
  * How many calls the site's endpoint takes from one credential: 300 reads and
- * 300 changes a minute, counted apart, built in.
+ * 300 changes a minute, counted apart, built in. And how many requests of any
+ * kind from one signed-in person: 1,200 a minute.
  *
  * - **What counts** is a tool call. Discovery, the opening request and listing
  *   tools count as nothing, so finding out what a server offers never uses up
  *   what may be asked of it. Each call of a request that holds several counts.
+ * - **Every request** counts as well, once and whatever becomes of it, for a
+ *   person signed in without a key: core takes nothing from their REST budget
+ *   here, and connecting, listing and refused calls would otherwise be without
+ *   end. High enough that no agent at work meets it. An API key's own limit
+ *   counts each of its requests already.
  * - **Who is counted** is whoever core authenticated: an API key by its own id,
  *   anyone else by the person. Never anything the client says of itself, such
  *   as its name, or the address it calls from, since it could change either and
@@ -12,14 +18,16 @@
  * - **Where** is the site's selected limit store, through `ctx.limits`, so
  *   servers that share a store count one budget.
  * - **When the store can't answer**, the calls are refused rather than run
- *   uncounted, as the site's command door refuses them.
+ *   uncounted, as the site's command door refuses them. What runs nothing is
+ *   still served, as the REST limit serves while its store is away.
  *
  * Counted before the protocol layer sees the request, for two reasons. A
  * refused call is then never begun; and the answer's headers, which carry
  * `Retry-After`, are sent by that layer before a tool has run.
  *
- * A request is served whole or refused whole. What its other calls had taken
- * is given back, so a refused request costs its caller nothing.
+ * A request is served whole or refused whole: its reads and its changes are
+ * taken in one step, all of them or none, so a refused request costs its
+ * caller nothing and any request costs the store one write.
  *
  * Only the endpoint counts. `nextly mcp`, the server a coding tool starts on a
  * person's own computer, is reached by nobody else.
@@ -43,9 +51,9 @@ const MINUTE = 60_000;
 const MOST_A_MINUTE = 300;
 
 /**
- * The most calls one request may hold. Each is counted by a write to the limit
- * store, so this bounds what one request can make the store do. The protocol
- * library takes as many messages in one request and refuses more itself.
+ * The most calls one request may hold. The protocol library takes as many
+ * messages in one request and refuses more itself. Well under a minute's worth,
+ * so a request that is refused for want of room always fits after a wait.
  */
 const MOST_AT_ONCE = 100;
 
@@ -57,19 +65,33 @@ const KINDS = {
 
 type Rule = keyof typeof KINDS;
 
-const rule = (): LimitRule => ({
+const RULES = Object.keys(KINDS) as Rule[];
+
+/** The most requests of any kind a signed-in person may send in a minute. */
+export const MOST_REQUESTS_A_MINUTE = 1200;
+
+/** The rule those are counted under. */
+const REQUESTS = "endpoint-requests";
+
+const aMinute = (max: number): LimitRule => ({
   type: "window",
-  windows: [{ max: MOST_A_MINUTE, perMs: MINUTE }],
+  windows: [{ max, perMs: MINUTE }],
 });
 
 /** The rules, as `contributes.limits` declares them. */
-export const CALL_LIMIT_RULES: Record<Rule, LimitRule> = {
-  "endpoint-reads": rule(),
-  "endpoint-changes": rule(),
+export const CALL_LIMIT_RULES: Record<Rule | typeof REQUESTS, LimitRule> = {
+  "endpoint-reads": aMinute(MOST_A_MINUTE),
+  "endpoint-changes": aMinute(MOST_A_MINUTE),
+  [REQUESTS]: aMinute(MOST_REQUESTS_A_MINUTE),
 };
 
-/** The tools that write. Any other name, one no tool has included, is a read. */
-const CHANGING_TOOLS: ReadonlySet<string> = new Set([SUBMIT_FOR_REVIEW_TOOL]);
+/**
+ * The tools that write. Any other name, one no tool has included, is a read, so
+ * a test holds this to every tool the endpoint registers.
+ */
+export const CHANGING_TOOLS: ReadonlySet<string> = new Set([
+  SUBMIT_FOR_REVIEW_TOOL,
+]);
 
 /** What counting takes from the request's context: who is asking, and the limiter. */
 export type CountedCaller = Pick<
@@ -88,7 +110,7 @@ export interface CallRefusal {
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null;
 
-/** The rule each tool call in a JSON-RPC body is counted under, in order. */
+/** The rule each tool call in a JSON-RPC body is counted under. */
 function rulesOf(body: unknown): Rule[] {
   const messages: unknown[] = Array.isArray(body) ? body : [body];
   return messages.flatMap(message => {
@@ -125,15 +147,24 @@ function answerFor(error: NextlyError): CallToolResult {
   };
 }
 
-function limitReached(refusedBy: Rule, retryAfterMs: number): CallRefusal {
-  // Rounded up, and at least one, so a client that waits it out finds room.
-  const seconds = Math.max(1, Math.ceil(retryAfterMs / 1000));
+/** Rounded up, and at least one, so a client that waits it out finds room. */
+const secondsOf = (retryAfterMs: number): number =>
+  Math.max(1, Math.ceil(retryAfterMs / 1000));
+
+function limitReached(
+  refusedBy: readonly string[],
+  retryAfterMs: number
+): CallRefusal {
+  const seconds = secondsOf(retryAfterMs);
+  const reached = RULES.filter(each => refusedBy.includes(each))
+    .map(each => `${MOST_A_MINUTE} ${KINDS[each]}`)
+    .join(" and ");
   return {
     retryAfterSeconds: seconds,
     result: answerFor(
       new NextlyError({
         code: "RATE_LIMITED",
-        publicMessage: `Limit reached: this site's MCP endpoint takes at most ${MOST_A_MINUTE} ${KINDS[refusedBy]} a minute from one credential. Nothing in this request was run. Try again in ${seconds} ${seconds === 1 ? "second" : "seconds"}.`,
+        publicMessage: `Limit reached: this site's MCP endpoint takes at most ${reached} a minute from one credential. Nothing in this request was run. Try again in ${seconds} ${seconds === 1 ? "second" : "seconds"}.`,
         publicData: { retryAfterSeconds: seconds },
       })
     ),
@@ -168,6 +199,21 @@ function tooManyAtOnce(): CallRefusal {
 }
 
 /**
+ * Count one request of a signed-in person: null when it may go on, and
+ * otherwise the seconds to wait. Asked before anything else is read or counted,
+ * and never given back.
+ */
+export async function waitOfRequests(
+  caller: CountedCaller
+): Promise<number | null> {
+  if (caller.caller?.apiKeyId !== undefined || !caller.limits) return null;
+  const outcome = await caller.limits.reserve([
+    { rule: REQUESTS, key: countedAs(caller) },
+  ]);
+  return outcome.status === "refused" ? secondsOf(outcome.retryAfterMs) : null;
+}
+
+/**
  * Count the tool calls in `body`, the parsed body of a request to the endpoint:
  * null when there was room for them all, or there were none, and otherwise the
  * answer they get instead of running.
@@ -183,19 +229,14 @@ export async function refusalOfCalls(
   if (limits === undefined) return countUnavailable();
 
   const key = countedAs(caller);
-  const taken: Parameters<typeof limits.release>[0][] = [];
-  // One at a time: a reservation names a key once, and what is already taken
-  // decides whether there is room for the next.
-  for (const each of rules) {
-    const outcome = await limits.reserve([{ rule: each, key }]);
-    if (outcome.status === "admitted") {
-      taken.push(outcome.reservation);
-      continue;
-    }
-    for (const reservation of taken) await limits.release(reservation);
-    return outcome.status === "refused"
-      ? limitReached(each, outcome.retryAfterMs)
-      : countUnavailable();
-  }
-  return null;
+  const entries = RULES.map(each => ({
+    rule: each,
+    key,
+    amount: rules.filter(counted => counted === each).length,
+  })).filter(entry => entry.amount > 0);
+  const outcome = await limits.reserve(entries);
+  if (outcome.status === "admitted") return null;
+  return outcome.status === "refused"
+    ? limitReached(outcome.refusedBy, outcome.retryAfterMs)
+    : countUnavailable();
 }

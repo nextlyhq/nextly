@@ -75,6 +75,26 @@ describe("the endpoint's limits", () => {
       params("mcp")
     );
 
+  /** The owner's session, as the admin's browser sends it. */
+  async function sessionOfOwner(handle: TestNextly): Promise<Headers> {
+    const userId = await ownerOf(handle);
+    const token = await signAccessToken(
+      buildClaims({
+        userId,
+        email: "owner@example.com",
+        name: "Owner",
+        image: null,
+        roleIds: [],
+        sessionEpoch: 0,
+      }),
+      process.env.NEXTLY_SECRET ?? ""
+    );
+    return {
+      cookie: `nextly_session=${token}`,
+      origin: "http://localhost",
+    };
+  }
+
   /** Every status `times` identical requests were answered with, once each. */
   async function statuses(
     handlers: Handlers,
@@ -198,6 +218,22 @@ describe("the endpoint's limits", () => {
     expect(await both.text()).not.toContain("RATE_LIMITED");
   });
 
+  it("leaves what was spent as it was, however many large requests are refused", async () => {
+    const { handle, handlers } = await boot();
+    const { key } = await keyGranting(handle, "large", ["read-posts"]);
+    const headers = bearer(key);
+    await readUntil(handlers, headers, 99);
+    const hundred = Array.from({ length: 100 }, (_, i) => readCall(i + 1));
+    for (let i = 0; i < 3; i += 1) {
+      const refused = await send(handlers, headers, hundred);
+      expect(await refused.text()).toContain("RATE_LIMITED");
+    }
+    const fits = await send(handlers, headers, hundred.slice(1));
+    expect(await fits.text()).not.toContain("RATE_LIMITED");
+    const none = await send(handlers, headers, readCall());
+    expect(refusalOf(await payloadOf(none)).code).toBe("RATE_LIMITED");
+  });
+
   it("counts neither the opening request nor listing tools", async () => {
     const { handle, handlers } = await boot();
     const headers = bearer(
@@ -215,27 +251,44 @@ describe("the endpoint's limits", () => {
 
   it("takes nothing from the REST budget of a signed-in person", async () => {
     const { handle, handlers } = await boot();
-    const userId = await ownerOf(handle);
-    const token = await signAccessToken(
-      buildClaims({
-        userId,
-        email: "owner@example.com",
-        name: "Owner",
-        image: null,
-        roleIds: [],
-        sessionEpoch: 0,
-      }),
-      process.env.NEXTLY_SECRET ?? ""
-    );
-    const session = {
-      cookie: `nextly_session=${token}`,
-      origin: "http://localhost",
-    };
+    const session = await sessionOfOwner(handle);
     // More than the 150 writes a minute the REST limit gives a session.
     expect(
       await statuses(handlers, session, message(1, "tools/list"), 160)
     ).toEqual([200]);
   });
+
+  it("holds a session to 1,200 requests a minute of any kind, refused ones included", async () => {
+    const { handle, handlers } = await boot();
+    const session = await sessionOfOwner(handle);
+    // All but 99 of the reads, so that a request of a hundred never fits.
+    await readUntil(handlers, session, 99);
+    const hundred = Array.from({ length: 100 }, (_, i) => readCall(i + 1));
+    const REFUSED = 20;
+    for (let i = 0; i < REFUSED; i += 1) {
+      const refused = await send(handlers, session, hundred);
+      expect(refused.status).toBe(200);
+      expect(await refused.text()).toContain("RATE_LIMITED");
+    }
+    // Five requests took the reads, twenty were refused: 1,175 are left.
+    const list = message(1, "tools/list");
+    expect(await statuses(handlers, session, list, 1175)).toEqual([200]);
+
+    const over = await send(handlers, session, list);
+    expect(over.status).toBe(429);
+    expect(Number(over.headers.get("retry-after"))).toBeGreaterThanOrEqual(1);
+    expect(await over.json()).toMatchObject({
+      jsonrpc: "2.0",
+      id: null,
+      error: {
+        code: -32000,
+        message: expect.stringContaining("1200 requests a minute") as string,
+      },
+    });
+    // The control: an API key, whose own limit counts its requests, is served.
+    const { key } = await keyGranting(handle, "beside", ["read-posts"]);
+    expect((await listTools(handlers, bearer(key))).length).toBeGreaterThan(0);
+  }, 60_000);
 
   it("refuses calls while the limit store can't be reached, and says to try again", async () => {
     const away = () => Promise.reject(new Error("the store is away"));
