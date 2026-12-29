@@ -109,7 +109,7 @@ export async function mayConnect(
  * person may not connect apps at the moment. The connection stands and what
  * was presented is unspent, so the same code or token works once that changes.
  */
-const PASSING_REFUSAL = {
+export const PASSING_REFUSAL = {
   closed: "ai-access-off",
   person: "person-not-allowed",
 } as const;

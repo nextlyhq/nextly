@@ -26,6 +26,8 @@ import {
 } from "../../oauth/sign-in/request-handle";
 import { buildMcpPlugin } from "../../plugin";
 
+import { EVERY_PART, LISTED } from "./every-part";
+
 const MINUTE = 60_000;
 const ISSUER = "https://cms.example.com";
 const CLIENT_ID = "https://chat.example.net/oauth/client.json";
@@ -50,9 +52,10 @@ describe.each(getConfiguredTestDialects())("the steps (%s)", dialect => {
   /** An install with the endpoint on; the plugin's own context. */
   async function boot(): Promise<PluginContext> {
     let captured: PluginContext | undefined;
-    const plugin = buildMcpPlugin({ enabled: true }, true);
+    const plugin = buildMcpPlugin({ enabled: true }, EVERY_PART);
     handle = await createTestNextly({
       dialect,
+      pluginConsent: LISTED,
       plugins: [{ ...plugin, init: ctx => void (captured = ctx) }],
     });
     if (captured === undefined) throw new Error("the plugin did not start");
