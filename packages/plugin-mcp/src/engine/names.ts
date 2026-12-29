@@ -168,9 +168,9 @@ const GET_ENTRY_DESCRIPTION = [
 /**
  * The tools, each with the operation it runs, and the names reserved for tools
  * whose operation doesn't exist yet: such a row gains its operation's ID with
- * that operation. Frozen, list and rows: the engine exports it, and `readonly` is a promise to the type
- * checker only, so a door could otherwise add a row or fill one in and serve
- * a tool this table doesn't name.
+ * that operation. Frozen, list and rows: the engine exports it, and `readonly`
+ * is a promise to the type checker only, so a door could otherwise add a row
+ * or fill one in and serve a tool this table doesn't name.
  */
 export const TOOL_TABLE: readonly ToolTableRow[] = frozenRows([
   // Site.

@@ -755,15 +755,15 @@ function requestIdFor(binding: ToolBinding<unknown>): string {
 
 /**
  * The row that curates `operation` under `name` in `table`, if one does: a row
- * of that name that names the operation's ID. A door serves only what its table curates, so a
- * tool is opt-in: an operation marked for agents with no row, a row that
- * names no operation yet, or a row naming another operation, all leave the
- * operation passed over rather than stop the door. Every command core adds
- * for its own command line can be marked for agents without the MCP doors
- * refusing to start over it; `__tests__/core-operations.test.ts` lists the
- * core operations each door passes over, so a new one is seen in review, and
- * holds each row that names an operation to one that exists, so a renamed or
- * removed operation is caught there.
+ * of that name that names the operation's ID. A door serves only what its
+ * table curates, so a tool is opt-in: an operation marked for agents with no
+ * row, a row that names no operation yet, or a row naming another operation,
+ * all leave the operation passed over rather than stop the door. Every command
+ * core adds for its own command line can be marked for agents without the MCP
+ * doors refusing to start over it; `__tests__/core-operations.test.ts` lists
+ * the core operations each door passes over, so a new one is seen in review,
+ * and holds each row that names an operation to one that exists, so a renamed
+ * or removed operation is caught there.
  */
 function curatingRow(
   table: ReadonlyMap<string, ToolTableRow>,
