@@ -48,6 +48,7 @@ import { defineJob, type JobDefinition } from "../../jobs/job-registry";
 import { enqueueInTransaction } from "../../jobs/jobs-repository";
 import { JOBS_TABLE } from "../../jobs/jobs-table";
 
+import { liveRunAsReads, runAsResolver, type RunAsResolver } from "./run-as";
 import { NO_HELD_EFFECTS, type RunHeldEffects } from "./run-held-effects";
 import type { RunKindRegistry } from "./run-kinds";
 import { runSteps, type RunRunner } from "./run-steps";
@@ -118,6 +119,17 @@ export function passJobOf(holder: string | null): string | null {
 }
 
 /**
+ * Whether `holder` is a run handed to a pass that has not taken it up yet
+ * (the bare job id), rather than an execution of one holding it while it
+ * takes a step. Such a run has no step in flight: the pass takes it over by
+ * a write fenced on this holder, so anything else fenced on it lands first
+ * or not at all.
+ */
+export function handedToPass(holder: string | null): boolean {
+  return holder !== null && holder !== "" && !holder.includes("#");
+}
+
+/**
  * The job's current execution, as its row says: the attempt the jobs runner
  * wrote before starting the handler (a newer attempt moves it on; a person's
  * Retry starts it again at 1), and the generation that Retry started. `null`
@@ -152,6 +164,12 @@ export interface DataRunJobDeps {
   db: () => RunsDatabase;
   kinds: RunKindRegistry;
   heldEffects?: RunHeldEffects;
+  /**
+   * Rebuilds a run's starter before each step of a kind that runs as them.
+   * Absent, the site's own: its users, its key service and its access
+   * decision, read on the pass's database.
+   */
+  runAs?: RunAsResolver;
   /** Overrides for tests; see `run-steps`. */
   stepBudgetMs?: number;
   marginMs?: number;
@@ -183,6 +201,7 @@ export function createDataRunJob(
           store: new RunsRepository(db),
           kinds: deps.kinds,
           heldEffects: deps.heldEffects ?? NO_HELD_EFFECTS,
+          runAs: deps.runAs ?? runAsResolver(liveRunAsReads(db)),
           now,
         },
         {
@@ -196,6 +215,15 @@ export function createDataRunJob(
       const from = { holder: runner.id, job: context.jobId };
       if (result.outcome === "more") {
         await queueNextPass(db, { runId, from, now, runAt: null });
+      } else if (result.outcome === "later") {
+        // A step put the run off: its next pass is due then, not now. The
+        // step already held the time to at most a day ahead.
+        await queueNextPass(db, {
+          runId,
+          from,
+          now,
+          runAt: result.retryAt ?? null,
+        });
       } else if (result.outcome === "no_kind") {
         // Tried again later rather than thrown: a throw is charged to this
         // job's attempts, which a rolling deploy can use up before an
@@ -241,7 +269,15 @@ async function queueNextPass(
         runAsUserId: null,
         now: at,
       });
-      if (!(await repo.passOn(tx, pass.runId, pass.from, next.id, at))) {
+      const handed = await repo.passOn(
+        tx,
+        pass.runId,
+        pass.from,
+        next.id,
+        at,
+        pass.runAt
+      );
+      if (!handed) {
         throw notOurs;
       }
     });

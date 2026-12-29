@@ -25,15 +25,24 @@ import type { DrizzleAdapter } from "@nextlyhq/adapter-drizzle";
 
 import { NextlyError } from "../../../errors";
 import type { DataRunRunner } from "../../../schemas/data-runs/types";
+import type { ReadCaller } from "../../../services/dashboard/readable-resources";
 import type { ScheduledWorkLevel } from "../../health/health-types";
 import { SCHEDULED_WORK_DOCS } from "../../health/scheduled-work-health";
 import { enqueueInTransaction } from "../../jobs/jobs-repository";
 
-import { DATA_RUN_JOB_SLUG } from "./data-run-job";
+import { DATA_RUN_JOB_SLUG, handedToPass } from "./data-run-job";
+import {
+  liveRunAsReads,
+  runAsResolver,
+  starterOf,
+  storedInput,
+  type RunAsResolver,
+} from "./run-as";
 import type { RunHeldEffects } from "./run-held-effects";
 import { runnerStopped } from "./run-hold";
-import type { RunJson, RunKindRegistry } from "./run-kinds";
+import type { RunJson, RunKindRegistry, RunSteerer } from "./run-kinds";
 import { assertRunMove, CANCEL_AT_ONCE_STATES } from "./run-states";
+import { runViewOf } from "./run-view";
 import {
   RunsRepository,
   type DataRunRow,
@@ -57,6 +66,11 @@ export interface DataRunView extends DataRunRow {
    * flight, and it can be cancelled at once or resumed from where it stopped.
    */
   runnerStopped: boolean;
+  /**
+   * Whether a cancel stops it now, no step being in flight, rather than at
+   * the end of its current step: see {@link cancelStopsAtOnce}.
+   */
+  cancelsAtOnce: boolean;
 }
 
 export interface DataRunsDeps {
@@ -64,6 +78,11 @@ export interface DataRunsDeps {
   adapter: DrizzleAdapter;
   kinds: RunKindRegistry;
   heldEffects: RunHeldEffects;
+  /**
+   * Judges the starter of a run of a kind that runs as them, before it is
+   * recorded. Absent, the site's own (`run-as`).
+   */
+  runAs?: RunAsResolver;
   now?: () => Date;
 }
 
@@ -83,15 +102,42 @@ export interface StartDataRun {
    * is queued until `resume` lets it go on, and a cancel ends it at once.
    */
   waitForApproval?: boolean;
+  /**
+   * Who starts it, as an enforced read takes the caller: required for a kind
+   * that runs as its starter, whose steps act as them. The run records the
+   * person (`startedBy`) and, for a caller on an API key, the key's id, and
+   * nothing else of them. Not with `startedBy`.
+   */
+  as?: ReadCaller;
+}
+
+/**
+ * Whether a cancel stops `run` now rather than at the end of a step: it is
+ * waiting (queued, paused, waiting for approval), its runner stopped, or it
+ * is between passes, handed to one that has not taken it up. None of these
+ * has a step in flight, and the cancel is fenced on the run as read, so a
+ * runner taking it up meanwhile defeats the mark and sees the request.
+ */
+function cancelStopsAtOnce(run: DataRunRow, now: Date): boolean {
+  return (
+    CANCEL_AT_ONCE_STATES.includes(run.state) ||
+    runnerStopped(run, now) ||
+    (run.state === "running" &&
+      run.runsIn === "jobs" &&
+      handedToPass(run.runnerId))
+  );
 }
 
 export class DataRuns {
   private readonly now: () => Date;
   private readonly repo: RunsRepository;
 
+  private readonly runAs: RunAsResolver;
+
   constructor(private readonly deps: DataRunsDeps) {
     this.now = deps.now ?? (() => new Date());
     this.repo = new RunsRepository(deps.adapter);
+    this.runAs = deps.runAs ?? runAsResolver(liveRunAsReads(deps.adapter));
   }
 
   /**
@@ -109,6 +155,8 @@ export class DataRuns {
         message: `No data run kind is registered as "${request.kind}".`,
       });
     }
+    const starter = await this.starter(kind, request);
+    const input = storedInput(request.input, starter?.keyId ?? null);
     const id = crypto.randomUUID();
     const now = this.now();
     const begin = await kind.start(request.input, { runId: id, now });
@@ -122,13 +170,13 @@ export class DataRuns {
       await this.repo.create(tx, {
         id,
         kind: kind.kind,
-        input: request.input,
+        input,
         position: begin.position,
         stage: begin.stage,
         counts: begin.counts,
         runsIn,
         planDigest: request.planDigest ?? null,
-        startedBy: request.startedBy ?? null,
+        startedBy: starter?.startedBy ?? request.startedBy ?? null,
         onBehalfOf: request.onBehalfOf ?? null,
         siteRole: request.siteRole ?? null,
         backupId: request.backupId ?? null,
@@ -138,6 +186,72 @@ export class DataRuns {
       });
     });
     return this.read(id);
+  }
+
+  /**
+   * Who a run is started as, where the request names a caller: the person
+   * and their key's id. A kind that runs as its starter needs one, and they
+   * must stand now, holding what the kind needs: a precondition, judged
+   * before anything is recorded, as every step after judges them again.
+   */
+  private async starter(
+    kind: NonNullable<ReturnType<RunKindRegistry["get"]>>,
+    request: StartDataRun
+  ): Promise<{ startedBy: string; keyId: string | null } | null> {
+    if (request.as === undefined) {
+      if (kind.runAs !== undefined) {
+        throw NextlyError.invalidInput({
+          message: `A run of "${kind.kind}" runs as the person who starts it, so it is started with them.`,
+        });
+      }
+      return null;
+    }
+    if (request.startedBy !== undefined && request.startedBy !== null) {
+      throw NextlyError.invalidInput({
+        message:
+          "A data run is started either as a caller or with startedBy, not both.",
+      });
+    }
+    // A kind that runs as nobody keeps who started it, and no key: nothing
+    // acts with it.
+    if (kind.runAs === undefined) {
+      return {
+        startedBy: starterOf({ user: request.as.user }).startedBy,
+        keyId: null,
+      };
+    }
+    const starter = starterOf(request.as);
+    const answer = await this.runAs.resolve(starter, kind.runAs);
+    if (!answer.stands) {
+      throw NextlyError.forbidden({
+        logContext: {
+          reason: "run-starter-does-not-stand",
+          cause: answer.cause,
+          kind: kind.kind,
+        },
+      });
+    }
+    return starter;
+  }
+
+  /**
+   * Whether `steerer` may steer (cancel or resume) the run `id`, by its
+   * kind's own steer check, asked on top of whoever may follow the run: a
+   * kind that declares none, or a kind this instance does not know, answers
+   * yes, as runs were steered before kinds could narrow it. A check that
+   * throws answers no. A run that is not there answers yes, and its steer
+   * then finds no run.
+   */
+  async maySteer(id: string, steerer: RunSteerer): Promise<boolean> {
+    const run = await this.get(id);
+    if (run === null) return true;
+    const kind = this.deps.kinds.get(run.kind);
+    if (kind?.maySteer === undefined) return true;
+    try {
+      return (await kind.maySteer(steerer, runViewOf(run))) === true;
+    } catch {
+      return false;
+    }
   }
 
   /** One run, or `null` when there is no such run. */
@@ -172,7 +286,7 @@ export class DataRuns {
     assertRunMove(run.state, "cancelled");
     const now = this.now();
     await this.repo.requestCancel(id, now);
-    if (CANCEL_AT_ONCE_STATES.includes(run.state) || runnerStopped(run, now)) {
+    if (cancelStopsAtOnce(run, now)) {
       // Fenced on the run as read: if a runner took it up or saved a step
       // in the meantime, this matches nothing and releases nothing, and that
       // runner sees the request at the end of its step instead.
@@ -238,6 +352,7 @@ export class DataRuns {
           ? { level, docs: SCHEDULED_WORK_DOCS }
           : null,
       runnerStopped: runnerStopped(run, now),
+      cancelsAtOnce: cancelStopsAtOnce(run, now),
     }));
   }
 

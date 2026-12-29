@@ -214,7 +214,9 @@ function currentPin(): CallerPin | undefined {
  * allowed uses are:
  *
  *   (a) running work exactly as its scheduled job runs it — a job that never
- *       has a request scope, such as the releases drain run by Publish now;
+ *       has a request scope, such as the releases drain run by Publish now,
+ *       or a data run's step, which has its starter's own scope put in force
+ *       inside it;
  *   (b) evaluating a NAMED identity's grants, read-only — such as whether a
  *       release member's author may publish it — where the identity being
  *       judged is not the request's caller.
