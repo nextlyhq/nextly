@@ -117,6 +117,7 @@ describe("what consent leads with", () => {
       "https://chat-helper.vercel.app/callback",
       "http://localhost:5000/cb",
     ],
+    detailsHash: "a".repeat(64),
   };
 
   it("leads with each place's registrable domain, then its full host", () => {
@@ -217,6 +218,7 @@ describe("what consent leads with", () => {
       name: "Gemini CLI",
       host: null,
       redirectUris: ["http://127.0.0.1:7777/oauth/callback"],
+      detailsHash: null,
     };
     expect(
       consentFacts(byHand, "http://127.0.0.1:40000/oauth/callback")
