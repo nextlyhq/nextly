@@ -26,10 +26,14 @@ export const PLACED_PAGES = {
   inUsers: "in-users",
 } as const;
 
-/** The unplaced plugin's pages: a hub, and a page reached only from it. */
+/**
+ * The unplaced plugin's pages: a hub, a page reached only from it, and a page
+ * nobody may frame, at the address kept for such pages.
+ */
 export const UNPLACED_PAGES = {
   hub: "hub",
   hidden: "hidden",
+  unframed: "unframed",
 } as const;
 
 /** The admin address of one of a plugin's pages. */

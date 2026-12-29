@@ -10,8 +10,9 @@
  *   pages.
  * - `unplacedFixturePlugin` places itself under Settings, and the site's
  *   override (`nextly.config.ts`) names the retired Plugins place instead, so
- *   neither of its pages gets a menu link and a development start warns about
- *   both. Its hub links to its hidden page.
+ *   neither its hub nor its hidden page gets a menu link and a development
+ *   start warns about both. Its hub links to its hidden page. Its third page
+ *   may be framed by nobody (`e2e/tests/plugin-unframed-page.spec.ts`).
  *
  * @module plugins/placement-fixture/plugin
  */
@@ -118,6 +119,13 @@ export const unplacedFixturePlugin = definePlugin({
       pages: [
         { path: UNPLACED_PAGES.hub, component: COMPONENTS.hub },
         { path: UNPLACED_PAGES.hidden, component: COMPONENTS.page },
+        // Reached from a link alone, so it names no place on purpose.
+        {
+          path: UNPLACED_PAGES.unframed,
+          component: COMPONENTS.page,
+          section: "none",
+          forbidsFraming: true,
+        },
       ],
     },
   },

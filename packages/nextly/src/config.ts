@@ -218,6 +218,7 @@ export {
   pluginPageAddress,
   pluginSettingsPageAddress,
 } from "./plugins/plugin-slug";
+export { UNFRAMED_PAGES_PREFIX } from "./plugins/unframed-pages";
 // The Settings addresses core's own pages use, which a plugin's settings
 // group may not take: start-up refuses one, and the admin routes none.
 export { CORE_SETTINGS_SEGMENTS } from "./plugins/settings-segments";
