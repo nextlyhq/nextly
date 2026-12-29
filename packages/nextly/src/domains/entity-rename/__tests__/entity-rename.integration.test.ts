@@ -1668,6 +1668,43 @@ describe.each(getConfiguredTestDialects())(
       });
     }, 120_000);
 
+    it("moves permissions whose new slug another one of the entity's still holds", async () => {
+      await boot(dialect);
+      // Three steps' permissions, each spelled for `legal-notes` as the next is
+      // for `notes`, stored in neither the order that works nor its reverse.
+      const actions = ["approve-legal", "approve", "approve-legal-legal"];
+      const now = new Date();
+      for (const action of actions) {
+        await t().adapter.insert("permissions", {
+          id: `perm-${action}`,
+          ...entityPermissionSpelling(action, "notes"),
+          action,
+          resource: "notes",
+          owner: null,
+          createdAt: now,
+          updatedAt: now,
+        });
+      }
+
+      await rename("collection", "notes", "legal-notes");
+
+      const moved = (await rowsOf("permissions")).filter(row =>
+        String(row.id).startsWith("perm-")
+      );
+      expect(
+        moved.map(row => [row.id, row.action, row.resource, row.slug]).sort()
+      ).toEqual(
+        actions
+          .map(action => [
+            `perm-${action}`,
+            action,
+            "legal-notes",
+            `${action}-legal-notes`,
+          ])
+          .sort()
+      );
+    }, 120_000);
+
     it("ignores deleted webhook endpoints, neither refusing on their filters nor rewriting them", async () => {
       await boot(dialect);
       const naming = await endpointFiltering(["journal"]);
