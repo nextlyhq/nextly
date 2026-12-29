@@ -10,7 +10,6 @@ import { resolve } from "node:path";
 import type { CommandContext } from "../../context";
 import { loadConfig } from "../../utils/config-loader";
 import { createLogger } from "../../utils/logger";
-import { projectDialect } from "../../utils/project-dialect";
 
 /** What to do about it, in what a command says comes next. */
 export const CREATE_MIGRATION_STEP =
@@ -26,10 +25,13 @@ export async function migrationOwed(
 ): Promise<boolean> {
   const projectRoot = options.cwd ?? process.cwd();
   try {
-    // Loaded for an add that has gone through, not with the command.
-    const { nothingUnwritten, unwrittenChangesOf } = await import(
-      "../../../domains/schema/migrate/unwritten-changes"
-    );
+    // Loaded for an add that has gone through, not with the command, which
+    // loads no database dialect before it connects.
+    const [{ nothingUnwritten, unwrittenChangesOf }, { projectDialect }] =
+      await Promise.all([
+        import("../../../domains/schema/migrate/unwritten-changes"),
+        import("../../utils/project-dialect"),
+      ]);
     const { config, deferredExtends } = await loadConfig({
       configPath: options.config,
       cwd: options.cwd,
