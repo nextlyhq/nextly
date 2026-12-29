@@ -622,6 +622,8 @@ export async function runTrashEmptyCommand(
       reportDryRun(logger, { changes });
       return;
     }
+    // Exactly the records compared: one deleted since stays in the trash, its
+    // collection not compared with the code.
     const {
       item: { removed },
     } = await trash.nextly.trash.empty({
@@ -629,6 +631,7 @@ export async function runTrashEmptyCommand(
       ...(options.collection === undefined
         ? {}
         : { collection: options.collection }),
+      ids: would.map(record => record.id),
     });
     logger.success(
       removed.length === 1

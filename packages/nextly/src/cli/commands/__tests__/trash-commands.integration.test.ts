@@ -18,7 +18,8 @@
  *   is answered as not in the trash.
  * - From code that isn't the database's: `list` changes no table; `restore`
  *   and `empty` refuse with exit 2, naming the fields, only where the collection they
- *   would change differs, and never write a definition.
+ *   would change differs, and never write a definition. An entry deleted between that
+ *   comparison and the emptying stays in the trash.
  *
  * @module cli/commands/__tests__/trash-commands.integration.test
  */
@@ -30,7 +31,15 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  onTestFinished,
+  vi,
+} from "vitest";
 
 /**
  * What the config file says, as `loadConfig` returns it: `appConfig` as the
@@ -76,6 +85,24 @@ vi.mock("../../environment", async importOriginal => {
       ...databaseIn(process.cwd()),
       place: "local" as const,
     }),
+  };
+});
+
+/** What happens on the site right after a command compared its collections with the code. */
+const afterComparing = vi.hoisted(() => ({
+  run: undefined as (() => Promise<void>) | undefined,
+}));
+vi.mock("../media-reindex-definitions", async importOriginal => {
+  const actual =
+    await importOriginal<typeof import("../media-reindex-definitions")>();
+  return {
+    ...actual,
+    assertCodeDescribesCollections: async (
+      ...args: Parameters<typeof actual.assertCodeDescribesCollections>
+    ) => {
+      await actual.assertCodeDescribesCollections(...args);
+      await afterComparing.run?.();
+    },
   };
 });
 
@@ -577,18 +604,21 @@ describeEachDialect("nextly trash list, restore and empty", dialect => {
     /** The tables that hold the site's definitions. */
     const DEFINITIONS = /^dynamic_/;
 
-    /** From now on the project declares the posts with a field the site doesn't have. */
-    function onOtherCode(): void {
+    /** The posts' fields in the other code: one the site doesn't have, unless a row says else. */
+    const LAPTOP = [
+      text({ name: "title" }),
+      text({ name: "slug", unique: true }),
+      text({ name: "laptop_only" }),
+    ];
+
+    /** From now on the project declares the posts with `fields`. */
+    function onOtherCode(fields: typeof LAPTOP): void {
       const other = defineConfig({
         plugins: [notesPlugin],
         collections: [
           defineCollection({
             slug: POSTS,
-            fields: [
-              text({ name: "title" }),
-              text({ name: "slug", unique: true }),
-              text({ name: "laptop_only" }),
-            ],
+            fields,
           }),
         ],
       });
@@ -600,8 +630,8 @@ describeEachDialect("nextly trash list, restore and empty", dialect => {
     }
 
     /** How `action` ended and which tables it changed, from the other code. */
-    async function run(action: () => Promise<void>) {
-      onOtherCode();
+    async function run(action: () => Promise<void>, fields = LAPTOP) {
+      onOtherCode(fields);
       const before = await wholeDatabase(dialect);
       const { code, printed } = await ending(action);
       return {
@@ -645,6 +675,39 @@ describeEachDialect("nextly trash list, restore and empty", dialect => {
       },
       120_000
     );
+
+    it("leaves an entry of a collection that differs in the trash when it is deleted while the trash is emptied", async () => {
+      const emptied = await trashed(NOTES, "Goes for good");
+      const late = await onTheSite(async nextly =>
+        String(
+          (
+            await nextly.create({
+              collection: POSTS,
+              data: { title: "Deleted meanwhile" },
+            })
+          ).item.id
+        )
+      );
+      afterComparing.run = () =>
+        new Nextly({ overrideAccess: true })
+          .delete({ collection: POSTS, id: late })
+          .then(() => undefined);
+      onTestFinished(() => {
+        afterComparing.run = undefined;
+      });
+      // Code without the posts' `slug`, so the posts differ, and can still be deleted here.
+      const gone = await run(
+        () => trashEmptyAction({}, begin("empty")),
+        [text({ name: "title" })]
+      );
+      expect(gone.code, gone.printed).toBeUndefined();
+      expect(gone.printed).toContain("Removed 1 entry for good.");
+      const left = await onTheSite(async nextly =>
+        (await nextly.trash.list()).items.map(item => item.itemId)
+      );
+      expect(left).toEqual([late]);
+      expect(left).not.toContain(emptied);
+    }, 120_000);
 
     it("restores and empties a collection that does not differ, and writes no definition", async () => {
       const restored = await trashed(NOTES, "Comes back");
