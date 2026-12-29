@@ -42,8 +42,9 @@ interface Carrying {
   /** A number for each kept node, so that a block's key can name it. */
   readonly names: Map<unknown, number>;
   /**
-   * New blocks whose Markdown is that of a stored one, sign for sign. They are
-   * the same whatever else a reader could have written for them.
+   * New blocks whose Markdown is that of a stored one, sign for sign, each
+   * with a stored block it is compared as. They say the same whatever else a
+   * reader could have written for them.
    */
   readonly unchanged: ReadonlyMap<RichTextNode, RichTextNode>;
 }
@@ -893,7 +894,7 @@ function assemble(
  * @param before - the stored children
  * @param after - the children read from Markdown
  * @param known - `kept`: the stored nodes placeholders stand for; `unchanged`:
- *   the stored block of each new one whose Markdown is the same
+ *   for each new block whose Markdown is a stored one's, such a block
  * @param losses - counts what could not be carried over
  */
 export function carryOver(

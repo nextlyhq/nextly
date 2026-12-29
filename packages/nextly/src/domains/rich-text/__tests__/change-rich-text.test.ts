@@ -256,6 +256,38 @@ describe("an edit that can't be made", () => {
     }
   });
 
+  it("is refused as soon as it makes the text too long, and named", async () => {
+    const { characters } = MARKDOWN_LIMITS;
+    const change = await editRichText(LAUNCH, [
+      { find: "Munday", replace: "Monday" },
+      { find: "Monday", replace: "a".repeat(characters) },
+      { find: "not there", replace: "" },
+    ]);
+    expect(change).toMatchObject({
+      ok: false,
+      problems: [{ code: "limit", edit: 2 }],
+    });
+    expect(change.ok || change.problems[0]?.message).toContain("200,000");
+  });
+
+  it("takes what the edits hold off the call's budget", async () => {
+    const budget = createMarkdownBudget();
+    const text = convertRichTextToMarkdown(LAUNCH) ?? "";
+    const one = { find: "Munday", replace: "Monday" };
+    // Room for the text once, and for the twelve letters of one edit.
+    budget.characters = text.length + 12;
+    expect(codesOf(await editRichText(LAUNCH, [one], { budget }))).toEqual([
+      "made",
+    ]);
+    expect(budget.characters).toBe(0);
+    budget.characters = 11;
+    const refusal = await editRichText(LAUNCH, [one], { budget });
+    expect(codesOf(refusal)).toEqual(["limit"]);
+    expect(refusal.ok || refusal.problems[0]?.message).toContain(
+      "sent together"
+    );
+  });
+
   it("is refused beyond a number of edits", async () => {
     const edits = Array.from({ length: MAX_EDITS + 1 }, () => ({
       find: "a",
@@ -288,6 +320,47 @@ describe("the whole text", () => {
     const markdown = convertRichTextToMarkdown(stored) ?? "";
     const change = await replaceRichText(stored, `${markdown}\n\nc`);
     expect(childrenOf(change)[0]).toBe(stored.root.children[0]);
+  });
+
+  it("keeps each of several blocks that say the same, in their order", async () => {
+    const plain = paragraph([text("Hello")]);
+    const loud = paragraph([red("Hello")]);
+    const centred = paragraph([text("Hello")], { format: "center" });
+    const other = paragraph([text("Between")]);
+    const rewrite = async (stored: RichTextValue, markdown: string) =>
+      childrenOf(await replaceRichText(stored, markdown));
+
+    const apart = document(loud, other, plain);
+    const [first, middle, last] = await rewrite(apart, "Hello\n\nNew\n\nHello");
+    expect(first).toBe(loud);
+    expect(middle).toMatchObject({ children: [{ text: "New" }] });
+    expect(last).toBe(plain);
+
+    const together = document(plain, loud, centred);
+    const more = await rewrite(together, "Hello\n\nHello\n\nHello\n\nHello");
+    expect(more.slice(0, 3)).toEqual([plain, loud, centred]);
+    // The fourth is new: a stored block is never used twice.
+    expect(new Set(more).size).toBe(4);
+    expect(more[3]).toMatchObject({ format: "" });
+
+    // Nothing in the text says which of three alike went, so it is the last.
+    const fewer = await rewrite(together, "Hello\n\nHello");
+    expect(fewer[0]).toBe(plain);
+    expect(fewer[1]).toBe(loud);
+    // Words beside them do say it.
+    const beside = document(plain, other, loud, centred);
+    const kept = await rewrite(beside, "Between\n\nHello\n\nHello");
+    expect(kept).toEqual([other, loud, centred]);
+  });
+
+  it("an edit says which of several alike it means", async () => {
+    const stored = document(
+      paragraph([text("Hello")]),
+      paragraph([text("Between")]),
+      paragraph([red("Hello")])
+    );
+    const change = await edit(stored, "Hello\n\nBetween", "Between");
+    expect(childrenOf(change)[1]).toBe(stored.root.children[2]);
   });
 
   it("keeps a block that says the same, wherever it goes", async () => {

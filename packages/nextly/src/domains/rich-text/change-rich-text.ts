@@ -17,9 +17,12 @@ import {
   type MarkdownReading,
   readRichTextMarkdown,
 } from "../../shared/lib/rich-text-from-markdown";
-import type {
-  MarkdownBudget,
-  MarkdownProblemCode,
+import {
+  createMarkdownBudget,
+  type MarkdownBudget,
+  type MarkdownProblemCode,
+  spendCharacters,
+  tooLong,
 } from "../../shared/lib/rich-text-from-markdown-parse";
 import {
   type RichTextMarkdown,
@@ -128,7 +131,12 @@ export async function replaceRichText(
 const keptIn = ({ placeholders }: RichTextMarkdown): ReadonlySet<unknown> =>
   new Set(placeholders.map(({ node }) => node));
 
-/** The stored block behind each new one that has the same Markdown. */
+/**
+ * For each new block whose Markdown is that of a stored one, sign for sign, a
+ * stored block with that Markdown. Any of several alike will do: it lends the
+ * new one what the two are compared by, and which stored block goes where is
+ * decided afterwards, in their order and each used once (`carry-over.ts`).
+ */
 function unchangedIn(
   stored: RichTextValue,
   written: RichTextMarkdown,
@@ -143,8 +151,8 @@ function unchangedIn(
   const unchanged = new Map<RichTextNode, RichTextNode>();
   value.root.children.forEach((node, i) => {
     const place = places[i];
-    const before = place && byText.get(markdown.slice(place.start, place.end));
-    if (before) unchanged.set(node, before);
+    const alike = place && byText.get(markdown.slice(place.start, place.end));
+    if (alike) unchanged.set(node, alike);
   });
   return unchanged;
 }
@@ -168,8 +176,9 @@ interface Untouched {
 }
 
 /**
- * A stored text with some of its words replaced. Each edit is matched against
- * the text the one before it left, and either all of them are made or none.
+ * A stored text with some of its words replaced. The edits are made in their
+ * order, each on the text the one before it left, so a later one finds words
+ * that an earlier one wrote. Either all of them are made or none.
  */
 export async function editRichText(
   stored: RichTextValue | null | undefined,
@@ -185,12 +194,23 @@ export async function editRichText(
         "There is no text here yet to change a part of. Give the whole text.",
     });
   }
+  // What the edits themselves hold is spent too, so that many of them can't
+  // make more work than the texts of one call may.
+  const budget = options.budget ?? createMarkdownBudget();
+  const overspent = spendCharacters(
+    budget,
+    edits.reduce(
+      (sum, { find, replace }) => sum + find.length + replace.length,
+      0
+    )
+  );
+  if (overspent) return refused({ code: "limit", message: overspent });
   const edited = applyEdits(written, edits);
   if ("problem" in edited) return refused(edited.problem);
   const { markdown, untouched } = edited;
   const reading = await readRichTextMarkdown(markdown, {
     placeholders: written.placeholders,
-    budget: options.budget,
+    budget,
   });
   if (!reading.ok) return refused(...reading.problems);
   const places = placesOf(untouched, reading);
@@ -235,6 +255,12 @@ function applyEdits(
     const problem = findProblem(text, find, start);
     if (problem) return { problem: { ...problem, edit: index + 1 } };
     const end = start + find.length;
+    // Asked before the text is made, so that no edit makes one too long to
+    // be read.
+    const long = tooLong(text.length - find.length + replace.length);
+    if (long) {
+      return { problem: { code: "limit", message: long, edit: index + 1 } };
+    }
     text = text.slice(0, start) + replace + text.slice(end);
     // A block the edit only borders on is touched too: the two may join.
     untouched = untouched.filter(
@@ -270,14 +296,27 @@ function findProblem(
       ...(nearest ? { line: nearest.line } : {}),
     };
   }
-  if (text.indexOf(find, start + 1) === -1) return undefined;
-  let count = 0;
-  for (let at = start; at !== -1; at = text.indexOf(find, at + 1)) count += 1;
+  const count = timesIn(text, find);
+  if (count === 1) return undefined;
   return {
     line: lineAt(text, start),
     code: "find",
     message: `"${excerpt(find)}" stands in the text ${count} times. Take more of the words around the one you mean.`,
   };
+}
+
+/**
+ * How often words stand in a text, those that overlap included. It goes over
+ * the text once whatever it looks for: each place is one after the last.
+ */
+function timesIn(text: string, find: string): number {
+  let count = 0;
+  let at = text.indexOf(find);
+  while (at !== -1 && at < text.length) {
+    count += 1;
+    at = text.indexOf(find, at + 1);
+  }
+  return count;
 }
 
 const lettersOf = (text: string): string[] =>
