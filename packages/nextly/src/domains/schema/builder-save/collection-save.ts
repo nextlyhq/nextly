@@ -3637,6 +3637,7 @@ const NO_MOVES: EntityMoves = {
   down: { stops: [], first: [], last: [] },
   movedColumns: [],
   refilledColumns: [],
+  translationColumns: { added: [], dropped: [] },
 };
 
 /**

@@ -327,7 +327,10 @@ export function checkMove(
     translatedContainerRefusal(from, to, entity) ??
     valuesRefusal(from, to, entity);
   if (refusal) return refusal;
-  const languages = languagesOf(from, entity);
+  // Into or out of a container keeping its whole value for each language, the move is of that
+  // earlier storage, whichever side it is on.
+  const sides = [languagesOf(from, entity), languagesOf(to, entity)];
+  const languages = sides.includes("whole-group") ? "whole-group" : sides[0];
   return {
     ok: true,
     move: {

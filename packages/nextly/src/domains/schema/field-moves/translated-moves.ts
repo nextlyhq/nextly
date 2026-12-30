@@ -21,10 +21,17 @@
  *
  * @module domains/schema/field-moves/translated-moves
  */
+import type { FieldDefinition } from "../../../schemas/dynamic-collections";
+import { ddlType } from "../../i18n/migration/ddl-types";
+import { deriveCompanionTableSpec } from "../../i18n/migration/derive-companion-spec";
+import { fieldToLocalizedColumnSpec } from "../../i18n/migration/field-to-column-spec";
 import { quoteIdent } from "../pipeline/sql-templates/identifier-quoting";
-import type { SupportedDialect } from "../services/field-column-descriptor";
+import type {
+  ColumnOrigin,
+  SupportedDialect,
+} from "../services/field-column-descriptor";
 
-import type { StoragePlace } from "./check-move";
+import type { PlannedMove, StoragePlace } from "./check-move";
 import {
   type MoveColumn,
   type MoveJson,
@@ -300,4 +307,131 @@ function clearsOf(
     `UPDATE ${t} SET ${q(from.column)} = ${json.remove(onMain, from.keys)} WHERE ${json.hasKey(onMain, from.keys)};`,
     `UPDATE ${l} SET ${q(from.column)} = NULL WHERE ${json.isEmptyObject(inLocales, [])};`,
   ];
+}
+
+/** What a save's moves of text kept for each language need of their entity. */
+export interface TranslatedEntity {
+  slug: string;
+  table: string;
+  dialect: SupportedDialect;
+  builtBy: ColumnOrigin;
+  defaultLocale: string;
+  /** Whether its translations rows carry a status of their own (Draft/Published). */
+  status: boolean;
+}
+
+/** A save's moves of text kept for each language, as its migration file carries them. */
+export interface PlacedTranslatedMoves {
+  up: { stops: string[]; first: string[] };
+  down: { stops: string[]; first: string[] };
+  /** The translations table's columns the way up adds, for the destinations. */
+  added: string[];
+  /** The ones it drops, the sources the moves leave with no text. */
+  dropped: string[];
+}
+
+/**
+ * Every move of text kept for each language in one save, both ways, in the order a file runs them
+ * across all of them: the stops; then the translations table's columns the destinations need,
+ * each added once; every copy; every arrival stop; every clear; and the columns the sources no
+ * longer need, each dropped once. Which columns the table has before and after is its own spec's
+ * answer (`deriveCompanionTableSpec`), so the file adds and drops exactly what the definitions say,
+ * typed as that table types them.
+ */
+export function placeTranslatedMoves(
+  moves: readonly PlannedMove[],
+  fields: {
+    before: readonly FieldDefinition[];
+    after: readonly FieldDefinition[];
+  },
+  entity: TranslatedEntity
+): PlacedTranslatedMoves {
+  const columnsOf = (list: readonly FieldDefinition[]) =>
+    new Map(
+      (
+        deriveCompanionTableSpec({
+          slug: entity.slug,
+          dbName: entity.table,
+          fields: [...list],
+          dialect: entity.dialect,
+          defaultLocale: entity.defaultLocale,
+          collectionLocalized: true,
+          status: entity.status,
+          builtBy: entity.builtBy,
+        })?.columns ?? []
+      ).map(column => [column.name, column])
+    );
+  const before = columnsOf(fields.before);
+  const after = columnsOf(fields.after);
+  const tables: TranslatedMoveTables = {
+    dialect: entity.dialect,
+    main: entity.table,
+    locales: `${entity.table}_locales`,
+    defaultLocale: entity.defaultLocale,
+  };
+  const q = (name: string) => quoteIdent(name, entity.dialect);
+  const l = q(tables.locales);
+  // The columns among `named` the table has on one side and not the other.
+  const changed = (
+    from: ReadonlyMap<string, unknown>,
+    to: ReadonlyMap<string, unknown>,
+    named: readonly string[]
+  ) => [...new Set(named)].filter(name => to.has(name) && !from.has(name));
+  const places = moves.flatMap(move => [move.from.column, move.to.column]);
+  const added = changed(before, after, places);
+  const dropped = changed(after, before, places);
+  const adds = (names: readonly string[], spec: typeof before) =>
+    names.flatMap(name => {
+      const column = spec.get(name);
+      return column
+        ? [
+            `ALTER TABLE ${l} ADD COLUMN ${q(name)} ${ddlType(column, entity.dialect)};`,
+          ]
+        : [];
+    });
+  const drops = (names: readonly string[]) =>
+    names.map(name => `ALTER TABLE ${l} DROP COLUMN ${q(name)};`);
+  const way = (forth: boolean) => {
+    const each = moves.map(move =>
+      translatedMoveStatements(
+        forth ? move : { from: move.to, to: move.from },
+        tables,
+        targetOf(move.field, tables, entity.builtBy)
+      )
+    );
+    return {
+      stops: each.flatMap(statements => statements.stops),
+      first: [
+        ...(forth ? adds(added, after) : adds(dropped, before)),
+        ...each.flatMap(statements => statements.copies),
+        ...each.flatMap(statements => statements.arrivals),
+        ...each.flatMap(statements => statements.clears),
+        ...(forth ? drops(dropped) : drops(added)),
+      ],
+    };
+  };
+  return { up: way(true), down: way(false), added, dropped };
+}
+
+/**
+ * The type a moved field's text is read as: its own column in the translations table, as that
+ * table types it (a MySQL VARCHAR there bounds what a value out of a group may hold).
+ */
+function targetOf(
+  field: FieldDefinition,
+  tables: TranslatedMoveTables,
+  builtBy: ColumnOrigin
+): MoveColumn {
+  const column = fieldToLocalizedColumnSpec(field, tables.dialect, builtBy);
+  const kind = column?.kind ?? "text";
+  return {
+    table: tables.locales,
+    dialect: tables.dialect,
+    kind,
+    columnType: column
+      ? ddlType(column, tables.dialect)
+      : ddlType({ name: "", kind: "text" }, tables.dialect),
+    ...(column?.precision !== undefined ? { precision: column.precision } : {}),
+    ...(column?.scale !== undefined ? { scale: column.scale } : {}),
+  };
 }

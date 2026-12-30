@@ -51,6 +51,7 @@ import {
   repeatedValuesStop,
   type MoveColumn,
 } from "./move-statements";
+import { placeTranslatedMoves } from "./translated-moves";
 
 /**
  * Statements for one direction of a migration file: each move's stops, which lead the file ahead of
@@ -70,6 +71,11 @@ const nothingPlaced = (): Placed => ({ stops: [], first: [], last: [] });
 export interface EntityMoves {
   up: Placed;
   down: Placed;
+  /**
+   * The translations table's columns the save's moves of text kept for each language add and drop
+   * on the way up (`placeTranslatedMoves`): the file's own, so nothing else adds or drops them again.
+   */
+  translationColumns: { added: string[]; dropped: string[] };
   /** Each column the save drops because its field moved into a group, and the group it went to. */
   movedColumns: { table: string; column: string; into: string }[];
   /**
@@ -548,11 +554,18 @@ function columnHeldByOtherKind(
 }
 
 /**
- * Refuses a move whose values are kept for each language: this save's statements carry one value
- * for every language, so such a move waits for the saves that move each language's row.
+ * Refuses a move whose values are kept for each language that this save cannot carry: one inside a
+ * container carrying its own `localized` flag, which keeps its whole value for each language
+ * (`whole-group`, the earlier storage), always; and one whose text the translations table keeps
+ * (`per-language`) where the road passes no translations to run its statements in.
  */
-function refusePerLanguage(request: FieldMoveRequest, move: PlannedMove): void {
-  if (!move.perLanguage) return;
+function refusePerLanguage(
+  request: FieldMoveRequest,
+  move: PlannedMove,
+  translations: boolean
+): void {
+  if (move.languages === "shared") return;
+  if (move.languages === "per-language" && translations) return;
   throw refused(
     request,
     `${request.from.at(-1) ?? "This field"}'s values are kept for each language, and moving it with them is not available yet for this kind of entity.`
@@ -720,6 +733,12 @@ export function planEntityMoves(given: {
    * (`checkMove`). Absent, the refusal names the field group alone.
    */
   fieldGroupUsers?: MoveEntity["fieldGroupUsers"];
+  /**
+   * The entity's translations, which a move of text kept for each language runs in: its slug, its
+   * default language and whether its translations rows carry a status. Absent, such a move is
+   * refused, as it waits for a road that passes them.
+   */
+  translations?: { slug: string; defaultLocale: string; status: boolean };
 }): EntityMoves {
   const args = asStoredByRow(given);
   const result: EntityMoves = {
@@ -727,6 +746,7 @@ export function planEntityMoves(given: {
     down: nothingPlaced(),
     movedColumns: [],
     refilledColumns: [],
+    translationColumns: { added: [], dropped: [] },
   };
   const columns = {
     before: rowColumns(args.before),
@@ -741,8 +761,14 @@ export function planEntityMoves(given: {
   refuseOverlapping(moves);
   refuseSameNames(moves);
   refuseUnpairedNames({ ...args, moves }, args.renames ?? []);
+  // The moves of text kept for each language, placed together once every move is checked.
+  const perLanguage: PlannedMove[] = [];
   for (const request of moves) {
     const move = checkedMove(request, args, columns, system);
+    if (move.languages === "per-language") {
+      perLanguage.push(move);
+      continue;
+    }
     // A field moving between places on one level (a group with no name) keeps its column, and
     // one whose group only changes its spelling (`seoMeta` to `seo_meta`) keeps its column and
     // key: a copy onto itself, then the clear of the place it left, would delete every value.
@@ -765,6 +791,26 @@ export function planEntityMoves(given: {
       result[way].last.push(...statements[way].last);
     }
     recordColumns(result, move, request, target);
+  }
+  if (perLanguage.length > 0 && args.translations !== undefined) {
+    const placedHere = placeTranslatedMoves(
+      perLanguage,
+      { before: args.before, after: args.after },
+      {
+        ...args.translations,
+        table: args.table,
+        dialect: args.dialect,
+        builtBy: args.builtBy ?? "collection",
+      }
+    );
+    for (const way of ["up", "down"] as const) {
+      result[way].stops.push(...placedHere[way].stops);
+      result[way].first.push(...placedHere[way].first);
+    }
+    result.translationColumns = {
+      added: placedHere.added,
+      dropped: placedHere.dropped,
+    };
   }
   return result;
 }
@@ -809,7 +855,7 @@ function checkedMove(
   });
   if (!checked.ok) throw refused(request, checked.message);
   const { move } = checked;
-  refusePerLanguage(request, move);
+  refusePerLanguage(request, move, args.translations !== undefined);
   refuseHoldersNotGroups(request, move, args);
   refuseRenamedColumns(request, move, args.renames ?? []);
   refuseMadeRequired(request, move, args.before);

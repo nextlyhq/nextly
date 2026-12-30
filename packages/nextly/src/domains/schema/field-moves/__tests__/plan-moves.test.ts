@@ -466,6 +466,86 @@ describe("planEntityMoves", () => {
     );
   });
 
+  describe("a move of text kept for each language", () => {
+    const translations = { slug: "posts", defaultLocale: "en", status: false };
+    const locales = '"dc_posts_locales"';
+
+    // The group already keeps text in each language, so its translations column is there: the
+    // file copies each language's text into it, then drops the column the field left. Broken, the
+    // text moves on the entity's own table, where it never was.
+    it("moves the text into a group's translations column, then drops the column it left", () => {
+      const planned = planEntityMoves({
+        ...base,
+        localized: true,
+        translations,
+        before: [text("subtitle"), group("meta", [text("tag")])],
+        after: [group("meta", [text("tag"), text("subtitle")])],
+        moves: [{ from: ["subtitle"], to: ["meta", "subtitle"] }],
+      });
+      expect(planned.translationColumns).toEqual({
+        added: [],
+        dropped: ["subtitle"],
+      });
+      expect(
+        planned.up.first.some(statement =>
+          statement.startsWith(`UPDATE ${locales} SET "meta"`)
+        )
+      ).toBe(true);
+      expect(planned.up.first.at(-1)).toBe(
+        `ALTER TABLE ${locales} DROP COLUMN "subtitle";`
+      );
+      // And back: the column added again before the text returns to it.
+      expect(planned.down.first[0]).toMatch(
+        new RegExp(`^ALTER TABLE ${locales} ADD COLUMN "subtitle" `)
+      );
+      // Nothing of it on the entity's own table's columns.
+      expect(planned.movedColumns).toEqual([]);
+    });
+
+    it("adds the translations column of a group that keeps no text before the move", () => {
+      const number = (name: string) =>
+        ({ name, label: name, type: "number" }) as FieldDefinition;
+      const planned = planEntityMoves({
+        ...base,
+        localized: true,
+        translations,
+        before: [text("subtitle"), group("meta", [number("rank")])],
+        after: [group("meta", [number("rank"), text("subtitle")])],
+        moves: [{ from: ["subtitle"], to: ["meta", "subtitle"] }],
+      });
+      expect(planned.translationColumns).toEqual({
+        added: ["meta"],
+        dropped: ["subtitle"],
+      });
+      expect(planned.up.first[0]).toMatch(
+        new RegExp(`^ALTER TABLE ${locales} ADD COLUMN "meta" `)
+      );
+    });
+
+    it("refuses it where the road passes no translations to run it in", () => {
+      expect(() =>
+        planEntityMoves({
+          ...base,
+          localized: true,
+          before: [text("subtitle"), group("meta", [text("tag")])],
+          after: [group("meta", [text("tag"), text("subtitle")])],
+          moves: [{ from: ["subtitle"], to: ["meta", "subtitle"] }],
+        })
+      ).toThrow(
+        expect.objectContaining({
+          publicData: {
+            errors: [
+              expect.objectContaining({
+                code: "FIELD_MOVE_REFUSED",
+                message: expect.stringContaining("kept for each language"),
+              }),
+            ],
+          },
+        })
+      );
+    });
+  });
+
   it("refuses two moved fields of one name, whose places a swap could exchange", () => {
     expect(() =>
       planEntityMoves({
@@ -1006,6 +1086,7 @@ describe("planEntityMoves", () => {
       down: { stops: [], first: [], last: [] },
       movedColumns: [],
       refilledColumns: [],
+      translationColumns: { added: [], dropped: [] },
     });
   });
 });
