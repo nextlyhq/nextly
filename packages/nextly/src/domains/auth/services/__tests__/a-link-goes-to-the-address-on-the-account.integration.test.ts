@@ -29,11 +29,15 @@ const SAME = {
   "in capitals": "ANN.HOLDER@Example.COM",
   "with spaces round it": `  ${HELD} `,
 };
-/** Addresses that are not the one the account holds. */
+/** Addresses that are not the one the account holds, however alike they look. */
 const OTHER = {
   "another name": "bob.holder@example.com",
   "another domain": "ann.holder@example.org",
   "part of it": "ann.holder@example.co",
+  "an accent in the domain": "ann.holder@exámple.com",
+  "an accent before the @": "ánn.holder@example.com",
+  "a full-width letter": "ann.holder@ｅxample.com",
+  "a character with no width": "ann.holder@exam\u200bple.com",
 };
 
 let t: TestNextly;
