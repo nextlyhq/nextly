@@ -13,7 +13,12 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { defineCollection, text } from "../../../../config";
 import type { appMigrationInputs } from "../../migrate-create/app-migration-inputs";
 import { BLANK_FILE_LINE, blankLineHeader } from "../history-line";
-import { nothingUnwritten, unwrittenChangesOf } from "../unwritten-changes";
+import {
+  differencesFromNewestSnapshot,
+  nothingUnwritten,
+  unwrittenChangesOf,
+  unwrittenChangeLines,
+} from "../unwritten-changes";
 
 let dir: string;
 let migrationsDir: string;
@@ -99,5 +104,29 @@ describe("unwrittenChangesOf while the history is unverifiable", () => {
     expect(changes.unverifiable).toBeUndefined();
     expect(changes.tables.length).toBeGreaterThan(0);
     expect(nothingUnwritten(changes)).toBe(false);
+  });
+});
+
+describe("differencesFromNewestSnapshot while the history is unverifiable", () => {
+  it("lists what the configuration holds beyond the newest snapshot, as the comparison would", async () => {
+    // The control: before the hand-written migration, both read the same changes.
+    const verifiable = await unwrittenChangesOf(asked());
+    expect(
+      unwrittenChangeLines(await differencesFromNewestSnapshot(asked()))
+    ).toEqual(unwrittenChangeLines(verifiable));
+
+    handWritten(
+      "20261130_101500_000_add_posts",
+      `CREATE TABLE "dc_uv_posts" ("id" text PRIMARY KEY, "title" text, "slug" text);`
+    );
+    const differences = await differencesFromNewestSnapshot(asked());
+
+    // The table the hand-written migration may make, which the judgement withholds.
+    expect(differences.unverifiable).toBeUndefined();
+    expect(unwrittenChangeLines(differences)).toEqual(
+      unwrittenChangeLines(verifiable)
+    );
+    expect(differences.tables.length).toBeGreaterThan(0);
+    expect((await unwrittenChangesOf(asked())).tables).toEqual([]);
   });
 });

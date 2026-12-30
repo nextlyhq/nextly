@@ -538,15 +538,9 @@ export type UnwrittenChangesArgs = Pick<
   comparePermissions?: boolean;
 };
 
-/**
- * The declared schema, compiled as `migrate:create` compiles it, compared with
- * the newest snapshot in the folder. A declaration `migrate:create` would
- * refuse is thrown, as it throws it.
- */
-export async function unwrittenChangesOf(
-  args: UnwrittenChangesArgs
-): Promise<UnwrittenChanges> {
-  const inputs = await appMigrationInputs({
+/** What the declared schema is compiled from, as `migrate:create` compiles it. */
+function inputsOf(args: UnwrittenChangesArgs) {
+  return appMigrationInputs({
     config: args.config,
     ...(args.deferredExtends === undefined
       ? {}
@@ -566,12 +560,17 @@ export async function unwrittenChangesOf(
       ? {}
       : { entityProvenance: args.entityProvenance }),
   });
-  const entities: DeclaredEntities = {
-    collections: inputs.collections,
-    singles: inputs.singles,
-    components: inputs.components,
-  };
-  const latest = inputs.latest;
+}
+
+/**
+ * The declared schema, compiled as `migrate:create` compiles it, compared with
+ * the newest snapshot in the folder. A declaration `migrate:create` would
+ * refuse is thrown, as it throws it.
+ */
+export async function unwrittenChangesOf(
+  args: UnwrittenChangesArgs
+): Promise<UnwrittenChanges> {
+  const inputs = await inputsOf(args);
   // While a hand-written migration changes the schema with no snapshot accounting for it, what
   // the configuration holds beyond the newest snapshot may be what that migration makes, so
   // nothing is listed as pending: `migrate:check` and `migrate:create` name the migration, and
@@ -586,10 +585,35 @@ export async function unwrittenChangesOf(
       beside: [],
       settings: [],
       permissions: [],
-      noSnapshot: latest === null,
+      noSnapshot: inputs.latest === null,
       unverifiable,
     };
   }
+  return compareInputs(args, inputs);
+}
+
+/**
+ * The declared schema compared with the newest snapshot, as {@link unwrittenChangesOf} compares
+ * them, without judging whether a hand-written migration makes the history unverifiable:
+ * `nextly migrations snapshot` lists these differences to ask whether those migrations make them.
+ */
+export async function differencesFromNewestSnapshot(
+  args: UnwrittenChangesArgs
+): Promise<UnwrittenChanges> {
+  return compareInputs(args, await inputsOf(args));
+}
+
+/** The one comparison both read: the declared schema, from `inputs`, with the newest snapshot. */
+async function compareInputs(
+  args: UnwrittenChangesArgs,
+  inputs: Awaited<ReturnType<typeof inputsOf>>
+): Promise<UnwrittenChanges> {
+  const entities: DeclaredEntities = {
+    collections: inputs.collections,
+    singles: inputs.singles,
+    components: inputs.components,
+  };
+  const latest = inputs.latest;
   // A template's older-format snapshot is read as the tables its listed
   // entities were made with (`template-start.ts`), so a collection, a Single
   // or a top-level field added or removed since is a table difference like
