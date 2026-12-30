@@ -54,7 +54,7 @@ const isIndex = (step: string | undefined): step is string =>
 
 /** `steps` after what they stand in, as a path is written: `.props.items[2]`. */
 const written = (steps: readonly string[]): string =>
-  steps.map(step => (isIndex(step) ? `[${step}]` : `.${step}`)).join("");
+  steps.map(step => (/^\d+$/.test(step) ? `[${step}]` : `.${step}`)).join("");
 
 /** The place a JSON pointer into the page names (`/nodes/0/slots/children/1/props/text`). */
 function placeAt(pointer: string, document: BlockDocument): Place {

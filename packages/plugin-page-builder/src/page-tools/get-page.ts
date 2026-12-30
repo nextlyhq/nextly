@@ -56,9 +56,7 @@ function shownSettings({
   settings,
 }: BlockDocument): Pick<PageOutput, "settings"> {
   const { customCss: _css, code: _code, ...shown } = settings ?? {};
-  return Object.keys(shown).length === 0
-    ? {}
-    : { settings: shown as Record<string, unknown> };
+  return Object.keys(shown).length === 0 ? {} : { settings: shown };
 }
 
 const noSuchBlock = (): NextlyError =>

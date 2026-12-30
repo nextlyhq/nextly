@@ -190,7 +190,12 @@ function wholeBlock(
     const block = typeof id === "string" ? id : null;
     const tell = (name: string, code: string, message: string) =>
       problems.push(
-        problemOf(block, `blocks[${String(id)}].${name}`, code, message)
+        problemOf(
+          block,
+          `blocks[${block ?? JSON.stringify(id)}].${name}`,
+          code,
+          message
+        )
       );
     const props = value.props ?? {};
     const cut =
@@ -287,7 +292,7 @@ function wholePage(
     nodes,
     ...(settings === undefined || Object.keys(settings).length === 0
       ? {}
-      : { settings: settings as BlockDocument["settings"] }),
+      : { settings }),
   };
   const after = byId(nodes);
   problems.push(...goneUnsaid(before, after, new Set(removeBlocks)));
