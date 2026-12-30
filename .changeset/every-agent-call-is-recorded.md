@@ -29,10 +29,10 @@
 "@nextlyhq/module-specifiers": patch
 ---
 
-Every tool call an agent makes at a site's MCP endpoint is recorded in the activity log, reads and refused calls included: the person or key it was made for, the AI app and its connection where there is one, the tool, the names of the inputs it sent, the collection and entry it named, how it ended and the request ID the caller was given. A record never holds what an input held, and an input the tool doesn't have is only counted. What a call read is kept for 30 days, what it changed as long as any change. Requests without a valid credential leave no record.
+Tool calls at a site's MCP endpoint are recorded in the activity log, reads and refused calls as well as changes: the person or key a call was made for, the AI app and its connection where there is one, the tool, the names of the inputs it sent, the collection and entry it named, how it ended and the request ID its answer carries as `x-request-id`. A record never holds what an input held, and an input the tool doesn't have is only counted. It names an entry, or its collection, only to a person who may read it. A record of a read is kept for 30 days, one of a change as long as any change.
 
 With sign-in for AI apps, the Activity log's Agents filter narrows to one AI app or to one connection. A record's details link the entry the call was about, and the dashboard's Team activity card leaves out what agents read.
 
-Each answer of the endpoint carries its request ID as `x-request-id`, and a call that names a trace goes on in the site's own OpenTelemetry traces.
+Where a site registers an OpenTelemetry tracer, a call to a tool is a span named for the tool, in the caller's own trace where the call names one.
 
 For plugins, both `@experimental`: a route that serves tools to agents records their calls with `ctx.recordToolCall`, and `ctx.auth.aiAppPasses.credentialIds` answers the ids a plugin's connections go by in the activity log.

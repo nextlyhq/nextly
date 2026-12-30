@@ -92,7 +92,7 @@ import {
   type RowActor,
   type SecurityActorColumns,
 } from "./actor-kinds";
-import { ATTRIBUTION_DOORS } from "./attribution";
+import { ATTRIBUTION_DOORS, storedName } from "./attribution";
 import {
   activityRowFacts,
   activityRowFactsAt,
@@ -104,6 +104,7 @@ import {
 import {
   publishedPluginAuditFilters,
   type PluginAuditFilterChoice,
+  type PublishedPluginAuditFilter,
 } from "./plugin-audit-filters";
 import { publishedPluginAuditKindReadings } from "./plugin-audit-kinds";
 import { principalMark } from "./principal-mark";
@@ -1674,6 +1675,22 @@ async function listChoicesOf(
   return { people, keys, roles };
 }
 
+/**
+ * A plugin's choices, as rows store them: an agent's name in the one spelling
+ * kept, and none for a name no row keeps (one too long, or one that holds a
+ * credential), whose rows name the agent another way.
+ */
+function storedChoices(
+  column: PublishedPluginAuditFilter["column"],
+  choices: readonly PluginAuditFilterChoice[]
+): PluginAuditFilterChoice[] {
+  if (column !== "agentName") return [...choices];
+  return choices.flatMap(choice => {
+    const value = storedName(choice.value);
+    return value === undefined ? [] : [{ ...choice, value }];
+  });
+}
+
 /** The agent filter's choices: its doors, agents and the plugins' filters. */
 async function agentFilterChoicesOf(
   adapter: DrizzleAdapter,
@@ -1696,7 +1713,12 @@ async function agentFilterChoicesOf(
       parameter: filter.parameter,
       label: filter.label,
       ...(filter.choices
-        ? { choices: [...(await filter.choices({ userId, owner }))] }
+        ? {
+            choices: storedChoices(
+              filter.column,
+              await filter.choices({ userId, owner })
+            ),
+          }
         : {}),
     }))
   );

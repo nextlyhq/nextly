@@ -826,6 +826,7 @@ const RUN_OUTCOME_WORDS: Readonly<Record<string, string>> = {
   "out-of-date": "out of date",
   held: "held for approval",
   failed: "failed",
+  unknown: "may have finished",
 };
 
 /** Why a run was refused, by its stored code, in a word or two. */
@@ -838,12 +839,25 @@ const REFUSAL_WORDS: Readonly<Record<string, string>> = {
   INVALID_INPUT: "invalid input",
 };
 
+/** Why a tool call was refused, in the same words, by the codes a tool answers with. */
+const CALL_REFUSAL_WORDS: Readonly<Record<string, string>> = {
+  FORBIDDEN: "forbidden",
+  AUTH_REQUIRED: "no longer signed in",
+  NOT_FOUND: "not found",
+  VALIDATION_ERROR: "invalid input",
+  RATE_LIMITED: "limit reached",
+};
+
+/** What the row of an agent's tool call is filed under, with the operations' runs. */
+const TOOL_CALLS = "operation-runs";
+
 /**
  * ": done", ": refused (forbidden)", ": held for approval": how a run ended,
  * and for a refusal why, where the row says and the reason has words here.
  */
 function runOutcomeTail(
-  facts: Record<string, unknown> | undefined
+  facts: Record<string, unknown> | undefined,
+  refusals: Readonly<Record<string, string>> = REFUSAL_WORDS
 ): string | undefined {
   const outcome = textFact(facts, "outcome");
   if (outcome === undefined || !Object.hasOwn(RUN_OUTCOME_WORDS, outcome)) {
@@ -853,8 +867,8 @@ function runOutcomeTail(
   const why =
     outcome === "refused" &&
     reason !== undefined &&
-    Object.hasOwn(REFUSAL_WORDS, reason)
-      ? ` (${REFUSAL_WORDS[reason]})`
+    Object.hasOwn(refusals, reason)
+      ? ` (${refusals[reason]})`
       : "";
   return `: ${RUN_OUTCOME_WORDS[outcome]}${why}`;
 }
@@ -869,6 +883,29 @@ function operationRunSentence(item: ActivityLogItem): Sentence {
   return name
     ? phrase("ran", name, runOutcomeTail(item.facts))
     : phrase("ran an operation", undefined, runOutcomeTail(item.facts));
+}
+
+/**
+ * An agent's call of one of the site's tools, a read or a change: "called
+ * get_review_state: done", "called submit_for_review: refused (forbidden)",
+ * "called submit_for_review: may have finished". Always how it ended, so a
+ * refused read never reads as one that was made. A row that names no tool is of
+ * a call to one the site hasn't got; it is told by the request it kept.
+ * Undefined for any other row.
+ */
+function toolCallSentence(item: ActivityLogItem): Sentence | undefined {
+  const { facts, target } = item;
+  if (target?.kind !== "settings" || target.slug !== TOOL_CALLS) {
+    return undefined;
+  }
+  const tool = textFact(facts, "tool");
+  const tail = runOutcomeTail(facts, CALL_REFUSAL_WORDS);
+  if (tool !== undefined) {
+    return phrase("called", live(tool, false, undefined), tail);
+  }
+  return textFact(facts, "requestId") === undefined
+    ? undefined
+    : phrase("called a tool the site doesn’t have", undefined, tail);
 }
 
 /**
@@ -1299,13 +1336,14 @@ export function sentenceOf(
 ): Sentence {
   const target = sentenceTarget(item, names);
   const found =
-    item.record === "security"
+    toolCallSentence(item) ??
+    (item.record === "security"
       ? securitySentence(item, target, names)
       : item.kind.id === "agent-read"
         ? phrase("read entries in", target)
         : item.kind.id === "collection" || item.kind.id === "single"
           ? contentSentence(item, target)
-          : settingsSentence(item, target, names);
+          : settingsSentence(item, target, names));
   return found ?? { kind: "label", label: item.kind.label };
 }
 

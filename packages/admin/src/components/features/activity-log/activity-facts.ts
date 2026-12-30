@@ -49,6 +49,7 @@ const RUN_NAMES: Readonly<Record<string, string>> = {
 const OUTCOMES: Readonly<Record<string, { text: string; tone: FactTone }>> = {
   done: { text: "Done", tone: "success" },
   refused: { text: "Refused", tone: "warning" },
+  unknown: { text: "May have finished", tone: "warning" },
   finished: { text: "Finished", tone: "success" },
   failed: { text: "Failed", tone: "danger" },
   stopped: { text: "Stopped", tone: "warning" },

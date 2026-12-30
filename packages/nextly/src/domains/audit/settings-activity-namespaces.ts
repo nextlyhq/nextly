@@ -259,7 +259,7 @@ export const SETTINGS_ACTIVITY_KINDS = {
   // and refusals included (`operations/run/tool-call`): the `tool`, how it
   // ended, its level and code, the names of the `inputs` it was sent that the
   // tool declares and how many `otherInputs` came with them, the document it
-  // named as `member`, which holds the row to that document's read rule, the
+  // named as `member`, shown only as far as a reader may read it, the
   // `requestId` the caller was given, how long it took, how many `calls` the
   // row stands for where a request was refused whole, and the checked
   // `address` of the app. Never what an input held.

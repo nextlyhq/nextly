@@ -75,16 +75,27 @@ export const MOST_REQUESTS_A_MINUTE = 1200;
 /** The rule those are counted under. */
 const REQUESTS = "endpoint-requests";
 
+/**
+ * The rule the records of refused requests are counted under: one a minute for
+ * each credential and tool. A refused request takes nothing from what a caller
+ * may ask, so without it a caller past a limit would have no end of records.
+ */
+const RECORDED_REFUSALS = "endpoint-refusals-recorded";
+
 const aMinute = (max: number): LimitRule => ({
   type: "window",
   windows: [{ max, perMs: MINUTE }],
 });
 
 /** The rules, as `contributes.limits` declares them. */
-export const CALL_LIMIT_RULES: Record<Rule | typeof REQUESTS, LimitRule> = {
+export const CALL_LIMIT_RULES: Record<
+  Rule | typeof REQUESTS | typeof RECORDED_REFUSALS,
+  LimitRule
+> = {
   "endpoint-reads": aMinute(MOST_A_MINUTE),
   "endpoint-changes": aMinute(MOST_A_MINUTE),
   [REQUESTS]: aMinute(MOST_REQUESTS_A_MINUTE),
+  [RECORDED_REFUSALS]: aMinute(1),
 };
 
 /** What counting takes from the request's context: who is asking, and the limiter. */
@@ -110,6 +121,8 @@ export interface SentCall {
   /** The name it calls, or null where that is no text. */
   readonly name: string | null;
   readonly input: unknown;
+  /** The call's own `_meta`. */
+  readonly meta: unknown;
 }
 
 /** The tool calls in a JSON-RPC body, in their order: what counts, and what is recorded. */
@@ -127,9 +140,14 @@ export function callsIn(body: unknown): SentCall[] {
     const sent: Record<string, unknown> = isRecord(message.params)
       ? message.params
       : {};
-    const { name, arguments: input } = sent;
+    const { name, arguments: input, _meta: meta } = sent;
     return [
-      { id: message.id, name: typeof name === "string" ? name : null, input },
+      {
+        id: message.id,
+        name: typeof name === "string" ? name : null,
+        input,
+        meta,
+      },
     ];
   });
 }
@@ -260,4 +278,33 @@ export async function refusalOfCalls(
   return outcome.status === "refused"
     ? limitReached(outcome.refusedBy, outcome.retryAfterMs, requestId)
     : countUnavailable(requestId);
+}
+
+/**
+ * Those of `tools` whose refusal is to be recorded for this caller: the first of
+ * each in a minute. None while the limiter can't say, since a record nobody
+ * counted has no bound. `null` stands for every name that is no tool.
+ */
+export async function refusalsToRecord(
+  tools: readonly (string | null)[],
+  caller: CountedCaller
+): Promise<ReadonlySet<string | null>> {
+  if (tools.length === 0 || caller.limits === undefined) return new Set();
+  const who = countedAs(caller);
+  try {
+    const outcome = await caller.limits.reserve(
+      // Not enforced, so one tool told already keeps none of the others back.
+      tools.map(tool => ({
+        rule: RECORDED_REFUSALS,
+        key: `${who}:${tool ?? ""}`,
+        enforce: false,
+      }))
+    );
+    if (outcome.status !== "admitted") return new Set();
+    const { entries } = outcome.reservation;
+    return new Set(tools.filter((_, at) => entries[at]?.counted === true));
+  } catch {
+    // The request is refused already, whatever becomes of its record.
+    return new Set();
+  }
 }

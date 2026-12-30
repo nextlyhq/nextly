@@ -340,6 +340,23 @@ type RowNeed =
       readonly kind: "areaDocument";
       readonly area: string;
       readonly ref: DocumentRef | null;
+    }
+  /**
+   * The read of this settings area, for the row of an agent's tool call, which
+   * names the document it was about only as far as its reader may read it:
+   * the entry (`ref`) where they may read it, else its collection or Single
+   * (`slug`, `expected`) where they may read that, else nothing. The row
+   * itself is never left out, so it never says that something is there: an
+   * entry the reader may not read, one that isn't there and a collection the
+   * site hasn't got all read alike.
+   */
+  | {
+      readonly kind: "areaCall";
+      readonly area: string;
+      readonly slug: string;
+      readonly expected: "collection" | "single";
+      readonly locale: null;
+      readonly ref: DocumentRef | null;
     };
 
 /**
@@ -644,13 +661,28 @@ function installLevelNeed(
  * read rule of the document it names where it names one (a release's
  * member, by its declared `member` fact). A document that can no longer
  * be judged (its collection removed, its language gone) leaves the row an
- * owner's.
+ * owner's. An agent's tool call is shown to every reader of the area, with as
+ * much of its document as they may read.
  */
 function areaNeed(
   area: string,
   row: Record<string, unknown>,
   documents: DocumentVisibilityScope
 ): RowNeed {
+  const called = calledMemberOf(row);
+  if (called !== undefined) {
+    const ref = areaDocumentOf(row);
+    return {
+      kind: "areaCall",
+      area,
+      ...called,
+      locale: null,
+      ref:
+        ref !== undefined && documentNeed(ref, documents).kind === "document"
+          ? ref
+          : null,
+    };
+  }
   const named = settingsRowDocumentNeed(row, documents);
   switch (named.kind) {
     case "none":
@@ -700,6 +732,37 @@ export function settingsRowAsShown<T extends Record<string, unknown>>(
   return verdict.owner ? withoutMemberEntry(row) : undefined;
 }
 
+/** `row` with nothing of the document its `member` fact names. */
+function withoutMember<T extends Record<string, unknown>>(row: T): T {
+  const metadata = activityMetadataOf(row.metadata);
+  if (!metadata) return row;
+  const { member: _member, ...kept } = metadata;
+  return { ...row, metadata: storedAs(row.metadata, kept) };
+}
+
+/**
+ * What the row of an agent's tool call names as its document, by its `tool` and
+ * `member` facts: a collection or a Single, with the entry or without.
+ * `undefined` for any other row, and for a call that names none.
+ */
+function calledMemberOf(
+  row: Record<string, unknown>
+): { slug: string; expected: "collection" | "single" } | undefined {
+  const metadata = activityMetadataOf(row.metadata);
+  const named = metadata?.member;
+  if (
+    textOf(metadata?.tool) === undefined ||
+    named === null ||
+    typeof named !== "object"
+  ) {
+    return undefined;
+  }
+  const { scopeKind, scopeSlug } = named as Record<string, unknown>;
+  const slug = textOf(scopeSlug);
+  if (scopeKind !== "collection" && scopeKind !== "single") return undefined;
+  return slug === undefined ? undefined : { slug, expected: scopeKind };
+}
+
 /** `row` with its `member` fact's document id taken out; the rest kept. */
 function withoutMemberEntry<T extends Record<string, unknown>>(row: T): T {
   const metadata = activityMetadataOf(row.metadata);
@@ -720,7 +783,12 @@ export function settingsRowDocumentNeed(
   documents: DocumentVisibilityScope
 ): SettingsRowDocumentNeed {
   const ref = areaDocumentOf(row);
-  if (ref === undefined) return { kind: "none" };
+  if (ref === undefined) {
+    // An agent's call names a collection or a Single alone where it named no
+    // entry that is there. The dashboard's feed leaves such rows out; were one
+    // to reach it, only an owner is shown it.
+    return { kind: calledMemberOf(row) === undefined ? "none" : "unjudgeable" };
+  }
   return documentNeed(ref, documents).kind === "document"
     ? { kind: "document", ref }
     : { kind: "unjudgeable" };
@@ -1039,6 +1107,14 @@ async function contentVerdicts<T extends ActivityLogRow>(
     if (need.kind === "entity") {
       asked.push({ slug: need.slug, locale: need.locale });
     }
+    // Both asked for a reader of the area alone: anyone else has no such row.
+    if (
+      need.kind === "areaCall" &&
+      (viewer.owner || viewer.areas.has(need.area))
+    ) {
+      asked.push({ slug: need.slug, locale: need.locale });
+      if (need.ref !== null) areaDocumentRows.push({ entry, ref: need.ref });
+    }
     // Asked for an owner too: an owner is shown a refused document's row
     // without its id, so the verdict is needed whoever reads.
     if (
@@ -1309,7 +1385,7 @@ function refusedContent<T extends ActivityLogRow>(
  * collection and a Single of one name share, so it is the same either way.
  */
 function rulesJudgeAnotherKind(
-  need: Extract<RowNeed, { kind: "entity" }>
+  need: Pick<Extract<RowNeed, { kind: "entity" }>, "slug" | "expected">
 ): boolean {
   const target = getRBACService()?.getRegisteredTarget(need.slug);
   return target !== undefined && target.kind !== need.expected;
@@ -1361,6 +1437,41 @@ function shownForAreaDocument<T extends ActivityLogRow>(
   return row === undefined ? [] : [{ ...entry, row }];
 }
 
+/**
+ * An agent's tool call as `viewer` is shown it: to every reader of the area,
+ * naming the entry it was about where they may read that, else its collection or
+ * Single where they may read that, else neither. An owner is shown the
+ * collection or Single whatever its rule, as they are of any record about one.
+ * A check that could not be answered shows less, never more.
+ */
+function shownForCall<T extends ActivityLogRow>(
+  entry: T,
+  need: Extract<RowNeed, { kind: "areaCall" }>,
+  viewer: ResolvedViewer,
+  content: ContentVerdicts<T>
+): T[] {
+  if (!viewer.owner && !viewer.areas.has(need.area)) return [];
+  if (
+    need.ref !== null &&
+    !documentCheckFailed(need.ref, content) &&
+    content.shown.has(entry)
+  ) {
+    return [entry];
+  }
+  const namesIt =
+    viewer.owner ||
+    (viewer.documents.kinds.get(need.slug) === need.expected &&
+      !rulesJudgeAnotherKind(need) &&
+      !content.failed.has(need.slug) &&
+      content.entities.has(verdictKey(need.slug, need.locale)));
+  return [
+    {
+      ...entry,
+      row: namesIt ? withoutMemberEntry(entry.row) : withoutMember(entry.row),
+    },
+  ];
+}
+
 /** `entry` as `viewer` is shown it, or nothing. */
 function shownAs<T extends ActivityLogRow>(
   { entry, need }: Judged<T>,
@@ -1380,6 +1491,8 @@ function shownAs<T extends ActivityLogRow>(
         : refusedContent(entry, need.ref.slug, content);
     case "areaDocument":
       return shownForAreaDocument(entry, need, viewer, content);
+    case "areaCall":
+      return shownForCall(entry, need, viewer, content);
     default:
       return meetsWithoutContent(need, viewer) ? [entry] : [];
   }
@@ -1489,7 +1602,7 @@ function withheldBy<T extends ActivityLogRow>(
   content: ContentVerdicts<T>
 ): WithheldRows[] {
   const slug =
-    need.kind === "entity"
+    need.kind === "entity" || need.kind === "areaCall"
       ? need.slug
       : need.kind === "document" || need.kind === "areaDocument"
         ? need.ref?.slug
@@ -1498,7 +1611,9 @@ function withheldBy<T extends ActivityLogRow>(
   const codes = [
     content.unanswered.get(slug),
     content.failed.has(slug) ? "RULE_COULD_NOT_RUN" : undefined,
-    (need.kind === "document" || need.kind === "areaDocument") &&
+    (need.kind === "document" ||
+      need.kind === "areaDocument" ||
+      need.kind === "areaCall") &&
     need.ref !== null
       ? content.documentsFailed.get(groupKeyOf(need.ref))
       : undefined,

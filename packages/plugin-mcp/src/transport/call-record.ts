@@ -15,13 +15,14 @@
  *   is no such tool or its input isn't the tool's, is recorded as it is
  *   answered: {@link recordingCalls} stands around the library's own handler.
  * - A call of a request the limits have no room for is recorded before the
- *   request is answered, and none of it runs.
+ *   request is answered, and none of it runs. Such a request takes nothing from
+ *   what its caller may ask, so there is no end to how many can come: the first
+ *   of a minute is recorded for each credential and tool, and no other.
  * - A call the library refuses before that handler is recorded once the answer
- *   ends, or at once where the whole request was refused.
+ *   ends or its reader has gone, or at once where the whole request was refused.
  *
  * The last two are told by tool: one row for each tool the request called, with
- * how many calls it stands for, since one request can hold thousands of calls
- * that cost nothing to refuse.
+ * how many of its calls it stands for.
  *
  * A request core refuses for its credential never gets here, so nobody without
  * one can fill the log. Nor is a request refused before its body is read (sent
@@ -41,11 +42,12 @@ import {
 import type { PluginRouteContext } from "@nextlyhq/plugin-sdk";
 import { z } from "zod";
 
-import type { SentCall } from "../limits/call-limits";
+import { refusalsToRecord, type SentCall } from "../limits/call-limits";
 import { CHANGING_TOOLS } from "../tools/changing";
 import { declaredInputs } from "../tools/served";
 
 import type { CallHandler, CallRecord } from "./call-record-types";
+import { traced } from "./trace";
 
 /** A row, as core takes it. */
 type Row = Parameters<NonNullable<PluginRouteContext["recordToolCall"]>>[0];
@@ -65,8 +67,8 @@ interface RecordedRequest {
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 
-/** The codes that say a call went wrong while it worked; any other refused it. */
-const WENT_WRONG: ReadonlySet<string> = new Set([
+/** The codes that say a read went wrong while it worked; any other refused it. */
+export const WENT_WRONG: ReadonlySet<string> = new Set([
   "DATABASE_BUSY",
   "DATABASE_ERROR",
   "EXTERNAL_SERVICE_ERROR",
@@ -74,6 +76,29 @@ const WENT_WRONG: ReadonlySet<string> = new Set([
   "RULE_COULD_NOT_RUN",
   "TOOL_TIMED_OUT",
 ]);
+
+/**
+ * The codes a change is refused with before anything of it is made. Any other
+ * says that it went wrong: that a change was refused tells its reader nothing
+ * was changed, so it is said only where it is known.
+ */
+export const REFUSES_A_CHANGE: ReadonlySet<string> = new Set([
+  "AI_ACCESS_LEVEL_EXCEEDED",
+  "AUTH_REQUIRED",
+  "COLLECTION_BEING_CHANGED",
+  "CONFLICT",
+  "FORBIDDEN",
+  "NOT_FOUND",
+  "RATE_LIMITED",
+  "SERVICE_UNAVAILABLE",
+  "STALE_VERSION",
+  "VALIDATION_ERROR",
+  "WORKFLOW_NO_SUBMIT_STEP",
+  "WORKFLOW_STEP_NOT_SUBMIT",
+]);
+
+/** The code of a call that was ended without waiting for its answer. */
+const TIMED_OUT = "TOOL_TIMED_OUT";
 
 /** A refusal as every tool answers one. */
 const Refusal = z.object({
@@ -86,25 +111,35 @@ const FAILED: End = { outcome: "failed", reason: "INTERNAL_ERROR" };
 /** How the library words an input a tool doesn't take, which it refuses itself. */
 const INPUT_REFUSED = /^(?:Input validation error|Invalid arguments for tool)\b/;
 
+/** What `code` says of a call that `changes` something, or only reads. */
+function outcomeOf(code: string, changes: boolean): End["outcome"] {
+  if (!changes) return WENT_WRONG.has(code) ? "failed" : "refused";
+  if (code === TIMED_OUT) return "unknown";
+  return REFUSES_A_CHANGE.has(code) ? "refused" : "failed";
+}
+
 /** How a call ended, by its answer. */
-function endOf(answer: CallToolResult): End {
+function endOf(answer: CallToolResult, changes: boolean): End {
   if (answer.isError !== true) return { outcome: "done" };
   const said = Refusal.safeParse(answer.structuredContent);
   if (said.success) {
     const { code, requestId } = said.data.error;
     return {
-      outcome: WENT_WRONG.has(code) ? "failed" : "refused",
+      outcome: outcomeOf(code, changes),
       reason: code,
       ...(requestId === undefined ? {} : { requestId }),
     };
   }
   const [first] = answer.content;
-  return first?.type === "text" && INPUT_REFUSED.test(first.text)
-    ? INVALID
-    : FAILED;
+  if (first?.type === "text" && INPUT_REFUSED.test(first.text)) return INVALID;
+  // The library found fault with what the tool answered, once it had worked.
+  return changes ? { ...FAILED, outcome: "unknown" } : FAILED;
 }
 
-/** The document `input` names, whichever way the tool takes one. */
+/**
+ * The document `input` names, whichever way the tool takes one. Only the inputs
+ * the tool declares are handed here: any other is the caller's own text.
+ */
 function documentIn(input: Record<string, unknown>): Row["document"] {
   const { single, collection, id } = isRecord(input.document)
     ? input.document
@@ -140,9 +175,12 @@ export function callRecordOf({
       ),
     ];
     const inputs = sent.filter(name => declared?.has(name) === true);
+    const { input } = call;
     const document =
-      same.length === 1 && isRecord(call.input)
-        ? documentIn(call.input)
+      same.length === 1 && isRecord(input)
+        ? documentIn(
+            Object.fromEntries(inputs.map(name => [name, input[name]]))
+          )
         : undefined;
     await ctx.recordToolCall?.({
       tool: declared === undefined ? null : call.name,
@@ -160,7 +198,7 @@ export function callRecordOf({
   }
 
   /** Every call nothing is known of yet, by its tool. */
-  async function tellTheRest(end: End): Promise<void> {
+  function theRest(): Map<string | null, SentCall[]> {
     const byTool = new Map<string | null, SentCall[]>();
     for (const call of waiting.splice(0)) {
       const { name } = call;
@@ -169,14 +207,49 @@ export function callRecordOf({
       if (same === undefined) byTool.set(tool, [call]);
       else same.push(call);
     }
-    await Promise.all([...byTool.values()].map(same => tell(same, end)));
+    return byTool;
   }
 
   /** The call the library hands on, out of those that wait. */
   function taken(id: unknown, name: string, input: unknown): SentCall {
     const at = waiting.findIndex(call => call.id === id && call.name === name);
     const [call] = at === -1 ? [] : waiting.splice(at, 1);
-    return call ?? { id, name, input };
+    return call ?? { id, name, input, meta: undefined };
+  }
+
+  /** What `answered` answers, told once it is known. */
+  async function told(
+    call: SentCall,
+    answered: () => Promise<CallToolResult> | CallToolResult
+  ): Promise<CallToolResult> {
+    const name = call.name ?? "";
+    const known = declaredInputs(ctx).has(name);
+    return traced(
+      { tool: known ? name : null, meta: call.meta },
+      async traceEnd => {
+        const began = performance.now();
+        const ended = (end: End) => {
+          traceEnd(end);
+          return tell([call], end, performance.now() - began);
+        };
+        let answer: CallToolResult;
+        try {
+          answer = await answered();
+        } catch (error) {
+          // Thrown by the library alone, for a name that is no tool.
+          await ended(
+            !(error instanceof ProtocolError)
+              ? FAILED
+              : known
+                ? INVALID
+                : { outcome: "refused", reason: "NOT_FOUND" }
+          );
+          throw error;
+        }
+        await ended(endOf(answer, CHANGING_TOOLS.has(name)));
+        return answer;
+      }
+    );
   }
 
   return {
@@ -185,31 +258,27 @@ export function callRecordOf({
       // Told already, before anything was answered.
       if (whole) return handler(request, context);
       const { name, arguments: input } = request.params;
-      const call = taken(context.mcpReq.id, name, input);
-      const began = performance.now();
-      const ended = (end: End) => tell([call], end, performance.now() - began);
-      let answer: CallToolResult;
-      try {
-        answer = await handler(request, context);
-      } catch (error) {
-        // Thrown by the library alone, for a name that is no tool.
-        await ended(
-          !(error instanceof ProtocolError)
-            ? FAILED
-            : declaredInputs(ctx).has(name)
-              ? INVALID
-              : { outcome: "refused", reason: "NOT_FOUND" }
-        );
-        throw error;
-      }
-      await ended(endOf(answer));
-      return answer;
+      return told(taken(context.mcpReq.id, name, input), () =>
+        handler(request, context)
+      );
     },
     async refusedWhole(answer) {
       whole = true;
-      await tellTheRest(endOf(answer));
+      const byTool = theRest();
+      const toRecord = await refusalsToRecord([...byTool.keys()], ctx);
+      const end = { ...endOf(answer, false), outcome: "refused" } as const;
+      await Promise.all(
+        [...byTool].map(([tool, same]) =>
+          toRecord.has(tool) ? tell(same, end) : undefined
+        )
+      );
     },
-    finish: () => tellTheRest(INVALID),
+    async finish() {
+      const byTool = theRest();
+      await Promise.all(
+        [...byTool.values()].map(same => tell(same, INVALID))
+      );
+    },
   };
 }
 
@@ -238,7 +307,8 @@ export function recordingCalls(server: McpServer, record: CallRecord): void {
 
 /**
  * `response`, with what is left of `record` told before its reader is done with
- * it: at once where nothing in it is still to run.
+ * it, whether it read to the end or went away: at once where nothing in it is
+ * still to run.
  */
 export async function recordedAnswer(
   response: Response,
@@ -248,16 +318,31 @@ export async function recordedAnswer(
     await record.finish();
     return response;
   }
-  return new Response(
-    response.body.pipeThrough(
-      new TransformStream<Uint8Array, Uint8Array>({
-        flush: () => record.finish(),
-      })
-    ),
-    {
-      status: response.status,
-      statusText: response.statusText,
-      headers: response.headers,
-    }
-  );
+  const reader = response.body.getReader();
+  const body = new ReadableStream<Uint8Array>({
+    async pull(controller) {
+      try {
+        const { done, value } = await reader.read();
+        if (!done) {
+          controller.enqueue(value);
+          return;
+        }
+        await record.finish();
+        controller.close();
+      } catch (error) {
+        await record.finish();
+        controller.error(error);
+      }
+    },
+    async cancel(reason) {
+      // The answer's end first: what it stops is known then.
+      await reader.cancel(reason).catch(() => undefined);
+      await record.finish();
+    },
+  });
+  return new Response(body, {
+    status: response.status,
+    statusText: response.statusText,
+    headers: response.headers,
+  });
 }

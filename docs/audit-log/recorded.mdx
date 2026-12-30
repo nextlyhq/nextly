@@ -256,30 +256,29 @@ access** and kept 30 days (see [Retention](/docs/audit-log#retention)).
 
 ### Agents' tool calls
 
-Each call an agent makes to a tool at the site's [MCP endpoint](/docs/plugins/mcp) is one record,
-whether it reads or changes something, and whether it is done, refused or fails. It names the
-person the agent acts for, or the API key it uses, and the AI app where one is connected.
+What an agent calls at the site's [MCP endpoint](/docs/plugins/mcp) is recorded, reads as well as
+changes, and refused calls as well as done ones. A record names the person the agent acts for, or
+the API key it uses, and the AI app where one is connected.
 
 | Fact | What it says |
 |---|---|
 | Tool | The tool's name. Left out when there is no such tool |
 | Inputs | The names of the inputs the call sent, never what they held. Only names the tool has: any other input is counted, not named |
-| Document | The collection or Single the call named, and the entry, where the site has them. What isn't there is left out |
-| Outcome | `done`, `refused` (nothing was done) or `failed` |
+| Document | The collection or Single the call named, and the entry, where the site has them and the person reading the record may read them too |
+| Outcome | `done`, `refused` (nothing was done), `failed`, or `unknown`: a change that was ended without its answer, so it may have finished |
 | Reason | For a call that wasn't done, the code it was answered with, never a message |
 | Request ID | The ID the agent was given, in its answer's `x-request-id` header and in a refusal |
 | Took | How long the call took |
 | Address | For a connected AI app, the checked host name of who publishes it |
 
-A request refused as a whole, because its caller reached a limit, runs none of its calls: it is one
-record for each tool it called, saying how many calls it stands for. A request without a credential
-that is good here is not recorded, so nobody outside the site can fill the log; the server's own log
-says it was refused. Neither is a request refused before it is read, as one past the most a minute.
+Where one request holds several calls that were refused together, a record can stand for more than
+one, and says how many.
 
-What a call read is kept 30 days, and what it changed as long as any change. The records are shown
-to people holding **Read settings**, and one that names an entry only to those who may also read
-that entry. The Team activity card leaves them out. A record that can't be written never fails the
-call: the server's log says which tool it was about.
+A record of a read is kept 30 days, and one of a change as long as any change. The records are shown
+to people holding **Read settings**. One about an entry names it to those who may read that entry,
+only its collection to those who may read that, and neither to anyone else. The Team activity card
+leaves them out. The record is made beside the call and never fails it, so it says what an agent
+asked for, not everything that happened: what a change did has a record of its own.
 
 ## Plugins
 

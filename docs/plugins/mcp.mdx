@@ -289,19 +289,20 @@ make 300 reads and 300 changes a minute; both numbers are built in.
 
 ## What is recorded
 
-Every tool call at the endpoint leaves one record in the [Activity log](/docs/audit-log), a read or a
-refusal as much as a change: who the agent acted for, through which app or key, which tool, the
-names of the inputs it sent, the collection and the entry it named, how it ended and its request ID.
-Never what an input held, and never what the tool answered. See
+Tool calls at the endpoint are recorded in the [Activity log](/docs/audit-log), reads and refused
+calls as well as changes: who the agent acted for, through which app or key, which tool, the names of
+the inputs it sent, the collection and the entry it named, how it ended and its request ID. Never
+what an input held, and never what the tool answered. See
 [Agents' tool calls](/docs/audit-log/recorded#agents-tool-calls) for each fact, how long it is kept
 and who may read it.
 
-- **Find an answer's record** by its request ID: every answer of the endpoint carries it as
+- **Match an answer to its record** by the request ID: the answer to a call carries it as
   `x-request-id`, and a refusal in its `requestId` too.
 - **An input the tool doesn't have** is counted and not named, since its name is the agent's own text.
-- **Follow a call in your own traces.** Where your site registers an OpenTelemetry tracer, a call that
-  carries trace context (`traceparent` in its `_meta`, as the protocol names it) goes on in the same
-  trace, as a span named for the tool.
+- **Follow a call in your own traces.** Where your site registers an OpenTelemetry tracer, each call
+  that reaches a tool is a span named for it, with how it ended. A call that carries a valid
+  `traceparent` in its `_meta`, as the protocol names it, goes on in that trace. Nothing else an
+  agent sends is in the span.
 
 ## One language at a time
 

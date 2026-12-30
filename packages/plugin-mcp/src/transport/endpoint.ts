@@ -125,9 +125,6 @@ export function buildServer(options: EndpointOptions): McpServer {
   const server = new McpServer(
     { name: SERVER_NAME, version: options.version },
     {
-      // A trace the caller is in, named in a call's own `_meta`, goes on in the
-      // site's traces. Nothing is traced on a site that registers no tracer.
-      openTelemetry: true,
       // Each stated here rather than left to the library's defaults, which a
       // library release could change under an unchanged door: the revisions
       // served, the most a call's arguments may hold, and that discovery and

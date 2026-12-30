@@ -6,9 +6,8 @@
  *
  * It is filed with the operations' runs (`./activity`): a read as a read, so it
  * is kept as long as what agents read is, and a change as a run. Whoever may
- * read those rows reads these, and one that names an entry is shown only to
- * who may also read the entry, by the log's own rule for a settings row's
- * `member`.
+ * read those rows reads these, each naming the document as far as its reader may
+ * read it: the entry, its collection alone, or nothing (`activity-log-access`).
  *
  * Names, never values. What the caller itself wrote reaches a row only where it
  * names something that is there:
@@ -22,12 +21,15 @@
  * @module operations/run/tool-call
  * @experimental
  */
+import type { DrizzleAdapter } from "@nextlyhq/adapter-drizzle";
+
 import {
   agentNameOf,
   type CliCredentialPurpose,
 } from "../../auth/cli-credentials/purposes";
 import type { RequestActor } from "../../auth/request-actor";
 import { safeCode } from "../../database/errors";
+import { container } from "../../di/container";
 import type { apiKeyCallerKind } from "../../domains/agent-access/caller/agent-key";
 import {
   holdsControlCharacter,
@@ -35,10 +37,15 @@ import {
   isAttributionId,
   storedName,
 } from "../../domains/audit/attribution";
-import { recordSettingsActivity } from "../../domains/audit/record-settings-activity";
+import {
+  recordSettingsActivity,
+  type SettingsActivityInput,
+} from "../../domains/audit/record-settings-activity";
+import type { CollectionRegistryService } from "../../domains/collections/services/collection-registry-service";
+import { collectionTableName } from "../../domains/collections/services/collection-utils";
+import type { SingleRegistryService } from "../../domains/singles/services/single-registry-service";
 import { getNextlyLogger } from "../../observability/logger";
-import { existingDocumentIds } from "../../services/lib/readable-documents";
-import { registeredContentKinds } from "../../services/lib/registered-content-slugs";
+import { serializeOnSqlite } from "../../shared/lib/run-adapter-transaction";
 
 import {
   ATTRIBUTION_DOOR_OF,
@@ -70,8 +77,11 @@ export interface PluginToolCall {
   readonly otherInputs?: number;
   /** The document it named, where it named one. */
   readonly document?: ToolCallDocument;
-  /** `refused`: nothing was done. `failed`: it went wrong while it worked. */
-  readonly outcome: "done" | "refused" | "failed";
+  /**
+   * `refused`: nothing was done. `failed`: it went wrong while it worked.
+   * `unknown`: it was ended without its answer, so what it does may be done.
+   */
+  readonly outcome: "done" | "refused" | "failed" | "unknown";
   /** For a call that wasn't done, the code it was answered with; never a text. */
   readonly reason?: string;
   /** The request ID the caller was given. */
@@ -130,33 +140,58 @@ function inputsOf({
 }
 
 /**
+ * The ID `collection` stores the entry `id` under, or undefined for none. Read
+ * straight from its table: a read through the services would run the site's own
+ * read hooks for something nobody asked to read.
+ */
+async function storedEntryId(
+  collection: { slug: string },
+  id: string
+): Promise<string | undefined> {
+  const [row] = await container
+    .get<DrizzleAdapter>("adapter")
+    .select<{ id: unknown }>(collectionTableName(collection, collection.slug), {
+      columns: ["id"],
+      where: { and: [{ column: "id", op: "=", value: id }] },
+      limit: 1,
+    });
+  return row === undefined ? undefined : String(row.id);
+}
+
+/**
  * The document the call named, as the row's `member`: the Single or collection
- * where the site has it, and the entry where it is there, by the ID the database
- * holds. None for what isn't there, which is only what the caller wrote.
+ * where the site has it, by its registered name, and the entry where it is
+ * there, by the ID the database holds. None for what isn't there, which is only
+ * what the caller wrote.
  */
 async function memberOf(
   document: ToolCallDocument | undefined
 ): Promise<Record<string, unknown>> {
   if (document === undefined) return {};
-  const [scopeKind, scopeSlug] =
-    "single" in document
-      ? (["single", document.single] as const)
-      : (["collection", document.collection] as const);
-  if ((await registeredContentKinds()).get(scopeSlug) !== scopeKind) return {};
-  const id = "id" in document ? document.id : undefined;
-  if (
+  if ("single" in document) {
+    const single = await container
+      .get<SingleRegistryService>("singleRegistryService")
+      .getSingleBySlug(document.single);
+    return single
+      ? { member: { scopeKind: "single", scopeSlug: single.slug } }
+      : {};
+  }
+  const collection = await container
+    .get<CollectionRegistryService>("collectionRegistryService")
+    .getCollectionBySlug(document.collection);
+  if (!collection) return {};
+  const { id } = document;
+  const entryId =
     id === undefined ||
     id === "" ||
     id.length > LONGEST_ENTRY_ID ||
     holdsControlCharacter(id)
-  ) {
-    return { member: { scopeKind, scopeSlug } };
-  }
-  const [entryId] = await existingDocumentIds(scopeSlug, [id]);
+      ? undefined
+      : await storedEntryId(collection, id);
   return {
     member: {
-      scopeKind,
-      scopeSlug,
+      scopeKind: "collection",
+      scopeSlug: collection.slug,
       ...(entryId === undefined ? {} : { entryId }),
     },
   };
@@ -178,7 +213,7 @@ async function lookedUp(call: PluginToolCall): Promise<Record<string, unknown>> 
 async function write(caller: ToolCaller, call: PluginToolCall): Promise<void> {
   const { credential } = caller;
   const tool = call.tool !== null && isName(call.tool) ? call.tool : null;
-  await recordSettingsActivity({
+  const row: SettingsActivityInput = {
     action: call.changes ? "run" : "read",
     collection: OPERATION_RUN_ACTIVITY_COLLECTION,
     entityId: tool ?? "",
@@ -216,7 +251,13 @@ async function write(caller: ToolCaller, call: PluginToolCall): Promise<void> {
       },
     },
     required: true,
-  });
+  };
+  // SQLite has one connection, so a row written while another request's
+  // transaction is open would be in it, and go if that is rolled back. There it
+  // waits for its turn instead.
+  await serializeOnSqlite(container.get<DrizzleAdapter>("adapter"), () =>
+    recordSettingsActivity(row)
+  );
 }
 
 /**
@@ -224,8 +265,9 @@ async function write(caller: ToolCaller, call: PluginToolCall): Promise<void> {
  * {@link LONGEST_WAIT_MS}: a row that can't be written, or not in time, is told
  * in the server's log by the tool and a code alone.
  *
- * The row is a write of its own. A route holds no transaction while it answers,
- * and none of a caller's is joined or ended by it.
+ * The row is a write of its own: another request's transaction neither holds it
+ * nor is ended by it. Only a caller that records from inside a transaction of its
+ * own on SQLite has the row in that one.
  */
 export async function recordToolCall(
   caller: ToolCaller,
