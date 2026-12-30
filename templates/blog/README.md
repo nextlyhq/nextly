@@ -141,14 +141,14 @@ Pages pre-render at build time via `generateStaticParams`, then stay fresh throu
 
 ### What a write refreshes
 
-| Change in /admin                                      | Pages that refresh on next visit                                                                                                                                                                                      |
-| ----------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Publish / edit / delete a post                        | Homepage, `/blog` (+ pagination), the post's `/blog/[slug]`, and every author / category / tag listing it appears in                                                                                                  |
-| Rename a post's slug                                  | The new `/blog/[slug]` renders; the old URL 404s (its page regenerated and no published post matches)                                                                                                                 |
-| Edit a category / tag                                 | Its listing page and any post detail that shows it                                                                                                                                                                    |
-| Edit an author's profile                              | The `users` collection emits no cache tags, so the author's name / bio / avatar refresh within the safety-net window — on `/authors/[slug]` and wherever the author appears in post lists / details — never instantly |
-| Replace / rename / delete an image                    | Every page that rendered it, immediately — a media write busts that file's tags on commit                                                                                                                             |
-| Edit the Site settings / Navigation / Homepage single | Every page that reads that global                                                                                                                                                                                     |
+| Change in /admin                                      | Pages that refresh on next visit                                                                                     |
+| ----------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------- |
+| Publish / edit / delete a post                        | Homepage, `/blog` (+ pagination), the post's `/blog/[slug]`, and every author / category / tag listing it appears in |
+| Rename a post's slug                                  | The new `/blog/[slug]` renders; the old URL 404s (its page regenerated and no published post matches)                |
+| Edit a category / tag                                 | Its listing page and any post detail that shows it                                                                   |
+| Edit an author's profile                              | `/authors/[slug]`, and every post list and post detail that shows the author                                         |
+| Replace / rename / delete an image                    | Every page that rendered it, immediately — a media write busts that file's tags on commit                            |
+| Edit the Site settings / Navigation / Homepage single | Every page that reads that global                                                                                    |
 
 ### Opting a write out of revalidation
 
@@ -156,7 +156,7 @@ A bulk import or seed script can skip the cache bust by passing `disableRevalida
 
 ### Time-based safety net
 
-Tag busting is exact, so post, category, tag, single, and media edits need no timer. The one exception left is `users` (authors), which still emits no cache tags. So the author page (`src/lib/queries/authors.ts`) and the post reads that embed author records (`src/lib/queries/posts.ts`) ship a one-hour backstop (`AUTHOR_REVALIDATE_SECONDS` / `RELATION_REVALIDATE_SECONDS`) so an author-profile edit appears within that window — lower it for fresher author data. Image edits no longer depend on it: a media write busts that file's tags on commit. To add a backstop to any other read, pass `revalidate: <seconds>` to its `cachedFind` call.
+Tag busting is exact, so post, category, tag, author, single, and media edits need no timer. The author reads (`src/lib/queries/authors.ts`) and the post reads that embed other records (`src/lib/queries/posts.ts`) also carry a one-hour window (`AUTHOR_REVALIDATE_SECONDS` / `RELATION_REVALIDATE_SECONDS`). It is only a safety net: it bounds how long a missed refresh could last. To add one to any other read, pass `revalidate: <seconds>` to its `cachedFind` call.
 
 Images use `next/image` with a `sizes` attribute so phones don't download desktop-sized files. The `unoptimized` prop is set on avatar images since they can come from arbitrary remote URLs that aren't in `next.config.images.remotePatterns`.
 
