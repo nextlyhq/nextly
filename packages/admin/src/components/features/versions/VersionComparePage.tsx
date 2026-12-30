@@ -181,9 +181,6 @@ function versionChoice(meta: VersionMeta): string {
 /** Past this many versions, a version choice can be searched. */
 const SEARCHABLE_PAST = 10;
 
-/** No versions to compare yet, the same list on every draw. */
-const NO_VERSIONS: readonly VersionMeta[] = [];
-
 /** One choice in a version picker: its value, and the words it reads as. */
 interface PickerChoice {
   value: string;
@@ -285,19 +282,13 @@ function VersionPicker({
   onChange: (value: string) => void;
 }): JSX.Element {
   const [open, setOpen] = useState(false);
-  // Decided by the first versions listed and then kept: a language with fewer
-  // or more of them would otherwise swap one kind of control for the other
-  // under the reader's hands, and the focus would go with it.
-  const [searchable, setSearchable] = useState<boolean | null>(null);
-  const manyVersions = versionCount > SEARCHABLE_PAST;
-  if (searchable === null && versionCount > 0) setSearchable(manyVersions);
   const chosen = groups
     .flatMap(group => group.choices)
     .find(choice => choice.value === value);
   const triggerClass =
     "h-9 w-full justify-between gap-2 px-3 text-sm font-normal text-foreground";
 
-  if (!(searchable ?? manyVersions)) {
+  if (versionCount <= SEARCHABLE_PAST) {
     return (
       <Select
         value={value}
@@ -497,12 +488,23 @@ function localeOf(meta: VersionMeta | undefined): string | null {
   return meta === undefined ? null : meta.locale;
 }
 
-/** The language a choice of newer version opens: the chosen version's own, or the page's where its record holds none — choosing one in another language moves the page to that language. */
+/**
+ * The language a choice of newer version opens: the chosen version's own, or
+ * the page's where its record is not loaded, so choosing one in another
+ * language moves the page to that language. An address that names none means
+ * the default language, and a choice in that language leaves it as it is:
+ * naming it would be a change of language to the admin, which checks access
+ * again and draws the whole page anew, and the control just used would lose
+ * the focus.
+ */
 function chosenLocale(
   chosen: VersionMeta | undefined,
-  locale: string | undefined
+  locale: string | undefined,
+  defaultLocale: string
 ): string | null | undefined {
-  return chosen === undefined ? locale : chosen.locale;
+  if (chosen === undefined) return locale;
+  if (locale === undefined && chosen.locale === defaultLocale) return undefined;
+  return chosen.locale;
 }
 
 /** The comparison the page has drawn, or none yet. */
@@ -764,7 +766,7 @@ export function VersionComparePage({
   locale,
   view,
 }: VersionComparePageProps): JSX.Element {
-  const list = useVersions({ scope, locale, keepWhileLanguageLoads: true });
+  const list = useVersions({ scope, locale });
   const { locales, defaultLocale } = useLocalization();
   // `useCan` answers false while permissions load, which is the right default
   // here: the read-only destination is reachable by everyone who can reach this
@@ -775,21 +777,15 @@ export function VersionComparePage({
 
   // Autosave rows carry a null `versionNo` and cannot be compared, so they are
   // not offered as either half of a pair.
-  const known = useMemo(
+  const versions = useMemo(
     () => list.data?.pages.flatMap(page => page.items) ?? [],
     [list.data]
   );
-  // A choice moves the address to the chosen version's language, whose list
-  // then has to arrive. Until it does, the choices keep offering the versions
-  // they had, so the control just used stays usable and keeps the focus; which
-  // pair the page draws waits for the language's own list.
-  const languageArriving = list.isPlaceholderData === true;
-  const versions = languageArriving ? NO_VERSIONS : known;
   const asked = resolvePair(
     versions,
     from,
     to,
-    !languageArriving && (list.hasNextPage ?? false),
+    list.hasNextPage ?? false,
     locale
   );
   // Derived once and given to BOTH surfaces. An infinite query flips to
@@ -953,8 +949,8 @@ export function VersionComparePage({
 
   // A version's record, by number, from the pages the page holds.
   const metaOf = useCallback(
-    (versionNo: number) => known.find(v => v.versionNo === versionNo),
-    [known]
+    (versionNo: number) => versions.find(v => v.versionNo === versionNo),
+    [versions]
   );
   const nameOf = useCallback(
     (versionNo: number) => versionName(versionNo, metaOf(versionNo)),
@@ -990,12 +986,12 @@ export function VersionComparePage({
           { from: nextFrom, to: versionNo },
           // Its own record's language, none included: a shared version holds
           // no language, and the address's earlier one would no longer fit.
-          chosenLocale(chosen, locale),
+          chosenLocale(chosen, locale, defaultLocale),
           view
         )
       );
     },
-    [metaOf, from, to, shown, scope, locale, view]
+    [metaOf, from, to, shown, scope, locale, defaultLocale, view]
   );
 
   // The older side: a baseline, or a version by number.
@@ -1161,7 +1157,7 @@ export function VersionComparePage({
   const olderChoices =
     newerValue !== "" && newerLocale === undefined
       ? []
-      : known.filter(
+      : versions.filter(
           v =>
             v.versionNo !== null &&
             String(v.versionNo) !== newerValue &&
@@ -1266,10 +1262,15 @@ export function VersionComparePage({
               <VersionPicker
                 label="with"
                 value={newerValue}
-                versionCount={known.length}
-                disabled={known.length === 0}
+                versionCount={versions.length}
+                disabled={versions.length === 0}
                 onChange={next => chooseTo(Number(next))}
-                groups={newerPickerGroups(newerValue, newerMeta, known, nameOf)}
+                groups={newerPickerGroups(
+                  newerValue,
+                  newerMeta,
+                  versions,
+                  nameOf
+                )}
               />
             </div>
             {entityLocalized && locales.length > 1 ? (
@@ -1296,7 +1297,7 @@ export function VersionComparePage({
                 variant="ghost"
                 size="sm"
                 className="h-9"
-                disabled={list.isFetchingNextPage || languageArriving}
+                disabled={list.isFetchingNextPage}
                 onClick={() => void list.fetchNextPage()}
               >
                 {list.isFetchingNextPage
@@ -1324,7 +1325,7 @@ export function VersionComparePage({
               onViewChange={onViewChange}
               onShown={onShown}
               isError={historyUnavailable}
-              isLoading={list.isLoading || languageArriving}
+              isLoading={list.isLoading}
               onRetry={() => void list.refetch()}
               nameOf={nameOf}
               {...(mayRestore ? { fieldAction } : {})}

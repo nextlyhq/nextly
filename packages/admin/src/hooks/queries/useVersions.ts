@@ -167,13 +167,6 @@ export interface UseVersionsOptions {
   enabled?: boolean;
   /** Scope the listing to one locale's versions. Absent lists every locale. */
   locale?: string;
-  /**
-   * Keep the list on screen while the same document's list in another
-   * language arrives, marked `isPlaceholderData`. For a control that offers
-   * the versions and must stay usable while its own choice changes the
-   * language; what the list says of the new language is not known until then.
-   */
-  keepWhileLanguageLoads?: boolean;
 }
 
 /**
@@ -192,12 +185,10 @@ export function useVersions({
   scope,
   enabled = true,
   locale,
-  keepWhileLanguageLoads = false,
 }: UseVersionsOptions): UseInfiniteQueryResult<
   InfiniteData<VersionListResponse, unknown>,
   Error
 > {
-  const documentKey = versionKeys.list(scope);
   return useInfiniteQuery<VersionListResponse, Error>({
     queryKey: versionKeys.list(scope, locale),
     queryFn: ({ pageParam }) =>
@@ -224,13 +215,6 @@ export function useVersions({
     // The provider disables focus refetch app-wide; re-enable it here so a save
     // made in another tab is reflected when this panel regains focus (see above).
     refetchOnWindowFocus: true,
-    // Never another document's list: see `useBaselineDiff`.
-    placeholderData: (previous, previousQuery) =>
-      keepWhileLanguageLoads &&
-      previousQuery !== undefined &&
-      documentKey.every((part, i) => previousQuery.queryKey[i] === part)
-        ? previous
-        : undefined,
   });
 }
 

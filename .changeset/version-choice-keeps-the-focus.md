@@ -29,4 +29,4 @@
 "@nextlyhq/module-specifiers": patch
 ---
 
-On the page that compares two versions, choosing a version keeps the keyboard where it is, also while the versions of that version's language are still loading: the choice stays open to use, and the next key press works on it.
+On the page that compares two versions, choosing a version in the site's default language keeps the keyboard where it is, and the page is no longer drawn anew for it.
