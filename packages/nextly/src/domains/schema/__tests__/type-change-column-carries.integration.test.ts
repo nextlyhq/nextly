@@ -88,10 +88,19 @@ function wordsOf(refusal: unknown): string {
   ].join(" ");
 }
 
-describe.each(getConfiguredTestDialects())(
-  "a Builder save changing a field's type judges what its column carries (%s)",
-  dialect => {
+// Each dialect on both storage layouts: every installation keeps its text fields per language, in
+// the entity's `_locales` table, and earlier ones kept them on the entity's own table.
+const RUNS = getConfiguredTestDialects().flatMap(dialect => [
+  [dialect, false] as const,
+  [dialect, true] as const,
+]);
+
+describe.each(RUNS)(
+  "a Builder save changing a field's type judges what its column carries (%s, kept per language: %s)",
+  (dialect, perLanguage) => {
     const q = (n: string) => (dialect === "mysql" ? `\`${n}\`` : `"${n}"`);
+    // The table a text field's value is kept in: per language, its entity's translations table.
+    const valueTable = perLanguage ? `${TABLE}_locales` : TABLE;
 
     async function boot(
       fields: Record<string, unknown>[],
@@ -105,6 +114,7 @@ describe.each(getConfiguredTestDialects())(
       }
       const t = await createTestNextly({
         dialect,
+        perLanguageStorage: perLanguage,
         ...(options.writes === true
           ? {
               basePath: project,
@@ -196,9 +206,39 @@ describe.each(getConfiguredTestDialects())(
       );
     }
 
-    const uniqueIndex = uniqueIndexNameForColumn(TABLE, "v");
+    const uniqueIndex = uniqueIndexNameForColumn(valueTable, "v");
 
-    if (dialect === "postgresql") {
+    if (perLanguage) {
+      // JSON is kept on the entity's own table, never per language: a text becoming JSON stops
+      // being kept per language in the same change, which is refused before anything runs, the
+      // two to be made one save at a time; the second is the earlier layout's case below. Which
+      // refusal meets it first (the type change's, naming what its translations column carries,
+      // or the one for a field leaving translation) the order of the save's checks decides.
+      it("refuses a text becoming JSON as a change that stops it being kept per language, and changes nothing", async () => {
+        const t = await boot([{ name: "v", type: "text", unique: true }]);
+        await write(t, "a", { v: "x" });
+        const before = await schemaVersion(t);
+
+        expect(
+          await save(t, [{ name: "v", type: "json", unique: true }])
+        ).toMatchObject({
+          code: "VALIDATION_ERROR",
+          publicData: {
+            errors: [
+              expect.objectContaining({
+                path: "fields.v",
+                code: expect.stringMatching(
+                  /^(TYPE_CHANGE_BLOCKED|RESHAPED_FIELD_LEAVES_TRANSLATION)$/
+                ),
+              }),
+            ],
+          },
+        });
+
+        expect(await schemaVersion(t)).toBe(before);
+        expect(await read(t)).toEqual({ a: "x" });
+      });
+    } else if (dialect === "postgresql") {
       it("keeps a unique text's uniqueness becoming JSON, comparing what each value parses to", async () => {
         const t = await boot([{ name: "v", type: "text", unique: true }]);
 
@@ -219,11 +259,11 @@ describe.each(getConfiguredTestDialects())(
         );
         const [column] = await sql<{ type: string }>(
           t,
-          `SELECT format_type(a.atttypid, a.atttypmod) AS type FROM pg_attribute a WHERE a.attrelid = '"${TABLE}"'::regclass AND a.attname = 'v'`
+          `SELECT format_type(a.atttypid, a.atttypmod) AS type FROM pg_attribute a WHERE a.attrelid = '"${valueTable}"'::regclass AND a.attname = 'v'`
         );
         await sql(
           t,
-          `ALTER TABLE "${TABLE}" ALTER COLUMN "v" TYPE ${column.type} COLLATE tcarry_ci`
+          `ALTER TABLE "${valueTable}" ALTER COLUMN "v" TYPE ${column.type} COLLATE tcarry_ci`
         );
         // An empty value, which every pair keeps, so only the collation can block the change.
         await write(t, "a", {});
@@ -265,18 +305,36 @@ describe.each(getConfiguredTestDialects())(
         expect(await write(t, "b", { v: "cafe@x.io" })).toBeDefined();
       });
 
-      it("refuses a unique text becoming a long text, naming the unique index, and changes nothing", async () => {
-        const t = await boot([{ name: "v", type: "text", unique: true }]);
-        await write(t, "a", { v: "x" });
-        const before = await schemaVersion(t);
+      if (perLanguage) {
+        // Per language, a unique text is keyed by a hash of its whole value in each language
+        // (`companionUniqueIndexStatements`), which a long text keeps as it is.
+        it("keeps a unique text's uniqueness per language becoming a long text, by the hash its index keys", async () => {
+          const t = await boot([{ name: "v", type: "text", unique: true }]);
+          await write(t, "a", { v: "x" });
 
-        expect(
-          await save(t, [{ name: "v", type: "textarea", unique: true }])
-        ).toMatchObject(refusedSaying(new RegExp(uniqueIndex), /unique index/));
+          expect(
+            await save(t, [{ name: "v", type: "textarea", unique: true }])
+          ).toBeUndefined();
 
-        expect(await schemaVersion(t)).toBe(before);
-        expect(await read(t)).toEqual({ a: "x" });
-      });
+          expect(await write(t, "b", { v: "x" })).toBeDefined();
+          expect(await read(t)).toEqual({ a: "x" });
+        });
+      } else {
+        it("refuses a unique text becoming a long text, naming the unique index, and changes nothing", async () => {
+          const t = await boot([{ name: "v", type: "text", unique: true }]);
+          await write(t, "a", { v: "x" });
+          const before = await schemaVersion(t);
+
+          expect(
+            await save(t, [{ name: "v", type: "textarea", unique: true }])
+          ).toMatchObject(
+            refusedSaying(new RegExp(uniqueIndex), /unique index/)
+          );
+
+          expect(await schemaVersion(t)).toBe(before);
+          expect(await read(t)).toEqual({ a: "x" });
+        });
+      }
     }
 
     it("names a relationship's foreign key as removed with the change when it comes to point at several collections, and goes ahead", async () => {
@@ -314,27 +372,28 @@ describe.each(getConfiguredTestDialects())(
       expect(await save(t, several)).toBeUndefined();
     });
 
-    if (dialect !== "sqlite") {
+    // Per language a text becoming JSON is refused first, as above.
+    if (!perLanguage && dialect !== "sqlite") {
       it("names a text's own collation as not carried when it becomes JSON, and goes ahead", async () => {
         const t = await boot([{ name: "v", type: "text" }], { writes: true });
         const collation = dialect === "mysql" ? "utf8mb4_bin" : "C";
         if (dialect === "mysql") {
           const [column] = await sql<{ type: string }>(
             t,
-            `SELECT COLUMN_TYPE AS type FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = '${TABLE}' AND COLUMN_NAME = 'v'`
+            `SELECT COLUMN_TYPE AS type FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = '${valueTable}' AND COLUMN_NAME = 'v'`
           );
           await sql(
             t,
-            `ALTER TABLE \`${TABLE}\` MODIFY \`v\` ${column.type} COLLATE ${collation}`
+            `ALTER TABLE \`${valueTable}\` MODIFY \`v\` ${column.type} COLLATE ${collation}`
           );
         } else {
           const [column] = await sql<{ type: string }>(
             t,
-            `SELECT format_type(a.atttypid, a.atttypmod) AS type FROM pg_attribute a WHERE a.attrelid = '"${TABLE}"'::regclass AND a.attname = 'v'`
+            `SELECT format_type(a.atttypid, a.atttypmod) AS type FROM pg_attribute a WHERE a.attrelid = '"${valueTable}"'::regclass AND a.attname = 'v'`
           );
           await sql(
             t,
-            `ALTER TABLE "${TABLE}" ALTER COLUMN "v" TYPE ${column.type} COLLATE "${collation}"`
+            `ALTER TABLE "${valueTable}" ALTER COLUMN "v" TYPE ${column.type} COLLATE "${collation}"`
           );
         }
         const json = [{ name: "v", type: "json" }];
@@ -352,50 +411,55 @@ describe.each(getConfiguredTestDialects())(
       });
     }
 
-    it(
-      dialect === "sqlite"
-        ? "keeps a plugin's index on a text becoming JSON, which keeps the column as it is"
-        : "refuses a text a plugin has an index on becoming JSON, naming the index and the plugin",
-      async () => {
-        const t = await boot([{ name: "v", type: "text" }]);
-        // MySQL keys a text column by a prefix of it, as an index on one has to.
-        const keyed = dialect === "mysql" ? `${q("v")}(50)` : q("v");
-        await sql(t, `CREATE INDEX tcarry_seo_v ON ${q(TABLE)} (${keyed})`);
-        // Recorded as a plugin's install records an element it adds to another owner's table.
-        await new SchemaOwnersRepository(
-          t.adapter.getDrizzle(),
-          dialect
-        ).upsert([
-          {
-            tableName: TABLE,
-            elementKind: "index",
-            elementName: "tcarry_seo_v",
-            ownerKind: "plugin",
-            ownerId: "seo-kit",
-            migratedBy: "plugin:seo-kit",
-            ownerVersion: null,
-            schemaVersion: null,
-            state: "active",
-          } as never,
-        ]);
-        await write(t, "a", {});
-        const before = await schemaVersion(t);
-
-        const refusal = await save(t, [{ name: "v", type: "json" }]);
-
-        if (dialect === "sqlite") {
-          expect(refusal).toBeUndefined();
-        } else {
-          // Refused before anything runs, naming both, by whichever check meets it first: on
-          // MySQL the type change's (a JSON column takes no index), on PostgreSQL the check of what
-          // another owner built, as the push makes the column anew.
-          expect(wordsOf(refusal)).toMatch(
-            /tcarry_seo_v[\s\S]*seo-kit|seo-kit[\s\S]*tcarry_seo_v/
+    // Per language a text becoming JSON is refused first, as above.
+    if (!perLanguage)
+      it(
+        dialect === "sqlite"
+          ? "keeps a plugin's index on a text becoming JSON, which keeps the column as it is"
+          : "refuses a text a plugin has an index on becoming JSON, naming the index and the plugin",
+        async () => {
+          const t = await boot([{ name: "v", type: "text" }]);
+          // MySQL keys a text column by a prefix of it, as an index on one has to.
+          const keyed = dialect === "mysql" ? `${q("v")}(50)` : q("v");
+          await sql(
+            t,
+            `CREATE INDEX tcarry_seo_v ON ${q(valueTable)} (${keyed})`
           );
-          expect(await schemaVersion(t)).toBe(before);
+          // Recorded as a plugin's install records an element it adds to another owner's table.
+          await new SchemaOwnersRepository(
+            t.adapter.getDrizzle(),
+            dialect
+          ).upsert([
+            {
+              tableName: valueTable,
+              elementKind: "index",
+              elementName: "tcarry_seo_v",
+              ownerKind: "plugin",
+              ownerId: "seo-kit",
+              migratedBy: "plugin:seo-kit",
+              ownerVersion: null,
+              schemaVersion: null,
+              state: "active",
+            } as never,
+          ]);
+          await write(t, "a", {});
+          const before = await schemaVersion(t);
+
+          const refusal = await save(t, [{ name: "v", type: "json" }]);
+
+          if (dialect === "sqlite") {
+            expect(refusal).toBeUndefined();
+          } else {
+            // Refused before anything runs, naming both, by whichever check meets it first: on
+            // MySQL the type change's (a JSON column takes no index), on PostgreSQL the check of what
+            // another owner built, as the push makes the column anew.
+            expect(wordsOf(refusal)).toMatch(
+              /tcarry_seo_v[\s\S]*seo-kit|seo-kit[\s\S]*tcarry_seo_v/
+            );
+            expect(await schemaVersion(t)).toBe(before);
+          }
         }
-      }
-    );
+      );
 
     // The definition's own check refuses a number field's text default before the type change is
     // judged, naming it: the change is refused before anything runs, in that check's words.
