@@ -31,6 +31,13 @@ export interface BulkActionBarProps {
   /** Callback for bulk delete action */
   onDelete: () => void;
   /**
+   * Whether Delete is offered, where the list's own rule decides it rather
+   * than an entry permission: a list of collections rather than of one
+   * collection's entries, which names no collection to ask `delete-<slug>`
+   * about. Omitted, the entry permission decides, as on every entry list.
+   */
+  deleteOffered?: boolean;
+  /**
    * Why Delete can't run on the selection, where a plugin holds one of the
    * selected rows' Delete: the whole action is held, with the reason beside
    * the bar's actions, as a declared bulk action's is.
@@ -118,6 +125,7 @@ export function BulkActionBar({
   selectedCount,
   collection,
   onDelete,
+  deleteOffered,
   deleteHold,
   selectionNote,
   onPublish,
@@ -136,6 +144,8 @@ export function BulkActionBar({
   // which the shared answer already folds in, and each button also needs the
   // callback that performs it.
   const offered = useEntryBulkActions(collection);
+  // Delete by the list's own rule where it gives one, else by the entry permission.
+  const offersDelete = deleteOffered ?? offered.delete;
   const showPublish = offered.publish && !!onPublish;
   const showUnpublish = offered.unpublish && !!onUnpublish;
   const showPublishActions = showPublish || showUnpublish;
@@ -289,12 +299,12 @@ export function BulkActionBar({
         ))}
 
         {/* Why Delete selected is held, said once beside it. */}
-        {offered.delete && deleteHold !== undefined ? (
+        {offersDelete && deleteHold !== undefined ? (
           <span className="text-xs text-muted-foreground">{deleteHold}</span>
         ) : null}
 
         {/* Delete selected, only for a caller who may delete here. */}
-        {offered.delete && (
+        {offersDelete && (
           <Button
             variant="destructive"
             size="sm"

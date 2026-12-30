@@ -23,6 +23,7 @@ import {
 import { PAGINATION } from "@admin/constants/pagination";
 import { ROUTES, buildRoute } from "@admin/constants/routes";
 import { UI } from "@admin/constants/ui";
+import { useBranding } from "@admin/context/providers/BrandingProvider";
 import {
   collectionKeys,
   useDeleteCollection,
@@ -198,6 +199,10 @@ export default function CollectionTable(): JSX.Element {
 
   const { mutate: bulkDeleteCollections, isPending: isBulkDeleting } =
     useBulkDeleteCollections();
+  // The rule the Schema Builder's screens open on (`SchemaChangeGuard`): one who may change the
+  // schema may delete collections, so the bulk bar offers Delete by it. The bar's own entry
+  // permission names a collection, which a list of collections has none of.
+  const { mayChangeSchema } = useBranding();
 
   // The page's collections narrowed by the menu's filters.
   const filteredData = useMemo(() => {
@@ -441,6 +446,7 @@ export default function CollectionTable(): JSX.Element {
                   : undefined
               }
               collection={undefined}
+              deleteOffered={mayChangeSchema === true}
               onDelete={handleBulkDelete}
               onClear={clearSelection}
               itemLabel="collection"
