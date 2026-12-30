@@ -176,6 +176,8 @@ describe("pluginRegistry", () => {
         fetch: npm.fetch,
       });
       const { kind } = await registry.read("@acme/p");
+      // Told without asking, for a package the package manager would fetch.
+      expect(registry.inTheClear("@acme/p")).toBe(kind === "not-https");
       return { kind, sent: npm.headers.map(each => each.authorization) };
     }
     // Made up for the test: nothing real is ever written here or printed.

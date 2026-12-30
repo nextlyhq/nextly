@@ -78,6 +78,13 @@ export interface PluginRegistry {
    * the name and password it may hold.
    */
   addressOf(name: string): string;
+  /**
+   * Whether `name` comes from a registry whose credentials would travel over
+   * plain http to another machine: it is not asked (`read` answers
+   * `not-https`), nor is a package from it handed to the package manager,
+   * which would send them.
+   */
+  inTheClear(name: string): boolean;
   /** The package `name`, every version of it. */
   read(name: string): Promise<RegistryAnswer>;
   /** How many times `name` was downloaded last week, or undefined where that is not known. */
@@ -331,6 +338,9 @@ export function pluginRegistry(
   };
   return {
     addressOf: name => shownRegistry(registryFor(settings, name)),
+    inTheClear: name =>
+      refusedBeforeAsking(settings, registryFor(settings, name))?.kind ===
+      "not-https",
     async read(name) {
       try {
         const address = registryFor(settings, name);

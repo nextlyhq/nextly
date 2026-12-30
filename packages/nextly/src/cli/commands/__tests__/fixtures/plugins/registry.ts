@@ -229,7 +229,8 @@ export const FIXTURE_REGISTRY_ADDRESS = "https://registry.fixture.invalid/";
 /**
  * The fixture registry, read in process, recording each package it was asked
  * for. `unreachable` makes it answer as a registry that can't be reached, and
- * `notHttps` as the one at that address, whose credentials can't be sent.
+ * `notHttps` as the one at that address, whose credentials can't be sent: for
+ * every package, or for those named in `notHttpsFor` alone.
  */
 export function fixtureRegistry(
   options: {
@@ -237,20 +238,28 @@ export function fixtureRegistry(
     downloads?: Readonly<Record<string, number>>;
     unreachable?: boolean;
     notHttps?: string;
+    notHttpsFor?: readonly string[];
   } = {}
 ): PluginRegistry & { readonly asked: string[] } {
   const packages = options.packages ?? FIXTURE_REGISTRY;
   const downloads = options.downloads ?? FIXTURE_DOWNLOADS;
   const asked: string[] = [];
+  const inTheClear = (name: string) =>
+    options.notHttps !== undefined &&
+    (options.notHttpsFor?.includes(name) ?? true);
   return {
-    addressOf: () => options.notHttps ?? FIXTURE_REGISTRY_ADDRESS,
+    addressOf: name =>
+      inTheClear(name)
+        ? (options.notHttps ?? FIXTURE_REGISTRY_ADDRESS)
+        : FIXTURE_REGISTRY_ADDRESS,
+    inTheClear,
     asked,
     async read(name): Promise<RegistryAnswer> {
       asked.push(name);
       if (options.unreachable === true) {
         return { kind: "unreachable", reason: "the fixture is offline" };
       }
-      if (options.notHttps !== undefined) return { kind: "not-https" };
+      if (inTheClear(name)) return { kind: "not-https" };
       const document = packages[name];
       return document === undefined
         ? { kind: "missing" }

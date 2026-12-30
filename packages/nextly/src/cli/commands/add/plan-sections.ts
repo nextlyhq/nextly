@@ -15,6 +15,7 @@ import { projectPath } from "../../dry-run";
 import {
   pluginConfigNotEditable,
   pluginDeclarationInvalid,
+  pluginRegistryNotHttps,
 } from "../../errors/areas/plugins";
 import { buildScriptEdit } from "../plugins-add/build-script";
 import {
@@ -52,6 +53,36 @@ import { detectPackageManager } from "../upgrade-packages/package-manager";
 import { configFileOf } from "./options";
 import type { ResolvedAddOptions } from "./options";
 import type { ReadPackage } from "./read-package";
+
+/**
+ * Refuses the plan where the install would bring a package from a registry
+ * whose credentials can't be sent (`PluginRegistry.inTheClear`): a companion
+ * the declaration names, or a dependency of the plugin's own, which may come
+ * from another registry than the plugin does. The package manager reads the
+ * same settings and would send them. Nothing is asked where nothing is
+ * installed (`--skip-install`).
+ */
+export function refuseInstallInTheClear(
+  check: PluginFitCheck,
+  read: ReadPackage,
+  registry: PluginRegistry
+): void {
+  if (read.install === undefined) return;
+  const { dependencies, optionalDependencies } = read.manifest;
+  const companions =
+    check.reading.kind === "declared"
+      ? check.reading.declaration.companions
+      : undefined;
+  for (const packages of [companions, dependencies, optionalDependencies]) {
+    if (typeof packages !== "object" || packages === null) continue;
+    const refused = Object.keys(packages).find(name =>
+      registry.inTheClear(name)
+    );
+    if (refused !== undefined) {
+      throw pluginRegistryNotHttps(refused, registry.addressOf(refused));
+    }
+  }
+}
 
 /** Each companion package the declaration names, at the version that would be installed. */
 export async function companionsOf(

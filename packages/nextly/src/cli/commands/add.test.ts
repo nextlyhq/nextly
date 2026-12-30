@@ -2187,6 +2187,49 @@ export default defineConfig({ plugins });
       expect(install.runs).toEqual([]);
     });
 
+    it.each([
+      ["a companion", { companions: { "@acme/helper": "^1.0.0" } }, {}],
+      ["a dependency", {}, { dependencies: { "@acme/helper": "^1.0.0" } }],
+      [
+        "an optional dependency",
+        {},
+        { optionalDependencies: { "@acme/helper": "^1.0.0" } },
+      ],
+    ])(
+      "refuses %s from a registry whose credentials would travel over http, though the plugin's own is https",
+      async (_what, declared, manifest) => {
+        registry = fixtureRegistry({
+          packages: {
+            "@acme/p": {
+              name: "@acme/p",
+              "dist-tags": { latest: "1.0.0" },
+              versions: {
+                "1.0.0": {
+                  ...PLAIN.manifest,
+                  ...manifest,
+                  nextly: {
+                    format: 1,
+                    core: ">=0.0.2-alpha.0",
+                    databases: ["sqlite"],
+                    ...declared,
+                  },
+                },
+              },
+            },
+          },
+          notHttps: "http://npm.acme.example/",
+          notHttpsFor: ["@acme/helper"],
+        });
+        await expect(run("@acme/p")).rejects.toMatchObject({
+          code: "PLUGIN_REGISTRY_NOT_HTTPS",
+          what: expect.stringContaining("@acme/helper") as string,
+          why: expect.stringContaining("http://npm.acme.example/") as string,
+        });
+        expect(install.runs).toEqual([]);
+        expect(await config()).toBe(CONFIG);
+      }
+    );
+
     it.each(["@acme/p", "seo"])(
       "refuses %s where the registry's credentials would travel over http, naming the registry and installing nothing",
       async given => {
