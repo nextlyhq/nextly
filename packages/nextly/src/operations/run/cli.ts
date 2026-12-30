@@ -651,6 +651,9 @@ async function siteOutcome(
       door,
       caller,
       dryRun,
+      // By the terminal itself, which a script, a pipe and a coding tool's shell don't have; never
+      // by a guess at who runs the command.
+      atTerminal: canPrompt(),
     };
     // Who may follow a background run is decided from the run's kind, read here on the same
     // connection, before the site's services start.

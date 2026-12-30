@@ -441,18 +441,22 @@ const EVERY_RUN: ApprovalDecider = {
 /** Who a run acts as, through which door, with that door's handle to the site. */
 export interface Reader {
   readonly caller: RunCaller;
-  readonly door: "local" | "site";
+  readonly door: "local" | "site" | "chat";
   readonly site: SiteHandles;
+  /** Whether the request says that a person at a terminal asked. */
+  readonly atTerminal?: boolean;
 }
 
 /** The site, and how to read it. */
 export interface ContentSite {
   readonly t: TestNextly;
   readonly operations: OperationList;
-  /** Who reads from this machine: `ada` the super-admin, `ed` the editor, `vi` the viewer. */
+  /** Who asks at a terminal here: `ada` the super-admin, `ed` the editor, `vi` the viewer. */
   local(id: keyof typeof NAMES): Reader;
   /** The same person, signed in, through the site's door. */
   signedIn(id: keyof typeof NAMES): Promise<Reader>;
+  /** An agent's pass made from that sign-in, through the same door. */
+  agentPass(id: keyof typeof NAMES): Promise<Reader>;
   /** A key of Ed's holding only `grants`, or of Ada's holding all she does, through that door. */
   key(
     name: string,
@@ -463,7 +467,12 @@ export interface ContentSite {
     reader: Reader,
     operation: `content.${"list" | "get" | "create" | "update"}`,
     input: unknown,
-    more?: { readonly dryRun?: boolean; readonly approval?: ApprovalDecider }
+    more?: {
+      readonly dryRun?: boolean;
+      readonly approval?: ApprovalDecider;
+      /** Another list than core's own. */
+      readonly operations?: OperationList;
+    }
   ): Promise<OperationRunOutcome>;
   destroy(): Promise<void>;
 }
@@ -568,6 +577,19 @@ export async function contentSite(dialect: TestDialect): Promise<ContentSite> {
       ),
       door: "local",
       site: LOCAL_SITE,
+      atTerminal: true,
+    }),
+    agentPass: async id => ({
+      ...(await actorFor({
+        kind: "cli",
+        credential: {
+          purpose: "agent-pass",
+          userId: id,
+          credentialId: `${id}-agent-pass`,
+          agentName: "Coding tool",
+        },
+      } as unknown as Parameters<typeof actorFor>[0])),
+      door: "site",
     }),
     signedIn: async id => ({
       ...(await actorFor({
@@ -606,14 +628,15 @@ export async function contentSite(dialect: TestDialect): Promise<ContentSite> {
       if (key === null || "statusCode" in key) throw new Error("no key");
       return { ...(await actorFor({ kind: "api-key", key })), door: "site" };
     },
-    run: ({ caller, door, site }, operation, input, more = {}) =>
-      operations.run(
+    run: ({ caller, door, site, atTerminal }, operation, input, more = {}) =>
+      (more.operations ?? operations).run(
         {
           operation,
           input,
           door,
           caller,
           ...(more.dryRun === true ? { dryRun: true } : {}),
+          ...(atTerminal === undefined ? {} : { atTerminal }),
         },
         { activity: NO_ROWS, approval: more.approval ?? EVERY_RUN, site }
       ),

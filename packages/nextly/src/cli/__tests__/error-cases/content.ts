@@ -20,7 +20,7 @@ export const CONTENT_CASES = {
           message:
             "A draft somebody left waiting would be written over here, and its text couldn't be had back.",
           needs:
-            "replaceForGood (--replace-for-good) to do it all the same, or edits, which change only what they name",
+            "edits, which change only what they name; to write over it all the same, a person at a terminal on the site's own machine adds --replace-for-good",
         },
       ],
       logContext: { reason: CONTENT_INPUT_REFUSED },
@@ -71,6 +71,14 @@ export const CONTENT_CASES = {
         "This would change what visitors see, and only a draft can be saved here. Nothing was saved.",
       data: { draftRefusal: "would-go-live" },
       logContext: { reason: "save-would-go-live" },
+    }),
+  CONTENT_FOR_GOOD_NEEDS_PERSON: () =>
+    new NextlyError({
+      code: "FORBIDDEN",
+      publicMessage:
+        "Only a person at a terminal on the site's own machine can write over a text for good (--replace-for-good). Nothing was saved. Change parts of the text with richText and its edits instead, or leave it to a person.",
+      publicData: { draftRefusal: "for-a-person" },
+      logContext: { reason: "content-replace-for-good-not-at-a-terminal" },
     }),
   CONTENT_SAVE_NOT_ALLOWED: () =>
     NextlyError.forbidden({

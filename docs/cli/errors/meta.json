@@ -88,6 +88,7 @@
     "config-not-found",
     "config-syntax-error",
     "config-tooling-unavailable",
+    "content-for-good-needs-person",
     "content-input-not-valid",
     "content-open-in-admin",
     "content-save-not-allowed",

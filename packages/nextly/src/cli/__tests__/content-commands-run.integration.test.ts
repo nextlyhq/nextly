@@ -286,8 +286,12 @@ describe.each(getConfiguredTestDialects())(
         exits.push(code);
         throw new Exited();
       });
-      const wasTerminal = process.stdout.isTTY;
+      const wasTerminal = [process.stdin.isTTY, process.stdout.isTTY] as const;
+      process.stdin.isTTY = terminal;
       process.stdout.isTTY = terminal;
+      // A machine that runs tests may say it is one; a person's terminal doesn't.
+      const { CI: ci } = process.env;
+      if (terminal) delete process.env.CI;
       const program = createProgram({
         beforeAction: () => loadCliEnvironment(undefined, state.home),
         views: contentViews(
@@ -305,7 +309,8 @@ describe.each(getConfiguredTestDialects())(
       } catch (error) {
         if (!(error instanceof Exited)) throw error;
       } finally {
-        process.stdout.isTTY = wasTerminal;
+        [process.stdin.isTTY, process.stdout.isTTY] = wasTerminal;
+        if (ci !== undefined) process.env.CI = ci;
         process.exitCode = undefined;
         vi.restoreAllMocks();
       }
@@ -516,6 +521,17 @@ describe.each(getConfiguredTestDialects())(
       expect(late.errors).toContain(
         `This change was made from revision ${rev}`
       );
+      const { _rev: nowRev } = now.document?.result as { _rev: string };
+      // Into a pipe there is no person to ask for it; at a terminal there is.
+      const words = ["papers", "update", id, "--rev", nowRev, "--json"];
+      const text = '{"fields":{"body":"New."}}';
+      const whole = [...words, "--data", text, "--replace-for-good"];
+      const piped = await nextly(whole);
+      expect(piped.code).toBe(2);
+      expect(piped.document?.errors).toMatchObject([
+        { code: "CONTENT_FOR_GOOD_NEEDS_PERSON" },
+      ]);
+      expect((await nextly(whole, true)).code).toBe(0);
       const shown = await nextly([
         "papers",
         "create",

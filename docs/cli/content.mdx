@@ -153,7 +153,7 @@ Before a whole text is written over, the command looks whether what it says now 
 
 The message names the text. Add `--replace-for-good` to write over it all the same, or change parts of it with `edits`, which never needs that. A dry run names such texts in `forGood` and says that the run needs the flag.
 
-A run with `--replace-for-good` counts as one that removes data for good, as a delete without a trash does. On this machine it runs, and on a database stamped as production it needs [`--production-database`](/docs/environments) too. On a saved site it needs a safety copy first, which Nextly can't take yet, so it is refused there: change parts of the text with `edits`, or make the change in the admin.
+Only a person at a terminal may give that flag, on the machine the site's database is on. An agent, an API key, a script and every run with `--site` are refused, whatever the approval rules allow: they change parts of the text with `edits`, or a person does it in the admin. Such a run counts as one that removes data for good, so a database stamped as production needs [`--production-database`](/docs/environments) too.
 
 This happens where a collection keeps no versions, or so few that the save removes the last one with the text.
 
@@ -164,13 +164,13 @@ Nothing is saved, and the message says why:
 - **It would be live at once.** An entry can only be saved here where Draft/Published is on for its collection, and a published one only where its changes wait as drafts (`versions: { drafts: true }`). A Single likewise.
 - **Somebody has it open in the admin.** The message names them.
 - **It has changed since your read.** The message gives its revision now, and who changed it where you may know.
-- **A text couldn't be had back.** See [above](#a-text-that-couldnt-be-had-back).
+- **A text couldn't be had back.** See [above](#a-text-that-couldnt-be-had-back), which also says who may write over it.
 - **You may not.** Each needs your own create or update permission.
 - **A value can't be saved as it is**, or its field's rule keeps it from you. Each one is named by its path.
 
 The last ends with code 1, and the others with code 2, since something named puts them right. An approval doesn't change that: neither command ever publishes.
 
-With `--json`, `errors[0].code` says which of them it was: [`CONTENT_WOULD_GO_LIVE`](/docs/cli/errors/content-would-go-live), [`CONTENT_OPEN_IN_ADMIN`](/docs/cli/errors/content-open-in-admin), [`STALE_VERSION`](/docs/cli/errors/stale-version), [`VERSION_REQUIRED`](/docs/cli/errors/version-required), [`CONTENT_TEXT_NOT_KEPT`](/docs/cli/errors/content-text-not-kept), [`CONTENT_SAVE_NOT_ALLOWED`](/docs/cli/errors/content-save-not-allowed) or [`CONTENT_INPUT_NOT_VALID`](/docs/cli/errors/content-input-not-valid). Values and texts are listed one by one in `errors[0].problems`, each with its `path`.
+With `--json`, `errors[0].code` says which of them it was: [`CONTENT_WOULD_GO_LIVE`](/docs/cli/errors/content-would-go-live), [`CONTENT_OPEN_IN_ADMIN`](/docs/cli/errors/content-open-in-admin), [`STALE_VERSION`](/docs/cli/errors/stale-version), [`VERSION_REQUIRED`](/docs/cli/errors/version-required), [`CONTENT_TEXT_NOT_KEPT`](/docs/cli/errors/content-text-not-kept), [`CONTENT_FOR_GOOD_NEEDS_PERSON`](/docs/cli/errors/content-for-good-needs-person), [`CONTENT_SAVE_NOT_ALLOWED`](/docs/cli/errors/content-save-not-allowed) or [`CONTENT_INPUT_NOT_VALID`](/docs/cli/errors/content-input-not-valid). Values and texts are listed one by one in `errors[0].problems`, each with its `path`.
 
 ## A collection's own name
 

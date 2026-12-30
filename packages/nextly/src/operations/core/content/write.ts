@@ -253,13 +253,33 @@ function assertStaysDraft(
   );
 }
 
-/** What changes a text and needs no `replaceForGood`. */
-const PARTS_INSTEAD =
-  "Without replaceForGood, change parts of the text with richText and its edits.";
-
 /** What a text is rewritten for good for, and how else it can be changed. */
 const FOR_GOOD_NEEDS =
-  "replaceForGood (--replace-for-good) to do it all the same, or edits, which change only what they name";
+  "edits, which change only what they name; to write over it all the same, a person at a terminal on the site's own machine adds --replace-for-good";
+
+/**
+ * Refuses to write over a text for good for anyone but a person at a terminal on this machine: an
+ * agent, an API key, an AI app and every run through a site's door, whatever the approval rules
+ * and the person behind them allow. Asked first, so a dry run says so too.
+ */
+function assertMayAskForGood(
+  { atTerminal }: OperationContext,
+  input: Input
+): void {
+  if (atTerminal === true || !asksForGood(input)) return;
+  throw refusal(
+    new NextlyError({
+      code: "FORBIDDEN",
+      publicMessage:
+        "Only a person at a terminal on the site's own machine can write over a text for good (--replace-for-good). Nothing was saved. Change parts of the text with richText and its edits instead, or leave it to a person.",
+      publicData: { draftRefusal: "for-a-person" },
+      logContext: { reason: "content-replace-for-good-not-at-a-terminal" },
+    })
+  );
+}
+
+const asksForGood = (input: Input): boolean =>
+  "replaceForGood" in input && input.replaceForGood === true;
 
 /**
  * The texts that are given whole over one that stands nowhere else, so that it couldn't be had
@@ -298,7 +318,7 @@ async function writtenOverForGood(
 
 /** Refuses a run that writes over what couldn't be had back, unless it was asked to. */
 function assertMayReplace(input: Input, { forGood }: Looked): void {
-  const isAsked = "replaceForGood" in input && input.replaceForGood === true;
+  const isAsked = asksForGood(input);
   if (forGood.length > 0 && !isAsked) throw refusal(refusedInput(forGood));
 }
 
@@ -371,6 +391,7 @@ function refusedInput(
 
 /** Looks at what is there, and has the input checked against it: nothing is changed. */
 async function look(context: OperationContext, input: Input): Promise<Looked> {
+  assertMayAskForGood(context, input);
   const nextly = contentOf(context);
   const named = namedOf(input);
   const source =
@@ -464,7 +485,7 @@ export async function planSave(
   const foretold = answerOf(looked, asSaved(looked), {
     saved: isChanged ? "not yet" : "nothing",
   });
-  const isAsked = "replaceForGood" in input && input.replaceForGood === true;
+  const isAsked = asksForGood(input);
   return {
     foretold,
     steps: isChanged
@@ -474,7 +495,7 @@ export async function planSave(
           ...missingLines(foretold),
           ...forGood.map(
             ({ path, message }) =>
-              `${placeIn(path)}: ${message}${isAsked ? "" : " The run needs replaceForGood for it."}`
+              `${placeIn(path)}: ${message}${isAsked ? "" : " The run needs --replace-for-good for it, given by a person at a terminal."}`
           ),
         ]
       : [`Save nothing: ${what} says all of this already.`],
@@ -491,7 +512,6 @@ export async function planSave(
     // What the run asks for decides, not only what is found: the text a run may write over for good
     // is looked for again when it saves.
     removesForGood: isAsked,
-    ...(isAsked ? { insteadOfRemoving: PARTS_INSTEAD } : {}),
     summary: {
       action: before === undefined ? "Create" : "Change",
       count: 1,

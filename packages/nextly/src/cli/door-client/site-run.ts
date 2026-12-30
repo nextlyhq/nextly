@@ -355,7 +355,7 @@ const ContentRefusalSchema = z.object({
     .transform(errors => errors.slice(0, PROBLEMS_SHOWN))
     .optional(),
   draftRefusal: z
-    .enum(["open-in-admin", "would-go-live", "not-allowed"])
+    .enum(["open-in-admin", "would-go-live", "not-allowed", "for-a-person"])
     .optional(),
 });
 
