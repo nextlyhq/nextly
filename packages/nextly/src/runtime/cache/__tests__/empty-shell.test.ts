@@ -6,7 +6,6 @@
  * Next.js's own functions, so its format is not this test's idea of it.
  */
 import {
-  DynamicHTMLPreludeState,
   getDynamicHTMLPostponedState,
   parsePostponedState,
 } from "next/dist/server/app-render/postponed-state.js";
@@ -36,6 +35,14 @@ import {
 const T0 = Date.UTC(2026, 11, 30, 3, 0, 0);
 const KEY = "/blog/[slug]";
 const ctx = { kind: "APP_PAGE" as const };
+
+/**
+ * Next.js's `DynamicHTMLPreludeState`. TypeScript lets a file that is compiled
+ * on its own name no member of a constant enum, so the two values stand here.
+ */
+type PreludeState = Parameters<typeof getDynamicHTMLPostponedState>[1];
+const EMPTY_PRELUDE = 0 as PreludeState;
+const FULL_PRELUDE = 1 as PreludeState;
 
 /** How long a read may be used, in seconds, as `cacheLife` states it. */
 interface Life {
@@ -101,7 +108,7 @@ async function shell({
   const postponed = await getDynamicHTMLPostponedState(
     // The length before the state counts what this string's `length` does.
     { title: "Größe 字 😀" } as never,
-    html === "" ? DynamicHTMLPreludeState.Empty : DynamicHTMLPreludeState.Full,
+    html === "" ? EMPTY_PRELUDE : FULL_PRELUDE,
     new Map([["slug", ["%%drp:slug:1%%", "d"]]]) as never,
     held,
     true,

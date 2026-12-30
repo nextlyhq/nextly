@@ -437,6 +437,32 @@ async function expiriesCanBeAsked(): Promise<boolean> {
   return tagExpiryLedgerPublished();
 }
 
+/**
+ * What an empty shell made at `begunAt` is by its `own` tags. Older than an
+ * expiry is kept for, it stays only while they name no content, which could
+ * have changed unseen, and no expiry still on record is of one of them.
+ */
+function shellState(own: readonly string[], begunAt: number) {
+  return outlivesExpiries(begunAt) && own.some(isContentTag)
+    ? "gone"
+    : recordedState(own, begunAt);
+}
+
+/**
+ * The empty shell `stored` without each read it holds for its resumption that
+ * is past its own time, or a tag of which expired or went stale; `stored`
+ * itself where it holds none. Older than an expiry is kept for, nothing says
+ * any more whether a read that names a tag expired, so all of those go.
+ */
+function withFreshReads(stored: StoredEntry): StoredEntry | undefined {
+  const { begunAt, readTags, readsDueAt = 0 } = stored;
+  const isFresh = (tags: readonly string[]) =>
+    tags.length === 0 || entryState(tags, begunAt) === "fresh";
+  return Date.now() < readsDueAt && isFresh(readTags)
+    ? stored
+    : withoutReads(stored, named => entryState(named, begunAt) !== "fresh");
+}
+
 export default class NextlyIncrementalCacheHandler {
   /** The pages and responses the build wrote to disk, read on a miss. */
   private readonly fromBuild: ReturnType<typeof buildOutputReader>;
@@ -525,45 +551,23 @@ export default class NextlyIncrementalCacheHandler {
   }
 
   /**
-   * An empty shell, gone by its `own` tags alone. A read it holds for its
-   * resumption is taken out once a tag of that read expired or went stale, or
-   * the read is past its own time.
-   *
-   * Older than an expiry is kept for, nothing says any more whether a read that
-   * names a tag expired, so all of those go. The shell itself stays while its
-   * own tags name no content, which could have changed unseen, and no expiry
-   * still on record is of one of them.
+   * An empty shell, gone by its `own` tags alone (`shellState`), without the
+   * reads it may no longer be resumed with (`withFreshReads`).
    */
   private freshShell(
     key: string,
     stored: StoredEntry,
     own: readonly string[]
   ): Servable | undefined {
-    const undatable = outlivesExpiries(stored.begunAt);
-    const state =
-      undatable && own.some(isContentTag)
-        ? "gone"
-        : recordedState(own, stored.begunAt);
-    const readsHold =
-      Date.now() < (stored.readsDueAt ?? 0) &&
-      (stored.readTags.length === 0 ||
-        entryState(stored.readTags, stored.begunAt) === "fresh");
-    const kept =
-      state === "gone"
-        ? undefined
-        : readsHold
-          ? stored
-          : withoutReads(
-              stored,
-              named => entryState(named, stored.begunAt) !== "fresh"
-            );
+    const state = shellState(own, stored.begunAt);
+    const kept = state === "gone" ? undefined : withFreshReads(stored);
     if (kept === undefined) {
       entries().deleteIf(key, stored);
       return undefined;
     }
     // Kept for the next visit, unless the shell was made anew meanwhile.
-    if (kept !== stored) {
-      entries().replaceIf(key, stored, kept, sizeOf(kept.value));
+    if (kept !== stored && entries().get(key) === stored) {
+      entries().set(key, kept, sizeOf(kept.value));
     }
     return { stored: kept, stale: state === "stale" };
   }
