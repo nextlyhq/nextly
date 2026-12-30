@@ -105,7 +105,10 @@ describe.each(getConfiguredTestDialects())(
         done<UpdatePageOutput>(run(who, UPDATE, input));
 
       it("changes single blocks beside the live page, and answers what the next change needs", async () => {
-        const id = await pageWith(t, [heading("a", "One"), heading("b", "Two")]);
+        const id = await pageWith(t, [
+          heading("a", "One"),
+          heading("b", "Two"),
+        ]);
         const { _rev: rev } = await readPage(author, id);
         const changes = [
           { kind: "update", id: "b", props: { text: "Changed" } },
@@ -209,7 +212,10 @@ describe.each(getConfiguredTestDialects())(
       });
 
       it("saves nothing of a change with something wrong in it, and names each by its block", async () => {
-        const id = await pageWith(t, [heading("a", "One"), heading("b", "Two")]);
+        const id = await pageWith(t, [
+          heading("a", "One"),
+          heading("b", "Two"),
+        ]);
         const { _rev: rev } = await readPage(author, id);
         const refused = await refusal(
           run(author, UPDATE, {
@@ -223,7 +229,10 @@ describe.each(getConfiguredTestDialects())(
             ],
           })
         );
-        expect(refused).toMatchObject({ status: 400, code: "VALIDATION_ERROR" });
+        expect(refused).toMatchObject({
+          status: 400,
+          code: "VALIDATION_ERROR",
+        });
         const errors = refused.data?.errors ?? [];
         for (const [block, code] of [
           ["b", "unknown-class"],
@@ -241,7 +250,10 @@ describe.each(getConfiguredTestDialects())(
       });
 
       it("names the block where only the save finds what is wrong", async () => {
-        const id = await pageWith(t, [heading("a", "One"), heading("b", "Two")]);
+        const id = await pageWith(t, [
+          heading("a", "One"),
+          heading("b", "Two"),
+        ]);
         const { _rev: rev } = await readPage(author, id);
         const { data } = await refusal(
           run(author, UPDATE, {
@@ -481,9 +493,7 @@ describe.each(getConfiguredTestDialects())(
           words(await storedNodes(t, id, form, { locale }));
         expect(await said("en", "draft")).toEqual([["a", "Stew"]]);
         expect(await said("en", "live")).toEqual([["a", "Soup"]]);
-        expect(await said("de", "draft")).toEqual([
-          ["a", "Suppe, die wartet"],
-        ]);
+        expect(await said("de", "draft")).toEqual([["a", "Suppe, die wartet"]]);
         expect(await said("de", "live")).toEqual([["a", "Suppe"]]);
 
         // A language the site doesn't have is told as that, and not taken for its own.

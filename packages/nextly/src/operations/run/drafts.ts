@@ -80,12 +80,7 @@ export function draftsFor(
 const BY_ITS_OWN_TYPES = { typesToldOfSave: true } as const;
 
 /** What `content.update` is given for a change of `target`. */
-const inputOf = ({
-  collection,
-  id,
-  rev,
-  locale,
-}: OperationDraftTarget) => ({
+const inputOf = ({ collection, id, rev, locale }: OperationDraftTarget) => ({
   collection,
   id,
   rev,

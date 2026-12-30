@@ -183,7 +183,9 @@ const PROBLEM = z.object({
     .string()
     .nullable()
     .describe("The block it is about, by its ID; null for the page itself"),
-  path: z.string().describe("Where in what was given, such as blocks[a].props.text"),
+  path: z
+    .string()
+    .describe("Where in what was given, such as blocks[a].props.text"),
   code: z.string(),
   message: z.string(),
   severity: z
@@ -291,7 +293,9 @@ export const UPDATE_PAGE_OUTPUT: z.ZodType<UpdatePageOutput> = z.object({
     ),
   added: z
     .array(z.object({ id: z.string(), type: z.string() }))
-    .describe("The new blocks, without those inside them, by the IDs they have"),
+    .describe(
+      "The new blocks, without those inside them, by the IDs they have"
+    ),
   warnings: z
     .array(PROBLEM)
     .describe("What is worth a look and didn't stop the save"),

@@ -578,9 +578,7 @@ function refusedInput(
 async function openedFor(
   context: OperationContext,
   input: Input
-): Promise<
-  Pick<Looked, "nextly" | "named" | "names" | "locale" | "before">
-> {
+): Promise<Pick<Looked, "nextly" | "named" | "names" | "locale" | "before">> {
   const nextly = contentOf(context);
   const named = namedOf(input);
   const names = await declaredNames(

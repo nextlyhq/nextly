@@ -141,7 +141,11 @@ function withKept<T extends Record<string, unknown>>(
 }
 
 /** Where in `given` a text stands that a read cut from `stored`, or undefined. */
-function cutIn(given: unknown, stored: unknown, at: string): string | undefined {
+function cutIn(
+  given: unknown,
+  stored: unknown,
+  at: string
+): string | undefined {
   if (isCutOf(given, stored)) return at;
   if (Array.isArray(given) && Array.isArray(stored)) {
     for (const [index, each] of given.entries()) {
@@ -346,7 +350,10 @@ function placeOf(
 type UpdateChange = Extract<ChangeInput, { kind: "update" }>;
 
 /** The edit an update asks for, or undefined where the block says all of it already. */
-function updateOp(node: BlockNode, change: UpdateChange): BuilderOp | undefined {
+function updateOp(
+  node: BlockNode,
+  change: UpdateChange
+): BuilderOp | undefined {
   const { props = {}, removeProps = [], set = {}, unset = [] } = change;
   const cut = cutIn(props, node.props, "props");
   if (cut !== undefined) throw new NotMade(node.id, "CUT_TEXT", CUT_TEXT);
@@ -468,9 +475,7 @@ function changedBlocks(
         problems.push(problemOf(error.block, path, error.code, error.message));
       } else if (error instanceof OpError) {
         const block = "id" in change ? change.id : (atOf(change)?.in ?? null);
-        problems.push(
-          problemOf(block, path, "CHANGE_NOT_MADE", error.message)
-        );
+        problems.push(problemOf(block, path, "CHANGE_NOT_MADE", error.message));
       } else {
         throw error;
       }

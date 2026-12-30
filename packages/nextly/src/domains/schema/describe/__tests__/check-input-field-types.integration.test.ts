@@ -113,7 +113,10 @@ describe.each(getConfiguredTestDialects())(
     });
 
     /** What the check says, and what the save of the same says, as `who`. */
-    async function both(who: ConstructorParameters<typeof Nextly>[0], stamp: object) {
+    async function both(
+      who: ConstructorParameters<typeof Nextly>[0],
+      stamp: object
+    ) {
       const nextly = new Nextly(who);
       const data = { title: "One", stamp };
       const checked = await nextly.fields.check({

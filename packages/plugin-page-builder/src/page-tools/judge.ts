@@ -24,10 +24,7 @@ import {
 import { NextlyError } from "@nextlyhq/plugin-sdk";
 
 import { PAGES_CONTENT_FIELD } from "../collections/pages";
-import {
-  blocksOverTextLimit,
-  TEXT_TOO_LONG,
-} from "../fields/blocks-validator";
+import { blocksOverTextLimit, TEXT_TOO_LONG } from "../fields/blocks-validator";
 import type { Definition } from "../plugin-definition/state";
 import { siteBreakpoints } from "../site-style";
 
@@ -83,7 +80,10 @@ function placeAt(pointer: string, document: BlockDocument): Place {
   }
   // One without an ID is named by where it stands.
   return typeof block?.id === "string" && block.id !== ""
-    ? { block: block.id, path: `blocks[${block.id}]${written(steps.slice(at))}` }
+    ? {
+        block: block.id,
+        path: `blocks[${block.id}]${written(steps.slice(at))}`,
+      }
     : onPage;
 }
 
@@ -239,10 +239,7 @@ function blocksNamed(
       const text = JSON.stringify(own);
       return [...named].some(name => text.includes(JSON.stringify(name)));
     };
-    if (
-      named.has(node.id) ||
-      (NAME_WHAT_BLOCKS_USE.has(code) && holds())
-    ) {
+    if (named.has(node.id) || (NAME_WHAT_BLOCKS_USE.has(code) && holds())) {
       found.push(node.id);
     }
   });

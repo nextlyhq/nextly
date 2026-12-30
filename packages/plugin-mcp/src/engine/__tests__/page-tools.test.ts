@@ -70,7 +70,8 @@ const built = (ids: readonly string[], door: Door) =>
   buildToolSet<null>(
     {
       operations: ids.map(operationOf),
-      toolNameOf: ({ id }) => rows.find(row => row.operation === id)?.name ?? id,
+      toolNameOf: ({ id }) =>
+        rows.find(row => row.operation === id)?.name ?? id,
       run: () => Promise.reject(new Error("no call here reaches a run")),
     },
     { door }

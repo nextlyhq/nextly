@@ -65,10 +65,7 @@ export const isCutWhole = (given: unknown, stored: unknown): boolean =>
   JSON.stringify(stored).length > ROOM_FOR_BLOCKS / 2;
 
 /** The blocks from `id` on, among those beside it; none where the page has no such block. */
-export function siblingsFrom(
-  page: Siblings,
-  id: string
-): Siblings | undefined {
+export function siblingsFrom(page: Siblings, id: string): Siblings | undefined {
   const at = page.nodes.findIndex(node => node.id === id);
   if (at >= 0) return { ...page, nodes: page.nodes.slice(at) };
   for (const node of page.nodes) {
@@ -121,9 +118,7 @@ function shortened(
     return startOf(value);
   }
   if (Array.isArray(value)) {
-    return value.map((each, index) =>
-      shortened(each, `${at}[${index}]`, tell)
-    );
+    return value.map((each, index) => shortened(each, `${at}[${index}]`, tell));
   }
   if (typeof value !== "object" || value === null) return value;
   return Object.fromEntries(
@@ -157,7 +152,12 @@ export function partOf(
     }
     // Large by how much it holds, and not by one text: named as a whole.
     cut.push({ block: alone.id, at: "props" });
-    return { id: alone.id, type: alone.type, version: alone.version, props: {} };
+    return {
+      id: alone.id,
+      type: alone.type,
+      version: alone.version,
+      props: {},
+    };
   };
 
   const shown = (
@@ -198,7 +198,9 @@ export function partOf(
           : [[name, some] as const];
       });
       kept.push(
-        inside.length === 0 ? own : { ...own, slots: Object.fromEntries(inside) }
+        inside.length === 0
+          ? own
+          : { ...own, slots: Object.fromEntries(inside) }
       );
     }
     return kept;

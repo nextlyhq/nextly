@@ -115,9 +115,9 @@ describe.each(getConfiguredTestDialects())(
       const mine = await listedAll(reader);
       expect(mine.at(-1)?.note).toContain("may not read this site's patterns");
       expect(JSON.stringify(mine)).not.toContain(shown);
-      expect(
-        mine.flatMap(page => page.items).map(({ name }) => name)
-      ).toEqual(names.filter(name => name.includes("/")));
+      expect(mine.flatMap(page => page.items).map(({ name }) => name)).toEqual(
+        names.filter(name => name.includes("/"))
+      );
 
       const found = await listedAll(author, { search: "Prices" });
       expect(
@@ -193,7 +193,9 @@ describe.each(getConfiguredTestDialects())(
           content: {
             formatVersion: 1,
             kind: "page",
-            nodes: [heading("a", "One", { customCss: "selector { color: red }" })],
+            nodes: [
+              heading("a", "One", { customCss: "selector { color: red }" }),
+            ],
             settings: {
               customCss: ".menu { margin: 0 }",
               seo: { title: ["Menu"] },

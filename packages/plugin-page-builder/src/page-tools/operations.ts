@@ -11,7 +11,10 @@
  *
  * @module page-tools/operations
  */
-import { defineOperation, type OperationDefinition } from "@nextlyhq/plugin-sdk";
+import {
+  defineOperation,
+  type OperationDefinition,
+} from "@nextlyhq/plugin-sdk";
 
 import { PAGES_SLUG } from "../collections/pages";
 import type { Definition } from "../plugin-definition/state";
@@ -147,7 +150,8 @@ export function pageOperations(def: Definition): OperationDefinition[] {
   const siteContext = defineOperation({
     ...READING,
     ...PAGE_OPERATIONS.siteContext,
-    summary: "Show the design, languages, collections and Layouts pages can use",
+    summary:
+      "Show the design, languages, collections and Layouts pages can use",
     description:
       "Says what the site offers its pages: design tokens and shared styles, by the IDs a block names them by; screen sizes; languages; the collections a list can show; and the Layouts, with the one pages use unless they say. The design is the published one. Collections and Layouts are only those you may read. Reads only, and shows no entry.",
     input: SITE_CONTEXT_INPUT,

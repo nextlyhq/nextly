@@ -106,7 +106,10 @@ export async function checkPage(
       : await problemsOf(context, def, { id, locale }, stored, document);
   // What stops a save first, so none of it is among those that aren't told.
   const all = [...notMade, ...judged];
-  const problems = [...all.filter(isError), ...all.filter(each => !isError(each))];
+  const problems = [
+    ...all.filter(isError),
+    ...all.filter(each => !isError(each)),
+  ];
   return {
     valid: !problems.some(isError),
     problems: problems.slice(0, PROBLEMS_TOLD),

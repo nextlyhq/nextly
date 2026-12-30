@@ -95,7 +95,10 @@ describe("changes of single blocks", () => {
   it("adds a block with an ID and its version, at the end or where it is told", () => {
     const { document, problems, added } = make({
       changes: [
-        { kind: "insert", block: { type: "acme/text", props: { text: "New" } } },
+        {
+          kind: "insert",
+          block: { type: "acme/text", props: { text: "New" } },
+        },
         {
           kind: "insert",
           block: { type: "acme/text", id: "first" },
@@ -251,9 +254,7 @@ describe("a whole page", () => {
     expect(problems).toEqual([]);
     expect(document.nodes).toHaveLength(3);
     expect(document.nodes[1]?.props.text).toBe("One, said again");
-    expect(added).toEqual([
-      { id: document.nodes[0]?.id, type: "acme/text" },
-    ]);
+    expect(added).toEqual([{ id: document.nodes[0]?.id, type: "acme/text" }]);
   });
 
   it("is refused where it leaves out a block nobody asked to remove, however deep", () => {

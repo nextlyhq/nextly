@@ -86,7 +86,10 @@ const stylesOf = ({ classes }: SiteStyleData, asked: Asked): Part<StyleItem> =>
     asked
   );
 
-function breakpointsOf(design: SiteStyleData, asked: Asked): Part<BreakpointItem> {
+function breakpointsOf(
+  design: SiteStyleData,
+  asked: Asked
+): Part<BreakpointItem> {
   const { viewport, container } = siteBreakpoints(design);
   const told = (of: "viewport" | "container") =>
     (of === "viewport" ? viewport : container).map(
