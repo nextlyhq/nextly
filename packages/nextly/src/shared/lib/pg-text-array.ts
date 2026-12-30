@@ -11,13 +11,13 @@ const quoted = (item: string) => `"${item.replace(/["\\]/g, "\\$&")}"`;
 
 /**
  * How a list of texts is written as a literal: the `pg` driver quotes every member, PostgreSQL
- * itself those that are empty, read as NULL, or hold a comma, a brace, a quote, a backslash or
- * whitespace.
+ * itself those that are empty, read as NULL, or hold a comma, a brace, a quote, a backslash or one
+ * of its six spaces. Any other space, a no-break one say, it leaves bare.
  */
 const WRITERS: readonly ((item: string) => string)[] = [
   quoted,
   item =>
-    item === "" || /^null$/i.test(item) || /[\s{}",\\]/.test(item)
+    item === "" || /^null$/i.test(item) || /[ \t\n\r\v\f{}",\\]/.test(item)
       ? quoted(item)
       : item,
 ];

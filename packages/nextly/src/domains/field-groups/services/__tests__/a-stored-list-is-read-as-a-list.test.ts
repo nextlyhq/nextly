@@ -120,6 +120,14 @@ describe("a list an earlier save left in PostgreSQL's array form", () => {
     expect(asListOfValues(TEXTS, literal(items), "postgresql")).toEqual(items);
     const itself = '{a,"a,b","say \\"a\\"","a\\\\b","NULL","","{x}","a b"}';
     expect(asListOfValues(TEXTS, itself, "postgresql")).toEqual(items);
+    // PostgreSQL quotes for its own six spaces alone.
+    for (const [stored, typed] of [
+      ["{a\u00a0b,c}", ["a\u00a0b", "c"]],
+      ['{"a\u3000b"}', ["a\u3000b"]],
+      ['{"a\tb",c}', ["a\tb", "c"]],
+    ] as const) {
+      expect(asListOfValues(TEXTS, stored, "postgresql")).toEqual(typed);
+    }
     expect(asListOfValues(TEXTS, '{"a",NULL}', "postgresql")).toEqual([
       "a",
       "NULL",
