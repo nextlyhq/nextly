@@ -10563,61 +10563,61 @@ departed user-without update collection none at service  409 ENTITY_REMOVED_FROM
 departed user-without update single none at direct  409 ENTITY_REMOVED_FROM_CODE thrown NAMES-INTERNALS  | The Single "os_none" comes from the plugin "@test/departed-records", which is no longer in nextly.config.ts, so it can't be changed. Its data is kept. To change it, add the plugin back to nextly.config.ts.
 departed user-without update single none at lock  404 NOT_FOUND error  missing=same  | Not found.
 departed user-without update single none at rest  404 NOT_FOUND error  | Not found.
-departed visitor count collection none at direct  403 FORBIDDEN thrown  | You can't see oc nones.
-departed visitor count collection none at direct-default  403 FORBIDDEN thrown  | You can't see oc nones.
-departed visitor count collection none at rest  403 FORBIDDEN error  | You can't see oc nones.
-departed visitor count collection none at service  403 FORBIDDEN thrown  | You can't see oc nones.
-departed visitor count collection none at service-default  403 FORBIDDEN thrown  | You can't see oc nones.
+departed visitor count collection none at direct  401 AUTH_REQUIRED thrown  | Authentication required.
+departed visitor count collection none at direct-default  401 AUTH_REQUIRED thrown  | Authentication required.
+departed visitor count collection none at rest  401 AUTH_REQUIRED error  | Authentication required.
+departed visitor count collection none at service  401 AUTH_REQUIRED thrown  | Authentication required.
+departed visitor count collection none at service-default  401 AUTH_REQUIRED thrown  | Authentication required.
 departed visitor create collection none at direct  409 ENTITY_REMOVED_FROM_CODE thrown NAMES-INTERNALS  | The collection "oc_none" comes from the plugin "@test/departed-records", which is no longer in nextly.config.ts, so its entries can't be changed. Its data is kept. To change it, add the plugin back to nextly.config.ts.
 departed visitor create collection none at direct-default  409 ENTITY_REMOVED_FROM_CODE thrown NAMES-INTERNALS  | The collection "oc_none" comes from the plugin "@test/departed-records", which is no longer in nextly.config.ts, so its entries can't be changed. Its data is kept. To change it, add the plugin back to nextly.config.ts.
-departed visitor create collection none at rest  403 FORBIDDEN error  | You can't create oc nones.
+departed visitor create collection none at rest  401 AUTH_REQUIRED error  | Authentication required.
 departed visitor create collection none at service  409 ENTITY_REMOVED_FROM_CODE thrown NAMES-INTERNALS  | The collection "oc_none" comes from the plugin "@test/departed-records", which is no longer in nextly.config.ts, so its entries can't be changed. Its data is kept. To change it, add the plugin back to nextly.config.ts.
 departed visitor create collection none at service-default  409 ENTITY_REMOVED_FROM_CODE thrown NAMES-INTERNALS  | The collection "oc_none" comes from the plugin "@test/departed-records", which is no longer in nextly.config.ts, so its entries can't be changed. Its data is kept. To change it, add the plugin back to nextly.config.ts.
 departed visitor delete collection none at bulk  401 AUTH_REQUIRED error  missing=same  | Authentication required.
 departed visitor delete collection none at direct  409 ENTITY_REMOVED_FROM_CODE thrown NAMES-INTERNALS  missing=same  | The collection "oc_none" comes from the plugin "@test/departed-records", which is no longer in nextly.config.ts, so its entries can't be changed. Its data is kept. To change it, add the plugin back to nextly.config.ts.
 departed visitor delete collection none at direct-default  409 ENTITY_REMOVED_FROM_CODE thrown NAMES-INTERNALS  missing=same  | The collection "oc_none" comes from the plugin "@test/departed-records", which is no longer in nextly.config.ts, so its entries can't be changed. Its data is kept. To change it, add the plugin back to nextly.config.ts.
-departed visitor delete collection none at rest  403 FORBIDDEN error  missing=same  | You can't delete this oc none.
+departed visitor delete collection none at rest  401 AUTH_REQUIRED error  missing=same  | Authentication required.
 departed visitor delete collection none at service  409 ENTITY_REMOVED_FROM_CODE thrown NAMES-INTERNALS  missing=same  | The collection "oc_none" comes from the plugin "@test/departed-records", which is no longer in nextly.config.ts, so its entries can't be changed. Its data is kept. To change it, add the plugin back to nextly.config.ts.
 departed visitor delete collection none at service-default  409 ENTITY_REMOVED_FROM_CODE thrown NAMES-INTERNALS  missing=same  | The collection "oc_none" comes from the plugin "@test/departed-records", which is no longer in nextly.config.ts, so its entries can't be changed. Its data is kept. To change it, add the plugin back to nextly.config.ts.
-departed visitor list collection none at direct  403 FORBIDDEN thrown  | You can't see oc nones.
-departed visitor list collection none at direct-default  403 FORBIDDEN thrown  | You can't see oc nones.
-departed visitor list collection none at rest  403 FORBIDDEN error  | You can't see oc nones.
-departed visitor list collection none at service  403 FORBIDDEN thrown  | You can't see oc nones.
-departed visitor list collection none at service-default  403 FORBIDDEN thrown  | You can't see oc nones.
+departed visitor list collection none at direct  401 AUTH_REQUIRED thrown  | Authentication required.
+departed visitor list collection none at direct-default  401 AUTH_REQUIRED thrown  | Authentication required.
+departed visitor list collection none at rest  401 AUTH_REQUIRED error  | Authentication required.
+departed visitor list collection none at service  401 AUTH_REQUIRED thrown  | Authentication required.
+departed visitor list collection none at service-default  401 AUTH_REQUIRED thrown  | Authentication required.
 departed visitor new-pub collection none at direct  409 ENTITY_REMOVED_FROM_CODE thrown NAMES-INTERNALS  | The collection "oc_none" comes from the plugin "@test/departed-records", which is no longer in nextly.config.ts, so its entries can't be changed. Its data is kept. To change it, add the plugin back to nextly.config.ts.
 departed visitor new-pub collection none at direct-default  409 ENTITY_REMOVED_FROM_CODE thrown NAMES-INTERNALS  | The collection "oc_none" comes from the plugin "@test/departed-records", which is no longer in nextly.config.ts, so its entries can't be changed. Its data is kept. To change it, add the plugin back to nextly.config.ts.
-departed visitor new-pub collection none at rest  403 FORBIDDEN error  | You can't create oc nones.
+departed visitor new-pub collection none at rest  401 AUTH_REQUIRED error  | Authentication required.
 departed visitor new-pub collection none at service  409 ENTITY_REMOVED_FROM_CODE thrown NAMES-INTERNALS  | The collection "oc_none" comes from the plugin "@test/departed-records", which is no longer in nextly.config.ts, so its entries can't be changed. Its data is kept. To change it, add the plugin back to nextly.config.ts.
 departed visitor new-pub collection none at service-default  409 ENTITY_REMOVED_FROM_CODE thrown NAMES-INTERNALS  | The collection "oc_none" comes from the plugin "@test/departed-records", which is no longer in nextly.config.ts, so its entries can't be changed. Its data is kept. To change it, add the plugin back to nextly.config.ts.
 departed visitor publish collection none at bulk  401 AUTH_REQUIRED error  missing=same  | Authentication required.
 departed visitor publish collection none at direct  409 ENTITY_REMOVED_FROM_CODE thrown NAMES-INTERNALS  missing=same  | The collection "oc_none" comes from the plugin "@test/departed-records", which is no longer in nextly.config.ts, so its entries can't be changed. Its data is kept. To change it, add the plugin back to nextly.config.ts.
 departed visitor publish collection none at direct-default  409 ENTITY_REMOVED_FROM_CODE thrown NAMES-INTERNALS  missing=same  | The collection "oc_none" comes from the plugin "@test/departed-records", which is no longer in nextly.config.ts, so its entries can't be changed. Its data is kept. To change it, add the plugin back to nextly.config.ts.
-departed visitor publish collection none at rest  403 FORBIDDEN error  missing=same  | You can't edit this oc none.
+departed visitor publish collection none at rest  401 AUTH_REQUIRED error  missing=same  | Authentication required.
 departed visitor publish collection none at service  409 ENTITY_REMOVED_FROM_CODE thrown NAMES-INTERNALS  missing=same  | The collection "oc_none" comes from the plugin "@test/departed-records", which is no longer in nextly.config.ts, so its entries can't be changed. Its data is kept. To change it, add the plugin back to nextly.config.ts.
 departed visitor publish collection none at service-default  409 ENTITY_REMOVED_FROM_CODE thrown NAMES-INTERNALS  missing=same  | The collection "oc_none" comes from the plugin "@test/departed-records", which is no longer in nextly.config.ts, so its entries can't be changed. Its data is kept. To change it, add the plugin back to nextly.config.ts.
-departed visitor read collection none at direct  403 FORBIDDEN thrown  missing=same  | You can't see this oc none.
-departed visitor read collection none at direct-default  403 FORBIDDEN thrown  missing=same  | You can't see this oc none.
-departed visitor read collection none at rest  403 FORBIDDEN error  missing=same  | You can't see this oc none.
-departed visitor read collection none at service  403 FORBIDDEN thrown  missing=same  | You can't see this oc none.
-departed visitor read collection none at service-default  403 FORBIDDEN thrown  missing=same  | You can't see this oc none.
+departed visitor read collection none at direct  401 AUTH_REQUIRED thrown  missing=same  | Authentication required.
+departed visitor read collection none at direct-default  401 AUTH_REQUIRED thrown  missing=same  | Authentication required.
+departed visitor read collection none at rest  401 AUTH_REQUIRED error  missing=same  | Authentication required.
+departed visitor read collection none at service  401 AUTH_REQUIRED thrown  missing=same  | Authentication required.
+departed visitor read collection none at service-default  401 AUTH_REQUIRED thrown  missing=same  | Authentication required.
 departed visitor read single none at direct  403 FORBIDDEN thrown  | You can't see Os None.
 departed visitor read single none at direct-default  403 FORBIDDEN thrown  | You can't see Os None.
-departed visitor read single none at rest  403 FORBIDDEN error  | You can't see Os None.
+departed visitor read single none at rest  401 AUTH_REQUIRED error  | Authentication required.
 departed visitor unpublish collection none at bulk  401 AUTH_REQUIRED error  missing=same  | Authentication required.
 departed visitor unpublish collection none at direct  409 ENTITY_REMOVED_FROM_CODE thrown NAMES-INTERNALS  missing=same  | The collection "oc_none" comes from the plugin "@test/departed-records", which is no longer in nextly.config.ts, so its entries can't be changed. Its data is kept. To change it, add the plugin back to nextly.config.ts.
 departed visitor unpublish collection none at direct-default  409 ENTITY_REMOVED_FROM_CODE thrown NAMES-INTERNALS  missing=same  | The collection "oc_none" comes from the plugin "@test/departed-records", which is no longer in nextly.config.ts, so its entries can't be changed. Its data is kept. To change it, add the plugin back to nextly.config.ts.
-departed visitor unpublish collection none at rest  403 FORBIDDEN error  missing=same  | You can't edit this oc none.
+departed visitor unpublish collection none at rest  401 AUTH_REQUIRED error  missing=same  | Authentication required.
 departed visitor unpublish collection none at service  409 ENTITY_REMOVED_FROM_CODE thrown NAMES-INTERNALS  missing=same  | The collection "oc_none" comes from the plugin "@test/departed-records", which is no longer in nextly.config.ts, so its entries can't be changed. Its data is kept. To change it, add the plugin back to nextly.config.ts.
 departed visitor unpublish collection none at service-default  409 ENTITY_REMOVED_FROM_CODE thrown NAMES-INTERNALS  missing=same  | The collection "oc_none" comes from the plugin "@test/departed-records", which is no longer in nextly.config.ts, so its entries can't be changed. Its data is kept. To change it, add the plugin back to nextly.config.ts.
 departed visitor update collection none at bulk  401 AUTH_REQUIRED error  missing=same  | Authentication required.
 departed visitor update collection none at direct  409 ENTITY_REMOVED_FROM_CODE thrown NAMES-INTERNALS  missing=same  | The collection "oc_none" comes from the plugin "@test/departed-records", which is no longer in nextly.config.ts, so its entries can't be changed. Its data is kept. To change it, add the plugin back to nextly.config.ts.
 departed visitor update collection none at direct-default  409 ENTITY_REMOVED_FROM_CODE thrown NAMES-INTERNALS  missing=same  | The collection "oc_none" comes from the plugin "@test/departed-records", which is no longer in nextly.config.ts, so its entries can't be changed. Its data is kept. To change it, add the plugin back to nextly.config.ts.
-departed visitor update collection none at rest  403 FORBIDDEN error  missing=same  | You can't edit this oc none.
+departed visitor update collection none at rest  401 AUTH_REQUIRED error  missing=same  | Authentication required.
 departed visitor update collection none at service  409 ENTITY_REMOVED_FROM_CODE thrown NAMES-INTERNALS  missing=same  | The collection "oc_none" comes from the plugin "@test/departed-records", which is no longer in nextly.config.ts, so its entries can't be changed. Its data is kept. To change it, add the plugin back to nextly.config.ts.
 departed visitor update collection none at service-default  409 ENTITY_REMOVED_FROM_CODE thrown NAMES-INTERNALS  missing=same  | The collection "oc_none" comes from the plugin "@test/departed-records", which is no longer in nextly.config.ts, so its entries can't be changed. Its data is kept. To change it, add the plugin back to nextly.config.ts.
 departed visitor update single none at direct  409 ENTITY_REMOVED_FROM_CODE thrown NAMES-INTERNALS  | The Single "os_none" comes from the plugin "@test/departed-records", which is no longer in nextly.config.ts, so it can't be changed. Its data is kept. To change it, add the plugin back to nextly.config.ts.
 departed visitor update single none at direct-default  409 ENTITY_REMOVED_FROM_CODE thrown NAMES-INTERNALS  | The Single "os_none" comes from the plugin "@test/departed-records", which is no longer in nextly.config.ts, so it can't be changed. Its data is kept. To change it, add the plugin back to nextly.config.ts.
-departed visitor update single none at rest  403 FORBIDDEN error  | You can't edit Os None.
+departed visitor update single none at rest  401 AUTH_REQUIRED error  | Authentication required.
 no-service user-without read collection async-filter at direct  403 - other  | 
 no-service user-without read collection async-filter at rest  404 NOT_FOUND error  missing=same  | Not found.
 no-service user-without read collection malformed-filter at direct  403 - other  | 
