@@ -4,7 +4,7 @@
  *
  * - A save. Every save that records a version of a document a workflow is attached to asks,
  *   in the save's own transaction, whether each approved part is still as approved: the digest of
- *   the part's content now (`stillApproved`, the stage's exempt fields left out) against the
+ *   the part's content now (`holdsApprovedContent`, the stage's exempt fields left out) against the
  *   approval's. A part that differs loses its approval and moves to `onEdit.to`, the editor
  *   becoming the person accountable for that stage, and one `workflow-approval-withdrawn` event
  *   per stage the parts left names the editor as the save's own history event does. A save that
@@ -57,9 +57,13 @@ import {
 } from "../versions/versions-repository";
 import { statusEventsFor } from "../webhooks/status-events";
 
-import { partExemptFields, stillApproved } from "./approval-digest";
+import { holdsApprovedContent } from "./approved-content";
 import { entersReview } from "./define-workflow";
-import { documentTableOn, shownVersionOn } from "./part-versions";
+import {
+  documentTableOn,
+  shownVersionOn,
+  type DocumentTable,
+} from "./part-versions";
 import { workflowAttachedTo, type RegisteredWorkflow } from "./registry";
 import {
   readDocumentReviewStates,
@@ -150,11 +154,6 @@ function refOf(document: ReviewDocument): VersionRef {
   };
 }
 
-const entityOf = (document: ReviewDocument) =>
-  document.scopeKind === "single"
-    ? ("single" as const)
-    : ("collection" as const);
-
 /**
  * The shared values a save wrote in place, when they change what `part` shows: another language
  * than the one written, on a translated document. Null when the part shows only its own version.
@@ -244,8 +243,8 @@ interface SaveWithdrawal {
   registered: RegisteredWorkflow;
   /** The version the save recorded, whose shared values other languages may show. */
   saved: VersionRow | undefined;
-  /** The document's translated fields; null for a document that is not translated. */
-  translated: readonly string[] | null;
+  /** The document's fields, and the translated ones; null for a document that is not translated. */
+  table: Pick<DocumentTable, "fields" | "translated" | "dialect" | "localized">;
   accountable: string | null;
   now: Date;
 }
@@ -256,19 +255,17 @@ function asApproved(
   part: string | null,
   approval: ReviewApproval,
   content: PartContent | null
-): boolean {
+): Promise<boolean> {
   // A part with no recorded version has nothing left that the approval names.
-  if (content === null) return false;
-  return stillApproved(
-    approval.digest,
-    content.snapshot,
-    entityOf(c.save.document),
-    partExemptFields(
-      c.registered.workflow.onEdit.exemptFields,
-      part,
-      c.translated
-    )
-  );
+  if (content === null) return Promise.resolve(false);
+  return holdsApprovedContent(c.tx, {
+    document: c.save.document,
+    part,
+    approval,
+    snapshot: content.snapshot,
+    table: c.table,
+    exemptFields: c.registered.workflow.onEdit.exemptFields,
+  });
 }
 
 /**
@@ -337,7 +334,7 @@ async function withdrawIfChanged(
       c.save,
       c.saved
     );
-    if (asApproved(c, state.part, state.approval, content)) return null;
+    if (await asApproved(c, state.part, state.approval, content)) return null;
     if (await withdrawPart(c, state, content)) {
       return { part: state.part, from: state.stage };
     }
@@ -385,7 +382,7 @@ export async function withdrawApprovalsOnSave(
       refOf(document),
       versionNo
     ),
-    translated: (await documentTableOn(document, tx.getDrizzle())).translated,
+    table: await documentTableOn(document, tx.getDrizzle()),
     accountable,
     now: new Date(),
   };

@@ -354,6 +354,15 @@ with different content, the approval is withdrawn and the part moves back to rev
   ```
 
 - **A save that changes nothing** records no version and keeps the approval.
+- **How the database keeps a value is no change.** An approved document is published as it was
+  approved, also when it holds field groups: a decimal, a date, a link or a new row reads the same
+  before and after. A value somebody changed is: the publish is refused, naming the part, until
+  the change is saved and approved again.
+- **Texts in field groups of a translated document:** an approval publishes the language that was
+  saved last. Another approved language is refused until something in it is changed, saved and
+  approved again; a save without a change does not help.
+- **A new row shows its defaults at once.** Under a workflow, a new row of a field group holds its
+  fields' default values as soon as the change is saved, so the reviewer reads what goes live.
 - **The history says so:** a `workflow-approval-withdrawn` event naming who edited, in the
   document's history, and a `workflow.stage_changed` webhook event with `cause: "edit"`.
 

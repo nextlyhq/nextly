@@ -14,8 +14,8 @@
  *
  * What it reads, for a batch: each scope's review states, stored statuses and pending drafts once
  * for the whole batch, in runs of ids no statement binds too many of; for a Single's part that is
- * otherwise approved, the content it shows, since a Single's save leaves an approval in place; and
- * for a member held, whom its parts wait for. Liveness is the stored status, not a due release's
+ * otherwise approved, the content it shows, compared with the approval's; and for a member held,
+ * whom its parts wait for. Liveness is the stored status, not a due release's
  * projection of it: the run judges a document as it is stored before it writes it, and the
  * projection asks this hold, so reading through it would ask the hold again.
  *
@@ -307,7 +307,7 @@ async function heldPartsOf(
       part,
       state,
       content: holds,
-      // A Single's save leaves an approval in place, so its content is compared with it.
+      // A Single's content is compared with its approval's too, where no save withdrew that.
       ...(table !== null && state !== null
         ? {
             approvedNow: () =>

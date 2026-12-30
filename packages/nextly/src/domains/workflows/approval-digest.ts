@@ -131,7 +131,7 @@ function digestLeavingOut(
  * version a publish writes holds it to the millisecond: counted, it would read as a change between
  * two versions nobody edited.
  */
-function keysLeftOut(entity: SystemColumnEntity): ReadonlySet<string> {
+export function keysLeftOut(entity: SystemColumnEntity): ReadonlySet<string> {
   // The framework columns no client writes come from the one projection of them
   // (`immutableSystemColumnNames`, both spellings), not a copy of it.
   return new Set([

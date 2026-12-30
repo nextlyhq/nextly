@@ -223,12 +223,14 @@ import {
 } from "../../field-groups/direct-component-fields";
 import {
   applyInlineFieldGroupWriteAccess,
+  fieldsBySlug,
   judgesStoredValues,
   keepDeniedAtStoredOnUpdate,
   keepDeniedFieldGroupsInDraft,
   keepDeniedInCleanedPart,
   keepDeniedInDraft,
   unreadBy,
+  withDefaultsForReviewer,
   withStoredFieldGroups,
 } from "../../field-groups/field-group-write-access";
 import { liveFieldGroupReadPass } from "../../field-groups/live-read-access";
@@ -6427,8 +6429,11 @@ export class SingleMutationService extends BaseService {
               // would be put back by this write, so the publish is refused,
               // naming it. Judged on the shared fields the change carries
               // (`sharedFieldsJudged`): every one, or kept by part, the
-              // language's copy of a translated component's shared parts.
-              if (companion) {
+              // language's copy of a translated component's shared parts. Asked
+              // of a translated Single, as it is of a translated entry: in one
+              // without translations a change saved in another language has no
+              // base in this one, and would be taken for somebody else's.
+              if (companion && singleMeta.localized === true) {
                 const { live, shared, views, byHand } =
                   await this.liveSharedDocument(
                     tx,
@@ -7864,6 +7869,20 @@ export class SingleMutationService extends BaseService {
                 return absent;
               },
             });
+            // Under a workflow each new row of a field group holds the group's
+            // defaults from the save on, as an entry's does, so a reviewer is
+            // shown what the publish puts live.
+            if (
+              singleComponentSchemas !== null &&
+              workflowAttachedTo("single", slug) !== undefined
+            ) {
+              pending = await withDefaultsForReviewer({
+                document: pending,
+                stored: liveDocument,
+                fields: fieldConfigs,
+                fieldGroupFields: fieldsBySlug(singleComponentSchemas),
+              });
+            }
             // Kept by part, each field-group list instance the save holds is
             // named by an id as soon as the held document is whole: before its
             // field rules judge it, as an entry's held save judges the document
@@ -8075,7 +8094,9 @@ export class SingleMutationService extends BaseService {
             // retention pass then keeps it.
             // Kept by part, the change begins when its language's draft does:
             // that draft keeps a copy of a translated component's shared
-            // parts, judged against this base when it is published.
+            // parts, judged against this base when it is published. Recorded for
+            // a Single without translations too: publishing every language at
+            // once judges its changes against it.
             const begins = singleParts
               ? singleParts.language === undefined
               : !existingDraft;

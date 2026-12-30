@@ -10,9 +10,9 @@
  * a release leads to is judged again under its own lock.
  *
  * Whether the content is still what was approved is compared where the caller hands a comparison
- * (`approvedNow`), and only for a part the rest of the decision lets through: a collection's save
- * withdraws an approval its content moved off, so a caller compares a Single's parts alone, whose
- * saves leave an approval in place.
+ * (`approvedNow`), and only for a part the rest of the decision lets through. A save withdraws an
+ * approval its content moved off, an entry's and a Single's alike, so the comparison finds content
+ * that changed without one; a release makes it of a Single's parts alone.
  *
  * @module domains/workflows/part-approval
  */

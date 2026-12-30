@@ -45,6 +45,7 @@ import {
   type FieldFunctions,
 } from "../../shared/lib/field-level-registry";
 import { isJsonBacked } from "../../shared/lib/normalize-stored-value";
+import { stripPasswordFieldValues } from "../../shared/lib/password-fields";
 import {
   takePutBackFromPending,
   type PutBackFromLive,
@@ -2187,6 +2188,20 @@ function anyDeclaresDefault(items: unknown[]): boolean {
   return false;
 }
 
+/** Each field group's fields by its slug, of `schemas`; one not found is left out. */
+export function fieldsBySlug(
+  schemas: ReadonlyMap<
+    string,
+    { fields: readonly FieldConfig[]; resolved?: boolean }
+  >
+): ReadonlyMap<string, readonly FieldConfig[]> {
+  return new Map(
+    [...schemas]
+      .filter(([, schema]) => schema.resolved !== false)
+      .map(([slug, schema]) => [slug, schema.fields])
+  );
+}
+
 /**
  * A copy of `document` in which each field-group instance the save will write as a new row holds
  * its field group's declared defaults, as that save gives them; a stored row is left as it is
@@ -2244,6 +2259,23 @@ export async function withNewRowDefaults(params: {
     { declaredComponentDecides: true }
   );
   return filled;
+}
+
+/**
+ * `document`, a waiting change, as a reviewer is to be shown it: its new rows with their defaults
+ * ({@link withNewRowDefaults}), and no password, which nothing recorded may hold. A document that
+ * reaches a password field keeps no waiting change today (`evaluateDraftSplitEligibility`), so
+ * there is none to take out; this holds whatever that rule becomes.
+ */
+export async function withDefaultsForReviewer(
+  params: Parameters<typeof withNewRowDefaults>[0]
+): Promise<Record<string, unknown>> {
+  const shown = await withNewRowDefaults(params);
+  stripPasswordFieldValues(shown, params.fields, {
+    fieldsOf: slug => params.fieldGroupFields.get(slug),
+    direct: true,
+  });
+  return shown;
 }
 
 /**

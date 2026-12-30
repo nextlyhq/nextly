@@ -9,6 +9,7 @@
  *
  * @module domains/workflows/part-versions
  */
+import type { DrizzleAdapter } from "@nextlyhq/adapter-drizzle";
 import type {
   SupportedDialect,
   TransactionContext,
@@ -48,6 +49,8 @@ export interface DocumentTable {
   translated: readonly string[] | null;
   /** The collection's fields, as the registry keeps them: what a read of it is judged over. */
   fields: readonly FieldConfig[];
+  /** The database the table is in, which decides how a value is kept. */
+  dialect: SupportedDialect;
 }
 
 /**
@@ -89,6 +92,7 @@ export async function documentTableOn(
   const localized = Boolean(record.localized);
   return {
     table: record.tableName,
+    dialect: container.get<DrizzleAdapter>("adapter").dialect,
     localized,
     // The registry's fields: what a read of the collection is judged over.
     fields: record.fields ?? [],

@@ -14,7 +14,10 @@ import {
   clearFieldFunctions,
   registerFieldFunctions,
 } from "../../../shared/lib/field-level-registry";
-import { withNewRowDefaults } from "../field-group-write-access";
+import {
+  withDefaultsForReviewer,
+  withNewRowDefaults,
+} from "../field-group-write-access";
 
 afterEach(() => {
   clearFieldFunctions();
@@ -184,4 +187,44 @@ describe("withNewRowDefaults", () => {
       lead: { _componentType: "card", words: "new" },
     });
   });
+});
+
+describe("withDefaultsForReviewer", () => {
+  it.each([
+    ["a constant", { defaultValue: "secret" }],
+    ["none", {}],
+  ])(
+    "shows the defaults of a new row and no password, declared with %s",
+    async (_name, declared) => {
+      const inDoor = fields(
+        { name: "words", type: "text" },
+        { name: "kind", type: "text", defaultValue: "plain" },
+        { name: "code", type: "password", ...declared }
+      );
+      const door = { name: "doors", type: "component", component: "door" };
+      const shown = await withDefaultsForReviewer({
+        document: {
+          doors: [{ words: "front" }, { words: "back", code: "typed" }],
+          house: { doors: [{ words: "inner" }] },
+        },
+        stored: () => Promise.resolve({}),
+        fields: fields(
+          { ...door, repeatable: true },
+          { name: "house", type: "component", component: "house" }
+        ),
+        fieldGroupFields: new Map<string, readonly FieldConfig[]>([
+          ["door", inDoor],
+          ["house", fields({ ...door, repeatable: true })],
+        ]),
+      });
+
+      expect(shown).toEqual({
+        doors: [
+          { words: "front", kind: "plain" },
+          { words: "back", kind: "plain" },
+        ],
+        house: { doors: [{ words: "inner", kind: "plain" }] },
+      });
+    }
+  );
 });

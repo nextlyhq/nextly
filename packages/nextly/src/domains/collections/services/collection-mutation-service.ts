@@ -322,6 +322,8 @@ import {
   judgesStoredValues,
   reachesFieldGroup,
   unreadBy,
+  fieldsBySlug,
+  withDefaultsForReviewer,
   withNewRowDefaults,
   withStoredFieldGroups,
 } from "../../field-groups/field-group-write-access";
@@ -19366,15 +19368,47 @@ export class CollectionMutationService extends BaseService {
     tx: TransactionContext,
     ctx: WorkingDraftWriteContext
   ): Promise<FieldGroupReach["fieldsOf"]> {
-    const schemas =
-      ctx.splitComponentSchemas ??
-      (reachesFieldGroup(ctx.fields as unknown as FieldConfig[])
-        ? await resolveComponentSchemas(
-            ctx.fields as unknown as FieldConfig[],
-            tx.getDrizzle()
-          )
-        : null);
+    const schemas = await this.heldSchemasOf(tx, ctx);
     return slug => schemas?.get(slug)?.fields;
+  }
+
+  /** The field groups a held save's document reaches, by slug, or none: see `heldFieldsOf`. */
+  private async heldSchemasOf(
+    tx: TransactionContext,
+    ctx: WorkingDraftWriteContext
+  ): Promise<ComponentSchemas | null> {
+    const fields = ctx.fields as unknown as FieldConfig[];
+    return (
+      ctx.splitComponentSchemas ??
+      (reachesFieldGroup(fields)
+        ? await resolveComponentSchemas(fields, tx.getDrizzle())
+        : null)
+    );
+  }
+
+  /**
+   * `document`, a held change, as a reviewer is to be shown it: under a workflow each new row of a
+   * field group holds the group's defaults from the save on, as its publish would give them. Left
+   * to the publish, a value nobody was shown would go live under the approval, or, compared with
+   * what was approved, refuse the publish.
+   */
+  private async withDefaultsForReview(
+    tx: TransactionContext,
+    ctx: WorkingDraftWriteContext,
+    document: Record<string, unknown>
+  ): Promise<Record<string, unknown>> {
+    const { collectionName } = ctx.params;
+    if (workflowAttachedTo("collection", collectionName) === undefined) {
+      return document;
+    }
+    const schemas = await this.heldSchemasOf(tx, ctx);
+    if (schemas === null) return document;
+    return withDefaultsForReviewer({
+      document,
+      stored: () => this.liveDocumentOf(tx, ctx),
+      fields: ctx.fields as unknown as FieldConfig[],
+      fieldGroupFields: fieldsBySlug(schemas),
+    });
   }
 
   /**
@@ -19635,13 +19669,14 @@ export class CollectionMutationService extends BaseService {
         this.fieldGroupDataService?.getComponentFields(slug, tx.getDrizzle()),
       judgeAbsent: candidates => this.heldAbsentInstances(tx, ctx, candidates),
     });
+    const reviewed = await this.withDefaultsForReview(tx, ctx, accumulated);
     // Each field-group list instance the save holds is named by an id before the save is recorded,
     // answered or split: kept by part, its text is kept by that id in every copy, and either way a
     // new instance is held as the new row it is, so its publish pairs it with no stored row.
     // One instance of a field group held with no id takes the id of the one the save replaced, where
     // it is that instance, so its text stays keyed to it.
     const draftDocument = withRowIds(
-      accumulated,
+      reviewed,
       fields,
       undefined,
       replaces,
