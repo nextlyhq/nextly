@@ -28,6 +28,14 @@ export interface ConversionRequest {
    * each stored shape as a list rather than casting the column (`pipeline/reference-list-conversion`).
    */
   referenceList?: boolean;
+  /**
+   * Whether two values a unique key holds apart stay apart is the caller's to judge: a field's
+   * type change converts each value by its pair's rule, not by the database's cast, and weighs a
+   * unique key by that rule (`value-conversion/type-change/column-carries`). The plan then asks
+   * only whether the new type can keep the key at all (a JSON column takes none on MySQL), never
+   * whether the cast would merge two values.
+   */
+  equalityJudged?: true;
 }
 
 /**

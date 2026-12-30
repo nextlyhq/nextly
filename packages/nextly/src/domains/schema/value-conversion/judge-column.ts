@@ -51,6 +51,8 @@ const CLASS_OF: Record<ConversionReasonKind, ConversionClass> = {
   "item-not-held": "blocked",
   "pair-blocked": "blocked",
   "link-not-carried": "blocked",
+  // What a column carries that the new type cannot keep blocks it, whatever the rows hold.
+  "cannot-carry": "blocked",
   repeated: "blocked",
   "needs-rewrite": "blocked",
   // A value stored in the new type's form loses nothing: it is counted, never consented to.

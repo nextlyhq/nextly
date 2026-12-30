@@ -12,6 +12,7 @@ import { sql } from "drizzle-orm";
 import { isVirtualField } from "../../../../collections/fields/virtual";
 import { NextlyError } from "../../../../errors/nextly-error";
 import type { FieldDefinition } from "../../../../schemas/dynamic-collections";
+import { SCHEMA_OWNERS_TABLE } from "../../../../schemas/schema-owners/table-name";
 import { addressableFields } from "../../../../shared/addressable-fields";
 import {
   isFieldLocalized,
@@ -23,6 +24,7 @@ import { storesPerLanguage } from "../../../i18n/per-language-storage";
 import { sharedStructureShape } from "../../../i18n/shared-structure";
 import { querySqlRows } from "../../pipeline/classifier/count-helpers";
 import { introspectLiveSnapshot } from "../../pipeline/diff/introspect-live";
+import type { TableSpec } from "../../pipeline/diff/types";
 import {
   type ColumnOrigin,
   fieldsStoredOnRow,
@@ -31,6 +33,12 @@ import {
 import { describeClassed } from "../describe";
 import type { RowKey } from "../types";
 
+import {
+  carriedBlockSentence,
+  carriedNoteLine,
+  whatTheColumnCarries,
+  type WhatTheColumnCarries,
+} from "./column-carries";
 import {
   columnDescriptorAt,
   fieldTypeInJson,
@@ -262,6 +270,12 @@ export interface JudgedFieldTypeChange extends FieldTypeChange {
   column: string;
   result: StoredTypeChangeJudgement;
   /**
+   * What the column carries that the change affects (`whatTheColumnCarries`): each element the new
+   * type cannot keep, which blocks it and which its refusal names, and each it only names (a
+   * collation not carried, a foreign key removed with the change). Absent where it affects none.
+   */
+  carried?: WhatTheColumnCarries;
+  /**
    * The field is kept per language before the save and after it (`translatedAfter`), and its
    * column in the entity's translations table takes another type that the save's or file's own
    * statements do not give it (`retyped`): a column a type change leaves in the old type, values or
@@ -306,13 +320,24 @@ export async function judgeFieldTypeChanges(args: {
   changes: readonly FieldTypeChange[];
 }): Promise<JudgedFieldTypeChange[]> {
   const judged: JudgedFieldTypeChange[] = [];
-  const columnsOf = liveColumnReader(args.db, args.dialect);
+  const tableOf = liveTableReader(args.db, args.dialect);
+  const columnsOf = liveColumnReader(tableOf);
   const textOf = tableTextReader(args.db, args.dialect);
+  // Whether the owners' registry exists, to name who holds an element: asked once, when a change
+  // first reads what its column carries.
+  let registry: Promise<boolean> | undefined;
+  const registryExists = () =>
+    (registry ??= introspectLiveSnapshot(args.db, args.dialect, [
+      SCHEMA_OWNERS_TABLE,
+    ]).then(live => live.tables.length > 0));
   for (const change of args.changes) {
     // A field held inside JSON is read from its container's column.
     const one =
       change.within === undefined
-        ? await judgeOnRow(change, args, columnsOf, textOf)
+        ? await judgeOnRow(change, args, columnsOf, textOf, {
+            tableOf,
+            registryExists,
+          })
         : await judgeNestedChange(change, change.within, args, columnsOf);
     if (one !== undefined) judged.push(one);
   }
@@ -330,7 +355,11 @@ async function judgeOnRow(
   change: FieldTypeChange,
   args: JudgeArgs,
   columnsOf: (table: string) => Promise<ReadonlySet<string>>,
-  textOf: (table: string) => Promise<TableText | undefined>
+  textOf: (table: string) => Promise<TableText | undefined>,
+  carry: {
+    tableOf: (table: string) => Promise<TableSpec | undefined>;
+    registryExists: () => Promise<boolean>;
+  }
 ): Promise<JudgedFieldTypeChange | undefined> {
   const held = await whereHeld(change, args, columnsOf);
   if (held === undefined) return undefined;
@@ -361,19 +390,85 @@ async function judgeOnRow(
       ? { onReading: (key, readsAs) => readings.push({ key, readsAs }) }
       : {}),
   });
-  const result =
+  const valued =
     collated && text !== undefined
       ? withRepeats(
           judgedHere,
           await repeatsByCollation(args.db, readings, text)
         )
       : judgedHere;
+  // What the column carries besides its values, judged on the table holding them: a property the
+  // new type cannot keep blocks the change whatever its values (`whatTheColumnCarries`).
+  const target = newColumnOf(change, args, perLanguage);
+  const carried =
+    target === null
+      ? undefined
+      : await whatTheColumnCarries({
+          db: args.db,
+          dialect: args.dialect,
+          table,
+          column,
+          change,
+          live: await carry.tableOf(table),
+          to: target,
+          registryExists: await carry.registryExists(),
+        });
+  const result =
+    carried !== undefined && carried.blocks.length > 0
+      ? withCarriedBlocks(valued)
+      : valued;
   return {
     ...change,
     table,
     column,
     result,
+    ...(carried !== undefined &&
+    (carried.blocks.length > 0 || carried.notes.length > 0)
+      ? { carried }
+      : {}),
     ...(perLanguage ? translationsTableFlags(change, args) : {}),
+  };
+}
+
+/**
+ * The column the new field keeps its value in, as its descriptor names it: on the entity's own
+ * table, or each language's in the translations table, which allows a null. Null where it keeps
+ * none there.
+ */
+function newColumnOf(
+  change: FieldTypeChange,
+  args: JudgeArgs,
+  perLanguage: boolean
+): { type: string; nullable: boolean } | null {
+  if (perLanguage) {
+    const type = translationsColumnType(change.to, args);
+    return type === null ? null : { type, nullable: true };
+  }
+  const descriptor = columnDescriptorAt(change.to, args.dialect, {
+    builtBy: args.builtBy,
+    ...(args.componentRow === true ? { componentRow: true } : {}),
+  });
+  return descriptor === null
+    ? null
+    : { type: descriptor.dialectType, nullable: descriptor.nullable };
+}
+
+/**
+ * A judgement blocked by what its column carries, beside whatever its values give: one reason,
+ * with no rows, since it holds whatever the values are.
+ */
+function withCarriedBlocks(
+  judged: StoredTypeChangeJudgement
+): StoredTypeChangeJudgement {
+  return {
+    ...judged,
+    judgement: {
+      class: "blocked",
+      reasons: [
+        ...judged.judgement.reasons,
+        { kind: "cannot-carry", class: "blocked" },
+      ],
+    },
   };
 }
 
@@ -519,24 +614,37 @@ async function whereHeld(
   return undefined;
 }
 
-/** Each table's column names, lower-cased, read from the database once per table. */
-function liveColumnReader(
+/**
+ * Each table as the database holds it (its columns, indexes and keys), read once per table: where
+ * a change's values are held, and what its column carries (`whatTheColumnCarries`).
+ */
+function liveTableReader(
   db: unknown,
   dialect: SupportedDialect
+): (table: string) => Promise<TableSpec | undefined> {
+  const read = new Map<string, Promise<TableSpec | undefined>>();
+  return table => {
+    let spec = read.get(table);
+    if (spec === undefined) {
+      spec = introspectLiveSnapshot(db, dialect, [table]).then(live =>
+        live.tables.find(t => t.name.toLowerCase() === table.toLowerCase())
+      );
+      read.set(table, spec);
+    }
+    return spec;
+  };
+}
+
+/** Each table's column names, lower-cased, from the one read of the table (`liveTableReader`). */
+function liveColumnReader(
+  tableOf: (table: string) => Promise<TableSpec | undefined>
 ): (table: string) => Promise<ReadonlySet<string>> {
   const read = new Map<string, Promise<ReadonlySet<string>>>();
   return table => {
     let columns = read.get(table);
     if (columns === undefined) {
-      columns = introspectLiveSnapshot(db, dialect, [table]).then(
-        live =>
-          new Set(
-            (
-              live.tables.find(
-                t => t.name.toLowerCase() === table.toLowerCase()
-              )?.columns ?? []
-            ).map(c => c.name.toLowerCase())
-          )
+      columns = tableOf(table).then(
+        live => new Set((live?.columns ?? []).map(c => c.name.toLowerCase()))
       );
       read.set(table, columns);
     }
@@ -745,6 +853,8 @@ function refusalOf(
         : "TYPE_CHANGE_LOSES_VALUES",
     message: [
       `${entity}: field '${name}' cannot change from ${change.from.type} to ${change.to.type}${values}.`,
+      // Each element of its column the new type cannot keep, named with its owner and its fix.
+      ...(change.carried?.blocks ?? []).map(carriedBlockSentence),
       ...why,
       "A new field of the new type keeps the old values beside the new ones.",
     ].join(" "),
@@ -953,6 +1063,79 @@ export async function fieldTypeChangeRefusals(
     }),
     entity.acknowledged
   );
+}
+
+/**
+ * The lines a save's review gives for what its field type changes do to what each column carries
+ * without blocking: a collation or character set the new type has no place for, named as not
+ * carried, and what the pair itself removes (a relationship's foreign key once it keeps a list),
+ * named as removed with the change. Reads no value: only each changed column's live table, once.
+ * A change the save refuses names its blocking elements in its refusal instead.
+ */
+export async function fieldTypeChangeNotices(
+  db: unknown,
+  dialect: SupportedDialect,
+  entity: EntityTypeChangeInput
+): Promise<string[]> {
+  const changes = fieldTypeChangesOf({
+    previous: entity.previous,
+    next: entity.next,
+    ...(entity.renamed !== undefined ? { renamed: entity.renamed } : {}),
+    dialect,
+    builtBy: entity.builtBy,
+    ...(entity.builtByBefore !== undefined
+      ? { builtByBefore: entity.builtByBefore }
+      : {}),
+    ...(entity.componentRow === true ? { componentRow: true } : {}),
+  }).filter(change => entity.ignore?.has(changedFieldName(change)) !== true);
+  if (changes.length === 0) return [];
+  const args: JudgeArgs = {
+    db,
+    dialect,
+    builtBy: entity.builtBy,
+    ...(entity.componentRow === true ? { componentRow: true } : {}),
+    table: entity.table,
+    ...(entity.translationsTable !== undefined
+      ? { translationsTable: entity.translationsTable }
+      : {}),
+    ...(entity.translatedBefore !== undefined
+      ? { translated: entity.translatedBefore }
+      : {}),
+    changes,
+  };
+  const tableOf = liveTableReader(db, dialect);
+  const columnsOf = liveColumnReader(tableOf);
+  const registryExists = await introspectLiveSnapshot(db, dialect, [
+    SCHEMA_OWNERS_TABLE,
+  ]).then(live => live.tables.length > 0);
+  const lines: string[] = [];
+  for (const change of changes) {
+    const held = await whereHeld(change, args, columnsOf);
+    if (held === undefined) continue;
+    const target = newColumnOf(
+      change,
+      args,
+      held.table === args.translationsTable
+    );
+    if (target === null) continue;
+    const carried = await whatTheColumnCarries({
+      db,
+      dialect,
+      table: held.table,
+      column: held.column,
+      change,
+      live: await tableOf(held.table),
+      to: target,
+      registryExists,
+    });
+    if (carried.blocks.length > 0) continue;
+    lines.push(
+      ...carried.notes.map(note =>
+        carriedNoteLine(changedFieldName(change), note)
+      )
+    );
+  }
+  return lines;
 }
 
 /**

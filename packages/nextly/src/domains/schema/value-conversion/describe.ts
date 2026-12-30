@@ -55,6 +55,8 @@ const REASON_TEXT: Record<ConversionReasonKind, string> = {
   "pair-blocked": "no value of the old type could ever be held by the new one",
   "link-not-carried":
     "links the new relationship would not read as the entries they point at, which no save converts",
+  "cannot-carry":
+    "the column carries something the new type cannot keep, named below",
   repeated:
     "values that become one value of the new type, which a unique field holds once",
   "needs-rewrite":
@@ -147,6 +149,8 @@ const REASON_OWNER_CAN: Record<BlockingReasonKind, string | null> = {
   "pair-blocked": null,
   "link-not-carried":
     "clear the named links first, or keep them in a new field",
+  // Each element's own fix is named beside it, by its owner (`carriedBlockSentence`).
+  "cannot-carry": null,
   repeated:
     "make the named values distinct, or turn off Unique, before the change",
   "needs-rewrite":

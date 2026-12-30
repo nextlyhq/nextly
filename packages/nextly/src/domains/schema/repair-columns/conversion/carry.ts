@@ -137,6 +137,8 @@ const REFUSAL_WORDS: Record<ConversionReasonKind, string> = {
   "pair-blocked": "could never be held by the new type",
   "link-not-carried":
     "is a link the new relationship would not read as the entry it points at",
+  // Given by a column's elements, never by a default's literal; worded for the map's completeness.
+  "cannot-carry": "is on a column carrying something the new type cannot keep",
   repeated:
     "reads as a value another row holds, which a unique field holds once",
   "needs-rewrite": "is read by the new type only once rewritten into its form",
@@ -266,6 +268,9 @@ const STRING_FAMILIES = new Set(["text", "varchar", "char"]);
  */
 export function keepsEquality(request: ConversionRequest): boolean {
   if (!typeChanges(request)) return true;
+  // A caller that weighs a unique key by its own conversion rule asks only whether the key can be
+  // kept at all, which each dialect's plan answers apart from this.
+  if (request.equalityJudged === true) return true;
   const from = parseColumnType(request.from).family;
   const to = parseColumnType(request.to).family;
   if (STRING_FAMILIES.has(from) && STRING_FAMILIES.has(to)) return true;

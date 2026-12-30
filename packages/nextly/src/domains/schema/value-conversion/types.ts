@@ -163,6 +163,12 @@ export type ConversionReasonKind =
    * column holding none changes.
    */
   | "link-not-carried"
+  /**
+   * The column, or its table, carries something the new type cannot keep: a default the pair's rule
+   * would lose, a unique key it would compare otherwise, an index, key, check, trigger or view.
+   * Given whatever the rows hold; a refusal names each element.
+   */
+  | "cannot-carry"
   /** A value is stored in the new type's form, nothing of it lost. */
   | "new-form";
 

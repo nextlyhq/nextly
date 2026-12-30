@@ -437,7 +437,8 @@ function affinityKeyRefusals(
     name.toLowerCase() === request.column.toLowerCase();
   const change = `the change from ${from} to ${to} affinity`;
   return [
-    ...facts.uniqueKeys
+    // A caller weighing a unique key by its own conversion rule asks this of the key itself.
+    ...(request.equalityJudged === true ? [] : facts.uniqueKeys)
       .filter(key => key.columns.some(isColumn))
       .map(
         (key): CannotCarry => ({

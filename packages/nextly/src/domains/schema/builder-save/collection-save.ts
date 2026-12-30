@@ -222,6 +222,8 @@ import { uiToMinimal } from "../ui-schema/merge";
 import { mutateManifest, type ManifestKind } from "../ui-schema/mutate";
 import {
   entityLabel,
+  type EntityTypeChangeInput,
+  fieldTypeChangeNotices,
   fieldTypeChangesOf,
   perLanguageAfter,
   perLanguageBefore,
@@ -1594,7 +1596,45 @@ async function refuseSaveTypeChanges(
   save: CollectionSave,
   table: string
 ): Promise<void> {
-  if (save.previous === null || save.entity === null) return;
+  const input = await saveTypeChangeInput(deps, save, table);
+  if (input === null) return;
+  await refuseFieldTypeChanges(
+    deps.adapter.getDrizzle(),
+    deps.adapter.getCapabilities().dialect,
+    input
+  );
+}
+
+/**
+ * The lines the save's review gives for what its field type changes do to what each column
+ * carries without blocking (`fieldTypeChangeNotices`): a collation not carried, a foreign key
+ * removed with the change. Asked of the same entity the save's refusal judges, so the review and
+ * the save name the same elements.
+ */
+async function typeChangeNoticesOf(
+  deps: CollectionSaveDeps,
+  save: CollectionSave,
+  table: string
+): Promise<string[]> {
+  const input = await saveTypeChangeInput(deps, save, table);
+  if (input === null) return [];
+  return fieldTypeChangeNotices(
+    deps.adapter.getDrizzle(),
+    deps.adapter.getCapabilities().dialect,
+    input
+  );
+}
+
+/**
+ * The entity a save's field type changes are judged as (`EntityTypeChangeInput`), or null where
+ * it changes no field's type: a create or a delete, or fields of the same types.
+ */
+async function saveTypeChangeInput(
+  deps: CollectionSaveDeps,
+  save: CollectionSave,
+  table: string
+): Promise<EntityTypeChangeInput | null> {
+  if (save.previous === null || save.entity === null) return null;
   const kind = kindOf(save);
   const dialect = deps.adapter.getCapabilities().dialect;
   const previous = save.previous.fields as unknown as FieldDefinition[];
@@ -1615,10 +1655,10 @@ async function refuseSaveTypeChanges(
     // A field inside a named group or a repeater too, held in its container's column.
     nested: true,
   });
-  if (changes.length === 0) return;
+  if (changes.length === 0) return null;
   const translatedBefore = perLanguageBefore(save.previous, table, previous);
   const translatedAfter = perLanguageAfter(save.entity, next);
-  await refuseFieldTypeChanges(deps.adapter.getDrizzle(), dialect, {
+  return {
     label: entityLabel(kind.kind, save.slug),
     table,
     ...translatedBefore,
@@ -1646,7 +1686,7 @@ async function refuseSaveTypeChanges(
     // consented values before it converts the column.
     builtBy: kind.builtBy,
     ...componentRow,
-  });
+  };
 }
 
 /**
@@ -1827,6 +1867,8 @@ export async function previewCollectionSave(
         ...conversions.map(conversionNotice),
         ...(await settledRows(deps, save, plan.table)).map(resolutionNotice),
         ...moved.values(),
+        // What a field type change does to its column's collation or keys without blocking.
+        ...(await typeChangeNoticesOf(deps, save, plan.table)),
       ],
       files: await Promise.all(
         names.map(async name => ({
