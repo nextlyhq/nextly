@@ -102,12 +102,7 @@ function stubProvider(roles: Partial<Record<string, boolean>> = {}) {
     status: vi.fn((): AIProviderStatus => ({ roles: { ...mapped.roles } })),
     run: vi.fn(async (request: AIProviderRunRequest) => {
       asked.push(request);
-      return {
-        output: { alt: "A red bicycle" },
-        usage: USAGE,
-        // A run whose result goes to a suggestion says which it kept.
-        ...(request.suggestion === undefined ? {} : { suggestionId: "kept-1" }),
-      };
+      return { output: { alt: "A red bicycle" }, usage: USAGE };
     }),
     stream: vi.fn(
       async (request: AIProviderRunRequest): Promise<AIProviderStream> => {
@@ -191,8 +186,6 @@ function setup(options: Setup = {}) {
     now: () => new Date("2026-11-27T10:00:00Z"),
     ...(reads === undefined ? {} : { contentSources: () => reads.sources }),
     callerStanding: options.standing ?? callerStanding().standing,
-    // Any place will do: which one a suggestion may have has rows of its own.
-    admitSuggestion: async () => ({ entry: { id: "p1" }, reads: [] }),
     ...(options.shapes === undefined
       ? {}
       : {
@@ -1637,7 +1630,7 @@ describe("the declaration a provider is handed", () => {
     abilities: { imageInput: true },
     instructions: "Describe the image in one plain sentence.",
     reads: ["image", "caption"],
-    resultGoesTo: "suggestion",
+    resultGoesTo: "caller",
     cacheable: true,
     bulk: true,
     costHint: { inputTokens: 800, outputTokens: 40 },
@@ -1680,7 +1673,7 @@ describe("the declaration a provider is handed", () => {
       required: ["alt"],
     },
     reads: ["image", "caption"],
-    resultGoesTo: "suggestion",
+    resultGoesTo: "caller",
     cacheable: true,
     bulk: true,
     costHint: { inputTokens: 800, outputTokens: 40 },
@@ -1901,7 +1894,7 @@ describe("the declaration a provider is handed", () => {
       owner: "@test/media",
       name: "alt-text",
       role: "vision",
-      writesToTarget: true,
+      writesToTarget: false,
     });
     const handed = reachable(request);
     // The running task's own declaration is there...
