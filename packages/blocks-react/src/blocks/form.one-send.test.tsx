@@ -6,7 +6,13 @@
  */
 import { blockPartClassName, type BlockNode } from "@nextlyhq/blocks-engine";
 import { act, cleanup, render } from "@testing-library/react";
-import { Fragment, type ReactElement } from "react";
+import {
+  Component,
+  Fragment,
+  type ComponentType,
+  type ReactElement,
+  type ReactNode,
+} from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
@@ -76,7 +82,8 @@ async function settled(): Promise<void> {
 /** The Form blocks `ids`, on one page whose posts `send` takes. */
 async function drawn(
   send: (p: FormSendState, d: FormData) => Promise<FormSendState>,
-  ids: readonly string[] = ["f1"]
+  ids: readonly string[] = ["f1"],
+  Around: ComponentType<{ children: ReactNode }> = Fragment
 ): Promise<HTMLFormElement[]> {
   const forms: PageForms = {
     action: "/forms/send",
@@ -106,9 +113,7 @@ async function drawn(
   let page: HTMLElement | undefined;
   await act(async () => {
     page = render(
-      elements.map((element, at) => (
-        <Fragment key={ids[at]}>{element}</Fragment>
-      ))
+      elements.map((element, at) => <Around key={ids[at]}>{element}</Around>)
     ).container;
   });
   return [...(page?.querySelectorAll("form") ?? [])];
@@ -144,6 +149,7 @@ afterEach(async () => {
     await settled();
   });
   cleanup();
+  vi.restoreAllMocks();
   window.history.replaceState(null, "", "/");
 });
 
@@ -222,6 +228,79 @@ describe("a form on its own page, pressed again", () => {
     await press(first);
     await press(second);
     expect(server.posts).toEqual(["f1", "f2", "f1", "f2"]);
+  });
+});
+
+describe("a send that gets no answer", () => {
+  /** What a site draws where a page's send broke, and its way back. */
+  class Broke extends Component<
+    { readonly children: ReactNode },
+    { readonly broke: boolean }
+  > {
+    override state = { broke: false };
+    static getDerivedStateFromError() {
+      return { broke: true };
+    }
+    override render() {
+      return this.state.broke ? (
+        <button type="button" onClick={() => this.setState({ broke: false })}>
+          Try again
+        </button>
+      ) : (
+        this.props.children
+      );
+    }
+  }
+
+  it("ends in the site's own error, whose way back draws a form that can be sent", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const posts: string[] = [];
+    let drop: (why: Error) => void = () => undefined;
+    const send = (_previous: FormSendState, posted: FormData) => {
+      posts.push(String(posted.get("_node")));
+      return new Promise<FormSendState>((_resolve, reject) => {
+        drop = reject;
+      });
+    };
+    const [contact] = await drawn(send, ["f1"], Broke);
+    await press(contact, 2);
+    await act(async () => {
+      drop(new TypeError("Failed to fetch"));
+      await settled();
+    });
+    expect(document.querySelector("form")).toBeNull();
+
+    await act(async () => {
+      document.querySelector("button")?.click();
+      await settled();
+    });
+    const again = document.querySelector("form") as HTMLFormElement;
+    expect(marks(again)).toEqual([null, null]);
+    await press(again, 2);
+    expect(posts).toEqual(["f1", "f1"]);
+    await act(async () => {
+      drop(new TypeError("Failed to fetch"));
+      await settled();
+    });
+  });
+});
+
+describe("a script of the page's own that refuses a press", () => {
+  it("leaves the form ready: the next press it lets through goes, once", async () => {
+    const server = slowServer();
+    const [contact] = await drawn(server.send);
+    // As a site's own check of an answer does.
+    let good = false;
+    contact.addEventListener("submit", event => {
+      if (!good) event.preventDefault();
+    });
+
+    await press(contact, 2);
+    expect(server.posts).toEqual([]);
+    expect(marks(contact)).toEqual([null, null]);
+    good = true;
+    await press(contact, 2);
+    expect(server.posts).toEqual(["f1"]);
   });
 });
 
