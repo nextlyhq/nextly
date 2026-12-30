@@ -300,8 +300,15 @@ describeEachDialect("a save that stays a draft", dialect => {
         hookSets = "published";
         await isRefused(update(STATES, id, { title: "Next" }));
         expect(await shown(STATES, id)).toBe("Next");
-        await isRefused(update(WORDS, translated, { title: "Neu" }, "de"));
-        expect(await shown(WORDS, translated)).toBe("Draft");
+        // In another language such a key puts nothing live, and is refused all the same: what the
+        // hook asks for is judged, not what becomes of it.
+        const german = update(WORDS, translated, { title: "Neu" }, "de");
+        const before = await everything();
+        expect(await outcomeOf(() => german(stayingDraft))).toEqual(REFUSED);
+        expect(await everything()).toBe(before);
+        await german(plainly);
+        expect(await shown(WORDS, translated, "de")).toBeNull();
+        expect(await shown(WORDS, translated)).toBeNull();
       }
     );
 
@@ -350,12 +357,12 @@ describeEachDialect("a save that stays a draft", dialect => {
           overrideAccess: false,
           ...over,
         } as never);
-        return ((items[0] as Doc).banner as Doc | null)?.note;
+        return ((items[0] as Doc | undefined)?.banner as Doc | null)?.note;
       };
 
       const begun = { title: "Neu", banner: { note: "Neue Notiz" } };
       await german(begun)(stayingDraft);
-      expect(await note("de")).toBe("Live note");
+      expect(await note("de")).toBeUndefined();
       expect(await note("de", { ...trusted, status: "all" })).toBe(
         "Neue Notiz"
       );
