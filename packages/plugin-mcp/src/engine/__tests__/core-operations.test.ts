@@ -21,8 +21,8 @@
  * makes it, core's operation or the table's row. To accept a change:
  * `UPDATE_TOOL_SNAPSHOTS=1 pnpm --filter @nextlyhq/plugin-mcp test`.
  *
- * The list is core's alone, read outside any project, so a row that comes to
- * name a plugin's operation is read with that plugin's project instead.
+ * The list is core's alone, read outside any project, so the rows that name a
+ * plugin's operations are held to that plugin's own names instead.
  */
 import { spawnSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -385,7 +385,12 @@ describe("the MCP doors over core's operation list", () => {
   });
 
   it("holds every row that names an operation to one core lists", () => {
-    expect(rowDrift(TOOL_TABLE, operations, names)).toEqual([]);
+    // The Page Builder's are held to its own names, in `page-tools.test.ts`.
+    const ofCore = TOOL_TABLE.filter(
+      row => row.operation?.startsWith("page-builder.") !== true
+    );
+    expect(ofCore.length).toBeLessThan(TOOL_TABLE.length);
+    expect(rowDrift(ofCore, operations, names)).toEqual([]);
   });
 });
 

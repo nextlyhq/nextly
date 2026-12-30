@@ -76,6 +76,7 @@ import {
   startPageCheckProviders,
 } from "./page-check-providers";
 import { providedChecksRoute } from "./page-checks-provided-route";
+import { pageOperations } from "./page-tools/operations";
 import { adminContributions } from "./plugin-definition/admin";
 import {
   bindingReportParts,
@@ -335,6 +336,10 @@ export const pageBuilder = (
         ctx.self.collections
       );
       state.installed = installContext(ctx, opts);
+      state.site = {
+        collections: ctx.self.collections,
+        defaultLanguage: ctx.config.localization?.defaultLocale,
+      };
       // The site's CSS is read through this boot's database from now on.
       siteCss.start(ctx.db);
       // Read per question from `ctx.config`, the declarations as every
@@ -546,6 +551,8 @@ export const pageBuilder = (
       // captured, so a handler that somehow ran before `init` refuses with a
       // named reason instead of walking a half-built configuration.
       jobs: pluginJobs(def, { removalService, bindingReportPass }),
+      // What a coding tool on a person's own machine builds pages with.
+      operations: pageOperations(def),
       collections: pluginCollections(def),
       singles: pluginSingles(def, removalService),
       // One field type, where there were two. The other named the previous
