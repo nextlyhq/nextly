@@ -4,17 +4,14 @@
  *
  * @module domains/schema/describe/input-values
  */
-import { detachData } from "../../../shared/lib/detach";
+import { registeredAdapter } from "../../../di/registered-adapter";
 import {
   NOT_AN_ENTRY_WRITE,
+  refusedOnlyForRequired,
+  untouchedOptionalInstance,
   validateEntryData,
   type ValidatableField,
 } from "../../../shared/lib/entry-validation";
-import { applyFieldDefaults } from "../../../shared/lib/field-defaults";
-import {
-  applyFieldWriteAccess,
-  getFieldFunctions,
-} from "../../../shared/lib/field-level-registry";
 
 import {
   fieldsOf,
@@ -24,14 +21,25 @@ import {
   type JudgedEntity,
   type Judging,
 } from "./input-judging";
-import { pathOf, placesAround, type Item } from "./input-places";
-import { inWriteLanguage, writerOf } from "./input-rules";
+import {
+  isItem,
+  pathOf,
+  placesAround,
+  type Item,
+  type Steps,
+} from "./input-places";
+import { takenFrom } from "./input-rules";
 
 type Issue = Awaited<ReturnType<typeof validateEntryData>>[number];
 
-/** Tells of every value that can't be saved; nothing of what is at a path in `refused`. */
+/**
+ * Tells of every value that can't be saved; nothing of what is at a path in `refused`. `made` is
+ * what the save makes of each new entity.
+ */
 export async function askTheFields(
+  data: Item,
   refused: ReadonlySet<string>,
+  made: ReadonlyMap<Entity, Item>,
   judging: Judging
 ): Promise<void> {
   const fields = await fieldsOf(judging.top, judging);
@@ -39,21 +47,29 @@ export async function askTheFields(
     fields.flatMap(({ field, translated }) => (translated ? [field.name] : []))
   );
   for (const each of judging.entities) {
-    const { entity, isNew } = each;
+    const { entity, isNew, judged } = each;
     const own = entity.kind === "fieldGroup";
+    // An item with a table of its own is a row there.
+    const isRow = own && !entity.inline;
+    const isBlank = isLeftBlank(each, data, refused, judging);
     // A draft's required fields wait for publishing, those of an item saved by itself never do. A
     // field's own `validate` is run by the save alone, once.
     const issues = await validateEntryData(
-      await asSaved(each, judging),
+      made.get(entity) ?? judged,
       entity.fields as ValidatableField[],
       {
         mode: isNew ? "create" : "update",
-        draft: (!own || entity.inline) && judging.keepsDraft,
+        draft: !entity.inOwnRow && judging.keepsDraft,
         localizedFieldNames: own ? new Set() : texts,
         enforceLocalizedRequired: judging.requiresTexts,
         write: NOT_AN_ENTRY_WRITE,
+        fieldGroupRow: isRow,
+        dialect: registeredAdapter()?.dialect,
+        untouchedInstance: isBlank && !isRow,
       }
     );
+    // The save makes no row of it then.
+    if (isBlank && isRow && refusedOnlyForRequired(issues)) continue;
     for (const issue of issues) {
       if (!isRefused(entity, issue.path, refused)) {
         await tellIssue(entity, issue, judging);
@@ -63,30 +79,62 @@ export async function askTheFields(
 }
 
 /**
- * The values the save judges: a new one's with its defaults, those its maker may set. A default
- * reads what is given only as far as they may give it.
+ * Whether `each` is an item that a field needing none holds with nothing in it, which the save takes
+ * for no item. One that is there already is one, unless it is held among another's values: that is
+ * asked as the save stores it, without what is refused and with what stays there unseen.
  */
-async function asSaved(
+function isLeftBlank(
   { entity, judged, isNew }: JudgedEntity,
-  judging: Judging
-): Promise<Item> {
-  const data = detachData(judged);
-  if (!isNew) return data;
-  const { kind, slug } = entity;
-  const fields = entity.fields as ValidatableField[];
-  const write = {
-    ...writerOf(judging),
-    kind,
-    slug,
-    data,
-    operation: "create" as const,
-  };
-  await inWriteLanguage(judging, async () => {
-    await applyFieldWriteAccess(write);
-    applyFieldDefaults(data, fields, getFieldFunctions(kind, slug));
-    await applyFieldWriteAccess(write);
-  });
-  return data;
+  data: Item,
+  refused: ReadonlySet<string>,
+  { entry }: Judging
+): boolean {
+  const { heldBy, inline, at } = entity;
+  if (heldBy === undefined || judged.id !== undefined) return false;
+  if (!isNew && !inline) return false;
+  const stored =
+    isNew || entry === undefined
+      ? undefined
+      : takenFrom(entry.stored, { at }, data);
+  return untouchedOptionalInstance(
+    heldBy,
+    inline ? withKept(withoutRefused(judged, at, refused), stored) : judged,
+    entity.fields as ValidatableField[]
+  );
+}
+
+/** `given`, which stands at `at`, without what is at a path in `refused`. */
+function withoutRefused(
+  given: unknown,
+  at: Steps,
+  refused: ReadonlySet<string>
+): unknown {
+  if (refused.size === 0) return given;
+  if (Array.isArray(given)) {
+    return given.map((row, index) =>
+      withoutRefused(row, [...at, index], refused)
+    );
+  }
+  if (!isItem(given)) return given;
+  return Object.fromEntries(
+    Object.entries(given)
+      .filter(([name]) => !refused.has(pathOf([...at, name])))
+      .map(([name, value]) => [
+        name,
+        withoutRefused(value, [...at, name], refused),
+      ])
+  );
+}
+
+/** `given` with what `stored` has beside it, at every depth. */
+function withKept(given: unknown, stored: unknown): unknown {
+  const held: unknown = Array.isArray(stored) ? stored[0] : stored;
+  if (!isItem(given) || !isItem(held)) return given;
+  const kept: Item = { ...held };
+  for (const [name, value] of Object.entries(given)) {
+    kept[name] = withKept(value, held[name]);
+  }
+  return kept;
 }
 
 const pathIn = ({ at }: Entity, path: string): string =>

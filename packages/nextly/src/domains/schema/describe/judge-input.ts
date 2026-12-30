@@ -19,6 +19,7 @@ import { callerAccessGrants } from "../../../shared/lib/field-level-registry";
 import { judgedEntity } from "./complete-input";
 import type { Asked, Level } from "./describe-source";
 import type { EntryChanged, Judging, LinkGiven } from "./input-judging";
+import { madeEntities } from "./input-made";
 import type { InputProblem, Item } from "./input-places";
 import { askTheRules } from "./input-rules";
 import { askTheFields } from "./input-values";
@@ -75,10 +76,19 @@ export async function judgeInput(input: InputToJudge): Promise<JudgedInput> {
     links: [],
   };
   const { fields } = top;
-  const whole = { kind, slug, at: [], fields, made: new Map(), inline: false };
+  const whole = {
+    kind,
+    slug,
+    at: [],
+    fields,
+    made: new Map(),
+    inline: false,
+    inOwnRow: false,
+  };
   const data = await judgedEntity(whole, top, given, entry?.seen, judging);
-  const refused = await askTheRules(data, judging);
-  await askTheFields(refused, judging);
+  const made = await madeEntities(judging);
+  const refused = await askTheRules(data, made.refused, judging);
+  await askTheFields(data, refused, made.values, judging);
   for (const [at, id] of input.removeRows.entries()) {
     if (judging.removed.has(id)) continue;
     judging.problems.push({

@@ -110,13 +110,17 @@ const drawnRead =
 const NAMES = ["a", "b", "c", "d"] as const;
 const OPERATIONS = ["read", "create", "update"] as const;
 const PLACES = ["top", "box", "lines", "part"] as const;
-/** Four fields whose rules are drawn: a plain one, one with a bound, a third and a default. */
+/**
+ * Four fields whose rules are drawn: a plain one, one with a bound, which an item of a field group
+ * requires, and two with a default, the first of which rules ask about.
+ */
 const drawnFields = (place: (typeof PLACES)[number], isTranslated = false) =>
   NAMES.map(name => {
     const field = `${place}.${name}`;
     return text({
       name,
-      ...(name === "b" ? { maxLength: 5 } : {}),
+      ...(name === "b" ? { maxLength: 5, required: place === "part" } : {}),
+      ...(name === "c" ? { defaultValue: "stored c" } : {}),
       ...(name === "d"
         ? {
             maxLength: 8,
@@ -609,14 +613,16 @@ describe.each(getConfiguredTestDialects())(
           { id: string } | { error: unknown }
         > => {
           try {
+            // A copy: the save fills in what it is handed.
+            const sent = structuredClone(data);
             const { item } =
               id === undefined
-                ? await ed().create({ collection, locale, data })
+                ? await ed().create({ collection, locale, data: sent })
                 : await ed().update({
                     collection,
                     id,
                     locale,
-                    data: { ...data, _overwrite: true },
+                    data: { ...sent, _overwrite: true },
                   });
             return { id: String((item as { id: unknown }).id) };
           } catch (error) {
@@ -692,6 +698,9 @@ function madeUp(
         one(["yes", "yes", "new", "new", "new", null, "too long"]),
       ])
     );
+  /** An item, or one as a form nobody filled in gives it. */
+  const itemOrBlank = (): Item =>
+    below(3) === 0 ? { a: one(["", null]), b: "" } : values();
   const rows = (held: unknown): Item[] => {
     const kept = ((held ?? []) as Item[]).flatMap((row): Item[] => {
       if (below(6) > 0) return [{ id: row.id, ...values() }];
@@ -708,9 +717,9 @@ function madeUp(
     d: () => one(["new", null]),
     box: values,
     lines: () => rows(before.lines),
-    alone: values,
+    alone: itemOrBlank,
     list: () => rows(before.list),
-    holder: () => ({ held: values() }),
+    holder: () => ({ held: itemOrBlank() }),
   };
   const names = Object.keys(parts).filter(() => below(3) === 0);
   const data = Object.fromEntries(
@@ -795,12 +804,15 @@ function disagreement({
   if (isRowKept) return differs;
   for (const [path] of leavesOf(asked.data)) {
     if (SITES.test(path) || codeAt.get(path) === "UNKNOWN_FIELD") continue;
-    const isStored = (now.get(path) ?? null) === (kept.get(path) ?? null);
+    // An empty text is no value, however it is kept.
+    const valueIn = (all: ReadonlyMap<string, unknown>) =>
+      all.get(path) === "" ? null : (all.get(path) ?? null);
+    const isStored = valueIn(now) === valueIn(kept);
     const isRefused = codeAt.has(path);
     if (!isStored && !isRefused) differs.push(`dropped ${path}`);
     // Refused, though the save wrote it: unless it is what was there.
-    const was = new Map(leavesOf(before)).get(path) ?? null;
-    if (isStored && isRefused && was !== (kept.get(path) ?? null)) {
+    const was = valueIn(new Map(leavesOf(before)));
+    if (isStored && isRefused && was !== valueIn(kept)) {
       differs.push(`stored ${path}`);
     }
   }

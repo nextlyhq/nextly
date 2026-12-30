@@ -5,10 +5,6 @@
  *
  * @module domains/schema/describe/input-rules
  */
-import {
-  registeredWriteLanguagesFor,
-  withRuleLanguage,
-} from "../../../auth/access/rule-language";
 import { withoutEmpty } from "../../../shared/lib/denied-change";
 import { detachData } from "../../../shared/lib/detach";
 import { fieldWritesRefused } from "../../../shared/lib/field-level-registry";
@@ -22,7 +18,9 @@ import {
 } from "../../i18n/pipeline/document-access";
 
 import {
+  inWriteLanguage,
   problem,
+  writerOf,
   type EntryChanged,
   type Judging,
   type TakenAway,
@@ -36,20 +34,6 @@ import {
   type Steps,
 } from "./input-places";
 
-/** Asks field rules, told the language that is written, as the save tells them. */
-export const inWriteLanguage = <T>(
-  { locale }: Judging,
-  ask: () => Promise<T>
-): Promise<T> => withRuleLanguage(registeredWriteLanguagesFor(locale), ask);
-
-/** Who the rules are asked about. */
-export const writerOf = ({ grants, asked: { caller } }: Judging) => ({
-  grants,
-  ...(caller === undefined
-    ? {}
-    : { user: caller.user, authenticatedScope: caller.authenticatedScope }),
-});
-
 const documentOf = (
   { source: { kind, slug } }: Judging,
   { id }: EntryChanged
@@ -59,16 +43,17 @@ const documentOf = (
 /**
  * Tells of each field the writer named that they may not change, and of what they may not take
  * away. A field in a group or a row that is given as they read it changes nothing, and is no
- * problem. Answers the paths of the fields.
+ * problem. `inNew` is what the rules take from what the save makes. Answers the paths of the fields.
  */
 export async function askTheRules(
   data: Item,
+  inNew: readonly Steps[],
   judging: Judging
 ): Promise<ReadonlySet<string>> {
   const places = await inWriteLanguage(judging, () =>
     writesRefused(data, judging)
   );
-  const refused = new Set(places.map(pathOf));
+  const refused = new Set([...places, ...inNew].map(pathOf));
   for (const [path, { steps }] of judging.named) {
     if (!refused.has(path)) continue;
     // Told of by the refusal of the field it is in, which was named as well.
@@ -87,7 +72,8 @@ export async function askTheRules(
 
 /**
  * Every place in `data` that holds what the writer may not set, but for what is sent as `shown`,
- * the entry as they read it: null asks of everything.
+ * the entry as they read it: null asks of everything. A new entry's own fields are asked where it
+ * is made (`madeEntities`), since its rules read its defaults.
  */
 async function writesRefused(
   data: Item,
@@ -96,17 +82,20 @@ async function writesRefused(
 ): Promise<Steps[]> {
   const { source, entry } = judging;
   const writer = writerOf(judging);
-  const own = await fieldWritesRefused(
-    {
-      ...source,
-      ...writer,
-      data: detachData(data),
-      operation: entry === undefined ? "create" : "update",
-      ...(entry?.id === undefined ? {} : { id: entry.id }),
-      ...(entry === undefined ? {} : { entry: entry.stored }),
-    },
-    () => Promise.resolve(entry === undefined ? "none" : shown)
-  );
+  const own =
+    entry === undefined
+      ? []
+      : await fieldWritesRefused(
+          {
+            ...source,
+            ...writer,
+            data: detachData(data),
+            operation: "update",
+            ...(entry.id === undefined ? {} : { id: entry.id }),
+            entry: entry.stored,
+          },
+          () => Promise.resolve(shown)
+        );
   const inItems = await componentWritesRefused(
     source,
     writer,
@@ -192,11 +181,11 @@ function putBack({ at, row }: TakenAway, data: Item, taken: unknown): Steps {
 }
 
 /** What `held`, a document, has of what `data` takes away; its rows are told by their IDs. */
-function takenFrom(
+export function takenFrom(
   held: Item,
   { at, row }: TakenAway,
   data: Item,
-  rows: RowsById
+  rows = new RowsById()
 ): unknown {
   let value: unknown = held;
   let given: unknown = data;
