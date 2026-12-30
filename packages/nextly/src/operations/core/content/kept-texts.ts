@@ -76,7 +76,11 @@ export function keptTexts({
       entryId: id,
     };
     const { maxPerDoc = false } = record.versions;
-    for (const versionNo of await history.leftByNextSave(ref, maxPerDoc)) {
+    // A first change beside a live entry writes over words `live` has already found there.
+    const left = await history.leftByNextSave(ref, maxPerDoc, {
+      besideLive: waits,
+    });
+    for (const versionNo of left) {
       yield (await history.get(ref, versionNo)).snapshot;
     }
   }
