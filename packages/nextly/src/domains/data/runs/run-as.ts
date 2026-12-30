@@ -268,7 +268,7 @@ export function starterOf(caller: ReadCaller): {
 }
 
 /** What a run keeps of the starter its steps act as: their key's id, or that they used none. */
-export interface KeptStarter {
+interface KeptStarter {
   readonly keyId: string | null;
 }
 
