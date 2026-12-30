@@ -462,8 +462,9 @@ export function useSchemaSave({
             // Every conversion the dialog listed: its Save confirms them all.
             acknowledgedConversionsOf(previewed),
             hints,
-            // The counts the dialog showed for each field it removes: its Save confirms them.
-            confirmedDeletionsOf(previewed)
+            // The counts the dialog showed for each field it removes: its Save confirms them, but
+            // for a field it moves into a group, which the review lists by its place.
+            deletionsNotMoved(confirmedDeletionsOf(previewed), moves)
           );
           if (!result.success) {
             stopRestart(
@@ -513,10 +514,26 @@ export function useSchemaSave({
       fieldGroupsFirst,
       creates,
       hints,
+      moves,
       movesAny,
       markRefusedMoves,
     ]
   );
 
   return { handleSave, confirmApply, reviewedSettingChanges, refusedMoves };
+}
+
+/**
+ * The deletions a save confirms, without a field the draft moves off the row into a group: the
+ * review compares fields by place, so it lists such a field among the removed, with its count,
+ * though the save copies its values to the group rather than deleting them.
+ */
+function deletionsNotMoved(
+  deletions: readonly ConfirmedDeletion[],
+  moves: readonly DraftMove[]
+): ConfirmedDeletion[] {
+  const movedOff = new Set(
+    moves.flatMap(move => (move.from.length === 1 ? [move.from[0]] : []))
+  );
+  return deletions.filter(deletion => !movedOff.has(deletion.field));
 }

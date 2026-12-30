@@ -137,6 +137,60 @@ describe("a save that moves a field", () => {
     expect(onNoChanges).not.toHaveBeenCalled();
   });
 
+  // The review lists a field moved into a group among the removed, with its count, as it compares
+  // fields by place; its values are copied, not deleted, so its Save confirms no deletion of them.
+  // Broken, the counts of a field the save keeps are confirmed; or a field deleted beside the move
+  // is left unconfirmed, and the server refuses the save.
+  it("confirms the counts of a field it deletes, never of one it moves", async () => {
+    const intoGroup: PendingChange = {
+      ...MOVED,
+      fieldId: "subtitle",
+      label: "Subtitle",
+      name: "subtitle",
+      movedFrom: ["subtitle"],
+      movedTo: ["meta", "subtitle"],
+    };
+    const reviewed = preview({
+      changes: {
+        added: [],
+        removed: [
+          {
+            name: "subtitle",
+            type: "text",
+            rowCount: 2,
+            classification: "destructive",
+          },
+          {
+            name: "old",
+            type: "text",
+            rowCount: 1,
+            classification: "destructive",
+          },
+        ],
+        changed: [],
+        unchanged: [],
+      },
+    });
+    const { result, applyFn } = setup(
+      [intoGroup],
+      confirmationStub(reviewed),
+      reviewed
+    );
+
+    act(() => result.current.confirmApply({}, []));
+
+    await waitFor(() => expect(applyFn).toHaveBeenCalled());
+    expect(applyFn).toHaveBeenCalledWith(
+      FIELDS,
+      4,
+      {},
+      [],
+      [],
+      { moves: [{ from: ["subtitle"], to: ["meta", "subtitle"] }] },
+      [{ field: "old", count: 1 }]
+    );
+  });
+
   it("refuses a field moved and renamed in the same save, asking the server nothing", () => {
     const { result, previewFn } = setup(
       [
