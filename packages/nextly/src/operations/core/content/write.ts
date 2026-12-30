@@ -34,6 +34,7 @@ import type {
   ValidationPublicData,
 } from "../../../errors/public-data";
 import { isPublicState } from "../../../lib/content-states";
+import { canonicalJson } from "../../../shared/lib/canonical-json";
 import type { ValidatableField } from "../../../shared/lib/entry-validation";
 import { applyFieldDefaults } from "../../../shared/lib/field-defaults";
 import { getFieldFunctions } from "../../../shared/lib/field-level-registry";
@@ -48,6 +49,7 @@ import type {
 import { refusal } from "../../run/refusal";
 
 import { declaredNames, type DeclaredNames } from "./field-names";
+import { goneTexts } from "./gone-texts";
 import type {
   ContentItem,
   CreateInput,
@@ -55,6 +57,7 @@ import type {
   UpdateInput,
 } from "./input";
 import { keptTexts, type EntryOfTexts } from "./kept-texts";
+import { plannedToGoLive } from "./planned-release";
 import {
   asJson,
   contentOf,
@@ -74,6 +77,7 @@ import {
   lostLine,
   missingLines,
   removedBlocks,
+  whenSeen,
 } from "./saved-changes";
 import { wholeGroups } from "./whole-groups";
 
@@ -95,6 +99,8 @@ interface Looked {
   readonly required: readonly string[];
   /** The texts that couldn't be had back, each with why. */
   readonly forGood: readonly TextForGood[];
+  /** When a release that is planned already publishes this draft, where one does. */
+  readonly goesLiveAt: string | undefined;
 }
 
 const namedOf = (input: Input): Named =>
@@ -268,14 +274,21 @@ interface TextForGood extends InputProblem {
 /** How much of such a text a person is shown to know it by. */
 const OLD_TEXT_SHOWN = 300;
 
-/** What a text is rewritten for good for, and how else it can be changed. */
-const FOR_GOOD_NEEDS =
-  "edits, which change only what they name; to write over it all the same, a person at a terminal on the site's own machine adds --replace-for-good";
+const ALL_THE_SAME =
+  "to do it all the same, --replace-for-good, given at a terminal on the site's own machine";
+
+/** How else a text can be changed than for good, by what the change does to it. */
+const FOR_GOOD_NEEDS = {
+  richText: `edits, which change only what they name; ${ALL_THE_SAME}`,
+  plain: `somebody to change it in the admin; ${ALL_THE_SAME}`,
+  container: `what holds it left where it is; ${ALL_THE_SAME}`,
+} as const;
 
 /**
- * Refuses to write over a text for good for anyone but a person at a terminal on this machine: an
- * agent, an API key, an AI app and every run through a site's door, whatever the approval rules
- * and the person behind them allow. Asked first, so a dry run says so too.
+ * Refuses to write over a text for good but at a terminal on this machine, with no coding tool known
+ * to make the run (`atTerminal`): an API key, an AI app and every run through a site's door are
+ * refused, whatever the approval rules and the person behind them allow. That a terminal is there is
+ * all that can be told, not who sits at it. Asked first, so a dry run says so too.
  */
 function assertMayAskForGood(
   { atTerminal }: OperationContext,
@@ -286,7 +299,7 @@ function assertMayAskForGood(
     new NextlyError({
       code: "FORBIDDEN",
       publicMessage:
-        "Only a person at a terminal on the site's own machine can write over a text for good (--replace-for-good). Nothing was saved. Change parts of the text with richText and its edits instead, or leave it to a person.",
+        "A text is written over for good (--replace-for-good) only at a terminal on the site's own machine, where the command line asks first, and never for a coding tool. Nothing was saved. Change parts of the text with richText and its edits instead, or change it in the admin.",
       publicData: { draftRefusal: "for-a-person" },
       logContext: { reason: "content-replace-for-good-not-at-a-terminal" },
     })
@@ -296,17 +309,17 @@ function assertMayAskForGood(
 const asksForGood = (input: Input): boolean =>
   "replaceForGood" in input && input.replaceForGood === true;
 
+type Kept = ReturnType<typeof keptTexts>;
+
 /**
- * The texts that are given whole over one that stands nowhere else, so that it couldn't be had
- * back: any in a draft somebody left waiting, and one that loses formatting in any other entry.
- * Parts to change and blocks to take out name what goes themselves.
+ * The texts that are given whole as Markdown over one that stands nowhere else: any in a draft
+ * somebody left waiting, and one that loses formatting in any other entry. Parts to change and
+ * blocks to take out name what goes themselves.
  */
-async function writtenOverForGood(
+async function rewrittenForGood(
   texts: readonly ChangedText[],
-  entry: EntryOfTexts | undefined
+  kept: Kept
 ): Promise<TextForGood[]> {
-  if (entry === undefined) return [];
-  const kept = keptTexts(entry);
   const found: TextForGood[] = [];
   for (const text of texts) {
     const { isWhole, isChanged, before, change } = text;
@@ -325,13 +338,81 @@ async function writtenOverForGood(
           ? []
           : [`Formatting that would go: ${lost.join("; ")}.`]),
       ].join(" "),
-      needs: FOR_GOOD_NEEDS,
-      saysNow:
-        shownText(convertRichTextToMarkdown(before), OLD_TEXT_SHOWN) ??
-        "nothing that can be shown as text",
+      needs: FOR_GOOD_NEEDS.richText,
+      saysNow: startOf(before),
     });
   }
   return found;
+}
+
+/** The start of what a text says, for a person to know it by. */
+const startOf = (text: unknown): string =>
+  shownText(
+    typeof text === "string" ? text : convertRichTextToMarkdown(text),
+    OLD_TEXT_SHOWN
+  ) ?? "nothing that can be shown as text";
+
+/**
+ * The texts the change takes away some other way, and that stand nowhere else: cleared, given as
+ * they are stored, or gone with what they were in (`goneTexts`). A long plain text counts in a draft
+ * somebody left waiting, where it is somebody's unfinished writing. Which text went with a row or a
+ * group isn't shown, for it may be one the person can't read.
+ */
+async function takenAwayForGood(
+  { data, texts }: Pick<Looked["checked"], "data" | "texts">,
+  removeRows: readonly string[],
+  kept: Kept
+): Promise<TextForGood[]> {
+  const found: TextForGood[] = [];
+  // Those the check read itself are judged by what their change says of them.
+  const judged = texts.map(({ before }) => canonicalJson(before));
+  const after = canonicalJson(data) ?? "";
+  const stored = await kept.stored();
+  for (const { path, text, isNamed } of goneTexts(stored, data, removeRows)) {
+    const said = canonicalJson(text) ?? "";
+    const at = judged.indexOf(said);
+    if (at !== -1) {
+      judged.splice(at, 1);
+      continue;
+    }
+    const isPlain = typeof text === "string";
+    if (isPlain && !kept.waits) continue;
+    if (!isPlain && convertRichTextToMarkdown(text) === "") continue;
+    if (!isNamed && found.some(each => each.path === path)) continue;
+    // One that is only moved is in what is saved.
+    if (after.includes(said) || (await kept.has(text))) continue;
+    found.push({
+      path,
+      code: "TEXT_NOT_KEPT",
+      message: isNamed
+        ? kept.waits
+          ? "A draft somebody left waiting would be written over here, and its text couldn't be had back."
+          : "No version of this entry keeps this text, so it couldn't be had back."
+        : "What this takes away holds a text that couldn't be had back.",
+      needs:
+        FOR_GOOD_NEEDS[
+          !isNamed ? "container" : isPlain ? "plain" : "richText"
+        ],
+      saysNow: isNamed
+        ? startOf(text)
+        : "a text that isn't shown here; look at it in the admin first",
+    });
+  }
+  return found;
+}
+
+/** Every text of `entry` that the change writes over or takes away for good, each once. */
+async function writtenOverForGood(
+  checked: Looked["checked"],
+  removeRows: readonly string[],
+  entry: EntryOfTexts | undefined
+): Promise<TextForGood[]> {
+  if (entry === undefined || !checked.isChanged) return [];
+  const kept = keptTexts(entry);
+  return [
+    ...(await rewrittenForGood(checked.texts, kept)),
+    ...(await takenAwayForGood(checked, removeRows, kept)),
+  ];
 }
 
 /**
@@ -483,9 +564,12 @@ async function look(context: OperationContext, input: Input): Promise<Looked> {
       field.required === true ? [field.name] : []
     ),
     forGood: await writtenOverForGood(
-      checked.texts,
+      checked,
+      removeRows ?? [],
       before && { source: names.source, before, locale: input.locale }
     ),
+    goesLiveAt:
+      before && (await plannedToGoLive(names.source, idOf(before), input.locale)),
   };
 }
 
@@ -520,12 +604,12 @@ export async function planSave(
     foretold,
     steps: isChanged
       ? [
-          `Save ${what} as a draft. Visitors don't see it until a person publishes it.`,
+          `Save ${what} as a draft. ${whenSeen(foretold)}`,
           ...changeLines(foretold),
           ...missingLines(foretold),
           ...forGood.map(
             ({ path, message, saysNow }) =>
-              `${placeIn(path)}: ${message} ${isAsked ? `It says now: ${saysNow}` : "The run needs --replace-for-good for it, given by a person at a terminal."}`
+              `${placeIn(path)}: ${message} ${isAsked ? `It says now: ${saysNow}` : "The run needs --replace-for-good for it, given at a terminal."}`
           ),
         ]
       : [`Save nothing: ${what} says all of this already.`],
@@ -632,7 +716,16 @@ function asSaved({ names, before, checked }: Looked): ContentItem {
 
 /** What a run answers, or a dry run in its place: told from the entry before it and `after` it. */
 function answerOf(
-  { named, names, locale, before, checked, required, forGood }: Looked,
+  {
+    named,
+    names,
+    locale,
+    before,
+    checked,
+    required,
+    forGood,
+    goesLiveAt,
+  }: Looked,
   after: ContentItem | undefined,
   made: { readonly saved: SavedOutput["saved"]; id?: string; rev?: string }
 ): SavedOutput {
@@ -645,6 +738,9 @@ function answerOf(
     ...locale,
     saved: made.saved,
     ...(rev === undefined ? {} : { _rev: rev }),
+    ...(goesLiveAt === undefined || made.saved === "nothing"
+      ? {}
+      : { goesLiveAt }),
     changed: changedFields(names.fields, before ?? {}, after ?? {}),
     missing: required.filter(name => isEmpty(after?.[name])),
     lost: lostFormatting(checked.texts),

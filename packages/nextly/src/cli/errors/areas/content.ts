@@ -148,13 +148,13 @@ export const CONTENT_CODES = defineCodes({
   },
   CONTENT_FOR_GOOD_NEEDS_PERSON: {
     cause:
-      "A run that no person at a terminal on the site's own machine asked for would write over a text for good, so nothing was saved.",
+      "A text would be written over for good by a run that isn't at a terminal on the site's own machine, or that a coding tool makes, so nothing was saved.",
     from: [
       {
         code: "FORBIDDEN",
         when: refusedFor("for-a-person"),
         describe: said(
-          "What it says now couldn't be had back, so an agent, an API key, a script and a run through a saved site never write over it.",
+          "What it says now couldn't be had back, so a run with no terminal, one that a coding tool makes, an API key's and one through a saved site never write over it.",
           "Change parts of the text with `richText` and its `edits`, or have a person write over it in the admin, or at a terminal on the site's own machine."
         ),
       },

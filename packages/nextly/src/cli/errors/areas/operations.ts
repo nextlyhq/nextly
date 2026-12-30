@@ -316,7 +316,7 @@ export function operationKeptForPerson(command: readonly string[]): CliError {
 export function operationNotConfirmed(command: readonly string[]): CliError {
   return new CliError("OPERATION_NOT_CONFIRMED", {
     what: `\`${commandLine(command)}\` was not answered yes, so nothing was changed.`,
-    why: "What this run would do can't be undone, so it goes ahead only once a person at the terminal has seen it and answers y. Enter and the end of input are no, and --yes never answers it.",
+    why: "What this run would do can't be undone, so it goes ahead only once it was shown at the terminal and answered y there. Enter and the end of input are no, and --yes never answers it.",
     next: "Run the command again and answer y, or add --dry-run to see what it would do without being asked.",
   });
 }
@@ -525,7 +525,7 @@ export function productionDatabaseOnSite(
 export function yesWithoutSite(command: readonly string[]): CliError {
   return new CliError("INPUT_REFUSED", {
     what: `\`${commandLine(command)}\` was given --yes with no site to run on, and --yes answers only a live site's question. Nothing was run.`,
-    why: "--yes answers the question a change on a live site asks before it is sent, named with --site or NEXTLY_SITE. A run on this machine asks no such question. The one it may ask, before it writes over something for good, only a person at the terminal answers, never --yes.",
+    why: "--yes answers the question a change on a live site asks before it is sent, named with --site or NEXTLY_SITE. A run on this machine asks no such question. The one it may ask, before it writes over something for good, is answered at the terminal alone, never by --yes.",
     next: `Run it on this machine without --yes, and answer what it asks, or on a saved site with --site <name> --yes.`,
   });
 }

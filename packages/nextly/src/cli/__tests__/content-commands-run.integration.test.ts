@@ -671,7 +671,7 @@ describe.each(getConfiguredTestDialects())(
       const ended = await nextly([...whole, "--yes"], true);
       expect(ended.code).toBe(2);
       expect(JSON.stringify(ended.document?.errors)).toContain(
-        "only a person at the terminal answers, never --yes"
+        "is answered at the terminal alone, never by --yes"
       );
       expect(state.asked).toEqual([]);
 

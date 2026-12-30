@@ -10,7 +10,9 @@
  * - a dry run answers what the run answers, asks for the same flag, and writes nothing;
  * - a run asked to write over a text for good counts as one that removes data for good, and a change
  *   of parts doesn't;
- * - only a person at a terminal may ask for it: an agent's pass, an API key, an AI app, a person
+ * - a text that is cleared, given as it is stored, or gone with a row or a group is looked for the
+ *   same way, however it was given, and so is a long plain text in a draft left waiting;
+ * - only a run at a terminal may ask for it: an agent's pass, an API key, an AI app, a person
  *   through a saved site's door and a run with no terminal are each refused by the operation itself;
  * - a block's number means the block the read showed: a save in between stops the change;
  * - whatever the collection, a save stays a draft or is refused.
@@ -50,6 +52,7 @@ import {
   TEXTS,
   THREE,
   TONGUES,
+  WAITING,
   type ContentSite,
   type Reader,
 } from "./content-site";
@@ -653,7 +656,108 @@ describe.each(getConfiguredTestDialects())(
       saved(await update(BRIEF, id, asked, onProduction(true)));
     });
 
-    it("writes over a text for good for a person at a terminal alone, whatever the rules allow", async () => {
+    it("doesn't clear a text left waiting, nor put another there as it is stored, nor take it out with what it is in", async () => {
+      const left = plain("What somebody left.");
+      const long = `${"Somebody's plain writing. ".repeat(10)}End.`;
+      /** A draft left waiting on a collection that keeps one version, holding `waiting`. */
+      const cases: [string, object, (now: ContentItem) => object, string][] = [
+        [
+          "a text cleared",
+          { body: left },
+          () => ({ fields: { body: null } }),
+          "fields.body",
+        ],
+        [
+          "a text given as it is stored",
+          { body: left },
+          () => ({ fields: { body: plain("New.") } }),
+          "fields.body",
+        ],
+        [
+          "a text cleared in a group",
+          { seo: { intro: left } },
+          () => ({ fields: { seo: { intro: null } } }),
+          "fields.seo.intro",
+        ],
+        [
+          "a text in a row that is removed",
+          { parts: [{ words: left }] },
+          now => ({
+            fields: { parts: [] },
+            removeRows: [(now.parts as { id: string }[])[0].id],
+          }),
+          "removeRows[0]",
+        ],
+        [
+          "a long plain text",
+          { notes: long },
+          () => ({ fields: { notes: "Short." } }),
+          "fields.notes",
+        ],
+      ];
+      for (const [what, waiting, change, place] of cases) {
+        const id = await waitingWith({}, waiting, WAITING);
+        const before = await stored(WAITING, id);
+        const now = JSON.parse(before) as ContentItem;
+        for (const reader of doors) {
+          const refusal = refusedFor(
+            await update(WAITING, id, change(now), { reader })
+          );
+          expect(refusal, what).toMatchObject({
+            status: "refused",
+            exitCode: 2,
+            errors: [{ path: place, code: "TEXT_NOT_KEPT" }],
+          });
+        }
+        expect(await stored(WAITING, id), what).toBe(before);
+        const dry = await update(WAITING, id, change(now), { dryRun: true });
+        expect(dry.result, what).toMatchObject({ forGood: [place] });
+        const result = saved(
+          await update(WAITING, id, { ...change(now), replaceForGood: true })
+        );
+        expect(result, what).toMatchObject({ forGood: [place] });
+        expect(await stored(WAITING, id), what).not.toMatch(
+          /somebody left|plain writing/
+        );
+      }
+
+      // The controls: a short plain text is a value, a text sent as it stands or in another place is
+      // still there, and where versions stay, all of it may go.
+      const id = await waitingWith(
+        {},
+        { notes: "Short.", body: left },
+        WAITING
+      );
+      expect(
+        saved(
+          await update(WAITING, id, { fields: { notes: "Other.", body: left } })
+        )
+      ).toMatchObject({ changed: ["notes"], forGood: [] });
+      const kept = await waitingWith({ body: plain("Live.") }, { body: left });
+      expect(
+        saved(await update(TEXTS, kept, { fields: { body: null } }))
+      ).toMatchObject({ changed: ["body"], forGood: [] });
+      expect(JSON.stringify(await versionsOf(kept))).toContain("somebody left");
+    });
+
+    it("asks before a text is cleared where no version is kept at all", async () => {
+      const id = await made(LOOSE, {
+        title: "T",
+        body: plain("The only copy."),
+        status: "draft",
+      });
+      for (const body of [null, plain("Else.")]) {
+        expect(
+          refusedFor(await update(LOOSE, id, { fields: { body } }))
+        ).toMatchObject({
+          exitCode: 2,
+          errors: [{ path: "fields.body", code: "TEXT_NOT_KEPT" }],
+        });
+      }
+      expect(await stored(LOOSE, id)).toContain("The only copy.");
+    });
+
+    it("writes over a text for good at a terminal alone, whatever the rules allow", async () => {
       // The operation on the AI apps' door as well, so that its own rule is asked there.
       const everywhere = await assembleOperationList({
         core: CORE_OPERATIONS.map(op =>
