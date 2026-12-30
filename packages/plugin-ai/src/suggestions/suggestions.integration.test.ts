@@ -272,12 +272,12 @@ describe.each(getConfiguredTestDialects())(
       post = String((item as { id: string | number }).id);
       // The package makes its runner at the first run, so one is made.
       if (runtime === undefined) await run();
-      for (const table of [suggestions, usageTable, cache] as const) {
-        const each = db().table(table) as { id: never };
-        await db()
-          .delete(table as typeof suggestions)
-          .where(isNotNull(each.id));
-      }
+      const kept = db();
+      await kept
+        .delete(suggestions)
+        .where(isNotNull(kept.table(suggestions).id));
+      await kept.delete(usageTable).where(isNotNull(kept.table(usageTable).id));
+      await kept.delete(cache).where(isNotNull(kept.table(cache).id));
     }, SLOW);
 
     afterAll(async () => {

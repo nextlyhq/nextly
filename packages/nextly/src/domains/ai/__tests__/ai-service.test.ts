@@ -102,7 +102,12 @@ function stubProvider(roles: Partial<Record<string, boolean>> = {}) {
     status: vi.fn((): AIProviderStatus => ({ roles: { ...mapped.roles } })),
     run: vi.fn(async (request: AIProviderRunRequest) => {
       asked.push(request);
-      return { output: { alt: "A red bicycle" }, usage: USAGE };
+      return {
+        output: { alt: "A red bicycle" },
+        usage: USAGE,
+        // A run whose result goes to a suggestion says which it kept.
+        ...(request.suggestion === undefined ? {} : { suggestionId: "kept-1" }),
+      };
     }),
     stream: vi.fn(
       async (request: AIProviderRunRequest): Promise<AIProviderStream> => {
@@ -186,6 +191,8 @@ function setup(options: Setup = {}) {
     now: () => new Date("2026-11-27T10:00:00Z"),
     ...(reads === undefined ? {} : { contentSources: () => reads.sources }),
     callerStanding: options.standing ?? callerStanding().standing,
+    // Any place will do: which one a suggestion may have has rows of its own.
+    admitSuggestion: async () => ({ entry: { id: "p1" }, reads: [] }),
     ...(options.shapes === undefined
       ? {}
       : {
