@@ -1,8 +1,8 @@
 /**
  * A result saved with its record on a pool of ONE connection, the usual
- * serverless setting: the save runs inside the package's own transaction,
- * which holds that connection, and so do the site's hooks for it. A hook that
- * reads the site must be read on it too, or it waits for one that never comes.
+ * serverless setting: the record is written in the save's own transaction, so
+ * nothing the save or a hook of the site's reads on the way to it may wait for
+ * a second connection while the package holds the one there is.
  *
  * PostgreSQL and MySQL are the evidence. SQLite has one connection whatever
  * the pool, so its leg shows only that both paths are reached.

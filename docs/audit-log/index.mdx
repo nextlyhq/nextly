@@ -184,6 +184,7 @@ reader may see. A record is shown only to someone who may read what it is about:
 | A collection being closed to, or opened again for, super-admin | Read roles |
 | An export of the log | Owners, and the person who exported, for their own exports only |
 | A plugin's own record | Read settings |
+| A plugin's own record of a kind the plugin holds to the entry it names, such as an AI suggestion's | Read settings **and** read that entry; owners see one about an entry that is gone without its id |
 | A system run (a database upgrade, a schema sync, a seed, a plugin's start-up), or the site's own writes outside a run | Read settings, whether or not they may read the collections it names |
 | A background job's run, or a person retrying or cancelling one | Manage background jobs |
 | An operation's run | Read settings |

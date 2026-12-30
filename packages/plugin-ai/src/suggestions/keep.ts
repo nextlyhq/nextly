@@ -1,4 +1,4 @@
-import { NextlyError } from "@nextlyhq/plugin-sdk";
+import { NextlyError, type PluginTransaction } from "@nextlyhq/plugin-sdk";
 
 import { newRunId } from "../ledger/run-id";
 import type { AnsweredBy, KeptResult, PipelineRun } from "../pipeline/types";
@@ -28,7 +28,8 @@ export function suggestionSiteOf(runtime: AIRuntime): SuggestionSite {
  * of `checked`, the hash the field had when the run was admitted, so an edit
  * made while the model answered leaves the suggestion outdated, the fields it
  * was made from, and what made it. One waiting for the same field is replaced.
- * One activity line says it was made; the suggestion stands without it.
+ * One activity line says it was made, and one what it replaced, as the person
+ * of this run; the suggestion stands without them.
  */
 export async function keepRunSuggestion(
   run: PipelineRun,
@@ -56,7 +57,19 @@ export async function keepRunSuggestion(
     readFields: [...place.reads],
     ...attributionOf(run, answeredBy, runId),
   };
-  const id = await keepSuggestion(site.db, site.dialect, suggestion);
+  const { id, replaced } = await keepSuggestion(
+    site.db,
+    site.dialect,
+    suggestion
+  );
+  for (const row of replaced) {
+    await writeSuggestionLine(
+      site.audit,
+      SUGGESTION_KINDS.replaced,
+      request.personId,
+      row
+    ).catch(() => undefined);
+  }
   await writeSuggestionLine(
     site.audit,
     SUGGESTION_KINDS.made,
@@ -71,8 +84,8 @@ export async function keepRunSuggestion(
 
 /**
  * Saves a run's result as its person's draft, from `checked`, and records what
- * made the version that save recorded, both in one transaction: no draft of a
- * run's stands without the record, and a refused one leaves none.
+ * made the version that save recorded, in the save's own transaction: no draft
+ * of a run's stands without the record, and a refused one leaves none.
  */
 export async function keepRunDraft(
   run: PipelineRun,
@@ -87,18 +100,19 @@ export async function keepRunDraft(
     });
   }
   const runId = newRunId();
-  await suggestionSiteOf(runtime).db.transaction(async tx => {
-    const { versionNo } = await draft.save(checked);
-    await recordOrigin(tx, {
-      ...attributionOf(run, answeredBy, runId),
-      collection: target?.collection ?? "",
-      entryId: draft.entry.id,
-      field: target?.field ?? "",
-      versionNo,
-      via: "draft",
-      acceptedBy: null,
-      suggestionId: null,
-    });
+  await draft.save(checked, {
+    db: suggestionSiteOf(runtime).db,
+    write: (tx: PluginTransaction, { versionNo }) =>
+      recordOrigin(tx, {
+        ...attributionOf(run, answeredBy, runId),
+        collection: target?.collection ?? "",
+        entryId: draft.entry.id,
+        field: target?.field ?? "",
+        versionNo,
+        via: "draft",
+        acceptedBy: null,
+        suggestionId: null,
+      }),
   });
   return { runId, suggestionId: null };
 }

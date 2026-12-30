@@ -12,5 +12,6 @@ export const RUN_AUDIT_KINDS: PluginAuditKindDeclaration[] = [
     type: "content",
     label: "AI result saved as a draft",
     metadataKeys: ["madeBy", "task", "collection", "entryId", "field"],
+    heldToEntry: true,
   },
 ];

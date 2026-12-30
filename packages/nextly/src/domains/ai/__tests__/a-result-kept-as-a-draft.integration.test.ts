@@ -18,6 +18,7 @@ import {
   defineFieldGroup,
   fieldGroup,
   group,
+  number,
   password,
   repeater,
   text,
@@ -35,6 +36,8 @@ perLanguageStorageSuite();
 const POSTS = "aid_posts";
 const STATES = "aid_states";
 const PLAIN = "aid_plain";
+/** Translated, each language published by itself, and keeping no drafts beside a live one. */
+const WORDS = "aid_words";
 const CARD = "aid_card";
 
 type Doc = Record<string, unknown>;
@@ -180,6 +183,16 @@ describeEachDialect("an AI result kept as a draft", dialect => {
             ],
           },
           fields: fields(),
+        }),
+        defineCollection({
+          slug: WORDS,
+          localized: true,
+          status: true,
+          ...open,
+          fields: [
+            text({ name: "title", localized: true }),
+            number({ name: "price" }),
+          ],
         }),
         // A password in reach keeps a live entry from holding a draft.
         defineCollection({
@@ -618,6 +631,27 @@ describeEachDialect("an AI result kept as a draft", dialect => {
           paid: false,
         });
       }
+    });
+
+    it("where a language is live and the field is every language's", async () => {
+      const id = await make(WORDS, { title: "Words", price: 1 });
+      const target = { collection: WORDS, id, field: "price" };
+      answer = 2;
+      await run(target);
+      expect(await draft(WORDS, id)).toMatchObject({ price: 2 });
+      await t.nextly.update({
+        collection: WORDS,
+        id,
+        locale: "de",
+        data: { title: "Worte", status: "published", _overwrite: true },
+        ...trusted,
+      } as never);
+      asked = undefined;
+      answer = 3;
+      expect(await refusedRun(() => run(target))).toMatchObject({
+        paid: false,
+      });
+      expect(await draft(WORDS, id)).toMatchObject({ price: 2 });
     });
 
     it("where it names no person, and where it is streamed", async () => {

@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 
 import {
   aiSuggestionsLeftBehind,
+  NextlyError,
   type PluginContext,
   type PluginTransaction,
 } from "@nextlyhq/plugin-sdk";
@@ -11,6 +12,7 @@ import {
   type InferRow,
   type PluginInsert,
 } from "@nextlyhq/plugin-sdk/schema";
+import type { AISaveWithin } from "nextly/ai-contract";
 
 import { updateRunResult } from "../ledger/record";
 import { newRunId } from "../ledger/run-id";
@@ -53,13 +55,14 @@ function openKeyOf(
  * Keeps a suggestion, and takes away the one waiting for the same field, its
  * run marked discarded, in one transaction: a person never weighs two answers
  * for one field. Of two runs that finish at once, the later insert breaks the
- * key's uniqueness and is tried again, now finding the other. Answers its id.
+ * key's uniqueness and is tried again, now finding the other. Answers its id,
+ * and those it took the place of.
  */
 export async function keepSuggestion(
   db: Db,
   dialect: PluginContext["dialect"],
   suggestion: NewSuggestion
-): Promise<string> {
+): Promise<{ id: string; replaced: SuggestionRow[] }> {
   const id = newRunId();
   const openKey = openKeyOf(suggestion);
   const keep = () =>
@@ -69,14 +72,17 @@ export async function keepSuggestion(
         .select(suggestions)
         .where(eq(table.openKey, openKey))
         .all();
-      for (const row of older) await discard(tx, row);
+      const replaced: SuggestionRow[] = [];
+      for (const row of older) {
+        if (await discard(tx, row)) replaced.push(row);
+      }
       await tx.insert(suggestions, {
         ...suggestion,
         id,
         state: WAITING,
         openKey,
       });
-      return id;
+      return { id, replaced };
     });
   for (let tries = 1; ; tries += 1) {
     try {
@@ -120,36 +126,50 @@ export function dismiss(
 }
 
 /**
- * Accepts a waiting suggestion as `acceptedBy`: the person's save, the record
- * of what made the version it recorded, and the run's answer marked kept, in
- * place of the suggestion and all in one transaction. A save refused leaves
- * the suggestion waiting, and of two accepts at once the second finds none.
- * Answers what the save answered, or null for that second.
+ * Makes the person's save, and in its own transaction takes the suggestion
+ * away, records what made the version it recorded and marks the run's answer
+ * kept: a save refused leaves the suggestion waiting, and one whose suggestion
+ * no longer waits, or whose record can't be written, is undone. Of two accepts
+ * at once the second finds none. Answers what the save answered, or null for
+ * that second.
  */
-export function accept<T extends { readonly versionNo: number | null }>(
+export async function accept<T>(
   db: Db,
   row: SuggestionRow,
   acceptedBy: string,
-  save: () => Promise<T>
+  save: (within: AISaveWithin) => Promise<T>
 ): Promise<T | null> {
-  return db.transaction(async tx => {
-    // Taken first, so a second accept waits here rather than saving too.
-    if (!(await take(tx, row.id))) return null;
-    const saved = await save();
-    await recordOrigin(tx, {
-      ...attributionIn(row),
-      collection: row.collection,
-      entryId: row.entryId,
-      field: row.field,
-      versionNo: saved.versionNo,
-      via: "accepted",
-      acceptedBy,
-      suggestionId: row.id,
+  try {
+    return await save({
+      db,
+      write: async (tx: PluginTransaction, { versionNo }) => {
+        if (!(await take(tx, row.id))) throw noLongerWaits(row.id);
+        await recordOrigin(tx, {
+          ...attributionIn(row),
+          collection: row.collection,
+          entryId: row.entryId,
+          field: row.field,
+          versionNo,
+          via: "accepted",
+          acceptedBy,
+          suggestionId: row.id,
+        });
+        if (row.runId !== null) await updateRunResult(tx, row.runId, "kept");
+      },
     });
-    if (row.runId !== null) await updateRunResult(tx, row.runId, "kept");
-    return saved;
-  });
+  } catch (error) {
+    // Another's accept saves the entry first, so this save is refused as made
+    // from an earlier version of it; that the suggestion is gone says more.
+    if ((await findSuggestion(db, row.id)) !== null) throw error;
+    return null;
+  }
 }
+
+/** What undoes a save whose suggestion somebody decided on meanwhile. */
+const noLongerWaits = (id: string): NextlyError =>
+  NextlyError.notFound({
+    logContext: { reason: "ai-suggestion-decided-meanwhile", id },
+  });
 
 /** One suggestion by its id, or null. */
 export function findSuggestion(
