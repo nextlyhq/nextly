@@ -366,8 +366,14 @@ describe.each(getConfiguredTestDialects())(
       const { n, list, folderId, vi } = await install(dialect);
       const { folders } = n.nextly.media;
       const user = { id: "ed" };
-      // An accent makes another name, whatever the database's collation says.
-      const accented = await folders.create({ name: "Menüs", user });
+      // An accent makes another name, whatever the database's collation says. It stands in a
+      // folder of its own, since a database may keep the two from standing side by side.
+      const cards = await folders.create({ name: "Cards", user });
+      const accented = await folders.create({
+        name: "Menüs",
+        parent: cards.id,
+        user,
+      });
       const inMenus = await stored(n, "menu.pdf", folderId);
       const inAccented = await stored(n, "karte.pdf", accented.id);
       const loose = await stored(n, "loose.pdf");
