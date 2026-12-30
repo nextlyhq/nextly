@@ -95,13 +95,16 @@ export async function probePipeline(
  * One run, in one order, whoever started it (an admin button, the command
  * line, an agent, a bulk job):
  *
- * 1. permissions and 2. budget, both preconditions, before anything is read
- *    or sent (core has already checked the person may use AI on the target);
- * 3. the content to send and 4. the site's instructions for it, gathered
+ * 1. permissions, a precondition, before anything is read or sent (core has
+ *    already checked the person may use AI on the target);
+ * 2. the content to send and 3. the site's instructions for it, gathered
  *    (reads only), since the cache is keyed by what would be sent; the
  *    instructions come second because which protected terms they list
  *    depends on the content sent;
- * 5. the cache, which may answer at no cost;
+ * 4. the cache, which may answer at no cost: no budget is asked then, as
+ *    nothing is spent;
+ * 5. the budget, for a run with no saved answer: a precondition of the call,
+ *    asked at the task's estimate;
  * 6. the request, in its instruction and data parts, and the budget checked
  *    again against its real size, its output capped where a budget applies;
  * 7. the call, with a time limit and at most two retries;
@@ -115,9 +118,10 @@ export async function probePipeline(
  * to call, the answer goes back as it came, for core to check at the end.
  *
  * Each step is a function in `steps`, so a step filled in later takes the
- * same place. A run refused before it was gathered, or by the budget before
- * its request was sent, is recorded as refused; one that fails after is
- * recorded as failed, with what the model had used by then. The run's span starts first and ends with the record.
+ * same place. Both of the budget's checks stand between the cache and the
+ * call, so no model is asked without them. A run refused before it was
+ * gathered, or by the budget before its request was sent, is recorded as
+ * refused; one that fails after is recorded as failed, with what the model had used by then. The run's span starts first and ends with the record.
  */
 export async function runPipeline(
   run: PipelineRun,
@@ -180,7 +184,6 @@ export async function runPipeline(
 
   try {
     await steps.permissions(run);
-    await steps.budget(run);
     admitted = true;
     const prepared = await gathered(run, steps, data => {
       leftOutFields = data.leftOut.length;
@@ -191,9 +194,10 @@ export async function runPipeline(
     const cached = await steps.cacheLook(run, prepared);
     let fresh: ModelAnswer | undefined;
     if (cached === undefined) {
-      // The budget's second check is a precondition like the first: a run
-      // it refuses has sent nothing, and is recorded as refused.
+      // Both of the budget's checks are preconditions of the call: a run
+      // either refuses has sent nothing, and is recorded as refused.
       admitted = false;
+      await steps.budget(run);
       const request = await steps.spend(run, steps.request(run, prepared));
       admitted = true;
       fresh = await steps.call(run, request, span);

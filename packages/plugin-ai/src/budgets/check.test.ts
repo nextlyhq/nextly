@@ -1,7 +1,6 @@
 /**
  * A run a budget applies to is estimated before it runs, and a model with no
- * price can't be: the run is refused asking for one, before anything is read
- * or sent.
+ * price can't be: the run is refused asking for one, before anything is sent.
  */
 import { NextlyError } from "@nextlyhq/plugin-sdk";
 import { describe, expect, it } from "vitest";
