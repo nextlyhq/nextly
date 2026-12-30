@@ -3252,6 +3252,13 @@ exports[`each code, as a command ends with it > SNAPSHOT_WITHOUT_ENTITIES 1`] = 
   Docs: https://nextlyhq.com/docs/cli/errors/snapshot-without-entities  (SNAPSHOT_WITHOUT_ENTITIES)"
 `;
 
+exports[`each code, as a command ends with it > STALE_VERSION 1`] = `
+"✗ This change was made from revision 12. Sara changed it at 2026-12-28 09:14 UTC, and its revision is 13 now.
+  Why:  A change is saved only over the revision it was made from, so that nobody's later work is overwritten.
+  Next: Read it again with \`nextly content get\` and \`--draft\`, make your change on that, and give its \`_rev\` as \`--rev\`.
+  Docs: https://nextlyhq.com/docs/cli/errors/stale-version  (STALE_VERSION)"
+`;
+
 exports[`each code, as a command ends with it > SYNC_CONFIRMATION_REQUIRED 1`] = `
 "✗ \`db:sync --promote posts\` changed nothing: it asks before it changes anything.
   Why:  No terminal is attached to ask (or \`--non-interactive\` was given, or \`CI\` is set), and \`--yes\` was not given.
@@ -3410,6 +3417,13 @@ exports[`each code, as a command ends with it > USER_ROLE_UNSUPPORTED 1`] = `
   Why:  \`nextly users create\` makes the first administrator, so it takes \`--role admin\` alone. Other accounts are added in the admin.
   Next: Run it with \`--role admin\`, or add the account from the admin's Users screen.
   Docs: https://nextlyhq.com/docs/cli/errors/user-role-unsupported  (USER_ROLE_UNSUPPORTED)"
+`;
+
+exports[`each code, as a command ends with it > VERSION_REQUIRED 1`] = `
+"✗ Read it with draft first and give its _rev as rev, so that no later change of somebody else is overwritten.
+  Why:  A change is saved only over the revision it was made from, so that nobody's later work is overwritten.
+  Next: Read it again with \`nextly content get\` and \`--draft\`, make your change on that, and give its \`_rev\` as \`--rev\`.
+  Docs: https://nextlyhq.com/docs/cli/errors/version-required  (VERSION_REQUIRED)"
 `;
 
 exports[`each code, as a command ends with it > WIDGET_GENERATE_CANCELLED 1`] = `
