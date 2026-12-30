@@ -199,6 +199,16 @@ function titleOf(
   return openedBy === "publish" ? "Publish changes" : "Choose what to publish";
 }
 
+/** What is said under the title: of the choice there is, or that there is none. */
+function descriptionOf(
+  direction: PublishPartsDirection,
+  translated: boolean
+): string {
+  return translated || direction === "unpublish"
+    ? DESCRIPTION[direction]
+    : WHOLE_DESCRIPTION;
+}
+
 /** What the confirm says: "selected" wherever there are languages to select. */
 function confirmLabelOf(
   direction: PublishPartsDirection,
@@ -804,25 +814,7 @@ export function PublishPartsDialog(
     labelOf,
   });
   const offersWithoutReview = offersPublishingWithoutReview(review, problems);
-  // Something to send, not on its way already, and no part of it about to be found not offered.
-  const ready = choosesAnything(request) && !move.pending && !parts.settling;
-  // An ordinary move waits for the server's description of exactly what it sends, and for whatever
-  // "Ready to publish?" lists. Publishing without review waits for it too, and goes past one
-  // refused for want of approval.
-  const held = !parts.described || problems.length > 0;
-  const readyPastReview = ready && parts.describedPastReview;
-
-  // Asked again of the parts chosen now: a selection changed while the reason was written may no
-  // longer need the bypass, and then it is left and the publish made as usual, never sent past a
-  // review it does not need. Where that publish is held, the person is back at it, held.
-  const confirmWithoutReview = async (why: string): Promise<void> => {
-    if (offersWithoutReview) {
-      await move.confirm(why);
-      return;
-    }
-    setReason(null);
-    if (!held) await move.confirm();
-  };
+  const waits = whatMoveWaitsFor(request, move.pending, parts, problems);
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -836,31 +828,18 @@ export function PublishPartsDialog(
         <DialogHeader>
           <DialogTitle>{titleOf(direction, props.openedBy)}</DialogTitle>
           <DialogDescription>
-            {translated || direction === "unpublish"
-              ? DESCRIPTION[direction]
-              : WHOLE_DESCRIPTION}
+            {descriptionOf(direction, translated)}
           </DialogDescription>
         </DialogHeader>
 
-        <fieldset className="space-y-3" aria-describedby={undefined}>
-          {translated ? (
-            <legend className="text-sm font-medium text-foreground">
-              Languages
-            </legend>
-          ) : null}
-          <PartRows
-            rows={rows}
-            translated={translated}
-            refused={refused}
-            onChoose={(part, chosen) =>
-              setChoice(current =>
-                part === SHARED_PATH
-                  ? { ...current, shared: chosen }
-                  : withLanguage(current, languages, part, chosen)
-              )
-            }
-          />
-        </fieldset>
+        <PartsToChoose
+          rows={rows}
+          translated={translated}
+          refused={refused}
+          onChoose={(part, chosen) =>
+            setChoice(current => withPart(current, languages, part, chosen))
+          }
+        />
         <Facts facts={facts} />
         {direction === "publish"
           ? sections.draw({
@@ -870,24 +849,18 @@ export function PublishPartsDialog(
             })
           : null}
 
-        {review === undefined ? null : (
-          <ReadyToPublish
-            document={review.document}
-            problems={problems}
-            onStepTaken={() => {
-              // What the parts were refused for may be settled now: asked of the server again.
-              move.forgetRefusal();
-              describeAgain();
-            }}
-          />
-        )}
-        {reason === null ? null : (
-          <WithoutReviewReason
-            value={reason}
-            onChange={setReason}
-            disabled={move.pending}
-          />
-        )}
+        <ReviewOfParts
+          review={review}
+          problems={problems}
+          reason={reason}
+          onReason={setReason}
+          pending={move.pending}
+          onStepTaken={() => {
+            // What the parts were refused for may be settled now: asked of the server again.
+            move.forgetRefusal();
+            describeAgain();
+          }}
+        />
 
         <Outcome
           checking={parts.checking}
@@ -907,31 +880,87 @@ export function PublishPartsDialog(
           onClose={() => onOpenChange(false)}
         />
 
-        {reason !== null ? (
-          <ReasonFooter
-            ready={readyPastReview && reason.trim() !== ""}
-            pending={move.pending}
-            onBack={backFromReason.back}
-            onConfirm={() => void confirmWithoutReview(reason.trim())}
-          />
-        ) : (
-          <ChoiceFooter
-            label={confirmLabelOf(direction, translated)}
-            destructive={direction === "unpublish"}
-            ready={ready}
-            readyPastReview={readyPastReview}
-            held={held}
-            pending={move.pending}
-            onCancel={() => onOpenChange(false)}
-            onConfirm={() => void move.confirm()}
-            onWithoutReview={
-              offersWithoutReview ? () => setReason("") : undefined
-            }
-            withoutReviewRef={backFromReason.ref}
-          />
-        )}
+        <PartsFooter
+          direction={direction}
+          translated={translated}
+          reason={reason}
+          onReason={setReason}
+          backFromReason={backFromReason}
+          offersWithoutReview={offersWithoutReview}
+          waits={waits}
+          move={move}
+          onCancel={() => onOpenChange(false)}
+        />
       </DialogContent>
     </Dialog>
+  );
+}
+
+/** What the document's workflow says of the publish, and the reason written to go past it. */
+function ReviewOfParts({
+  review,
+  problems,
+  reason,
+  onReason,
+  pending,
+  onStepTaken,
+}: Pick<PublishPartsDialogProps, "review"> & {
+  problems: readonly ReadyProblem[];
+  reason: string | null;
+  onReason: (reason: string) => void;
+  pending: boolean;
+  onStepTaken: () => void;
+}): JSX.Element {
+  return (
+    <>
+      {review === undefined ? null : (
+        <ReadyToPublish
+          document={review.document}
+          problems={problems}
+          onStepTaken={onStepTaken}
+        />
+      )}
+      {reason === null ? null : (
+        <WithoutReviewReason
+          value={reason}
+          onChange={onReason}
+          disabled={pending}
+        />
+      )}
+    </>
+  );
+}
+
+/** `choice` with one part, a language or the shared fields, chosen or left. */
+function withPart(
+  choice: PartsChoice,
+  languages: readonly string[],
+  part: string,
+  chosen: boolean
+): PartsChoice {
+  return part === SHARED_PATH
+    ? { ...choice, shared: chosen }
+    : withLanguage(choice, languages, part, chosen);
+}
+
+interface PartRowsProps {
+  rows: readonly PublishChoiceRow[];
+  translated: boolean;
+  refused: ReadonlyMap<string, readonly string[]>;
+  onChoose: (part: string, chosen: boolean) => void;
+}
+
+/** The choice of parts, named as one of languages where the document is translated. */
+function PartsToChoose(props: PartRowsProps): JSX.Element {
+  return (
+    <fieldset className="space-y-3" aria-describedby={undefined}>
+      {props.translated ? (
+        <legend className="text-sm font-medium text-foreground">
+          Languages
+        </legend>
+      ) : null}
+      <PartRows {...props} />
+    </fieldset>
   );
 }
 
@@ -941,12 +970,7 @@ function PartRows({
   translated,
   refused,
   onChoose,
-}: {
-  rows: readonly PublishChoiceRow[];
-  translated: boolean;
-  refused: ReadonlyMap<string, readonly string[]>;
-  onChoose: (part: string, chosen: boolean) => void;
-}): JSX.Element {
+}: PartRowsProps): JSX.Element {
   const listId = useId();
   return (
     <ul className="space-y-2">
@@ -1137,6 +1161,91 @@ function Outcome({
         </p>
       )}
     </>
+  );
+}
+
+interface MoveWaits {
+  /** Something to send, not on its way already, no part of it about to be found not offered. */
+  ready: boolean;
+  /** Publishing without review may go ahead. */
+  readyPastReview: boolean;
+  /** The move is not described yet, or something "Ready to publish?" lists holds it. */
+  held: boolean;
+}
+
+/**
+ * What a move waits for. An ordinary one waits for the server's description of exactly what it
+ * sends, and for whatever "Ready to publish?" lists. Publishing without review waits for it too,
+ * and goes past one refused for want of approval.
+ */
+function whatMoveWaitsFor(
+  request: PartsChoice,
+  pending: boolean,
+  parts: DescribedParts,
+  problems: readonly unknown[]
+): MoveWaits {
+  const ready = choosesAnything(request) && !pending && !parts.settling;
+  return {
+    ready,
+    readyPastReview: ready && parts.describedPastReview,
+    held: !parts.described || problems.length > 0,
+  };
+}
+
+/** The dialog's buttons: those of the reason while one is written, else those of the choice. */
+function PartsFooter({
+  direction,
+  translated,
+  reason,
+  onReason,
+  backFromReason,
+  offersWithoutReview,
+  waits,
+  move,
+  onCancel,
+}: {
+  direction: PublishPartsDirection;
+  translated: boolean;
+  reason: string | null;
+  onReason: (reason: string | null) => void;
+  backFromReason: ReturnType<typeof useFocusBackFromReason>;
+  offersWithoutReview: boolean;
+  waits: MoveWaits;
+  move: Pick<ReturnType<typeof usePartsMove>, "pending" | "confirm">;
+  onCancel: () => void;
+}): JSX.Element {
+  // Asked again of the parts chosen now: a selection changed while the reason was written may no
+  // longer need the bypass, and then it is left and the publish made as usual, never sent past a
+  // review it does not need. Where that publish is held, the person is back at it, held.
+  const confirmWithoutReview = async (why: string): Promise<void> => {
+    if (offersWithoutReview) {
+      await move.confirm(why);
+      return;
+    }
+    onReason(null);
+    if (!waits.held) await move.confirm();
+  };
+  if (reason !== null) {
+    return (
+      <ReasonFooter
+        ready={waits.readyPastReview && reason.trim() !== ""}
+        pending={move.pending}
+        onBack={backFromReason.back}
+        onConfirm={() => void confirmWithoutReview(reason.trim())}
+      />
+    );
+  }
+  return (
+    <ChoiceFooter
+      {...waits}
+      label={confirmLabelOf(direction, translated)}
+      destructive={direction === "unpublish"}
+      pending={move.pending}
+      onCancel={onCancel}
+      onConfirm={() => void move.confirm()}
+      onWithoutReview={offersWithoutReview ? () => onReason("") : undefined}
+      withoutReviewRef={backFromReason.ref}
+    />
   );
 }
 

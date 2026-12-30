@@ -129,6 +129,14 @@ const TEXTS: Pair[] = [
     different: EVERYWHERE,
   },
   {
+    what: "a text left out of a row and one",
+    one: row({}),
+    other: row({ words: "unseen" }),
+    same: [],
+    different: EVERYWHERE,
+    ofSingle: true,
+  },
+  {
     what: "no text every language shares and an empty one",
     ...none("shared", ""),
     same: [],
