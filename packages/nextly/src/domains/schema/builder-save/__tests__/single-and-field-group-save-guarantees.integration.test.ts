@@ -576,6 +576,34 @@ describe.each(getConfiguredTestDialects())(
       }, 60_000);
     });
 
+    // The Direct API's road to a collection's schema, beside the admin's dialog the kinds take: its
+    // files go into the same configured folder, and none into the folder an earlier Builder used.
+    it("writes every file of a collection saved through the Direct API into db.migrationsDir, and nothing into the old dynamic folder", async () => {
+      const t = await boot();
+      const handler = t.nextly.collectionsHandler;
+
+      await handler.createCollection({
+        name: "direct",
+        label: "Direct",
+        fields: [text("heading")] as never,
+      });
+      await handler.updateCollection(
+        { collectionName: "direct" },
+        { fields: [text("heading"), text("body")] as never }
+      );
+      expect(await columns(t, "dc_direct")).toContain("body");
+      await handler.deleteCollection({ collectionName: "direct" });
+
+      expect(migrationFiles().filter(f => f.includes("_direct_"))).toHaveLength(
+        3
+      );
+      expect(
+        existsSync(join(basePath, "src", "db", "migrations", "dynamic"))
+      ).toBe(false);
+      expect(await adapterOf(t).tableExists("dc_direct")).toBe(false);
+      await nothingLeftToDo(t);
+    }, 60_000);
+
     describe.each(KINDS)("$name", kind => {
       it("leaves nothing for migrate or migrate:check to do after its create, change and delete", async () => {
         const t = await boot();
