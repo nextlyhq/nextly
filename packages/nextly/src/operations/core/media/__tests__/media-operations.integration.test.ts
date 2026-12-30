@@ -411,7 +411,15 @@ describe.each(getConfiguredTestDialects())(
         status: "failed",
         error: {
           code: "INVALID_INPUT",
-          publicMessage: `2 folders have this name. Give the ID of the one you mean: "Menus" (${folderId}), "2025 / menus" (${second.id}).`,
+          publicData: {
+            sharedName: {
+              count: 2,
+              choices: [
+                { id: folderId, path: "Menus" },
+                { id: second.id, path: "2025 / menus" },
+              ],
+            },
+          },
         },
       });
       expect(await placed({ folder: folderId })).toEqual([menu]);

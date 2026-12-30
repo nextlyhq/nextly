@@ -18,8 +18,9 @@ const NAMED_MOST = 10;
 
 /**
  * The folder `given` names: the one with this ID, or else the only one with this name, in any case.
- * @throws NextlyError (`INVALID_INPUT`) where there is none, and where several have the name: with
- * the path and ID of each, since which one was meant is not for the command to choose.
+ * @throws NextlyError (`INVALID_INPUT`) where there is none, and where several have the name, since
+ * which one was meant is not for the command to choose: the path and ID of each are its data, and
+ * its message, which an agent acts on, holds none of the names people gave.
  */
 export async function folderGiven(
   media: Media,
@@ -39,11 +40,15 @@ export async function folderGiven(
   }
   const named = found.slice(0, NAMED_MOST);
   const paths = await pathsOf(media, named);
-  const more = found.length - named.length;
   throw NextlyError.invalidInput({
-    message: `${String(found.length)} folders have this name. Give the ID of the one you mean: ${named
-      .map(({ id }, at) => `${JSON.stringify(paths[at])} (${id})`)
-      .join(", ")}${more > 0 ? `, and ${String(more)} more` : ""}.`,
+    message: `${String(found.length)} folders have this name. Give the ID of the one you mean, which stands with its path in this refusal's data.`,
+    data: {
+      sharedName: {
+        kind: "folder",
+        count: found.length,
+        choices: named.map(({ id }, at) => ({ id, path: paths[at] ?? "" })),
+      },
+    },
     logContext: { reason: "media-folder-name-shared" },
   });
 }

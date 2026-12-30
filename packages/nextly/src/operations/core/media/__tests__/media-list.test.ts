@@ -244,8 +244,19 @@ describe("media list", () => {
   it("refuses a name several folders have with where each is, and one no folder has", async () => {
     await expect(listed({ folder: "WINTER" })).rejects.toMatchObject({
       code: "INVALID_INPUT",
+      // No name in the message: an agent acts on it, and people typed the names.
       publicMessage:
-        '2 folders have this name. Give the ID of the one you mean: "2025 / Winter" (f-w25), "Older / 2024 / winter" (f-w24).',
+        "2 folders have this name. Give the ID of the one you mean, which stands with its path in this refusal's data.",
+      publicData: {
+        sharedName: {
+          kind: "folder",
+          count: 2,
+          choices: [
+            { id: "f-w25", path: "2025 / Winter" },
+            { id: "f-w24", path: "Older / 2024 / winter" },
+          ],
+        },
+      },
     });
     await expect(listed({ folder: "Summer" })).rejects.toMatchObject({
       code: "INVALID_INPUT",

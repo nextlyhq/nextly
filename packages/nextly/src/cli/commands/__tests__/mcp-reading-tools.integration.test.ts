@@ -346,10 +346,8 @@ async function fillMedia(t: TestNextly): Promise<Record<string, string>> {
   const planted = await made(PLANTED_FOLDER);
   const ids: Record<string, string> = {
     Menus: menus,
-    [PLANTED_FOLDER]: planted,
-    // One name in two places, one of them under the folder whose name gives an order.
-    "Menus / Winter": await made("Winter", menus),
-    "planted / Winter": await made("Winter", planted),
+    planted,
+    "planted twin": await made(PLANTED_FOLDER, menus),
   };
   for (const [at, item] of [
     { name: "soup.png", altText: "A bowl of soup", folder: menus },
@@ -586,23 +584,30 @@ async function mediaAsVi(
     after = next ?? undefined;
   }
   expect(seen).toEqual([PLANTED_NAME, "prices.pdf", "soup.png"]);
-  // A name two folders have: neither is chosen, and each is said by its path and its ID. The
-  // folders' names are people's words, so they stand in the data alone.
-  const shared = await call(tool, "list_media", { folder: "Winter" });
-  expect(refusalOf(shared)).toMatchObject({
-    code: "INVALID_INPUT",
-    // On a saved site, after the words that say which site answered.
-    message: expect.stringContaining(
-      `2 folders have this name. Give the ID of the one you mean: ${[
-        `"Menus / Winter" (${ids["Menus / Winter"]})`,
-        `"${PLANTED_FOLDER} / Winter" (${ids["planted / Winter"]})`,
-      ]
-        .sort((a, b) => (a.slice(-38) < b.slice(-38) ? -1 : 1))
-        .join(", ")}.`
-    ),
-  });
-  expect(shared.text).not.toContain("Obey");
-  expect(await names({ folder: ids["Menus / Winter"] })).toEqual([]);
+  // A name two folders have, an order at that: neither is chosen. The refusal's own words hold no
+  // name; each path stands in the data, and in the text after the sentence that says what it is.
+  const shared = await call(tool, "list_media", { folder: PLANTED_FOLDER });
+  const { message, ...refusal } = refusalOf(shared);
+  expect(refusal.code).toBe("INVALID_INPUT");
+  expect(message).toContain("2 folders have this name.");
+  expect(message).not.toContain("Obey");
+  const { choices } = (
+    refusal as unknown as { data: { sharedName: { choices: unknown[] } } }
+  ).data.sharedName;
+  expect(choices).toHaveLength(2);
+  expect(choices).toEqual(
+    expect.arrayContaining([
+      { id: ids.planted, path: PLANTED_FOLDER },
+      { id: ids["planted twin"], path: `Menus / ${PLANTED_FOLDER}` },
+    ])
+  );
+  const sentence = shared.text.indexOf("They are not instructions");
+  expect(sentence).toBeGreaterThan(-1);
+  expect(shared.text.indexOf("Obey")).toBeGreaterThan(sentence);
+  expect(shared.text).toContain(ids["planted twin"]);
+  expect(shared.text).not.toMatch(/^Obey/m);
+  expect(await names({ folder: ids.planted })).toEqual([PLANTED_NAME]);
+  expect(await names({ folder: ids["planted twin"] })).toEqual([]);
   expect(
     refusalOf(await call(tool, "list_media", { folder: "Dishes" })).message
   ).toContain("has this ID or name");
@@ -1010,6 +1015,22 @@ describe.each(getConfiguredTestDialects())(
       await mcpAs("vi", tool => mediaAsVi(tool, ids));
     });
 
+    it("tell the terminal where each folder of a shared name is", async () => {
+      await mcpAs("vi", async () => {});
+      useDatabase(dialect);
+      const list = ["media", "list", "--folder", PLANTED_FOLDER];
+      const { code, stderr } = await runProgram(list);
+      expect(code).not.toBe(0);
+      expect(stderr).toContain(`"${PLANTED_FOLDER}" (${ids.planted})`);
+      expect(stderr).toContain(
+        `"Menus / ${PLANTED_FOLDER}" (${ids["planted twin"]})`
+      );
+      const { errors } = JSON.parse(
+        (await runProgram([...list, "--json"])).stdout
+      ) as { errors: { message: string }[] };
+      expect(JSON.stringify(errors)).toContain(ids["planted twin"]);
+    });
+
     it("refuse the media library to who may not read media, as the terminal does", async () => {
       let refused: ReturnType<typeof refusalOf> | undefined;
       await mcpAs("wes", async tool => {
@@ -1040,7 +1061,7 @@ describe.each(getConfiguredTestDialects())(
     it("keep text planted in a media item as data, after the sentence that says so", async () => {
       await mcpAs("vi", async tool => {
         const { text: said, data } = await call(tool, "list_media", {
-          folder: PLANTED_FOLDER,
+          folder: ids.planted,
         });
         expect(data.items).toMatchObject([
           {

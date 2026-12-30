@@ -8,7 +8,8 @@
  * the error. The text is built only from constants and from names the caller
  * may use: a `NextlyError`'s public message stays in the structured content,
  * since some quote stored values, and stored text is never written into the
- * answer's own words.
+ * answer's own words. The one stored text it shows is where the things of a
+ * shared name are, after the sentence that says it is data.
  *
  * Anything that is not a `NextlyError` is answered as core's internal error,
  * and logged by its kind and call frames only: a driver's or a network
@@ -27,7 +28,12 @@ import {
   type NextlyErrorResponseJSON,
 } from "nextly/errors";
 
-import { MAX_ANSWER_CHARACTERS, oneLine } from "./answers";
+import {
+  escapeInline,
+  MAX_ANSWER_CHARACTERS,
+  oneLine,
+  VALUES_ARE_DATA_LINE,
+} from "./answers";
 
 /** Where a tool's unexpected failures are written. */
 export interface ToolLogger {
@@ -228,6 +234,34 @@ function unknownNameOf(data: unknown): UnknownNameData["unknown"] | undefined {
     (choice): choice is string => typeof choice === "string"
   );
   return { kind, name, choices: names };
+}
+
+/**
+ * What several things have one name (`error.data.sharedName`) adds to the
+ * answer: the ID of each and where it is. The paths hold names that people
+ * typed, so they come after the sentence that says so, each on one line with
+ * its markup escaped.
+ */
+function sharedNameLines(data: unknown): string[] {
+  const choices = fieldOf(fieldOf(data, "sharedName"), "choices");
+  if (!Array.isArray(choices)) return [];
+  const lines = choices.flatMap((choice: unknown) => {
+    const id = fieldOf(choice, "id");
+    const path = fieldOf(choice, "path");
+    return typeof id === "string" && typeof path === "string"
+      ? [`- ID ${code(id)}, at ${escapeInline(path)}`]
+      : [];
+  });
+  return lines.length === 0
+    ? []
+    : [
+        "",
+        "Several things have the name you gave. Send the ID of the one you mean in its place.",
+        "",
+        VALUES_ARE_DATA_LINE,
+        "",
+        ...lines,
+      ];
 }
 
 /** The longest name an answer repeats; longer ones are cut, marked with "…". */
@@ -432,14 +466,6 @@ export function errorAnswer(
     ? nearestNames(unknown.name, unknown.choices)
     : [...(options.suggestions ?? [])];
   const close = suggestionLine(unknown, suggestions);
-  const lines = [
-    `**Refused: ${code(json.code)}**`,
-    "",
-    next,
-    ...(close === undefined ? [] : ["", close]),
-    "",
-    `Request ID: ${code(requestId)}. \`structuredContent.error\` has the same, with the details as data.`,
-  ];
   const data = withinCap({
     error: {
       ...json,
@@ -447,6 +473,16 @@ export function errorAnswer(
       ...(suggestions.length > 0 ? { suggestions } : {}),
     },
   });
+  const lines = [
+    `**Refused: ${code(json.code)}**`,
+    "",
+    next,
+    ...(close === undefined ? [] : ["", close]),
+    // Left out where the details were too long to send, as the data is.
+    ...("data" in data.error ? sharedNameLines(json.data) : []),
+    "",
+    `Request ID: ${code(requestId)}. \`structuredContent.error\` has the same, with the details as data.`,
+  ];
   return {
     content: [{ type: "text", text: lines.join("\n") }],
     structuredContent: { ...data },
