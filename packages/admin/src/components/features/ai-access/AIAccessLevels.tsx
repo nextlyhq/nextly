@@ -15,7 +15,8 @@ import { AI_ACCESS_LEVEL_LABELS, AI_ACCESS_LEVELS } from "nextly/ai-contract";
 import type { AIAccessLevel } from "nextly/ai-contract";
 import { useId, type JSX, type KeyboardEvent, type Ref } from "react";
 
-import { AI_ACCESS_LEVEL_LINES, AI_ACCESS_WORDS } from "./ai-access-words";
+import { AI_ACCESS_LEVEL_LINES } from "./ai-access-words";
+import * as AI_ACCESS_WORDS from "./ai-access-words";
 
 /** How far each arrow key moves, as a radio group's do. */
 const MOVES: Readonly<Record<string, 1 | -1>> = {

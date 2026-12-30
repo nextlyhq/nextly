@@ -27,6 +27,7 @@ import {
   pressSave,
 } from "./canvas/editor-driver";
 import { publishDesignChanges } from "./support/design-changes";
+import { blockStyleCards, blockStyleTiles } from "./support/inspector-top";
 import { gotoAdmin } from "./support/admin";
 import { LOCK } from "./support/locks";
 import { fileAccount, test } from "./support/test";
@@ -228,15 +229,21 @@ test("a designer lets each page change a chip's Style, and gives Active the Yell
   const inspector = page.getByTestId("inspector");
   await inspector.getByRole("tab", { name: "Style" }).click();
 
-  const toggle = inspector.getByRole("button", {
-    name: "Let each page change Style",
-  });
-  await expect(toggle).toHaveAttribute("aria-pressed", "false");
-  await toggle.click();
-  await expect(toggle).toHaveAttribute("aria-pressed", "true");
-  await expect(inspector.locator("[data-expose-style]")).toContainText(
-    "Each use chooses"
-  );
+  // Under the tiles, in the block style cards the "Applied style" row's
+  // Change opens: read inside them, opened again where they have closed.
+  const toggle = async (): Promise<Locator> => {
+    await blockStyleTiles(page);
+    return blockStyleCards(page).getByRole("button", {
+      name: "Let each page change Style",
+    });
+  };
+  await expect(await toggle()).toHaveAttribute("aria-pressed", "false");
+  await (await toggle()).click();
+  await expect(await toggle()).toHaveAttribute("aria-pressed", "true");
+  await blockStyleTiles(page);
+  await expect(
+    blockStyleCards(page).locator("[data-expose-style]")
+  ).toContainText("Each use chooses");
 
   // Saved, and opened again with nothing selected: the inspector describes
   // the component itself, its Properties and its Variants.

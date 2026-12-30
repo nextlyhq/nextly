@@ -44,7 +44,7 @@ export interface PluginConnectionSource {
   title: string;
   /**
    * One line under the title that says what these connections are, at most 200
-   * characters: "AI apps you approved on the consent page."
+   * characters: "AI apps approved on the consent page."
    */
   about?: string;
   /** Each kind of connection it holds, in the words a sentence counts it by. */

@@ -949,9 +949,11 @@ describe.each(LOCK_DIALECTS)("a development start on %s", dialect => {
         ]);
         // The schema lock is let go: another start takes it while the table is still held.
         const asked = Date.now();
-        await firstStartSchemaLock(adapter, { info() {}, warn() {} })(
-          async () => undefined
-        );
+        await firstStartSchemaLock(adapter, {
+          info() {},
+          warn() {},
+          error() {},
+        })(async () => undefined);
         expect(Date.now() - asked).toBeLessThan(2_000);
       } finally {
         free();

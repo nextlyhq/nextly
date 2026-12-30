@@ -11,7 +11,7 @@
  * renders today's popups would notice it.
  */
 import { readdirSync, readFileSync } from "node:fs";
-import { dirname, join, relative } from "node:path";
+import { dirname, join, relative, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { describe, expect, it } from "vitest";
@@ -33,7 +33,7 @@ const NOT_BLOCK_POPUPS: Readonly<Record<string, string>> = {
     "a list of suggestions for a field outside it",
 };
 
-/** The source files under `folder`, tests left out. */
+/** The source files under `folder`, tests left out, named with `/` on Windows too. */
 function sourcesIn(folder: string): string[] {
   const found: string[] = [];
   for (const entry of readdirSync(join(SRC, folder), {
@@ -42,7 +42,9 @@ function sourcesIn(folder: string): string[] {
   })) {
     if (!entry.isFile() || !/\.tsx?$/.test(entry.name)) continue;
     if (/\.(test|spec|fixture)\./.test(entry.name)) continue;
-    found.push(relative(SRC, join(entry.parentPath, entry.name)));
+    found.push(
+      relative(SRC, join(entry.parentPath, entry.name)).split(sep).join("/")
+    );
   }
   return found.sort();
 }

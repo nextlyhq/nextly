@@ -88,11 +88,12 @@ export function clientCheckDeps(
 /**
  * The site's state, once it is open to AI apps.
  *
- * @throws `MCP_SIGN_IN_CLOSED` while AI access is off or agents are paused;
+ * @throws `MCP_SIGN_IN_CLOSED` while AI access is off or agents are paused,
+ *   saying which, and whether the person asking may change it;
  *   `MCP_SIGN_IN_TRY_AGAIN` where the site can't say
  */
 async function openState(
-  ctx: PluginContext,
+  ctx: PluginRouteContext,
   serving: SignInServing
 ): Promise<Extract<ConnectState, { open: true }>> {
   const state = await connectState(ctx, serving.parts.aiAccess);
@@ -102,6 +103,7 @@ async function openState(
   }
   throw signInError("MCP_SIGN_IN_CLOSED", `closed-${state.reason}`, {
     reason: state.reason,
+    mayChange: (await ctx.caller?.can("manage", "ai-access")) === true,
   });
 }
 

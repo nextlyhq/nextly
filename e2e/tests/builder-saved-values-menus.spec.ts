@@ -161,11 +161,22 @@ test("a size field's menus open downwards unless there is no room below", async 
   expect(await openBoth(page)).toEqual(["below", "below"]);
 
   // Near the bottom of the window, with no room below for either, both
-  // open above the field. The panel is made long enough to scroll the row
-  // there, and the row is checked to be there before anything opens.
+  // open above the field. The row is checked to be as low as the panel
+  // lets it go before anything opens: within 100px of the window's bottom,
+  // or, where the panel's short top leaves it higher than that with the
+  // panel scrolled back to its start, there. Gap is in Layout, the first
+  // section, so lowering it is scrolling up, which stops at the start.
+  // Whether there is room below is then judged by each menu's own size.
   await openEverySection(page);
   await placeNear(row, "bottom");
   const placed = await row.boundingBox();
-  expect(placed?.y ?? 0).toBeGreaterThan(WINDOW.height - 100);
+  const atStart = await row.evaluate(element => {
+    const panel = element.closest(".nx-inspector");
+    return panel !== null && panel.scrollTop === 0;
+  });
+  if (!atStart) {
+    expect(placed?.y ?? 0).toBeGreaterThan(WINDOW.height - 100);
+  }
+  expect(placed?.y ?? 0).toBeGreaterThan(WINDOW.height / 2);
   expect(await openBoth(page)).toEqual(["above", "above"]);
 });
