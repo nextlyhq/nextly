@@ -110,6 +110,7 @@ import {
   type StructuredField,
 } from "../../i18n/shared-structure";
 import { resolveSingleTableName } from "../../singles/services/resolve-single-table-name";
+import type { MovedTranslationColumns } from "../field-moves/entity-moves";
 import type { Deletion } from "../migrate/data-loss-consent";
 import { coveredEntity, type CoveredEntity } from "../migrate/entity-coverage";
 import { mergedBy } from "../migrate/history-line";
@@ -485,6 +486,13 @@ export interface GenerateArgs {
    * registry rows, though no operation may name them.
    */
   valuesMovedIn?: readonly string[];
+  /**
+   * The columns of an entity's translations table that the appended statements add and drop, by
+   * the entity's main table: a move of text kept for each language adds its destination's column
+   * and drops its source's. They are there once the statements run, so no companion file adds
+   * one again, and neither is paired with another as a rename.
+   */
+  translationColumnsMoved?: readonly MovedTranslationColumns[];
   /**
    * Foreign keys a table this file creates is declared with, by table: a
    * Schema Builder collection's relationship keys, which the column mapping
@@ -1223,6 +1231,17 @@ export async function planRun(requested: GenerateArgs) {
     previousSnapshot,
     history: companionHistory,
   });
+  // Fields moved into or out of a group in code. The diff reads each as a delete and an add; an
+  // accepted one is carried as the Schema Builder carries a move, its values copied to the new
+  // place first, and from here on is a move as one the caller gave would be. Asked before the
+  // translations table's renames, so a column a move adds or drops is never offered as one.
+  const codeMoves = await movesMadeInCode(args, {
+    entities,
+    previous: previous?.data.entities,
+    previousSnapshot,
+  });
+  args = withCodeMoves(args, codeMoves);
+  const moved = movedColumnsByTable(args);
   // A translated field renamed: its column in the translations table is
   // renamed where the rename is accepted, as a main-table column is.
   const companionRenames = await companionRenameDecisions(
@@ -1230,7 +1249,8 @@ export async function planRun(requested: GenerateArgs) {
     previousSnapshot,
     previous?.data.entities,
     args,
-    companionHistory
+    companionHistory,
+    moved
   );
   const companionPlans = planCompanionMigrations(
     entities,
@@ -1240,7 +1260,8 @@ export async function planRun(requested: GenerateArgs) {
     companionHistory,
     companionRenames,
     args.languageOrder,
-    desiredSnapshot
+    desiredSnapshot,
+    moved
   );
 
   // 3. Diff. A snapshot written before collations were recorded is read as
@@ -1264,16 +1285,6 @@ export async function planRun(requested: GenerateArgs) {
   if (args.reportOnly !== true) {
     refuseTurnOffBesideOtherChanges(operations, companionPlans);
   }
-
-  // 3a'. Fields moved into or out of a group in code. The diff reads each as a delete and an add;
-  //      an accepted one is carried as the Schema Builder carries a move, its values copied to the
-  //      new place first, and from here on is a move as one the caller gave would be.
-  const codeMoves = await movesMadeInCode(args, {
-    entities,
-    previous: previous?.data.entities,
-    previousSnapshot,
-  });
-  args = withCodeMoves(args, codeMoves);
 
   // 3b. Fields that stop being translated while their entity stays translated. The diff above gives
   //     the main table their columns; these files move the values around that migration.
@@ -3074,7 +3085,9 @@ function planCompanionMigrations(
   /** The site's languages in order, which decides the value a disable keeps (`copyLiveness`). */
   languageOrder?: readonly string[],
   /** The snapshot this run writes, whose main tables a disable puts its columns back as. */
-  desiredSnapshot?: NextlySchemaSnapshot
+  desiredSnapshot?: NextlySchemaSnapshot,
+  /** The translations columns the caller's moves add, there once its statements run. */
+  moved: MovedColumnsByTable = new Map()
 ): CompanionPlanEntry[] {
   const entries: CompanionPlanEntry[] = [];
   for (const { entity: c, kind: entityKind } of entities) {
@@ -3157,7 +3170,8 @@ function planCompanionMigrations(
         prevMain,
         dialect,
         defaultLocale,
-        overlayRenamesOf(renames, c.tableName)
+        overlayRenamesOf(renames, c.tableName),
+        moved.get(c.tableName)?.added
       );
       if (overlaysOnly) entries.push(overlaysOnly);
       continue;
@@ -3230,7 +3244,8 @@ function planCompanionMigrations(
           joining,
           dialect,
           defaultLocale,
-          (renames.get(c.tableName) ?? []).filter(r => r.overlay !== true)
+          (renames.get(c.tableName) ?? []).filter(r => r.overlay !== true),
+          moved.get(c.tableName)?.added
         )
       : undefined;
     if (adds) entries.push(adds);
@@ -3241,7 +3256,8 @@ function planCompanionMigrations(
       prevTable,
       dialect,
       defaultLocale,
-      overlayRenamesOf(renames, c.tableName)
+      overlayRenamesOf(renames, c.tableName),
+      moved.get(c.tableName)?.added
     );
     if (overlays) entries.push(overlays);
   }
@@ -3462,14 +3478,18 @@ function addsEntryFor(
   joining: ReadonlySet<string>,
   dialect: SupportedDialect,
   defaultLocale: string,
-  renamed: readonly CompanionRename[] = []
+  renamed: readonly CompanionRename[] = [],
+  /** The columns the caller's moves add, ahead of this file. */
+  movedIn: ReadonlySet<string> = new Set()
 ): CompanionPlanEntry | undefined {
   if (prevTable?.localizedColumns === undefined) return undefined;
-  // A renamed column is there under its new name once the rename runs.
+  // A renamed column is there under its new name once the rename runs, and a moved one once the
+  // move's statements have.
   const there = new Set([
     ...prevTable.localizedColumns,
     ...joining,
     ...renamed.map(r => r.to),
+    ...movedIn,
   ]);
   const translated = c.fields.filter(f => isFieldLocalized(f, true));
   const isAdded = (f: (typeof translated)[number]) => {
@@ -3656,7 +3676,8 @@ async function companionRenameDecisions(
   previous: NextlySchemaSnapshot,
   previousEntities: EntitySettingsRecord | undefined,
   args: GenerateArgs,
-  history: TranslationRecords
+  history: TranslationRecords,
+  moved: MovedColumnsByTable = new Map()
 ): Promise<Map<string, CompanionRename[]>> {
   const byTable = new Map<string, CompanionRename[]>();
   for (const { entity, kind } of entities) {
@@ -3711,10 +3732,17 @@ async function companionRenameDecisions(
     // The overlay columns, apart: one is paired only with another, never with a text's column.
     const recordedOverlays = previousTable.overlayColumns ?? [];
     const overlaysNow = containers;
+    // A column a move drops gave its values to the one it adds, by the move's own statements: the
+    // two are never a rename.
+    const movedHere = moved.get(entity.tableName);
     const pairs = [
       ...renamePairs(recorded, now),
       ...renamePairs(recordedOverlays, overlaysNow),
-    ];
+    ].filter(
+      ({ from, to }) =>
+        movedHere?.dropped.has(from) !== true &&
+        movedHere?.added.has(to) !== true
+    );
     if (pairs.length === 0) continue;
     const overlayTargets = new Set(overlaysNow);
     const table = `${entity.tableName}_locales`;
@@ -4324,9 +4352,16 @@ async function movesMadeInCode(
     entities: run.entities,
     previous: run.previous,
     previousTables: new Set(run.previousSnapshot.tables.map(t => t.name)),
+    recordedTranslationColumns: table => {
+      const recorded = run.previousSnapshot.tables.find(t => t.name === table);
+      return new Set([
+        ...(recorded?.localizedColumns ?? []),
+        ...(recorded?.overlayColumns ?? []),
+      ]);
+    },
     dialect: args.dialect,
-    // The language the generator's own translations statements default to.
-    defaultLocale: args.defaultLocale ?? "en",
+    // The config's default language, or none where it names none.
+    defaultLocale: args.defaultLocale,
     originOf: columnOriginOf,
     // Loaded only when there is something to ask, as the rename question is.
     decide: async candidates => {
@@ -4341,6 +4376,32 @@ async function movesMadeInCode(
   });
 }
 
+/** The caller's `translationColumnsMoved`, by main table. */
+type MovedColumnsByTable = ReadonlyMap<
+  string,
+  { added: ReadonlySet<string>; dropped: ReadonlySet<string> }
+>;
+
+/** The translations columns the caller's moves add and drop, by main table. */
+function movedColumnsByTable(
+  args: Pick<GenerateArgs, "translationColumnsMoved">
+): MovedColumnsByTable {
+  const byTable = new Map<
+    string,
+    { added: Set<string>; dropped: Set<string> }
+  >();
+  for (const { table, added, dropped } of args.translationColumnsMoved ?? []) {
+    const entry = byTable.get(table) ?? {
+      added: new Set<string>(),
+      dropped: new Set<string>(),
+    };
+    for (const column of added) entry.added.add(column);
+    for (const column of dropped) entry.dropped.add(column);
+    byTable.set(table, entry);
+  }
+  return byTable;
+}
+
 /** `args` with the moves made in code beside the ones its caller gave, where there are any. */
 function withCodeMoves(args: GenerateArgs, moves: CodeMovesPlan): GenerateArgs {
   const { up, down } = moves.appended;
@@ -4349,7 +4410,8 @@ function withCodeMoves(args: GenerateArgs, moves: CodeMovesPlan): GenerateArgs {
   if (
     statements === 0 &&
     moves.valueMoves.length === 0 &&
-    moves.refilledColumns.length === 0
+    moves.refilledColumns.length === 0 &&
+    moves.translationColumnsMoved.length === 0
   ) {
     return args;
   }
@@ -4374,6 +4436,10 @@ function withCodeMoves(args: GenerateArgs, moves: CodeMovesPlan): GenerateArgs {
       ...moves.refilledColumns,
     ],
     valuesMovedIn: [...(args.valuesMovedIn ?? []), ...moves.valuesMovedIn],
+    translationColumnsMoved: [
+      ...(args.translationColumnsMoved ?? []),
+      ...moves.translationColumnsMoved,
+    ],
   };
 }
 
@@ -4730,14 +4796,18 @@ function overlaysEntryFor(
   prevTable: TableSpec | undefined,
   dialect: SupportedDialect,
   defaultLocale: string,
-  renamed: readonly CompanionRename[] = []
+  renamed: readonly CompanionRename[] = [],
+  /** The columns the caller's moves add, ahead of this file, with every language's text in them. */
+  movedIn: ReadonlySet<string> = new Set()
 ): CompanionPlanEntry | undefined {
   // An overlay already there, or a column the container held when it was translated whole, which
-  // stays as its overlay (`fieldsLeavingTranslationIn` leaves it in place), or one a rename brings.
+  // stays as its overlay (`fieldsLeavingTranslationIn` leaves it in place), or one a rename or a
+  // move brings.
   const there = new Set([
     ...(prevTable?.overlayColumns ?? []),
     ...(prevTable?.localizedColumns ?? []),
     ...renamed.map(r => r.to),
+    ...movedIn,
   ]);
   const builtBy = columnOriginOf(entity, kind);
   const added = overlayContainersOf(entity).filter(field => {

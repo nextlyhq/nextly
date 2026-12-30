@@ -1481,6 +1481,8 @@ const COLLECTIONS_METHODS: Record<
             fields: fields as unknown as FieldDefinition[],
             wasLocalized,
             isLocalized,
+            // The fields the save moves, whose text its file carries (`judgedWithoutMoves`).
+            ...(moves.length === 0 ? {} : { moves }),
             // The dialog does not change Draft/Published: the persisted status, before and after.
             status: collection.status === true,
             wasStatus: collection.status === true,
@@ -1564,6 +1566,7 @@ const COLLECTIONS_METHODS: Record<
           await refuseMovesOffTheFile({
             moves,
             writes: container.has("builderSaveSetup"),
+            kind: "collection",
             translationChanges: wasLocalized !== isLocalized,
             pushReason,
             refusedFirst: travelling =>
@@ -2649,6 +2652,7 @@ async function reviewedMoves(args: {
   await refuseMovesOffTheFile({
     moves,
     writes: container.has("builderSaveSetup"),
+    kind: "collection",
     translationChanges: args.wasLocalized !== isLocalized,
     pushReason: pushReasonOf({
       adapter: args.adapter,

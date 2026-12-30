@@ -52,6 +52,7 @@ function run(warned: string[]) {
   return {
     dialect: "postgresql" as const,
     defaultLocale: "en",
+    recordedTranslationColumns: () => new Set<string>(),
     originOf: () => "codeFirst" as const,
     decide: async (candidates: { from: readonly string[] }[]) =>
       candidates.map(candidate => ({

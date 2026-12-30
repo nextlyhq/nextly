@@ -89,6 +89,7 @@ import {
 import { singleEntity } from "../../domains/schema/builder-save/stored-entity";
 import { adminAfterUpdate } from "../../domains/schema/builder-save/update-save";
 import { refuseMovesOffTheFile } from "../../domains/schema/field-moves/moves-road";
+import { refuseTranslatedMovesBeside } from "../../domains/schema/field-moves/plan-moves";
 import {
   parseFieldRenameAnswers,
   withFieldRenameAnswers,
@@ -154,6 +155,7 @@ import {
   checkBuilderSaveHistory,
   entityDialogQuestions,
   entityPushReason,
+  fieldsWithoutMoves,
   reviewBuilderSchemaChange,
   writeBuilderSchemaChange,
 } from "../helpers/builder-save-change";
@@ -1945,6 +1947,7 @@ const SINGLES_METHODS: Record<string, MethodHandler<SinglesServices>> = {
           await refuseMovesOffTheFile({
             moves,
             writes: builderSave !== undefined,
+            kind: "single",
             translationChanges: wasLocalized !== isLocalized,
             pushReason: () => entityPushReason(builderSave, pushes),
             refusedFirst: travelling =>
@@ -1953,6 +1956,14 @@ const SINGLES_METHODS: Record<string, MethodHandler<SinglesServices>> = {
                 after: fields as unknown as FieldDefinition[],
                 localized: layout.isStored || layout.wasStored,
               }),
+          });
+          // A move whose group starts or stops keeping other text in the same save is told so, before
+          // the translations preflight below refuses the same save for the text it sees left behind.
+          refuseTranslatedMovesBeside({
+            before: single.fields as unknown as FieldDefinition[],
+            after: fields as unknown as FieldDefinition[],
+            moves,
+            localized: layout.isStored,
           });
           // A field leaving translation has preconditions of its own, asked before the push alters
           // anything.
@@ -1968,8 +1979,13 @@ const SINGLES_METHODS: Record<string, MethodHandler<SinglesServices>> = {
             adapter,
             entity: slug,
             kind: "single",
-            oldFields: single.fields as unknown as FieldDefinition[],
-            newFields: fields as unknown as FieldDefinition[],
+            // Without the fields the save moves, whose text its file carries: read from the
+            // definitions, a group a move leaves with no text would be one whose text is lost.
+            ...fieldsWithoutMoves(
+              single.fields as unknown as FieldDefinition[],
+              fields as unknown as FieldDefinition[],
+              moves
+            ),
             wasLocalized: layout.wasStored,
             isLocalized: layout.isStored,
             // This apply's push refuses a main-table column drop the admin did not confirm.

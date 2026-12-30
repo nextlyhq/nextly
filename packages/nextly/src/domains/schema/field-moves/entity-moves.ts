@@ -54,6 +54,14 @@ export function planMovingEntity(
   });
 }
 
+/** The columns of one entity's translations table its moves add and drop (`translationColumnsMoved`). */
+export interface MovedTranslationColumns {
+  /** The entity's main table. */
+  table: string;
+  added: readonly string[];
+  dropped: readonly string[];
+}
+
 /** The facts of an entity's planned moves the generator takes beside their statements. */
 export interface MovesFileFacts {
   /** Each column a move drops, named as the move it is in the file's header. */
@@ -62,6 +70,8 @@ export interface MovesFileFacts {
   refilledColumns: EntityMoves["refilledColumns"];
   /** The table whose rows the moves change, where they carry any values. */
   valuesMovedIn: string[];
+  /** The translations columns the moves add and drop, where they add or drop any. */
+  translationColumnsMoved: MovedTranslationColumns[];
 }
 
 /**
@@ -96,5 +106,17 @@ export function movesFileFacts(
     // A move's statements are its copies: a plan with none changes no rows.
     valuesMovedIn:
       moves.up.first.length + moves.up.last.length > 0 ? [table] : [],
+    translationColumnsMoved:
+      moves.translationColumns.added.length +
+        moves.translationColumns.dropped.length >
+      0
+        ? [
+            {
+              table,
+              added: moves.translationColumns.added,
+              dropped: moves.translationColumns.dropped,
+            },
+          ]
+        : [],
   };
 }

@@ -157,6 +157,70 @@ export function placeOf(
   return null;
 }
 
+/** Whether a move keeps its field's path, as written: into or out of a group with no name. */
+export const samePath = (a: readonly string[], b: readonly string[]): boolean =>
+  a.length === b.length && a.every((segment, at) => segment === b[at]);
+/**
+ * `fields` without the field at `path`, found as a move's place is (`placeOf`): by name at each
+ * level, looking through a group with no name, whose fields sit at the level it is on.
+ */
+function withoutFieldAt(
+  fields: readonly FieldDefinition[],
+  path: readonly string[]
+): FieldDefinition[] {
+  const [name, ...rest] = path;
+  return fields.flatMap(field => {
+    const { name: own, fields: children } = field as {
+      name?: unknown;
+      fields?: unknown;
+    };
+    const named = typeof own === "string" && own.length > 0;
+    if (!named || own === name) {
+      if (named && rest.length === 0) return [];
+      return Array.isArray(children)
+        ? [
+            {
+              ...field,
+              fields: withoutFieldAt(
+                children as FieldDefinition[],
+                named ? rest : path
+              ),
+            },
+          ]
+        : [field];
+    }
+    return [field];
+  });
+}
+
+/**
+ * The fields before and after a save as its translations table's own steps judge them: without
+ * each field the save moves, at its place on either side. A moved field's text is carried by the
+ * save's own statements, the columns it needs added and the ones it leaves dropped there, so a step
+ * that plans the translations table from the definitions alone (its drops of removed fields, a
+ * group left keeping no text) leaves it out. A step that reads the table as the database holds it
+ * after the file has run takes the fields as they are.
+ */
+export function withoutMovedFields(
+  fields: {
+    before: readonly FieldDefinition[];
+    after: readonly FieldDefinition[];
+  },
+  moves: readonly FieldMoveRequest[]
+): { before: FieldDefinition[]; after: FieldDefinition[] } {
+  const travelling = moves.filter(move => !samePath(move.from, move.to));
+  return {
+    before: travelling.reduce(
+      (list, move) => withoutFieldAt(list, move.from),
+      [...fields.before]
+    ),
+    after: travelling.reduce(
+      (list, move) => withoutFieldAt(list, move.to),
+      [...fields.after]
+    ),
+  };
+}
+
 /**
  * The first field above `path`'s last name that is a field group's reference or a blocks field,
  * if any: a definition holds neither's fields, so a path through one names nothing it holds.
@@ -325,6 +389,7 @@ export function checkMove(
     // After what says why a move cannot be made: this one waits, and the order decides only which
     // message a refused move gets, never whether it is refused.
     translatedContainerRefusal(from, to, entity) ??
+    unnamedGroupRefusal(before, after, request, { from, to }, entity) ??
     valuesRefusal(from, to, entity);
   if (refusal) return refusal;
   // Into or out of a container keeping its whole value for each language, the move is of that
@@ -405,6 +470,49 @@ function translatedContainerRefusal(
   return refuse(
     "translated-container",
     `${label(to.field)} cannot be moved into or out of ${label(holder)}: ${label(holder)} keeps the text inside it for each language, and the move would leave those translations behind. This is not available yet.`
+  );
+}
+
+/**
+ * Whether the field at `path` sits inside a group with no name at some level: `placeOf` looks
+ * through one, so a name it found that the level does not hold itself is inside one.
+ */
+function insideUnnamedGroup(
+  fields: readonly FieldDefinition[],
+  path: readonly string[]
+): boolean {
+  let level = fields;
+  for (const segment of path) {
+    const direct = level.find(field => nameOf(field) === segment);
+    if (direct === undefined) return true;
+    level = childrenOf(direct);
+  }
+  return false;
+}
+
+/**
+ * The refusal of moving text the entity keeps for each language into or out of a group with no
+ * name: the translations table keeps no column for such a group's fields, so their text is held
+ * once, where a field of the same kind on the row keeps each language's own.
+ */
+function unnamedGroupRefusal(
+  before: readonly FieldDefinition[],
+  after: readonly FieldDefinition[],
+  request: FieldMoveRequest,
+  placed: { from: PlacedField; to: PlacedField },
+  entity: MoveEntity
+): MoveCheck | null {
+  const localized = entity.localized === true;
+  const inside = [
+    { side: placed.from, unnamed: insideUnnamedGroup(before, request.from) },
+    { side: placed.to, unnamed: insideUnnamedGroup(after, request.to) },
+  ].find(
+    ({ side, unnamed }) => unnamed && isFieldLocalized(side.field, localized)
+  );
+  if (inside === undefined) return null;
+  return refuse(
+    "translation-changes",
+    `${label(inside.side.field)} is in a group with no name, where its text has no place of its own for each language yet. Move it out of that group first.`
   );
 }
 

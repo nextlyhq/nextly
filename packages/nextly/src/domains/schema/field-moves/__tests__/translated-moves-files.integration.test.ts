@@ -265,14 +265,14 @@ describe.each(getConfiguredTestDialects())(
           });
           const checked = await migrateCheck(project.db, project.declared);
           expect(checked.ok, checked.said).toBe(true);
+          // Read before the second database starts, which closes this one's connection.
+          const { translations } = await project.columns();
 
           const second = await project.deployed(ROW);
           await second.write("one", "es", { subtitle: "Hola" });
           const up = await second.migrateTo(later);
           expect(up.ok, up.said).toBe(true);
-          expect((await second.columns()).translations).toEqual(
-            (await project.columns()).translations
-          );
+          expect((await second.columns()).translations).toEqual(translations);
           expect(
             valueAt(await second.read("one", "es"), ["meta", "subtitle"])
           ).toBe("Hola");

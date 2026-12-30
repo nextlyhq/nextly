@@ -64,9 +64,10 @@ export async function refuseUnansweredDialogQuestions(args: {
   eventResolutions: readonly Resolution[];
   legacy?: LegacyResolutionsBundle;
   /**
-   * The row columns the save's planned moves carry into a group (`planEntityMoves`), whose values
-   * its file copies before the column goes. Never the request's hints alone: a column named there
-   * but not planned as a move is still asked about.
+   * The columns the save's planned moves carry somewhere else (`movedColumnsOf`): a row column into
+   * a group, or a translations column with its field, whose values its file copies before the
+   * column goes. Never the request's hints alone: a column named there but not planned as a move is
+   * still asked about.
    */
   moved?: readonly string[];
   /**
@@ -110,11 +111,14 @@ export async function refuseUnansweredDialogQuestions(args: {
   // confirmed by the field's name or answered as the companion rename offered for it
   // (`unconfirmedTranslatedDrops`). Unanswered, the save would drop every language's values with
   // nobody asked.
-  const unconfirmedTranslated = await unconfirmedTranslatedDrops({
-    ...save,
-    renameResolutions: args.renameResolutions,
-    ...(args.legacy === undefined ? {} : { legacy: args.legacy }),
-  });
+  // A field whose text moves with it, every language's, deletes none of it.
+  const unconfirmedTranslated = (
+    await unconfirmedTranslatedDrops({
+      ...save,
+      renameResolutions: args.renameResolutions,
+      ...(args.legacy === undefined ? {} : { legacy: args.legacy }),
+    })
+  ).filter(field => !moved.has(toSnakeCase(field.name)));
   const confirmedByName = (field: FieldDefinition) =>
     args.legacy?.byFieldName[field.name]?.action === "confirm_drop";
   // A relationship whose links go with a link table, removed or kept by name with its links moving

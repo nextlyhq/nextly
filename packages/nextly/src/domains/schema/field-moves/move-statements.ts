@@ -604,6 +604,35 @@ export function workingDraftsStop(
 }
 
 /**
+ * A run's stop where a working draft of `subject` clears a group the field at `at` arrives in: a
+ * draft is published over the entry as it reads, each language's text with the shared values it
+ * holds, so one holding the group cleared would clear the text the move brought there. None for a
+ * place on the row, which no group holds.
+ */
+export function workingDraftsClearStop(
+  dialect: SupportedDialect,
+  subject: { kind: "collection" | "single"; slug: string },
+  at: readonly string[]
+): string[] {
+  const cleared = draftClearsAbove(dialect, at);
+  if (cleared.length === 0) return [];
+  const name = at.map(safeKey).join("_");
+  const working = [
+    { column: "scopeKind", op: "=", value: subject.kind },
+    { column: "scopeSlug", op: "=", value: subject.slug },
+    ...WORKING_DRAFT_SHAPE,
+  ] satisfies readonly VersionsWhereCondition[];
+  return stopWhereNot(dialect, quoteIdent(VERSIONS_TABLE, dialect), {
+    guard: `nextly_draft_clears_${name}`,
+    reason: `publish_or_discard_drafts_of_${name}`,
+    kept: `NOT (${cleared.join(" OR ")})`,
+    where: working
+      .map(condition => versionsConditionSql(condition, dialect))
+      .join(" AND "),
+  });
+}
+
+/**
  * SQLite's rule for a date it keeps as the same instant: an ISO date, or one with a time and the
  * offset it was written at (a time with none is read at UTC here and in the server's zone by
  * the application), read at all (`strftime`), in whole seconds, on a day that exists (the date
@@ -928,14 +957,25 @@ function draftHoldsPlace(
 ): string {
   const json = DIALECTS[dialect];
   const snapshot = quoteIdent("snapshot", dialect);
-  const clearedAbove = at
+  return [json.hasKey(snapshot, at), ...draftClearsAbove(dialect, at)].join(
+    " OR "
+  );
+}
+
+/** Each test of a draft's snapshot holding a group above `at` cleared: there, and null. */
+function draftClearsAbove(
+  dialect: SupportedDialect,
+  at: readonly string[]
+): string[] {
+  const json = DIALECTS[dialect];
+  const snapshot = quoteIdent("snapshot", dialect);
+  return at
     .slice(0, -1)
     .map((_, i) => at.slice(0, i + 1))
     .map(
       above =>
         `(${json.hasKey(snapshot, above)} AND NOT (${json.holds(snapshot, above)}))`
     );
-  return [json.hasKey(snapshot, at), ...clearedAbove].join(" OR ");
 }
 
 /**

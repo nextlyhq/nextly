@@ -36,7 +36,10 @@ import {
 
 import {
   checkMove,
+  label,
   placeOf,
+  samePath,
+  withoutMovedFields,
   type FieldMoveRequest,
   type MoveEntity,
   type PlannedMove,
@@ -74,8 +77,9 @@ export interface EntityMoves {
   /**
    * The translations table's columns the save's moves of text kept for each language add and drop
    * on the way up (`placeTranslatedMoves`): the file's own, so nothing else adds or drops them again.
+   * `sources` are the columns those moves read each language's text from, which must stand.
    */
-  translationColumns: { added: string[]; dropped: string[] };
+  translationColumns: { added: string[]; dropped: string[]; sources: string[] };
   /** Each column the save drops because its field moved into a group, and the group it went to. */
   movedColumns: { table: string; column: string; into: string }[];
   /**
@@ -572,6 +576,80 @@ function refusePerLanguage(
   );
 }
 
+/**
+ * Refuses, ahead of the steps that judge a save's translations table from its definitions, a move
+ * of text kept for each language that the same save would leave in a table it changes around the
+ * move (`refuseTextChangingBeside`): asked by a road before those steps, whose refusal of the same
+ * save says less of why. A move refused for another reason is left to the planner, which tells it.
+ */
+export function refuseTranslatedMovesBeside(args: {
+  before: readonly FieldDefinition[];
+  after: readonly FieldDefinition[];
+  moves: readonly FieldMoveRequest[];
+  /** Whether the entity keeps its values per language. */
+  localized: boolean;
+}): void {
+  const travelling = args.moves.filter(
+    request => !samePath(request.from, request.to)
+  );
+  for (const request of travelling) {
+    const checked = checkMove(args.before, args.after, request, {
+      localized: args.localized,
+    });
+    if (!checked.ok || checked.move.languages !== "per-language") continue;
+    refuseTextChangingBeside(request, checked.move, args, travelling);
+  }
+}
+
+/**
+ * Refuses a move of text kept for each language that the same save would leave in a translations
+ * table it changes around the move: a group the field leaves or enters that also starts or stops
+ * keeping other text for each language, whose column there both the move and the translations
+ * table's own step would add or drop; or a place on the row kept unique within each language, whose
+ * index would stand before the text arrives.
+ */
+function refuseTextChangingBeside(
+  request: FieldMoveRequest,
+  move: PlannedMove,
+  args: Pick<
+    Parameters<typeof planEntityMoves>[0],
+    "before" | "after" | "localized"
+  >,
+  /** Every move of the save: a field another move brings or takes is not other text. */
+  all: readonly FieldMoveRequest[]
+): void {
+  const named = label(move.field);
+  if (move.to.kind === "column" && builderColumnIsUnique(move.field)) {
+    throw refused(
+      request,
+      `${named} is unique where it moves to, within each language. Move it first, then make it unique in a later save.`
+    );
+  }
+  const { before, after } = withoutMovedFields(
+    { before: args.before, after: args.after },
+    all
+  );
+  const groups = new Set(
+    [request.from, request.to].flatMap(path =>
+      path.length > 1 ? [path[0]] : []
+    )
+  );
+  for (const name of groups) {
+    const was = placeOf(before, [name])?.field;
+    const is = placeOf(after, [name])?.field;
+    if (was === undefined || is === undefined) continue;
+    if (
+      keepsTranslationsInside(was, args.localized) !==
+      keepsTranslationsInside(is, args.localized)
+    ) {
+      throw refused(
+        request,
+        `${label(is)} also starts or stops keeping other text for each language in this save. Save that change first, then move ${named}.`
+      );
+    }
+  }
+}
+
 function refuseUnplaceable(
   request: FieldMoveRequest,
   move: PlannedMove,
@@ -605,10 +683,6 @@ function refuseUnplaceable(
     );
   }
 }
-
-/** Whether a move keeps its field's path, as written: into or out of a group with no name. */
-export const samePath = (a: readonly string[], b: readonly string[]): boolean =>
-  a.length === b.length && a.every((segment, at) => segment === b[at]);
 
 /** Whether `outer` is `inner` or a group above it. */
 const reaches = (outer: readonly string[], inner: readonly string[]): boolean =>
@@ -738,7 +812,7 @@ export function planEntityMoves(given: {
    * default language and whether its translations rows carry a status. Absent, such a move is
    * refused, as it waits for a road that passes them.
    */
-  translations?: { slug: string; defaultLocale: string; status: boolean };
+  translations?: { slug: string; defaultLocale?: string; status: boolean };
 }): EntityMoves {
   const args = asStoredByRow(given);
   const result: EntityMoves = {
@@ -746,7 +820,7 @@ export function planEntityMoves(given: {
     down: nothingPlaced(),
     movedColumns: [],
     refilledColumns: [],
-    translationColumns: { added: [], dropped: [] },
+    translationColumns: { added: [], dropped: [], sources: [] },
   };
   const columns = {
     before: rowColumns(args.before),
@@ -764,7 +838,7 @@ export function planEntityMoves(given: {
   // The moves of text kept for each language, placed together once every move is checked.
   const perLanguage: PlannedMove[] = [];
   for (const request of moves) {
-    const move = checkedMove(request, args, columns, system);
+    const move = checkedMove(request, args, columns, system, moves);
     if (move.languages === "per-language") {
       perLanguage.push(move);
       continue;
@@ -810,6 +884,7 @@ export function planEntityMoves(given: {
     result.translationColumns = {
       added: placedHere.added,
       dropped: placedHere.dropped,
+      sources: [...new Set(perLanguage.map(move => move.from.column))],
     };
   }
   return result;
@@ -840,7 +915,9 @@ function checkedMove(
   request: FieldMoveRequest,
   args: Parameters<typeof planEntityMoves>[0],
   columns: { before: Set<string>; after: Set<string> },
-  system: { before: Set<string>; after: Set<string> }
+  system: { before: Set<string>; after: Set<string> },
+  /** Every move of the save, whose fields a group's other text leaves out. */
+  all: readonly FieldMoveRequest[]
 ): PlannedMove {
   refuseInsideOwnPlace(request);
   refuseUnbound(request);
@@ -856,6 +933,9 @@ function checkedMove(
   if (!checked.ok) throw refused(request, checked.message);
   const { move } = checked;
   refusePerLanguage(request, move, args.translations !== undefined);
+  if (move.languages === "per-language") {
+    refuseTextChangingBeside(request, move, args, all);
+  }
   refuseHoldersNotGroups(request, move, args);
   refuseRenamedColumns(request, move, args.renames ?? []);
   refuseMadeRequired(request, move, args.before);

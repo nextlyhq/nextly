@@ -28,7 +28,10 @@ import {
   saveOfSchemaChange,
   type SchemaChangeAnswers,
 } from "../../domains/schema/builder-save/schema-change-save";
-import type { FieldMoveRequest } from "../../domains/schema/field-moves/check-move";
+import {
+  withoutMovedFields,
+  type FieldMoveRequest,
+} from "../../domains/schema/field-moves/check-move";
 import {
   type PushReason,
   refuseMovesOffTheFile,
@@ -164,6 +167,7 @@ export async function writeBuilderSchemaChange(
   await refuseMovesOffTheFile({
     moves: change.moves ?? [],
     writes: deps !== undefined,
+    kind: change.kind,
     // The stored entity's flag against the save's: a save turning translation on or off.
     translationChanges: (change.stored.localized === true) !== change.localized,
     pushReason: () => entityPushReason(deps, pushesNow),
@@ -278,6 +282,22 @@ async function countedWithoutWriter(
     apply,
     getLoggerFromDI() ?? consoleLogger
   );
+}
+
+/**
+ * A save's fields before and after, as a translations preflight that reads the definitions takes
+ * them: without the fields it moves (`withoutMovedFields`), whose text its own file carries.
+ */
+export function fieldsWithoutMoves(
+  oldFields: readonly FieldDefinition[],
+  newFields: readonly FieldDefinition[],
+  moves: readonly FieldMoveRequest[]
+): { oldFields: FieldDefinition[]; newFields: FieldDefinition[] } {
+  const { before, after } = withoutMovedFields(
+    { before: oldFields, after: newFields },
+    moves
+  );
+  return { oldFields: before, newFields: after };
 }
 
 /**

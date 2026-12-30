@@ -23,6 +23,7 @@ describe("refuseMovesOffTheFile", () => {
     await refuseMovesOffTheFile({
       moves: [],
       writes: false,
+      kind: "collection",
       translationChanges: false,
       pushReason,
     });
@@ -34,6 +35,7 @@ describe("refuseMovesOffTheFile", () => {
     await refuseMovesOffTheFile({
       moves: [{ from: ["title"], to: ["title"] }],
       writes: false,
+      kind: "collection",
       translationChanges: false,
       pushReason,
     });
@@ -45,6 +47,7 @@ describe("refuseMovesOffTheFile", () => {
       refuseMovesOffTheFile({
         moves,
         writes: true,
+        kind: "collection",
         translationChanges: false,
         pushReason: reason(null),
       })
@@ -59,12 +62,13 @@ describe("refuseMovesOffTheFile", () => {
       refuseMovesOffTheFile({
         moves,
         writes: true,
+        kind: "collection",
         translationChanges: true,
         pushReason,
       })
     ).rejects.toThrow(
       refusal(
-        "Translation is turned on or off in the same save. Save that change first, then move the field."
+        "Translation is turned on or off for this collection in the same save. Save that change first, then move the field."
       )
     );
     expect(pushReason).not.toHaveBeenCalled();
@@ -75,6 +79,7 @@ describe("refuseMovesOffTheFile", () => {
       refuseMovesOffTheFile({
         moves,
         writes: true,
+        kind: "collection",
         translationChanges: false,
         pushReason: reason("carries-values"),
       })
@@ -90,6 +95,7 @@ describe("refuseMovesOffTheFile", () => {
       refuseMovesOffTheFile({
         moves,
         writes: false,
+        kind: "collection",
         translationChanges: false,
         pushReason: reason(null),
       })
@@ -108,6 +114,7 @@ describe("refuseMovesOffTheFile", () => {
         refuseMovesOffTheFile({
           moves,
           writes: true,
+          kind: "collection",
           translationChanges: false,
           pushReason: reason("carries-values"),
           refusedFirst: async () => ({
@@ -125,6 +132,7 @@ describe("refuseMovesOffTheFile", () => {
         refuseMovesOffTheFile({
           moves,
           writes: true,
+          kind: "collection",
           translationChanges: false,
           pushReason: reason("carries-values"),
           refusedFirst: async () => undefined,
@@ -141,6 +149,7 @@ describe("refuseMovesOffTheFile", () => {
       await refuseMovesOffTheFile({
         moves,
         writes: true,
+        kind: "collection",
         translationChanges: false,
         pushReason: reason(null),
         refusedFirst,
@@ -148,6 +157,7 @@ describe("refuseMovesOffTheFile", () => {
       await refuseMovesOffTheFile({
         moves: [{ from: ["title"], to: ["title"] }],
         writes: false,
+        kind: "collection",
         translationChanges: false,
         pushReason: reason("carries-values"),
         refusedFirst,
@@ -160,6 +170,7 @@ describe("refuseMovesOffTheFile", () => {
       await refuseMovesOffTheFile({
         moves: [...moves, { from: ["slug"], to: ["slug"] }],
         writes: true,
+        kind: "collection",
         translationChanges: false,
         pushReason: reason("carries-values"),
         refusedFirst,

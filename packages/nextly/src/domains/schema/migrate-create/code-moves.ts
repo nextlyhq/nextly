@@ -19,10 +19,19 @@ import {
   publishesPerLanguage,
   storesPerLanguage,
 } from "../../i18n/per-language-storage";
-import { movesFileFacts, planMovingEntity } from "../field-moves/entity-moves";
+import { checkMove } from "../field-moves/check-move";
+import {
+  movesFileFacts,
+  planMovingEntity,
+  type MovedTranslationColumns,
+} from "../field-moves/entity-moves";
 import { refuseMovesWhereHeld } from "../field-moves/held-field-groups";
 import { moveCandidates } from "../field-moves/move-candidates";
-import { workingDraftsStop } from "../field-moves/move-statements";
+import {
+  workingDraftsClearStop,
+  workingDraftsStop,
+} from "../field-moves/move-statements";
+import { translationTurnsRefusal } from "../field-moves/moves-road";
 import type { EntityMoves } from "../field-moves/plan-moves";
 import type { Operation } from "../pipeline/diff/types";
 import {
@@ -49,6 +58,8 @@ export interface CodeMovesPlan {
    * drop and add stay a delete and an add, never paired as a rename (`withoutMovedColumns`).
    */
   declined: { table: string; column: string }[];
+  /** The translations columns the moves add and drop, by main table (`translationColumnsMoved`). */
+  translationColumnsMoved: MovedTranslationColumns[];
 }
 
 export const NO_CODE_MOVES: CodeMovesPlan = {
@@ -57,6 +68,7 @@ export const NO_CODE_MOVES: CodeMovesPlan = {
   refilledColumns: [],
   valuesMovedIn: [],
   declined: [],
+  translationColumnsMoved: [],
 };
 
 /** The fields a recorded declaration lists, or none where it lists none. */
@@ -102,9 +114,18 @@ interface CodeMovesRun {
   }[];
   previous: EntitySettingsRecord | undefined;
   previousTables: ReadonlySet<string>;
+  /**
+   * The columns the latest snapshot records in a main table's translations table, its text fields'
+   * and its groups' (`localizedColumns`, `overlayColumns`): what the generator's own steps take
+   * that table to hold.
+   */
+  recordedTranslationColumns: (table: string) => ReadonlySet<string>;
   dialect: SupportedDialect;
-  /** The default language, whose row takes a value a group's structure holds on the way out. */
-  defaultLocale: string;
+  /**
+   * The default language, whose row takes a value a group's structure holds on the way out; none
+   * where the config names none.
+   */
+  defaultLocale: string | undefined;
   originOf: (
     entity: MinimalConfigEntity,
     kind: SettingsEntityKind
@@ -186,9 +207,11 @@ async function acceptedMovesOf(
 function draftsStopsOf(
   run: CodeMovesRun,
   kind: SettingsEntityKind,
-  slug: string,
-  moves: AcceptedMoves["moves"]
+  entity: MinimalConfigEntity,
+  accepted: AcceptedMoves
 ): { up: string[]; down: string[] } {
+  const { slug } = entity;
+  const { moves } = accepted;
   if (kind === "fieldGroup") {
     run.warn(
       `Working drafts are not checked for field group "${slug}": a draft that holds ${moves.map(m => placeOf(m.from)).join(", ")} keeps it where it was, and publishing it after this migration drops that change. Publish or discard such drafts before you run the migration, and before you roll it back.`
@@ -197,10 +220,100 @@ function draftsStopsOf(
   }
   const stop = (at: readonly string[]) =>
     workingDraftsStop(run.dialect, { kind, slug }, at);
+  // A move of text kept for each language also stops where a draft clears the group it arrives
+  // in, each way: publishing that draft would clear the text the move brought there.
+  const cleared = (
+    move: AcceptedMoves["moves"][number],
+    at: readonly string[]
+  ) =>
+    keptPerLanguage(accepted, move, entity)
+      ? workingDraftsClearStop(run.dialect, { kind, slug }, at)
+      : [];
   return {
-    up: moves.flatMap(move => stop(move.from)),
-    down: moves.flatMap(move => stop(move.to)),
+    up: moves.flatMap(move => [...stop(move.from), ...cleared(move, move.to)]),
+    down: moves.flatMap(move => [
+      ...stop(move.to),
+      ...cleared(move, move.from),
+    ]),
   };
+}
+
+/**
+ * Refuses a move of text kept for each language whose column in the translations table the latest
+ * snapshot does not record, as one written before snapshots recorded those columns does not: the
+ * generator plans that table's other columns against the record, and would add again a column the
+ * move's own statements add. A run without the move records them, and the move can follow.
+ */
+function refuseUnrecordedSources(
+  run: CodeMovesRun,
+  entity: MinimalConfigEntity,
+  moves: AcceptedMoves["moves"],
+  planned: EntityMoves
+): void {
+  const recorded = run.recordedTranslationColumns(entity.tableName);
+  const unrecorded = planned.translationColumns.sources.find(
+    column => !recorded.has(column)
+  );
+  if (unrecorded === undefined) return;
+  const move = moves.find(
+    each => toSnakeCase(each.from[0] ?? "") === unrecorded
+  );
+  const field = move?.from.at(-1) ?? unrecorded;
+  throw NextlyError.validation({
+    errors: [
+      {
+        path: move === undefined ? unrecorded : placeOf(move.to),
+        code: "FIELD_MOVE_REFUSED",
+        message: `The latest migration does not record where ${field} keeps its text for each language. Run nextly migrate:create without the move first, then move it.`,
+      },
+    ],
+    logContext: {
+      slug: entity.slug,
+      column: unrecorded,
+      road: "migrate:create",
+    },
+  });
+}
+
+/**
+ * Refuses moves on an entity this run turns translation on or off for, against the latest
+ * snapshot's record of its declaration: the run changes where each language's text is kept, or how
+ * each language publishes, while the moves are planned where that text is now. Refused as the
+ * Schema Builder refuses the same save (`translationTurnsRefusal`).
+ */
+function refuseMovesWhileTranslationTurns(
+  run: CodeMovesRun,
+  kind: SettingsEntityKind,
+  entity: MinimalConfigEntity,
+  moves: AcceptedMoves["moves"]
+): void {
+  const recorded = recordedSettingsOf(run.previous, kind, entity.slug);
+  if ((recorded?.settings.localized === true) === (entity.localized === true)) {
+    return;
+  }
+  const [first] = moves;
+  throw NextlyError.validation({
+    errors: [
+      {
+        path: placeOf(first.to),
+        code: "FIELD_MOVE_REFUSED",
+        message: `${translationTurnsRefusal(kind)}${INSTEAD}`,
+      },
+    ],
+    logContext: { slug: entity.slug, road: "migrate:create" },
+  });
+}
+
+/** Whether a move carries text the entity keeps for each language (`languagesOf`). */
+function keptPerLanguage(
+  accepted: AcceptedMoves,
+  move: AcceptedMoves["moves"][number],
+  entity: MinimalConfigEntity
+): boolean {
+  const checked = checkMove(accepted.before, accepted.after, move, {
+    localized: storesPerLanguage(entity),
+  });
+  return checked.ok && checked.move.languages === "per-language";
 }
 
 /**
@@ -290,37 +403,39 @@ export async function planCodeMoves(run: CodeMovesRun): Promise<CodeMovesPlan> {
     declined.push(...accepted.declined);
     if (accepted.moves.length === 0) continue;
     refuseMovesIntoRenamedTable(run, entity, accepted.moves);
-    const drafts = draftsStopsOf(run, kind, entity.slug, accepted.moves);
+    refuseMovesWhileTranslationTurns(run, kind, entity, accepted.moves);
+    const drafts = draftsStopsOf(run, kind, entity, accepted);
     stops.up.push(...drafts.up);
     stops.down.push(...drafts.down);
-    planned.push({
-      table: entity.tableName,
-      moves: plannedOrRefused(
-        {
-          kind,
+    const entityMoves = plannedOrRefused(
+      {
+        kind,
+        slug: entity.slug,
+        before: accepted.before,
+        after: accepted.after,
+        moves: accepted.moves,
+        // Where the values are stored, not whether the entity is translated.
+        localized: storesPerLanguage(entity),
+        renames: [],
+        table: entity.tableName,
+        builtBy: run.originOf(entity, kind),
+        // The settings the config's declaration keeps, which may name a field it moves.
+        admin: adminReferencesOf(entity),
+        // The translations table a move of text kept for each language runs in, with each
+        // language's own `_status` only where the entity is translated and publishes.
+        translations: {
           slug: entity.slug,
-          before: accepted.before,
-          after: accepted.after,
-          moves: accepted.moves,
-          // Where the values are stored, not whether the entity is translated.
-          localized: storesPerLanguage(entity),
-          renames: [],
-          table: entity.tableName,
-          builtBy: run.originOf(entity, kind),
-          // The settings the config's declaration keeps, which may name a field it moves.
-          admin: adminReferencesOf(entity),
-          // The translations table a move of text kept for each language runs in, with each
-          // language's own `_status` only where the entity is translated and publishes.
-          translations: {
-            slug: entity.slug,
-            defaultLocale: run.defaultLocale,
-            status: publishesPerLanguage(entity),
-          },
+          ...(run.defaultLocale === undefined
+            ? {}
+            : { defaultLocale: run.defaultLocale }),
+          status: publishesPerLanguage(entity),
         },
-        run.dialect,
-        run.entities
-      ),
-    });
+      },
+      run.dialect,
+      run.entities
+    );
+    refuseUnrecordedSources(run, entity, accepted.moves, entityMoves);
+    planned.push({ table: entity.tableName, moves: entityMoves });
   }
   // Named whatever the diff shows: a field moved between two groups changes their JSON alone, no
   // column, and the record a later snapshot keeps lets the next run show its moves.
@@ -356,6 +471,7 @@ export async function planCodeMoves(run: CodeMovesRun): Promise<CodeMovesPlan> {
     refilledColumns: facts.flatMap(f => f.refilledColumns),
     valuesMovedIn: facts.flatMap(f => f.valuesMovedIn),
     declined,
+    translationColumnsMoved: facts.flatMap(f => f.translationColumnsMoved),
   };
 }
 

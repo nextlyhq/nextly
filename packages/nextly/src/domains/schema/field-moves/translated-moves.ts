@@ -26,9 +26,10 @@ import { ddlType } from "../../i18n/migration/ddl-types";
 import { deriveCompanionTableSpec } from "../../i18n/migration/derive-companion-spec";
 import { fieldToLocalizedColumnSpec } from "../../i18n/migration/field-to-column-spec";
 import { quoteIdent } from "../pipeline/sql-templates/identifier-quoting";
-import type {
-  ColumnOrigin,
-  SupportedDialect,
+import {
+  classifyFieldKind,
+  type ColumnOrigin,
+  type SupportedDialect,
 } from "../services/field-column-descriptor";
 
 import type { PlannedMove, StoragePlace } from "./check-move";
@@ -49,6 +50,11 @@ export interface TranslatedMoveTables {
   locales: string;
   /** The default language, whose row takes a value left in a group's structure on the way out. */
   defaultLocale?: string;
+  /**
+   * Whether each language's row carries its own `_status`: a default language's row the move adds
+   * takes the entry's state, as the rows seeded for a translations table do.
+   */
+  status?: boolean;
 }
 
 /** One move's statements, in the parts a file orders across all its moves. */
@@ -243,8 +249,9 @@ function outOfGroup(
 /**
  * A value left in the source group's structure on the row, which a read takes after every
  * language: between two groups it moves to the same key of the destination's structure; out of a
- * group it goes to the default language's row where that one is blank, and where an entry has no
- * such row, or the entity no default language, the run stops before changing anything else.
+ * group it goes to the default language's row where that one is blank, the row added for an entry
+ * that has none, as a read took the value as that language's. Where the config names no default
+ * language, nothing says whose it is, and the run stops before changing anything else.
  */
 function leftoverCarried(
   s: Spelling,
@@ -275,23 +282,27 @@ function leftoverCarried(
     );
   }
   const locale = tables.defaultLocale;
+  const literal = `'${locale.replace(/'/g, "''")}'`;
+  const value = json.fromJson(onMain, from.keys, {
+    kind: "text",
+    columnType: "text",
+    table: tables.main,
+    dialect: tables.dialect,
+  });
+  // The entry's state where each language keeps its own, as a seeded row takes it; the column's
+  // default where the entry's is not there.
+  const status = tables.status === true;
   return [
-    ...stopWhereAnyRow(
-      tables.dialect,
-      {
-        guard: `nextly_leftover_${from.column}_${from.keys.join("_")}`,
-        reason: `no_default_language_row_for_${from.keys.join("_")}`,
-      },
-      `SELECT 1 FROM ${t} WHERE ${leftover} AND NOT EXISTS (SELECT 1 FROM ${l} WHERE ${s.onRow} AND ${defaultRow(locale)})`
-    ),
-    `UPDATE ${l} SET ${q(to.column)} = (SELECT ${json.fromJson(onMain, from.keys, { kind: "text", columnType: "text", table: tables.main, dialect: tables.dialect })} FROM ${t} WHERE ${s.onRow}) WHERE ${defaultRow(locale)} AND (${l}.${q(to.column)} IS NULL OR ${l}.${q(to.column)} = '') AND EXISTS (SELECT 1 FROM ${t} WHERE ${s.onRow} AND ${leftover});`,
+    `UPDATE ${l} SET ${q(to.column)} = (SELECT ${value} FROM ${t} WHERE ${s.onRow}) WHERE ${defaultRow(locale)} AND (${l}.${q(to.column)} IS NULL OR ${l}.${q(to.column)} = '') AND EXISTS (SELECT 1 FROM ${t} WHERE ${s.onRow} AND ${leftover});`,
+    `INSERT INTO ${l} (${q("_parent")}, ${q("_locale")}, ${q(to.column)}${status ? `, ${q("_status")}` : ""}) SELECT ${t}.${q("id")}, ${literal}, ${value}${status ? `, COALESCE(${t}.${q("status")}, 'draft')` : ""} FROM ${t} WHERE ${leftover} AND NOT EXISTS (SELECT 1 FROM ${l} WHERE ${s.onRow} AND ${defaultRow(locale)});`,
   ];
 }
 
 /**
  * The clears of the place a move left, once every text has arrived: a key out of a group's column
- * in each language and out of its structure on the row, and a group's column left holding no text
- * in a language set back to NULL. A field's own column is dropped by the file instead.
+ * in each language and out of its structure on the row, each group it sat in that a language holds
+ * nothing in any more, and a group's column left holding no text in a language set back to NULL.
+ * A field's own column is dropped by the file instead.
  */
 function clearsOf(
   s: Spelling,
@@ -302,9 +313,19 @@ function clearsOf(
   const from = move.from;
   const inLocales = `${l}.${q(from.column)}`;
   const onMain = `${t}.${q(from.column)}`;
+  // Each group the key sat in, innermost first: one a language holds nothing in any more is no
+  // text of that language's, and goes, so a column left holding none reads as NULL.
+  const parents = from.keys
+    .slice(0, -1)
+    .map((_, at) => from.keys.slice(0, at + 1))
+    .reverse();
   return [
     `UPDATE ${l} SET ${q(from.column)} = ${json.remove(inLocales, from.keys)} WHERE ${json.hasKey(inLocales, from.keys)};`,
     `UPDATE ${t} SET ${q(from.column)} = ${json.remove(onMain, from.keys)} WHERE ${json.hasKey(onMain, from.keys)};`,
+    ...parents.map(
+      path =>
+        `UPDATE ${l} SET ${q(from.column)} = ${json.remove(inLocales, path)} WHERE ${json.isEmptyObject(inLocales, path)};`
+    ),
     `UPDATE ${l} SET ${q(from.column)} = NULL WHERE ${json.isEmptyObject(inLocales, [])};`,
   ];
 }
@@ -315,7 +336,8 @@ export interface TranslatedEntity {
   table: string;
   dialect: SupportedDialect;
   builtBy: ColumnOrigin;
-  defaultLocale: string;
+  /** The default language, or none where the config names none (`leftoverCarried`). */
+  defaultLocale?: string;
   /** Whether its translations rows carry a status of their own (Draft/Published). */
   status: boolean;
 }
@@ -354,7 +376,9 @@ export function placeTranslatedMoves(
           dbName: entity.table,
           fields: [...list],
           dialect: entity.dialect,
-          defaultLocale: entity.defaultLocale,
+          // Only which columns the table has is read, which no language decides; where the config
+          // names none, as the generator derives the table then.
+          defaultLocale: entity.defaultLocale ?? "en",
           collectionLocalized: true,
           status: entity.status,
           builtBy: entity.builtBy,
@@ -367,7 +391,10 @@ export function placeTranslatedMoves(
     dialect: entity.dialect,
     main: entity.table,
     locales: `${entity.table}_locales`,
-    defaultLocale: entity.defaultLocale,
+    ...(entity.defaultLocale === undefined
+      ? {}
+      : { defaultLocale: entity.defaultLocale }),
+    status: entity.status,
   };
   const q = (name: string) => quoteIdent(name, entity.dialect);
   const l = q(tables.locales);
@@ -423,11 +450,12 @@ function targetOf(
   builtBy: ColumnOrigin
 ): MoveColumn {
   const column = fieldToLocalizedColumnSpec(field, tables.dialect, builtBy);
-  const kind = column?.kind ?? "text";
   return {
     table: tables.locales,
     dialect: tables.dialect,
-    kind,
+    // What the value is, as a move on the entity's own table reads it (`moveColumn`): a rich text
+    // is JSON however the dialect's column holds it, so it arrives in a group as an object.
+    kind: classifyFieldKind(field, builtBy),
     columnType: column
       ? ddlType(column, tables.dialect)
       : ddlType({ name: "", kind: "text" }, tables.dialect),

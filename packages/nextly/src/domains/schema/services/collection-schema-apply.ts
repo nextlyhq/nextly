@@ -77,6 +77,11 @@ import {
 } from "../builder-save/per-language-answers";
 import { pushCarriesValues } from "../builder-save/push-carries-values";
 import { renamedFieldsOf } from "../builder-save/schema-change-save";
+import {
+  withoutMovedFields,
+  type FieldMoveRequest,
+} from "../field-moves/check-move";
+import { refuseTranslatedMovesBeside } from "../field-moves/plan-moves";
 import { refuseCompanionPlanTakingOthersElements } from "../ownership/removed-elements";
 import { runStatement } from "../pipeline/_internal/run-statement";
 import {
@@ -370,6 +375,13 @@ export interface CollectionSchemaChange {
    * renames. The dialog asks the admin.
    */
   dropAndAddUnansweredRenames?: boolean;
+  /**
+   * The fields the change moves into, out of or between groups, by their paths before and after.
+   * Its file carries their values, each language's text with its own statements, so the steps
+   * around the file that plan the translations table from the definitions judge the change without
+   * them (`withoutMovedFields`).
+   */
+  moves?: readonly FieldMoveRequest[];
   /**
    * The Required fields the change adds over rows, each with the value the rows already there are
    * filled with. Pushed optional, filled, then pushed Required: a fill answered to the push itself
@@ -1574,13 +1586,39 @@ export interface CollectionFileRoad {
   after: () => Promise<void>;
 }
 
+/**
+ * `change` as the steps ahead of its file and inside it judge its translations table: without the
+ * fields it moves (`withoutMovedFields`), whose text its own statements carry. Read from the
+ * definitions, a moved field would be a translated field removed, whose column is dropped a second
+ * time, and a group it leaves with no text one whose text is lost; the step after the file reads
+ * the table as the file left it, and takes the change as it is.
+ */
+function judgedWithoutMoves(
+  change: CollectionSchemaChange
+): CollectionSchemaChange {
+  if (change.moves === undefined || change.moves.length === 0) return change;
+  const { before, after } = withoutMovedFields(
+    {
+      before: (change.collection.fields ?? []) as unknown as FieldDefinition[],
+      after: change.fields,
+    },
+    change.moves
+  );
+  return {
+    ...change,
+    collection: { ...change.collection, fields: before },
+    fields: after,
+  };
+}
+
 /** The road of `change` (`CollectionFileRoad`). */
 export function collectionFileRoad(
   change: CollectionSchemaChange
 ): CollectionFileRoad {
+  const judged = judgedWithoutMoves(change);
   let checked: Promise<CollectionCompanionRename> | undefined;
   const companionRename = () =>
-    (checked ??= checkCollectionTranslationChange(change));
+    (checked ??= checkCollectionTranslationChange(judged));
   const { wasLocalized, isLocalized } = storedPerLanguage(change);
   const pushCarriesValues = async () =>
     collectionChangeCarriesValues(change, await companionRename());
@@ -1601,24 +1639,33 @@ export function collectionFileRoad(
       !(await pushCarriesValues()),
     registryInFile,
     judge: async () => {
+      // A move whose group starts or stops keeping other text in the same save is told so, before
+      // the translations steps below refuse the same save for the text they see left behind.
+      refuseTranslatedMovesBeside({
+        before: (change.collection.fields ??
+          []) as unknown as FieldDefinition[],
+        after: change.fields,
+        moves: change.moves ?? [],
+        localized: layoutOf(change).isStored,
+      });
       await refuseCollectionIndexNamesTaken(change);
       await refuseCompanionTakingOthersElements(
-        change,
+        judged,
         await companionRename()
       );
       await archiveCollectionFieldsLeavingTranslation(
-        change,
+        judged,
         await companionRename(),
         { judgeOnly: true }
       );
     },
     before: async () =>
       archiveCollectionFieldsLeavingTranslation(
-        change,
+        judged,
         await companionRename()
       ),
     inFile: async () =>
-      removedTranslationsDrops(change, await companionRename()),
+      removedTranslationsDrops(judged, await companionRename()),
     after: async () =>
       reconcileCollectionCompanionAfterFile(change, await companionRename()),
   };

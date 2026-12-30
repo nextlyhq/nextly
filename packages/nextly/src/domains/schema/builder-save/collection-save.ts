@@ -113,7 +113,11 @@ import { type BusyTableRun, runUnitInTries } from "../busy-table/run-unit";
 import { boundedStopRecord } from "../busy-table/stopped-record";
 import { unresolvedAttempts } from "../events/migration-state";
 import { SchemaEventsRepository } from "../events/schema-events-repository";
-import type { FieldMoveRequest, MoveEntity } from "../field-moves/check-move";
+import {
+  checkMove,
+  type FieldMoveRequest,
+  type MoveEntity,
+} from "../field-moves/check-move";
 import { movesFileFacts, planMovingEntity } from "../field-moves/entity-moves";
 import { keptValuesOf, type KeptValues } from "../field-moves/kept-values";
 import {
@@ -3409,7 +3413,7 @@ async function needsAdopting(
 
 type MovesFacts = Pick<
   GenerateArgs,
-  "valueMoves" | "refilledColumns" | "valuesMovedIn"
+  "valueMoves" | "refilledColumns" | "valuesMovedIn" | "translationColumnsMoved"
 >;
 
 /** The facts of a save's moves the generator takes, each left out where the moves have none. */
@@ -3421,6 +3425,9 @@ function movesFacts(args: MovesFacts): MovesFacts {
   }
   if ((args.valuesMovedIn?.length ?? 0) > 0) {
     facts.valuesMovedIn = args.valuesMovedIn;
+  }
+  if ((args.translationColumnsMoved?.length ?? 0) > 0) {
+    facts.translationColumnsMoved = args.translationColumnsMoved;
   }
   return facts;
 }
@@ -3470,6 +3477,8 @@ async function generateFor(
     refilledColumns?: GenerateArgs["refilledColumns"];
     /** The table whose values the save's moves carry, where they carry any (`movesOf`). */
     valuesMovedIn?: GenerateArgs["valuesMovedIn"];
+    /** The translations columns the save's moves add and drop (`movesOf`). */
+    translationColumnsMoved?: GenerateArgs["translationColumnsMoved"];
     newTableKeys?: ReadonlyMap<string, readonly ForeignKeySpec[]>;
     existingTableKeys?: GenerateArgs["foreignKeysOfExistingTables"];
     resolutions?: readonly ColumnResolution[];
@@ -3638,7 +3647,7 @@ const NO_MOVES: EntityMoves = {
   down: { stops: [], first: [], last: [] },
   movedColumns: [],
   refilledColumns: [],
-  translationColumns: { added: [], dropped: [] },
+  translationColumns: { added: [], dropped: [], sources: [] },
 };
 
 /**
@@ -3655,6 +3664,7 @@ async function movesOf(
   valueMoves: NonNullable<GenerateArgs["valueMoves"]>;
   refilledColumns: NonNullable<GenerateArgs["refilledColumns"]>;
   valuesMovedIn: NonNullable<GenerateArgs["valuesMovedIn"]>;
+  translationColumnsMoved: NonNullable<GenerateArgs["translationColumnsMoved"]>;
 }> {
   const moves = plannedMovesOf(deps, save, table);
   // The header names each dropped column as the move it is, with what the group does not carry.
@@ -3722,6 +3732,7 @@ async function refuseMovesUnderWorkingDrafts(
         .filter(draft => holds(snapshotRecord(draft.snapshot), move.from))
         .map(draft => draft.entryId)
     );
+    refuseDraftsClearingDestination(save, drafts, move);
     if (entries.size === 0) continue;
     const name = move.from.at(-1) ?? "This field";
     const count = entries.size === 1 ? "1 entry" : `${entries.size} entries`;
@@ -3740,6 +3751,63 @@ async function refuseMovesUnderWorkingDrafts(
       },
     });
   }
+}
+
+/**
+ * Refuses a move of text kept for each language into a group a working draft of the collection or
+ * Single clears: a draft is published over the entry as it reads, so publishing it would clear the
+ * text the move brings there. A field group's drafts are its users', under paths this save does not
+ * know, and its moves are refused while any of them holds the field (`draftScopeOf`).
+ */
+function refuseDraftsClearingDestination(
+  save: CollectionSave,
+  drafts: readonly { entryId: string; snapshot: unknown }[],
+  move: FieldMoveRequest
+): void {
+  if (save.kind === "fieldGroup" || save.previous === null) return;
+  if (save.entity === null) return;
+  const checked = checkMove(
+    (save.previous.fields ?? []) as FieldDefinition[],
+    (save.entity.fields ?? []) as FieldDefinition[],
+    move,
+    { localized: storesPerLanguage(save.entity) }
+  );
+  if (!checked.ok || checked.move.languages !== "per-language") return;
+  const clearing = drafts.flatMap(draft => {
+    const group = clearedGroupAbove(snapshotRecord(draft.snapshot), move.to);
+    return group === undefined ? [] : [{ entry: draft.entryId, group }];
+  });
+  const [first] = clearing;
+  if (first === undefined) return;
+  const entries = new Set(clearing.map(each => each.entry)).size;
+  const count = entries === 1 ? "1 entry" : `${entries} entries`;
+  const name = move.from.at(-1) ?? "This field";
+  throw NextlyError.validation({
+    errors: [
+      {
+        path: move.to.join("."),
+        code: "FIELD_MOVE_REFUSED",
+        message: `${name} cannot be moved into ${first.group} yet: a working draft of ${count} clears ${first.group}, and publishing it would clear the text the move brings there. Publish or discard those drafts first, then move ${name}.`,
+      },
+    ],
+    logContext: { slug: save.slug, field: move.to.join("."), drafts: entries },
+  });
+}
+
+/** The first group above `path` that `values` holds cleared (there, and null), by its path. */
+function clearedGroupAbove(
+  values: Record<string, unknown>,
+  path: readonly string[]
+): string | undefined {
+  let at: unknown = values;
+  for (const [index, key] of path.slice(0, -1).entries()) {
+    if (at === null || typeof at !== "object" || !Object.hasOwn(at, key)) {
+      return undefined;
+    }
+    at = (at as Record<string, unknown>)[key];
+    if (at === null) return path.slice(0, index + 1).join(".");
+  }
+  return undefined;
 }
 
 /**
@@ -3807,18 +3875,21 @@ function holdsKeyAtPath(
 }
 
 /**
- * The row columns a save's moves carry into a group, as the save plans them (`plannedMovesOf`):
- * their values are copied by its file before the column goes, so they are not drops. A move the
- * planner refuses is refused here, before anything is written.
+ * The columns a save's moves carry somewhere else, as the save plans them (`plannedMovesOf`): a row
+ * column moved into a group, and a translations table's column whose every language's text moves
+ * with its field. Their values are copied by its file before the column goes, so they are not
+ * drops. A move the planner refuses is refused here, before anything is written.
  */
 export function movedColumnsOf(
   deps: CollectionSaveDeps,
   save: CollectionSave,
   table: string
 ): string[] {
-  return plannedMovesOf(deps, save, table).movedColumns.map(
-    moved => moved.column
-  );
+  const planned = plannedMovesOf(deps, save, table);
+  return [
+    ...planned.movedColumns.map(moved => moved.column),
+    ...planned.translationColumns.dropped,
+  ];
 }
 
 function plannedMovesOf(

@@ -28,8 +28,8 @@ import {
   label,
   placeOf,
   type FieldMoveRequest,
+  samePath,
 } from "./check-move";
-import { samePath } from "./plan-moves";
 
 /** A field group's definition before and after a change, and the moves that change makes. */
 export interface FieldGroupMoves {

@@ -23,9 +23,24 @@ import type { FieldMoveRequest } from "./check-move";
  */
 export type PushReason = "carries-values" | "applied-directly" | null;
 
+/** The kind of entity a save changes, as its refusals name it. */
+export type MovingEntityKind = "collection" | "single" | "fieldGroup";
+
+const ENTITY_WORDS: Record<MovingEntityKind, string> = {
+  collection: "collection",
+  single: "Single",
+  fieldGroup: "field group",
+};
+
+/**
+ * The refusal of a save's moves where the same save turns translation on or off for its entity, on
+ * every road that writes a move: the Schema Builder's and `migrate:create`'s.
+ */
+export function translationTurnsRefusal(kind: MovingEntityKind): string {
+  return `Translation is turned on or off for this ${ENTITY_WORDS[kind]} in the same save. Save that change first, then move the field.`;
+}
+
 const MESSAGES = {
-  translated:
-    "Translation is turned on or off in the same save. Save that change first, then move the field.",
   "carries-values":
     "Moving a field keeps its values only through the migration file, and this save also makes a change that needs a direct apply. Save the move on its own.",
   "applied-directly":
@@ -51,6 +66,8 @@ export interface RefusedMove {
 export async function refuseMovesOffTheFile(args: {
   moves: readonly FieldMoveRequest[];
   writes: boolean;
+  /** The kind of entity the save changes, which its refusal names. */
+  kind: MovingEntityKind;
   /** Whether the save turns translation on or off for its entity. */
   translationChanges: boolean;
   pushReason: () => Promise<PushReason>;
@@ -75,12 +92,16 @@ export async function refuseMovesOffTheFile(args: {
       : await args.pushReason();
   if (reason === null) return;
   const refused = await args.refusedFirst?.(travelling);
+  const message =
+    reason === "translated"
+      ? translationTurnsRefusal(args.kind)
+      : MESSAGES[reason];
   throw NextlyError.validation({
     errors: [
       {
         path: refused?.path ?? first.to.join("."),
         code: "FIELD_MOVE_REFUSED",
-        message: refused?.message ?? MESSAGES[reason],
+        message: refused?.message ?? message,
       },
     ],
     logContext: { reason, moves: args.moves.length },

@@ -211,6 +211,59 @@ async function adoptColumnsAlreadyAdded(
 }
 
 /**
+ * The UP a main file should run here: the file's own, less the ADD of a column a translations table
+ * already has. A file moving text kept for each language adds the translations column the text
+ * moves to (`placeTranslatedMoves`), which a database can hold already, left by a field deleted
+ * from it, whose column no file drops. The move's copy sets that column in every row, so the text
+ * it held is not shown. A companion file is `adoptColumnsAlreadyAdded`'s; a file adding no
+ * translations column passes untouched.
+ */
+async function adoptMovedTranslationColumns(
+  adapter: DrizzleAdapter,
+  localization: LocalizationMigrationIntent | undefined,
+  upSql: string
+): Promise<string> {
+  if (localization !== undefined) return upSql;
+  const statements = splitSqlStatements(upSql, adapter.dialect);
+  const tables = new Set(
+    statements.flatMap(statement => {
+      const added =
+        /^\s*ALTER\s+TABLE\s+[`"]?([^`"\s]+_locales)[`"]?\s+ADD\s+COLUMN\s/i.exec(
+          statement
+        );
+      return added?.[1] === undefined ? [] : [added[1]];
+    })
+  );
+  if (tables.size === 0) return upSql;
+  const snapshot = await introspectLiveSnapshot(
+    adapter.getDrizzle(),
+    adapter.dialect,
+    [...tables]
+  );
+  const { withoutColumnsAlreadyThere } = await import(
+    "../../../domains/i18n/migration/field-added-to-translation"
+  );
+  const keep = [...tables].reduce(
+    (kept, table) =>
+      withoutColumnsAlreadyThere(
+        kept,
+        table,
+        new Set(
+          snapshot.tables
+            .find(each => each.name === table)
+            ?.columns.map(column => column.name) ?? []
+        )
+      ),
+    statements
+  );
+  return keep.length === statements.length
+    ? upSql
+    : keep
+        .map(statement => `${statement};`)
+        .join("\n--> statement-breakpoint\n");
+}
+
+/**
  * Refuses a companion file whose header records the settings a move out of translation applies
  * (an `archive` or `shared` file, or a `unique` file dropping a per-language index ahead of them),
  * where the fields' default-language values cannot take them
@@ -633,6 +686,9 @@ export async function runFileMigrations(args: {
       );
       // A file adding translated fields' columns runs without the ADD of a column already there.
       m.upSql = await adoptColumnsAlreadyAdded(dz, m.localization, m.upSql);
+      // A main file moving text kept for each language, without the ADD of a translations column
+      // a field deleted long ago left there.
+      m.upSql = await adoptMovedTranslationColumns(dz, m.localization, m.upSql);
       // A file moving fields out of translation is refused here too, where their default language's
       // values cannot take the Required or Unique setting the move applies after its copy: at the
       // archive file, before the move's first statement, and again at the shared file.

@@ -281,9 +281,10 @@ export function deletionHoldOf(args: {
   /** The fields the save renames, by name before and after: kept, with their values. */
   renamed?: ReadonlyArray<{ from: string; to: string }>;
   /**
-   * The row columns the save's moves carry to another place before they go (`movedColumnsOf`):
-   * kept, with their values, so a moved field is never held to a count of values it deletes. The
-   * review lists such a field among the removed, with its count, as it compares fields by place.
+   * The columns the save's moves carry to another place before they go (`movedColumnsOf`), on the
+   * row or in the translations table: kept, with their values, so a moved field is never held to a
+   * count of values it deletes. The review lists such a field among the removed, with its count, as
+   * it compares fields by place.
    */
   moved?: readonly string[];
   confirmed: readonly ConfirmedDeletion[] | undefined;

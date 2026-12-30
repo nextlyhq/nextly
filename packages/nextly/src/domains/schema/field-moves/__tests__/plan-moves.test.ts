@@ -485,6 +485,7 @@ describe("planEntityMoves", () => {
       expect(planned.translationColumns).toEqual({
         added: [],
         dropped: ["subtitle"],
+        sources: ["subtitle"],
       });
       expect(
         planned.up.first.some(statement =>
@@ -516,6 +517,7 @@ describe("planEntityMoves", () => {
       expect(planned.translationColumns).toEqual({
         added: ["meta"],
         dropped: ["subtitle"],
+        sources: ["subtitle"],
       });
       expect(planned.up.first[0]).toMatch(
         new RegExp(`^ALTER TABLE ${locales} ADD COLUMN "meta" `)
@@ -1086,7 +1088,7 @@ describe("planEntityMoves", () => {
       down: { stops: [], first: [], last: [] },
       movedColumns: [],
       refilledColumns: [],
-      translationColumns: { added: [], dropped: [] },
+      translationColumns: { added: [], dropped: [], sources: [] },
     });
   });
 });

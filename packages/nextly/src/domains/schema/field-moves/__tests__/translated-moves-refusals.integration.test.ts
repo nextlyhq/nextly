@@ -469,8 +469,10 @@ describe.each(getConfiguredTestDialects())(
           expect(up.said).toMatch(/publish_or_discard_drafts_of/);
           expect(await untouched(second)).toEqual(start);
 
-          // On the way back, a draft written since the move holds the new place.
+          // On the way back, a draft written since the move holds the new place. The second
+          // database's start closed this one's, so it is started again, as moved.
           const back: Move = { from: move.to, to: move.from };
+          await project.restart(after);
           await publish(project, back);
           await hold(project, "es", valuesAt(back, "pendiente"));
           const moved = await untouched(project);
