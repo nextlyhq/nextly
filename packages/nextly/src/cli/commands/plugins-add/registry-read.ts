@@ -11,8 +11,9 @@
  * `~/.npmrc`, with a scope's
  * own registry (`@acme:registry=...`) before the default one, and the
  * registry's credentials (`//host/:_authToken`, `:_auth`, or `:username` with
- * `:_password`) sent to that registry alone. The person's file is the one
- * `userconfig` names, where it is set.
+ * `:_password`) sent to that registry alone, and only over https or to one on
+ * this machine. The person's file is the one `userconfig` names, where it is
+ * set.
  *
  * @module cli/commands/plugins-add/registry-read
  */
@@ -53,7 +54,12 @@ export interface RegistryPackage {
 export type RegistryAnswer =
   | { readonly kind: "found"; readonly found: RegistryPackage }
   | { readonly kind: "missing" }
-  | { readonly kind: "unreachable"; readonly reason: string };
+  | { readonly kind: "unreachable"; readonly reason: string }
+  /**
+   * The settings hold credentials for the registry, whose address is plain
+   * http to another machine: it was not asked.
+   */
+  | { readonly kind: "not-https" };
 
 /**
  * The package registry, as `nextly plugins add` reads it. Tests give one made
@@ -257,6 +263,19 @@ function authorizationFor(
   return undefined;
 }
 
+/** The hosts of a registry on this machine, as an address spells them. */
+const THIS_MACHINE = new Set(["localhost", "127.0.0.1", "[::1]"]);
+
+/**
+ * Whether what is sent to `registry` can be read on the way: plain http to
+ * another machine. A test registry on this machine is asked over http with
+ * its credentials.
+ */
+function readableOnTheWay(registry: string): boolean {
+  const { protocol, hostname } = new URL(registry);
+  return protocol === "http:" && !THIS_MACHINE.has(hostname);
+}
+
 /**
  * The registry each package would be installed from, by the package
  * manager's settings (`RegistrySettingsFrom`), read with `fetch`.
@@ -285,6 +304,14 @@ export function pluginRegistry(
     async read(name) {
       try {
         const address = addressOf(name);
+        // Refused rather than asked without the credentials: a registry that
+        // wants them answers as if it had no such package.
+        if (
+          authorizationFor(settings, address) !== undefined &&
+          readableOnTheWay(address)
+        ) {
+          return { kind: "not-https" };
+        }
         const response = await request(packageAddress(address, name), address);
         if (response.status === 404) return { kind: "missing" };
         if (!response.ok) {

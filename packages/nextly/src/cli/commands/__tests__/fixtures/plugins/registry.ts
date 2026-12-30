@@ -228,26 +228,29 @@ export const FIXTURE_REGISTRY_ADDRESS = "https://registry.fixture.invalid/";
 
 /**
  * The fixture registry, read in process, recording each package it was asked
- * for. `unreachable` makes it answer as a registry that can't be reached.
+ * for. `unreachable` makes it answer as a registry that can't be reached, and
+ * `notHttps` as the one at that address, whose credentials can't be sent.
  */
 export function fixtureRegistry(
   options: {
     packages?: Readonly<Record<string, unknown>>;
     downloads?: Readonly<Record<string, number>>;
     unreachable?: boolean;
+    notHttps?: string;
   } = {}
 ): PluginRegistry & { readonly asked: string[] } {
   const packages = options.packages ?? FIXTURE_REGISTRY;
   const downloads = options.downloads ?? FIXTURE_DOWNLOADS;
   const asked: string[] = [];
   return {
-    addressOf: () => FIXTURE_REGISTRY_ADDRESS,
+    addressOf: () => options.notHttps ?? FIXTURE_REGISTRY_ADDRESS,
     asked,
     async read(name): Promise<RegistryAnswer> {
       asked.push(name);
       if (options.unreachable === true) {
         return { kind: "unreachable", reason: "the fixture is offline" };
       }
+      if (options.notHttps !== undefined) return { kind: "not-https" };
       const document = packages[name];
       return document === undefined
         ? { kind: "missing" }

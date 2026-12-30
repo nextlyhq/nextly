@@ -2186,5 +2186,18 @@ export default defineConfig({ plugins });
       });
       expect(install.runs).toEqual([]);
     });
+
+    it.each(["@acme/p", "seo"])(
+      "refuses %s where the registry's credentials would travel over http, naming the registry and installing nothing",
+      async given => {
+        registry = fixtureRegistry({ notHttps: "http://npm.acme.example/" });
+        await expect(run(given)).rejects.toMatchObject({
+          code: "PLUGIN_REGISTRY_NOT_HTTPS",
+          why: expect.stringContaining("http://npm.acme.example/") as string,
+        });
+        expect(install.runs).toEqual([]);
+        expect(await config()).toBe(CONFIG);
+      }
+    );
   });
 });

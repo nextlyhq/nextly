@@ -160,6 +160,79 @@ describe("pluginRegistry", () => {
     });
   });
 
+  describe("credentials for a registry whose address is plain http", () => {
+    /** What a read of `@acme/p` came to, and the header it carried, if it was asked. */
+    async function read(address: string, ...rc: string[]) {
+      const npm = answering(200, FIXTURE_REGISTRY["@acme/p"]);
+      const registry = pluginRegistry({
+        env: {},
+        cwd: withNpmrc([`@acme:registry=${address}`, ...rc].join("\n")),
+        home: join(tmpdir(), "nextly-no-npmrc"),
+        fetch: npm.fetch,
+      });
+      const { kind } = await registry.read("@acme/p");
+      return { kind, sent: npm.headers.map(each => each.authorization) };
+    }
+    // Made up for the test: nothing real is ever written here or printed.
+    const TOKEN = "fixture-token";
+    const PASSWORD = Buffer.from("fixture-pass").toString("base64");
+
+    it.each([
+      ["a token", [`_authToken=${TOKEN}`]],
+      ["_auth", [`_auth=${PASSWORD}`]],
+      ["a name and password", ["username=sam", `_password=${PASSWORD}`]],
+    ])(
+      "never leave for another machine: with %s the registry isn't asked",
+      async (_what, settings) => {
+        expect(
+          await read(
+            "http://npm.acme.example/",
+            ...settings.map(each => `//npm.acme.example/:${each}`)
+          )
+        ).toEqual({ kind: "not-https", sent: [] });
+      }
+    );
+
+    it.each([
+      "HTTP://NPM.acme.example/",
+      "http://localhost.acme.example/",
+      "http://127.0.0.1.acme.example/",
+      "http://192.168.1.20:4873/",
+    ])("know another machine however %s is spelled", async address => {
+      const host = address.replace(/^http:/i, "");
+      expect(await read(address, `${host}:_authToken=${TOKEN}`)).toEqual({
+        kind: "not-https",
+        sent: [],
+      });
+    });
+
+    it.each([
+      "http://localhost:4873/",
+      "http://127.0.0.1:4873/",
+      "http://[::1]:4873/",
+      "https://npm.acme.example/",
+    ])("are sent to %s", async address => {
+      const host = address.replace(/^https?:/, "");
+      const { kind, sent } = await read(address, `${host}:_authToken=${TOKEN}`);
+      expect(kind).toBe("found");
+      // Compared, never printed: a failure shows true or false, not the value.
+      expect(sent.map(each => each === `Bearer ${TOKEN}`)).toEqual([true]);
+    });
+
+    it("leave a plain http registry with none, or with another's, to be read", async () => {
+      expect(await read("http://npm.acme.example/")).toEqual({
+        kind: "found",
+        sent: [undefined],
+      });
+      expect(
+        await read(
+          "http://npm.acme.example/",
+          `//other.acme.example/:_authToken=${TOKEN}`
+        )
+      ).toEqual({ kind: "found", sent: [undefined] });
+    });
+  });
+
   it("matches a credential's path in its own case: a token for /Private/ is not sent to /private/", async () => {
     const project = withNpmrc(
       [

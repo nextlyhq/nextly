@@ -1,0 +1,28 @@
+---
+title: PLUGIN_REGISTRY_NOT_HTTPS
+description: "The package registry's address is plain http to another machine, and your settings hold credentials for it, which are sent only over https or to a registry on this machine. It was not asked."
+---
+
+## Cause
+
+The package registry's address is plain http to another machine, and your settings hold credentials for it, which are sent only over https or to a registry on this machine. It was not asked.
+
+`nextly plugins add` and `nextly plugins update` read a plugin from the package registry your settings name: `registry` or a scope's own registry (`@acme:registry`) in `.npmrc`, or `npm_config_registry` in the environment. A registry's credentials (`_authToken`, `_auth`, or `username` with `_password`) are sent to it only over https, so they never travel unencrypted. A registry at an `http` address for which the settings hold credentials is refused before anything is sent, and nothing is installed or changed.
+
+The one exception is a registry running on this machine: `http://localhost`, `http://127.0.0.1` or `http://[::1]`, with any port. The host must be spelled exactly so. A registry at an `http` address for which the settings hold no credentials is read.
+
+Nextly's own plugins, named by their short names, are refused in the same way, since the package manager would install them from the same registry.
+
+## Fix
+
+- Give the registry's address with `https://` where it is set, then run the command again. If the registry answers only over http, put it behind a server that answers over https.
+- If the registry needs no credentials, take the lines that hold them (`//npm.example.com/:_authToken=...`) out of your `.npmrc`, in the project and in your home folder.
+
+## Example
+
+```text
+✗ "@acme/seo" was not read from the package registry, whose address is not https.
+  Why:  Your settings hold credentials for http://npm.acme.example/, and they are sent only over https, or over http to a registry on this machine (localhost, 127.0.0.1 or [::1]). The registry was not asked, and nothing was installed or changed.
+  Next: Give the registry's address with `https://` where it is set (`.npmrc`, or `npm_config_registry` in the environment), or, if the registry needs no credentials, take its credentials out of those settings. Then run the command again.
+  Docs: https://nextlyhq.com/docs/cli/errors/plugin-registry-not-https  (PLUGIN_REGISTRY_NOT_HTTPS)
+```
