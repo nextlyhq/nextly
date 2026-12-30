@@ -9,10 +9,31 @@
  * entry it was sent with. Nobody changed any of these, so where the digest differs, both sides are
  * read as the write stores them, by the definitions, and compared.
  *
- * Only what the write itself does to a value is left out, and only where the definitions say the
- * value is one it does that to. A field group held inside a group or a repeater is stored as it was
- * sent, the words of an entry linked in it among them, so it is compared whole; and so is a JSON
- * value, whatever it looks like.
+ * Two values written differently are the same here only where a write or a read makes them one, and
+ * only where the definitions say the value is one it does that to. These are all of them:
+ * - Null and a key left out, on a row: a version holds a field never set either way, and a field
+ *   group's row is written whole.
+ * - Null, a key left out and `""`, for a text, everywhere: a text is kept per language, and a blank
+ *   one is read as no translation (`isBlank`).
+ * - Null and `[]`, for the rows of a repeatable field group and an entry's many-to-many links: they
+ *   are rows of another table, of which none is read as an empty list.
+ * - Null and `""`, for a date's column, which has no empty text.
+ * - A date's spellings, by its instant, and its fraction as the database in use keeps it
+ *   (`INSTANT_KEPT`).
+ * - A decimal's spellings, by its number: its column keeps the number, and so does JSON.
+ * - A link by its id or by its entry, with its collection where it may name several, and a single
+ *   link's list by its first: the write keeps the reference (`normalizeRelationshipFields`).
+ * - A field group's one instance of several kinds, by itself or in a list, everywhere: it is read
+ *   alike; and null and `[]` for it on a row, where none is read as an empty list.
+ * - A row's id, where the approved row had none: its write gives it one.
+ * - What the definitions don't name on a field group's row: its write drops it, and its table adds
+ *   the timestamps.
+ * - The order of an object's keys, which JSON doesn't keep.
+ *
+ * Whatever has no such reason is a change: null and `[]` for a list kept in a column, null and a key
+ * left out in JSON, null and 0 or false. A field group held inside a group or a repeater is stored
+ * as it was sent, the words of an entry linked in it among them, so of all these only the blank
+ * text, the instance's list and the row's id hold there; and a JSON value is compared as it is.
  *
  * @module domains/workflows/approved-content
  */
@@ -28,6 +49,9 @@ import { fieldGroupOfInstance } from "../field-groups/field-group-instances";
 import { holdsOneOfSeveral, instanceHeld } from "../field-groups/one-instance";
 import { isFieldGroupFieldType } from "../field-groups/storage/field-group-field-type";
 import { currentFieldGroupTypeKey } from "../field-groups/storage/field-group-type-key";
+import { isBlank } from "../i18n/blank-value";
+import { isFieldLocalized } from "../i18n/classify-fields";
+import { usesJunctionTable } from "../schema/field-rules";
 import type { VersionsDbApi } from "../versions/db-api";
 import type { ComponentSchemas } from "../versions/restore-snapshot";
 import { resolveComponentSchemas } from "../versions/restore-version";
@@ -46,11 +70,17 @@ import { withSharedValuesOf } from "./shared-values";
 type Values = Record<string, unknown>;
 
 /**
- * Where a value is kept, which decides what its write does to it. In a `column` of a table's row,
- * the document's or a field group's own. As `json`, in a group or a repeater such a row holds. Or
- * `inline`, in a field group held in one of those, which is stored as it was sent.
+ * Where a value is kept, which decides what its write does to it. In a column of a table's row, a
+ * collection entry's (`entry`), whose many-to-many links are rows of a table of their own, or
+ * another's (`column`), a Single's or a field group's. As `json`, in a group or a repeater such a
+ * row holds. Or `inline`, in a field group held in one of those, which is stored as it was sent.
  */
-type Place = "column" | "json" | "inline";
+type Place = "entry" | "column" | "json" | "inline";
+
+/** Whether a value is kept in a column of its own. */
+function inColumn(place: Place): boolean {
+  return place === "entry" || place === "column";
+}
 
 /** One reading of a document: the field groups its fields reach, and each row found on the way. */
 interface Reading {
@@ -73,6 +103,9 @@ function isValues(value: unknown): value is Values {
   );
 }
 
+const isEmptyList = (value: unknown) =>
+  Array.isArray(value) && value.length === 0;
+
 /** `value`, or each item of a list, through `read`. */
 function eachOf(value: unknown, read: (item: unknown) => unknown): unknown {
   return Array.isArray(value) ? value.map(read) : read(value);
@@ -85,13 +118,30 @@ function innerFieldsOf(field: FieldConfig): readonly FieldConfig[] | undefined {
   return Array.isArray(fields) ? (fields as FieldConfig[]) : undefined;
 }
 
-/** Whether a field holds a list, which a row holding none reads as an empty one. */
-function holdsList(field: FieldConfig): boolean {
-  const { repeatable, hasMany } = field as {
-    repeatable?: unknown;
-    hasMany?: unknown;
-  };
-  return repeatable === true || hasMany === true;
+/**
+ * Whether what a field holds is kept as rows of another table, of which none is read as an empty
+ * list: a repeatable field group's, and an entry's many-to-many links.
+ */
+function holdsRows(field: FieldConfig, place: Place): boolean {
+  if (isFieldGroupFieldType(field.type)) {
+    return (
+      inColumn(place) && (field as { repeatable?: unknown }).repeatable === true
+    );
+  }
+  return place === "entry" && usesJunctionTable(field);
+}
+
+/**
+ * Whether a field holds a text kept per language, which is read as none where it is blank: null,
+ * left out or empty (`isBlank`).
+ */
+function holdsText(field: FieldConfig): boolean {
+  return isFieldLocalized(field, true);
+}
+
+/** Whether a field's own column holds an instant, which has no form for an empty text. */
+function holdsDate(field: FieldConfig, place: Place): boolean {
+  return inColumn(place) && storageTypeToken(field) === "date";
 }
 
 /** A link by the reference its write keeps of it (`normalizeRelationshipFields`). */
@@ -133,9 +183,7 @@ function plainAsStored(
     return linkAsStored(field, value);
   }
   if (isDecimalField(field)) return decimalByValue(value);
-  return place === "column" && storageTypeToken(field) === "date"
-    ? dateAsStored(value, dialect)
-    : value;
+  return holdsDate(field, place) ? dateAsStored(value, dialect) : value;
 }
 
 /** One instance of a field group, as its own row or its container keeps it. */
@@ -153,20 +201,19 @@ function instanceAsStored(
   const own = fieldsOfRow(group.fields);
   // A row of the field group's table keeps its declared fields, one left out as none, beside its
   // id and its kind: what else a read gives of it, its timestamps among them, is the table's.
-  const row =
-    place === "column"
-      ? {
-          ...Object.fromEntries(
-            own.map(each => [each.name, value[String(each.name)] ?? null])
-          ),
-          id: value.id,
-          [currentFieldGroupTypeKey]: slug,
-        }
-      : value;
+  const row = inColumn(place)
+    ? {
+        ...Object.fromEntries(
+          own.map(each => [each.name, value[String(each.name)] ?? null])
+        ),
+        id: value.id,
+        [currentFieldGroupTypeKey]: slug,
+      }
+    : value;
   const stored = rowAsStored(
     row,
     own,
-    place === "column" ? "column" : "inline",
+    inColumn(place) ? "column" : "inline",
     reading
   );
   reading.rows.add(stored);
@@ -199,12 +246,19 @@ function valueAsStored(
   place: Place,
   reading: Reading
 ): unknown {
+  if (isBlank(value) && (holdsText(field) || holdsDate(field, place))) {
+    return null;
+  }
   if (value === null || value === undefined) {
-    return place === "column" && holdsList(field) ? [] : value;
+    return holdsRows(field, place) ? [] : value;
   }
   if (isFieldGroupFieldType(field.type)) {
-    const held = holdsOneOfSeveral(field) ? instanceHeld(value) : value;
-    return eachOf(held, each => instanceAsStored(field, each, place, reading));
+    // In JSON a list with none stays one, and is read as one.
+    const itself =
+      holdsOneOfSeveral(field) && (inColumn(place) || !isEmptyList(value));
+    return eachOf(itself ? instanceHeld(value) : value, each =>
+      instanceAsStored(field, each, place, reading)
+    );
   }
   const inner = innerFieldsOf(field);
   return inner === undefined
@@ -212,7 +266,7 @@ function valueAsStored(
     : containerAsStored(field, inner, value, place, reading);
 }
 
-/** A copy of `row` with each value of `fields` it names as its write stores it. */
+/** A copy of `row` with each value of `fields` as its write stores it: those it names, and its texts. */
 function rowAsStored(
   row: Values,
   fields: readonly FieldConfig[],
@@ -222,7 +276,7 @@ function rowAsStored(
   const stored = { ...row };
   for (const field of fields) {
     const name = String(field.name);
-    if (!Object.hasOwn(stored, name)) continue;
+    if (!Object.hasOwn(stored, name) && !holdsText(field)) continue;
     stored[name] = valueAsStored(field, stored[name], place, reading);
   }
   return stored;
@@ -330,13 +384,14 @@ export async function holdsApprovedContent(
     rows: new WeakSet(),
   };
   const fields = fieldsOfRow(table.fields);
+  const own = document.scopeKind === "collection" ? "entry" : "column";
   const left = new Set([...keysLeftOut(entity), ...exempt]);
   // As the digest reads them: without the framework's keys and the exempt fields, and a top-level
   // field holding nothing like one that is absent.
   const contentOf = (held: unknown): Values =>
     Object.fromEntries(
       Object.entries(
-        rowAsStored(snapshotRecord(held), fields, "column", reading)
+        rowAsStored(snapshotRecord(held), fields, own, reading)
       ).filter(
         ([key, value]) =>
           !left.has(key) && value !== null && value !== undefined

@@ -52,13 +52,13 @@ import { VersionsRepository } from "../../versions/versions-repository";
 import type * as ApprovedContent from "../approved-content";
 import { documentTableOn } from "../part-versions";
 import { reviewWorkflow } from "../preset";
-import { reviewStateOf } from "../review-api";
 import type * as ReviewStates from "../review-state-repository";
 import {
   readDocumentReviewStates,
   readReviewState,
 } from "../review-state-repository";
-import { takeWorkflowStep } from "../steps";
+
+import { submitAndApprove } from "./helpers/submit-and-approve";
 
 type States = Awaited<ReturnType<typeof ReviewStates.readDocumentReviewStates>>;
 
@@ -320,25 +320,7 @@ describeEachDialect("a save before the publish has its lock", dialect => {
       size: 2,
       ...(inGroups ? { card: { words: "approved", price: 7.25 } } : {}),
     });
-    const caller = { kind: "user", userId: "editor" } as const;
-    const { document } = page;
-    for (const step of ["submit", "approve"]) {
-      for (const part of [null, "en"]) {
-        const state = await reviewStateOf(t.adapter as never, document, caller);
-        const { revision, version } = state.parts.find(p => p.part === part)!;
-        await takeWorkflowStep(
-          t.adapter as never,
-          {
-            document,
-            step,
-            parts: [part],
-            seen: [{ part, revision, version }],
-            comment: "Read",
-            caller,
-          } as never
-        );
-      }
-    }
+    await submitAndApprove(t, page.document, [null, "en"]);
     return page;
   }
 

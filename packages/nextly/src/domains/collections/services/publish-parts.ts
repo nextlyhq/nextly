@@ -25,6 +25,7 @@ import type { RequestActor } from "../../../auth/request-actor";
 import { errorEnvelopeFields } from "../../../errors/from-service-envelope";
 import { NextlyError } from "../../../errors/nextly-error";
 import type { ValidationPublicData } from "../../../errors/public-data";
+import { configuredLocale } from "../../i18n/resolve-locale";
 import {
   describedFrom,
   type DescribedFrom,
@@ -652,6 +653,20 @@ function describedFromOf(
   return { ...from, waiting: { goesLive, stays } };
 }
 
+/**
+ * The language a document without translations is published in: the default one, or the one
+ * `requested` names, by the code the site configures it under (`configuredLocale`), as its own
+ * Publish takes it. A code that names none is given back as it came, to be refused by its name.
+ */
+function savedLanguage(
+  requested: string | undefined,
+  state: PartsState
+): string {
+  if (requested === undefined) return state.defaultLocale;
+  const locales = state.configured.map(code => ({ code }));
+  return configuredLocale({ locales }, requested) ?? requested;
+}
+
 /** The chosen parts taken down, or what taking them down would do. */
 async function unpublishParts(
   judged: Judged,
@@ -777,7 +792,7 @@ export async function publishParts(
   const whole = !everyLanguage && !state.translated && asked.length === 0;
   const savedIn =
     whole && request.direction === "publish"
-      ? (request.locale ?? state.defaultLocale)
+      ? savedLanguage(request.locale, state)
       : undefined;
   const judged: Judged = {
     id,

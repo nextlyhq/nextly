@@ -42,7 +42,7 @@ vi.hoisted(() => {
 });
 perLanguageStorageSuite();
 
-const LANGUAGES = ["en", "es", "fr"];
+const LANGUAGES = ["en", "es", "fr", "pt-BR"];
 const KINDS = ["entry", "Single"] as const;
 type Kind = (typeof KINDS)[number];
 type Way = "menu" | "Publish";
@@ -60,6 +60,7 @@ const ENGLISH: Save = [
   { ...words("new", 2), local: { words: "new", amount: 2 } },
 ];
 const FRENCH: Save = ["fr", { local: { words: "nouveau" } }];
+const PORTUGUESE: Save = ["pt-BR", { local: { words: "novo" } }];
 const MISSING = "missing";
 
 interface Setup {
@@ -511,6 +512,21 @@ describeEachDialect("the publish menu, without translations", dialect => {
       }
     );
 
+    it("takes a language by its older spelling, as Publish does for one release", async () => {
+      const setup = { saves: [ENGLISH, PORTUGUESE], page: "pt_BR" };
+      const doc = await made(kind, setup);
+
+      const { item } = (await doc.describeIt()).json as { item: Doc };
+      const { menu, publish } = await bothWays(kind, setup);
+
+      expect(item?.waiting).toEqual({ goesLive: true, stays: ["en"] });
+      expect(item?._rev).toBe(await doc.version());
+      expect(menu.status).toBe(200);
+      expect(menu).toEqual(publish);
+      expect(menu.live["pt-BR"]!.local).toMatchObject({ words: "novo" });
+      expect(menu.waiting).toEqual(["en"]);
+    });
+
     it("refuses a language the site doesn't have, and still a choice of languages", async () => {
       const doc = await made(kind, { saves: [ENGLISH] });
 
@@ -542,9 +558,11 @@ describeEachDialect("the publish menu, without translations", dialect => {
 
   it.each([
     ["the language it names", { locale: "fr" }, "fr"],
+    ["one by its older spelling", { locale: "pt_BR" }, "pt-BR"],
     ["the default language", {}, "en"],
   ])("is published by code in %s", async (_name, language, published) => {
-    const doc = await made("entry", { saves: [ENGLISH, FRENCH] });
+    const saves = [ENGLISH, FRENCH, PORTUGUESE];
+    const doc = await made("entry", { saves });
 
     await doc.site.nextly.publish({
       collection: doc.slug,
@@ -556,7 +574,9 @@ describeEachDialect("the publish menu, without translations", dialect => {
     });
 
     const { waiting } = await doc.outcome();
-    expect(waiting).toEqual([published === "fr" ? "en" : "fr"]);
+    expect(waiting).toEqual(
+      ["en", "fr", "pt-BR"].filter(locale => locale !== published)
+    );
   });
 });
 

@@ -39,8 +39,8 @@ import {
   type Doc,
 } from "../../field-groups/__tests__/helpers/document-requests";
 import { reviewWorkflow } from "../preset";
-import { reviewStateOf } from "../review-api";
-import { takeWorkflowStep } from "../steps";
+
+import { submitAndApprove } from "./helpers/submit-and-approve";
 
 vi.hoisted(() => {
   process.env.NEXTLY_SECRET ??=
@@ -456,25 +456,8 @@ describeEachDialect("an approved change", dialect => {
       scopeSlug,
       entryId: String(live.id),
     } as const;
-    const caller = { kind: "user", userId: "editor" } as const;
     const parts = isTranslated(kind) ? [null, "en"] : [null];
-    for (const step of ["submit", "approve"]) {
-      for (const part of parts) {
-        const state = await reviewStateOf(t.adapter as never, document, caller);
-        const { revision, version } = state.parts.find(p => p.part === part)!;
-        await takeWorkflowStep(
-          t.adapter as never,
-          {
-            document,
-            step,
-            parts: [part],
-            seen: [{ part, revision, version }],
-            comment: "Read",
-            caller,
-          } as never
-        );
-      }
-    }
+    await submitAndApprove(t, document, parts);
     nextSecond();
     const saveInSpanish = (body: Doc) => api.ok(api.save(path, "es", body));
     return { live, read, patch, saveInSpanish };
