@@ -390,7 +390,15 @@ function rawClone(value: unknown): unknown {
   if (!isValues(value)) return asStored(value);
   const out: Values = {};
   for (const [key, child] of Object.entries(value)) {
-    out[key] = rawClone(child);
+    // Defined, not assigned: an own key named `__proto__` stays a key the row
+    // holds, as the write's comparison reads it, rather than setting the
+    // copy's prototype and leaving the key out.
+    Object.defineProperty(out, key, {
+      value: rawClone(child),
+      enumerable: true,
+      writable: true,
+      configurable: true,
+    });
   }
   return out;
 }

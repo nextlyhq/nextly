@@ -141,6 +141,31 @@ describe("what a write drops", () => {
       )
     ).toEqual(["sections[0].body"]);
   });
+
+  it("compares a row with no id by every key it was sent with, one named `__proto__` included", () => {
+    const withMeta = [
+      {
+        name: "sections",
+        type: "repeater",
+        fields: [body, { name: "metadata", type: "json" }],
+      },
+    ];
+    const stored = new Map([
+      ["sections", held([{ body: "locked", metadata: {} }])],
+    ]);
+    // Parsed from JSON text, the key is the object's own, not its prototype:
+    // the row differs from the stored one, which its write replaces.
+    const metadata = JSON.parse('{"__proto__":{"marker":true}}') as unknown;
+    expect(Object.keys(metadata as object)).toEqual(["__proto__"]);
+    const dropped = droppedFields(
+      { sections: [{ body: "locked", metadata }] },
+      withMeta,
+      stored
+    );
+    expect(dropped.map(d => [d.path, d.dropped])).toEqual([
+      ["sections[0].body", { readable: true, stored: "locked" }],
+    ]);
+  });
 });
 
 describe("what a write drops, as its write pairs rows", () => {
