@@ -1,0 +1,51 @@
+---
+title: VS Code with GitHub Copilot
+description: Connect GitHub Copilot in VS Code to your Nextly project on your own computer, and to your live site with an API key.
+---
+
+These steps are for chats with **Copilot** selected as the session's target. They don't use `.vscode/mcp.json`, which belongs to an older kind of chat.
+
+## Your project, on your computer
+
+VS Code reads the `.mcp.json` in your project's folder, the same file Claude Code uses.
+
+1. In your project's folder, run:
+
+   ```bash
+   npx --no nextly agents setup --tools claude-code --no-rules
+   ```
+
+   It adds the package and writes `.mcp.json`. `--no-rules` leaves out Claude Code's own permission rules.
+
+2. In VS Code, open the Command Palette and run **Chat: Open Customizations**. Select **MCP Servers**: `nextly` is in the list.
+3. Ask in the chat:
+
+   > Use nextly to list the newest posts.
+
+Open the tool call in the answer to see that it used `nextly`.
+
+## Your live site
+
+1. [Make a key](/docs/plugins/mcp/connection-keys) and set it as `NEXTLY_API_KEY` where VS Code can read it. [Set it in a terminal](/docs/plugins/mcp/connection-keys#keep-the-key-out-of-files) close VS Code, and start it from that terminal with `code .`.
+2. Open `~/.copilot/mcp-config.json`, the `.copilot` folder in your home folder, or make the file. Add your site:
+
+   ```json
+   {
+     "mcpServers": {
+       "my-site": {
+         "type": "http",
+         "url": "https://cms.example.com/admin/api/mcp",
+         "headers": { "Authorization": "Bearer ${NEXTLY_API_KEY}" },
+         "tools": ["*"]
+       }
+     }
+   }
+   ```
+
+3. Run **Chat: Open Customizations** and select **MCP Servers**: `my-site` is in the list.
+
+The Copilot command line on the same computer uses this file too.
+
+## If it doesn't connect
+
+In **MCP Servers**, open the server's **...** menu, stop it and start it again. Then look up the status it shows in [Troubleshooting](/docs/plugins/mcp/troubleshooting). A `401` most often means that VS Code can't read `NEXTLY_API_KEY`.

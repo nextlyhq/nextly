@@ -426,6 +426,7 @@ import {
 import { languagesHoldingWorkingDrafts } from "../../versions/held-working-drafts";
 import { leftOverAnswered } from "../../versions/left-over-refusal";
 import { leftOverText } from "../../versions/left-over-text";
+import { captureLiveVersion } from "../../versions/live-version";
 import { recordOverwriteIfAsked } from "../../versions/overwrite-record";
 import {
   combinedDraft,
@@ -476,6 +477,7 @@ import {
   sameSharedValue,
   wholeWritableFields,
 } from "../../versions/shared-publish-base";
+import { shownByDueRelease } from "../../versions/shown-by-due-release";
 import {
   assertVersionNamesEvery,
   certainlyStale,
@@ -500,7 +502,6 @@ import {
   versionCheckFor,
   versionOfRevision,
 } from "../../versions/stale-version";
-import { shownByDueRelease } from "../../versions/stays-draft";
 import {
   resolveComponentFieldMap,
   tagComponentTypes,
@@ -1765,6 +1766,68 @@ export class SingleMutationService extends BaseService {
       locale
     );
     return pending ? { ref, locale, pending } : null;
+  }
+
+  /**
+   * A Single as it is stored, in the parts a version records: its main row
+   * with one language's translations and status over it, in read shape, without
+   * password values and server-only columns, and its components, tagged with
+   * their types as every snapshot is.
+   */
+  private async storedVersionParts(
+    tx: TransactionContext,
+    singleMeta: DynamicSingleRecord,
+    stored: {
+      row: Record<string, unknown>;
+      companion: CompanionSchema | null;
+      /** The language's stored translations, by column. */
+      translations: Record<string, unknown>;
+      /** The status the Single has in the language; left as the row's when absent. */
+      status?: string;
+      components: Record<string, unknown>;
+      componentFields: (slug: string) => FieldConfig[] | undefined;
+    }
+  ): Promise<{
+    parentRow: Record<string, unknown>;
+    components: Record<string, unknown>;
+  }> {
+    const fields = singleMeta.fields;
+    const row = convertTimestampsToCamelCase({ ...stored.row });
+    for (const f of stored.companion?.localizedFields ?? []) {
+      if (Object.hasOwn(stored.translations, f.column)) {
+        row[f.name] = stored.translations[f.column];
+      }
+    }
+    if ("status" in stored) row.status = stored.status;
+    stripPasswordFieldValues(
+      row,
+      fields,
+      await passwordReachOf(fields, this.fieldGroupDataService, tx.getDrizzle())
+    );
+    stripServerOnlyColumns(row, singleMeta.tableName);
+    for (const field of fields) {
+      if (!("name" in field) || !field.name) continue;
+      const value = row[field.name];
+      if (shouldTreatAsJson(field) && typeof value === "string") {
+        try {
+          row[field.name] = JSON.parse(value);
+        } catch {
+          // Not valid JSON: the raw string is kept.
+        }
+      }
+    }
+    return {
+      parentRow: tagNestedComponentTypes(
+        row,
+        fields,
+        stored.componentFields
+      ) as Record<string, unknown>,
+      components: tagComponentTypes(
+        stored.components,
+        fields,
+        stored.componentFields
+      ),
+    };
   }
 
   /**
@@ -5497,17 +5560,12 @@ export class SingleMutationService extends BaseService {
           lockedDocumentId = existingDoc.id;
           // The main row's version, read under the lock as it is now: a save
           // committed since the caller read leaves it out of date. Kept for an
-          // overwrite, whose history names whom it replaced from this read. Its
-          // languages, and the version an overwrite is compared with below, are
-          // read as committed now too (`lockingReads`): at REPEATABLE READ a
-          // plain read answers from the transaction's first snapshot, where a
-          // save committed since is not yet made.
-          const current = lockingReads(tx, this.adapter.dialect);
+          // overwrite, whose history names whom it replaced from this read.
           // The row this save inserted is the first document it may make.
           const judgedBy: VersionCheck =
             onlyFirst && insertedHere ? { kind: "unjudged" } : versionCheck;
           const mainBefore = await refuseIfMainMoved(
-            current,
+            tx,
             this.adapter.dialect,
             judgedBy,
             {
@@ -5534,7 +5592,7 @@ export class SingleMutationService extends BaseService {
               // here where `_rev` named none for the read above.
               overwriteLanguages === judgedLanguages
                 ? mainBefore
-                : await readDocumentRevision(current, {
+                : await readDocumentRevision(tx, {
                     dialect: this.adapter.dialect,
                     table: singleMeta.tableName,
                     id: existingDoc.id,
@@ -7612,6 +7670,27 @@ export class SingleMutationService extends BaseService {
             // them. A later save builds on the draft, which already has them.
             const componentResolver = (componentSlug: string) =>
               singleComponentSchemas?.get(componentSlug)?.fields;
+            const liveComponents = () =>
+              readComponentSubtrees({
+                fieldGroupDataService: this.fieldGroupDataService,
+                tx,
+                // The draft's own key: the Single's id, read before this
+                // closure, where it is known to exist.
+                entryId: draftRef.entryId,
+                parentTable: singleMeta.tableName,
+                fieldConfigs,
+                locale: options.locale,
+                reason: "working-draft-single-component-read",
+                logContext: { slug },
+                onReadFailure: err =>
+                  this.logger.error(
+                    "Working draft: failed to read single components; failing the save instead of holding an incomplete draft",
+                    {
+                      slug,
+                      error: err instanceof Error ? err.message : String(err),
+                    }
+                  ),
+              });
             // The live document a held save builds on, with the language's
             // stored translations and its components read in.
             const liveDocument = async (): Promise<
@@ -7636,26 +7715,7 @@ export class SingleMutationService extends BaseService {
                   )
                 : {}),
               ...tagComponentTypes(
-                await readComponentSubtrees({
-                  fieldGroupDataService: this.fieldGroupDataService,
-                  tx,
-                  // The draft's own key: the Single's id, read before this
-                  // closure, where it is known to exist.
-                  entryId: draftRef.entryId,
-                  parentTable: singleMeta.tableName,
-                  fieldConfigs,
-                  locale: options.locale,
-                  reason: "working-draft-single-component-read",
-                  logContext: { slug },
-                  onReadFailure: err =>
-                    this.logger.error(
-                      "Working draft: failed to read single components; failing the save instead of holding an incomplete draft",
-                      {
-                        slug,
-                        error: err instanceof Error ? err.message : String(err),
-                      }
-                    ),
-                }),
+                await liveComponents(),
                 fieldConfigs,
                 componentResolver
               ),
@@ -8084,6 +8144,22 @@ export class SingleMutationService extends BaseService {
                 shared,
                 live,
                 views,
+                // A Single no kept version holds is recorded as it is live,
+                // whole, before the change that begins over it.
+                recordLive: async () =>
+                  captureLiveVersion(tx, this.versionCapture, {
+                    ref: draftRef,
+                    locale: singleDraftLocale ?? null,
+                    contentStatus: previousLocaleStatus,
+                    parts: await this.storedVersionParts(tx, singleMeta, {
+                      row: preRow as Record<string, unknown>,
+                      companion,
+                      translations: previousCompanionValues,
+                      status: previousLocaleStatus,
+                      components: await liveComponents(),
+                      componentFields: componentResolver,
+                    }),
+                  }),
               });
             }
             // The keys this save set, and which part each belongs to, read
@@ -8372,52 +8448,6 @@ export class SingleMutationService extends BaseService {
             // its prior translations, and the components read before the save,
             // tagged like every other snapshot.
             if (options.sourceVersionNo != null && preRestoreComponents) {
-              const prevParentRow = convertTimestampsToCamelCase({
-                ...(preRow as Record<string, unknown>),
-              });
-              if (companion) {
-                for (const f of companion.localizedFields) {
-                  if (
-                    Object.prototype.hasOwnProperty.call(
-                      previousCompanionValues,
-                      f.column
-                    )
-                  ) {
-                    prevParentRow[f.name] = previousCompanionValues[f.column];
-                  }
-                }
-              }
-              // Match the snapshot's own `status` field to the version's
-              // recorded status: for a per-locale write that status lives on
-              // the companion `_status`, so the pre-write main-row status left
-              // here would otherwise disagree with `contentStatus` below and
-              // undoing this restore would publish content that was draft (or
-              // the reverse). A no-op for a default-locale/non-localized write,
-              // where `previousLocaleStatus` is already the main-row status.
-              if (singleHasStatus) {
-                prevParentRow.status = previousLocaleStatus;
-              }
-              stripPasswordFieldValues(
-                prevParentRow,
-                fieldConfigs,
-                await passwordReachOf(
-                  fieldConfigs,
-                  this.fieldGroupDataService,
-                  tx.getDrizzle()
-                )
-              );
-              stripServerOnlyColumns(prevParentRow, singleMeta.tableName);
-              for (const field of fieldConfigs) {
-                if (!("name" in field) || !field.name) continue;
-                const v = prevParentRow[field.name];
-                if (shouldTreatAsJson(field) && typeof v === "string") {
-                  try {
-                    prevParentRow[field.name] = JSON.parse(v);
-                  } catch {
-                    // Not valid JSON — keep the raw string.
-                  }
-                }
-              }
               await captureInTx(tx, this.versionCapture, {
                 // An update: a save that changes nothing records nothing.
                 onlyIfChanged: true,
@@ -8428,18 +8458,22 @@ export class SingleMutationService extends BaseService {
                   entryId: existingDoc.id,
                 },
                 contentStatus: previousLocaleStatus,
-                parts: {
-                  parentRow: tagNestedComponentTypes(
-                    prevParentRow,
-                    fieldConfigs,
-                    snapshotComponentResolver
-                  ) as Record<string, unknown>,
-                  components: tagComponentTypes(
-                    preRestoreComponents,
-                    fieldConfigs,
-                    snapshotComponentResolver
-                  ),
-                },
+                parts: await this.storedVersionParts(tx, singleMeta, {
+                  row: preRow as Record<string, unknown>,
+                  companion,
+                  translations: previousCompanionValues,
+                  // Match the snapshot's own `status` field to the version's
+                  // recorded status: for a per-locale write that status lives
+                  // on the companion `_status`, so the pre-write main-row
+                  // status would otherwise disagree with `contentStatus` and
+                  // undoing this restore would publish content that was draft
+                  // (or the reverse). A no-op for a default-locale or
+                  // non-localized write, where `previousLocaleStatus` is
+                  // already the main-row status.
+                  ...(singleHasStatus ? { status: previousLocaleStatus } : {}),
+                  components: preRestoreComponents,
+                  componentFields: snapshotComponentResolver,
+                }),
                 createdBy: options.user?.id ?? null,
                 // Labelled with a locale only when the prior state actually
                 // held locale-specific values — see the post-write capture.

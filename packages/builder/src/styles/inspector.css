@@ -126,6 +126,15 @@
 }
 
 /*
+ * The icon inside reads the tile's foreground, past the muted colour icons
+ * keep elsewhere (Layers, the Add panel): on a strong accent, a site's amber
+ * in dark mode, the muted colour all but disappears.
+ */
+.nx-block-card__icon .nx-block-icon {
+  color: inherit;
+}
+
+/*
  * A placement's mark in the component colour, as Layers draws a placement, so
  * the card reads as a component's before its description is.
  */
@@ -375,10 +384,15 @@
   cursor: pointer;
 }
 
+/*
+ * On the accent surface, the accent's own foreground: the link's blue on a
+ * site's amber accent in dark mode is light blue on amber, unreadable.
+ */
 .nx-applied-style__change:hover,
 .nx-applied-style__change:focus-visible,
 .nx-applied-style__change[data-state="open"] {
   background: var(--nx-accent);
+  color: var(--nx-accent-foreground);
 }
 
 /*

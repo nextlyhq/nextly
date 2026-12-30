@@ -147,6 +147,31 @@ message hidden, with an id the route's answer names in the address's fragment
 the one named. A browser without `:has()` shows the sent message above the fields rather than in
 their place.
 
+### While a form is being sent
+
+With JavaScript on, a form that posts to its own page is sent once at a time. From the press
+on its button until the answer, and after an accepted send until the page **Go to a page**
+names has loaded, another press sends nothing. A form that comes back refused, closed or
+failing is sent again by the first press.
+
+The visitor sees it: the button fades in and out for as long as the form is being sent, or
+stays faded where the visitor asked for less motion. The form is marked `aria-busy="true"`,
+and its button `aria-disabled="true"`, which a screen reader can say; the button keeps its
+focus. To give it a look of your own, style the button of a form with that mark:
+
+```css
+form[aria-busy="true"] > button[type="submit"] {
+  animation: none;
+  opacity: 0.5;
+  cursor: progress;
+}
+```
+
+The Forms plugin's spam check marks the form in the same way while a send waits for the check.
+
+A plain post is not held back: without JavaScript, from a form with a file field, or on a page
+drawn outside the page builder's routes, the browser shows that the page is loading.
+
 ### Tracking a sent form
 
 Once a send is accepted, the form sends a DOM event, `nextly:form-sent`, on its `<form>`

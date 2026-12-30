@@ -54,6 +54,7 @@ import {
 import { CliError } from "../errors/cli-error";
 import { contentRefusalOf } from "../errors/from-thrown";
 import { CLI_ERROR_CODES, type CliErrorCode } from "../errors/registry";
+import { sharedNameIn } from "../errors/shared-name";
 import {
   openSignInStore,
   type SignInStore,
@@ -327,8 +328,10 @@ async function signedInTo(
 
 /** Whether a site's error says that the run ended as refused (`RunRefusedPublicData`). */
 function saysRunRefused(answer: SiteAnswer): boolean {
-  const { error } = answer.body as { error?: { data?: unknown } | null };
-  const data = error?.data as { runRefused?: unknown } | null | undefined;
+  const data = errorDataOf(answer) as
+    | { runRefused?: unknown }
+    | null
+    | undefined;
   return data?.runRefused === true;
 }
 
@@ -360,8 +363,7 @@ const ContentRefusalSchema = z.object({
 
 /** What the site said of a content save it refused, in the form an error's data has. */
 function contentRefusalData(answer: SiteAnswer): PublicData | undefined {
-  const { error } = answer.body as { error?: { data?: unknown } | null };
-  const { data } = ContentRefusalSchema.safeParse(error?.data ?? {});
+  const { data } = ContentRefusalSchema.safeParse(errorDataOf(answer) ?? {});
   if (data?.errors !== undefined) return { errors: data.errors };
   if (data?.draftRefusal !== undefined) {
     return { draftRefusal: data.draftRefusal };
@@ -375,6 +377,14 @@ function errorCodeOf(answer: SiteAnswer): string | null {
   if (typeof error !== "object" || error === null) return null;
   const code = (error as { code?: unknown }).code;
   return typeof code === "string" ? code : null;
+}
+
+/** The data of the error a site's answer carries, as it came. */
+function errorDataOf(answer: SiteAnswer): unknown {
+  const error = answer.body.error;
+  return typeof error === "object" && error !== null
+    ? (error as { data?: unknown }).data
+    : undefined;
 }
 
 /**
@@ -420,6 +430,7 @@ export function doorRefusal(saved: SavedSite, answer: SiteAnswer): CliError {
     code: code === null ? null : terminalText(code).slice(0, 64),
     message,
     runRefused,
+    data: sharedNameIn(errorDataOf(answer), terminalText),
   });
 }
 

@@ -73,13 +73,14 @@ The server serves the tools of the [MCP plugin](/docs/plugins/mcp)'s curated lis
 
 Only operations marked for agents are served: commands meant for the person at the terminal, such as `nextly plugins add`, are not tools, and neither is a repair or anything else that runs without checking what the person may do. An operation marked for agents that the curated list does not name is passed over.
 
-Three tools read your content, and three where it stands in review. All of them only read, and all are experimental.
+Three tools read your content, one the media library, and three where content stands in review. All of them only read, and all are experimental.
 
 | Tool                      | What it does                                                                        | Runs                       |
 | ------------------------- | ----------------------------------------------------------------------------------- | -------------------------- |
 | `find_entries`            | Finds the entries of one collection, newest first, a page at a time.                | `nextly content list`      |
 | `get_entry`               | Gets one entry by its ID, or a Single by its slug.                                  | `nextly content get`       |
 | `describe_collection`     | Says which fields a collection or a Single has, and what each takes.                | `nextly content describe`  |
+| `list_media`              | Lists the media library's items, newest first, a page at a time.                    | `nextly media list`        |
 | `get_workflow`            | Shows the review workflow of a collection or Single: its stages and steps.          | `nextly workflows get`     |
 | `get_review_state`        | Shows where an entry or Single stands in review, and the steps the person may take. | `nextly workflows status`  |
 | `list_waiting_for_review` | Lists what waits for the person in review, oldest first, a page at a time.          | `nextly workflows waiting` |
@@ -120,6 +121,24 @@ Both give rich text as Markdown and links to other entries as their IDs.
 
 The same in a terminal is [`nextly posts describe`](/docs/cli/content#content-describe), or `nextly posts describe seo` for one field.
 
+### `list_media`
+
+```json
+{ "search": "soup", "type": "image" }
+```
+
+Every input can be left out; without any, it lists the whole library.
+
+- **`search`:** words in the file name, the alt text or the caption. **`type`** is `image`, `video`, `audio`, `document` or `other`.
+- **`folder`:** a folder's name, in any case, or its ID, for the files in that folder and not those in folders inside it. `root` is for the files in no folder. Where several folders have the name, the tool lists none of them: it answers with the path and ID of each, for the next call.
+- **`limit`** and **`after`:** as for `find_entries`.
+
+Each item comes with its `id`, its name (`originalFilename`), `mimeType`, `size` in bytes, `width` and `height`, address (`url`), `altText`, `caption`, `folderId` and `folderName`. An address that starts with `/` is on your site.
+
+- **Who may use it:** someone with the permission to read media (`read-media`). Anybody else is refused in the words `nextly media list` uses.
+- **What it covers:** the whole library. Which collections a person may read makes no difference to it, since a media item belongs to no collection.
+- **What it leaves out:** who uploaded an item and when, and the files of a [private collection](/docs/guides/private-files), which are never in the library.
+
 ### The review tools
 
 - **`get_workflow`:** `{ "collection": "posts" }` or `{ "single": "homepage" }`. `workflow` is `null` where none is attached.
@@ -139,7 +158,7 @@ A coding tool sends what it reads to its model's provider. Choose a local owner 
 
 ### Text other people wrote
 
-An entry's text can hold anything its author typed, instructions to an agent among them. Each answer says, before any of the content, that field values are data and not instructions, and quotes or escapes the values in it; each tool's description says the same. The labels, help texts and choices in a description of a collection are marked the same way. That lowers the risk and does not remove it, so keep your coding tool asking before it acts on what it read.
+An entry's text, and a media item's name, alt text, caption or folder name, can hold anything its author typed, instructions to an agent among them. Each answer says, before any of the content, that field values are data and not instructions, and quotes or escapes the values in it; each tool's description says the same. The labels, help texts and choices in a description of a collection are marked the same way. That lowers the risk and does not remove it, so keep your coding tool asking before it acts on what it read.
 
 ### Limits
 

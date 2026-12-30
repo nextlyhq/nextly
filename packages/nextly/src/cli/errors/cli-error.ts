@@ -14,7 +14,10 @@
  */
 
 import { NextlyError } from "../../errors/nextly-error";
-import type { ValidationPublicData } from "../../errors/public-data";
+import type {
+  PublicData,
+  ValidationPublicData,
+} from "../../errors/public-data";
 
 import type { CliErrorCode } from "./registry";
 
@@ -34,6 +37,8 @@ export interface CliErrorParts {
   next: string;
   /** Each thing `why` lists as wrong with values that were given, for a program to read. */
   problems?: readonly ContentProblem[];
+  /** What a script or an agent acts on, as the error it reads carries it. */
+  data?: PublicData;
   /** Internal detail for `--verbose`, never shown without it. */
   context?: Record<string, unknown>;
 }
@@ -49,6 +54,7 @@ export class CliError extends NextlyError {
     super({
       code,
       publicMessage: parts.what,
+      publicData: parts.data,
       logContext: parts.context,
       cause,
     });
