@@ -1414,6 +1414,7 @@ const WRITING_SETUPS: ReadonlySet<Row["setup"]> = new Set<Row["setup"]>([
   "service",
   "public",
   "closed",
+  "departed",
 ]);
 
 function writes(row: Row, door: Door): boolean {

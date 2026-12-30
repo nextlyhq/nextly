@@ -23,13 +23,20 @@ import {
   holdsPermission,
   isSuperAdmin,
   visitorActor,
+  type Actor,
   type VisitorActor,
 } from "./actor";
 import { superAdminRefusedOn } from "./closed-to-super-admin-refusal";
-import { declaresRule, type AccessTarget } from "./decide";
+import {
+  declaresRule,
+  targetRefusal,
+  type AccessTarget,
+  type JudgedTarget,
+} from "./decide";
 import { targetAsDeclared } from "./declared-rules";
 import { deviate } from "./deviations";
 import { decidedRead as decided, filteredRead } from "./read-decision";
+import { withDepartedPlugin } from "./removed-with-plugin";
 import {
   actorForPrincipal,
   actorForScope,
@@ -57,7 +64,7 @@ export interface RelatedRowCaller {
 
 /** Population's answer for a visitor. */
 async function visitorReads(
-  target: AccessTarget,
+  target: JudgedTarget,
   own: RelatedRowCaller["visitorWithoutService"]
 ): Promise<FilteredRead> {
   // A failed read of Public's grants withholds the row rather than failing
@@ -75,7 +82,7 @@ async function visitorReads(
 
 /** Population's answer for an API key. */
 async function keyReads(
-  target: AccessTarget,
+  target: JudgedTarget,
   scope: AuthenticatedScope,
   user: { id: string; roles?: string[] },
   rbac: RBACAccessControlService | undefined
@@ -99,7 +106,7 @@ async function keyReads(
 
 /** Population's answer for a signed-in user. */
 async function userReads(
-  target: AccessTarget,
+  target: JudgedTarget,
   userId: string,
   rbac: RBACAccessControlService | undefined
 ): Promise<FilteredRead> {
@@ -130,6 +137,25 @@ async function userReads(
 }
 
 /**
+ * The caller population judges, looked up only where `target`'s plugin left
+ * the configuration: whether the decision refuses them that target
+ * (`targetRefusal`). A visitor, and a read naming no user, are refused it.
+ */
+async function departedRefuses(
+  caller: RelatedRowCaller,
+  scope: AuthenticatedScope | undefined,
+  target: JudgedTarget
+): Promise<boolean> {
+  if (target.departedPlugin === null) return false;
+  let actor: Actor;
+  if (caller.principal) actor = actorForPrincipal(caller.principal);
+  else if (!caller.user) return true;
+  else if (scope) actor = actorForScope(scope, caller.user);
+  else actor = await actorForUserFailingClosed(caller.user.id);
+  return targetRefusal(actor, target) !== null;
+}
+
+/**
  * Which rows of `slug` population shows `caller`: every row, none, or those a
  * read rule's filter matches, with `rbac` the access-control service, or
  * `undefined` when none is registered.
@@ -141,11 +167,19 @@ export async function relatedRowReads(
 ): Promise<FilteredRead> {
   // What the service registers now; without one, the rules the app declared
   // stand in, which no answer kept without the service reads.
-  const undeclared: AccessTarget = { kind: "collection", slug };
+  const bare: AccessTarget = { kind: "collection", slug };
+  const undeclared = await withDepartedPlugin(bare);
+  const registered = rbac?.getRegisteredTarget(slug);
   const target = rbac
-    ? (rbac.getRegisteredTarget(slug) ?? undeclared)
+    ? registered
+      ? await withDepartedPlugin(registered)
+      : undeclared
     : targetAsDeclared(undeclared);
   const scope = caller.scope?.actorType === "apiKey" ? caller.scope : undefined;
+  // A departed plugin's collection is withheld from everyone but a
+  // super-admin, before every answer below, several of which pass a caller
+  // without asking the decision.
+  if (await departedRefuses(caller, scope, target)) return readOf(false);
   // A plugin's person is judged first, as the person, whatever user the read
   // also names; a user is judged by the roles their lookup finds, never by
   // role names handed in with them.

@@ -25,10 +25,19 @@ import type { ReadAccessCaller } from "../code-access";
 
 import { holdsPermission, isSuperAdmin, type Actor } from "./actor";
 import { superAdminRefusedOn } from "./closed-to-super-admin-refusal";
-import { declaresRule, type AccessTarget } from "./decide";
+import {
+  declaresRule,
+  targetRefusal,
+  type AccessTarget,
+  type JudgedTarget,
+} from "./decide";
 import { targetAsDeclared } from "./declared-rules";
 import { deviate } from "./deviations";
 import { decidedRead as decided, filteredRead } from "./read-decision";
+import {
+  withDepartedPlugin,
+  withDepartedPluginOfSlug,
+} from "./removed-with-plugin";
 import { actorForKey, actorForUserFailingClosed } from "./resolve-actor";
 import { readOf, type FilteredRead } from "./rule-answer";
 
@@ -56,7 +65,7 @@ async function keyReads(
   slug: string,
   caller: ReadAccessCaller,
   rbac: RBACAccessControlService | undefined,
-  target: AccessTarget
+  target: JudgedTarget
 ): Promise<FilteredRead> {
   const actor = keyActorOf(caller);
   // A key carrying its maker's super-admin authority reads every entity a
@@ -78,7 +87,7 @@ async function userReads(
   slug: string,
   caller: ReadAccessCaller,
   rbac: RBACAccessControlService | undefined,
-  target: AccessTarget
+  target: JudgedTarget
 ): Promise<FilteredRead> {
   // A lookup that fails counts as holding nothing of its kind, so the read
   // is refused rather than failed.
@@ -122,8 +131,8 @@ async function namesASingle(
 
 /**
  * The target a read of `slug` by `caller` is judged against, and whether a
- * collection's closure mark refuses it to them: the one answer every way in
- * that asks the mark takes.
+ * collection's closure mark, or its plugin having left the configuration,
+ * refuses it to them: the one answer every way in that asks the mark takes.
  *
  * A mark on `slug` refuses a super-admin, or a key with super-admin
  * authority, before the shortcuts that pass them, and only on a collection:
@@ -146,6 +155,43 @@ export async function closureVerdict(
   rbac: RBACAccessControlService | undefined,
   reading?: "collection" | "single",
   snapshot?: ContentRegistrySnapshot
+): Promise<{ target: JudgedTarget; refused: boolean }> {
+  const marked = await closureMark(slug, caller, rbac, reading, snapshot);
+  // A Single the registry names keeps its kind; otherwise the slug is looked
+  // up as either kind, as nothing is registered for a departed plugin's.
+  const target =
+    marked.target.kind === "single"
+      ? await withDepartedPlugin(marked.target)
+      : await withDepartedPluginOfSlug(slug, rbac?.getRegisteredTarget(slug));
+  if (marked.refused) return { target, refused: true };
+  return { target, refused: await departedRefuses(caller, target) };
+}
+
+/**
+ * Whether `target`'s plugin left the configuration and `caller` is not a
+ * super-admin (`targetRefusal`), so the read is refused before the shortcuts
+ * that answer without the decision. The caller is looked up only for a
+ * departed plugin's target.
+ */
+async function departedRefuses(
+  caller: ReadAccessCaller,
+  target: JudgedTarget
+): Promise<boolean> {
+  if (target.departedPlugin === null) return false;
+  const actor =
+    caller.authMethod === "api-key"
+      ? keyActorOf(caller)
+      : await actorForUserFailingClosed(caller.userId);
+  return targetRefusal(actor, target) !== null;
+}
+
+/** The registered target, and whether a collection's closure mark refuses it to `caller`. */
+async function closureMark(
+  slug: string,
+  caller: ReadAccessCaller,
+  rbac: RBACAccessControlService | undefined,
+  reading: "collection" | "single" | undefined,
+  snapshot: ContentRegistrySnapshot | undefined
 ): Promise<{ target: AccessTarget; refused: boolean }> {
   const target = targetOf(slug, rbac);
   const marked = await superAdminRefusedOn(slug, {

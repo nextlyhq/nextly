@@ -311,8 +311,25 @@ export const WRITING_DOORS: readonly Door[] = [
  * authority is refused (`oneAnswer`): a super-admin person and a full-access
  * key carrying it. A super-admin's read-only key holds the catalogue's reads
  * without that authority, so it reads a closed collection as it reads any.
+ *
+ * `departed` asks a collection, a Single and a related row of targets of
+ * their own whose plugin left the configuration, their data kept: the
+ * registry names a plugin as their source, and the configuration no longer
+ * declares them. Every caller reads them, at every door that reads entries,
+ * lists collections, or asks whether the caller may act; every caller but
+ * super-admin authority writes them too. The Public role holds their read,
+ * so a visitor is refused by the departure alone. Only super-admin authority
+ * is allowed (`oneAnswer`): no rule of the plugin remains to say what a grant
+ * may read. A super-admin's write is refused by the write guard outside the
+ * decision, which its own tests hold, so it is not asked here.
  */
-export type Setup = "service" | "no-service" | "bound" | "public" | "closed";
+export type Setup =
+  | "service"
+  | "no-service"
+  | "bound"
+  | "public"
+  | "closed"
+  | "departed";
 
 export interface Row {
   setup: Setup;
@@ -583,6 +600,23 @@ const REACH_BY_SETUP: Record<Setup, Partial<Record<Door, Reach>>> = {
     "direct-default": REACH["direct-default"],
     "service-default": REACH["service-default"],
   },
+  // Every door that reads or writes entries, population, the schema list, and
+  // the doors that ask whether the caller may act.
+  departed: {
+    rest: REACH.rest,
+    direct: REACH.direct,
+    website: REACH.website,
+    route: REACH.route,
+    can: REACH.can,
+    service: REACH.service,
+    entity: REACH.entity,
+    schema: REACH.schema,
+    population: REACH.population,
+    lock: REACH.lock,
+    bulk: REACH.bulk,
+    "direct-default": REACH["direct-default"],
+    "service-default": REACH["service-default"],
+  },
 };
 
 /** Whether a door asks a case, so a row is never sent where it cannot be. */
@@ -646,6 +680,16 @@ const rulesOf = (target: Target): readonly Rule[] =>
 const noServiceRulesOf = (target: Target): readonly Rule[] =>
   target === "media" || target === "users" ? ["none"] : NO_SERVICE_RULES;
 
+/** The reads a `departed` row asks of every caller. */
+const DEPARTED_READS: readonly Action[] = ["read", "list", "count"];
+
+/** The callers holding super-admin authority, which passes every rule. */
+const SUPER_ADMIN_AUTHORITY: readonly Caller[] = [
+  "super-admin",
+  "super-admin-inherited",
+  "key-super-admin",
+];
+
 /** Every row the table holds, in a stable order. */
 export function rows(): Row[] {
   const withService = cross("service", TARGETS, rulesOf, ACTIONS, CALLERS);
@@ -674,6 +718,29 @@ export function rows(): Row[] {
     ACTIONS,
     CALLERS
   );
+  // Every caller again, of a departed plugin's targets, which declare no rule
+  // as the plugin's code is gone. Last, for the reason `closed` is.
+  const departedTargets: readonly Target[] = [
+    "collection",
+    "single",
+    "related",
+  ];
+  const departed = [
+    ...cross(
+      "departed",
+      departedTargets,
+      () => ["none"],
+      DEPARTED_READS,
+      CALLERS
+    ),
+    ...cross(
+      "departed",
+      departedTargets,
+      () => ["none"],
+      ACTIONS.filter(action => !DEPARTED_READS.includes(action)),
+      CALLERS.filter(caller => !SUPER_ADMIN_AUTHORITY.includes(caller))
+    ),
+  ];
   // A visitor's create, update and delete are rows like any other: judged by
   // what the Public role holds, then by a rule naming the write.
   return [
@@ -682,6 +749,7 @@ export function rows(): Row[] {
     ...bound,
     ...publicRole,
     ...closed,
+    ...departed,
   ].filter(row => DOORS.some(door => asks(door, row)));
 }
 
@@ -971,6 +1039,13 @@ export function publicHolds(
   if (setup === "public")
     return PUBLIC_HOLDS[target]?.includes(action) ?? false;
   if (action !== "read") return false;
+  // A departed plugin's targets are read by the public as its site published
+  // them, so a visitor is refused by the departure alone.
+  if (setup === "departed") {
+    return (
+      target === "collection" || target === "single" || target === "related"
+    );
+  }
   if (target === "media") return true;
   return (
     !RULELESS.includes(target) && RULE_SAYS[rule]("read", "visitor") === true
@@ -1034,6 +1109,11 @@ export function oneAnswer(row: Row): Verdict {
   }
   const { caller, target, rule } = row;
   const action = judgedAs(row.action);
+  // A departed plugin's target: super-admin authority alone, so its data can
+  // be read before it is dropped. No rule of the plugin is left to read.
+  if (row.setup === "departed") {
+    return SUPER_ADMIN_AUTHORITY.includes(caller) ? "allow" : "refuse";
+  }
   if (PRINCIPALS.includes(caller) && target === "media") {
     return visitorAnswer(row, action);
   }

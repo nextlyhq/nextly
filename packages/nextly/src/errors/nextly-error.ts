@@ -470,16 +470,42 @@ export class NextlyError extends Error {
    * gives both ways out; for one a plugin contributed, it names the plugin to
    * put back. `publicData` carries the kind and the slug, which the caller
    * named, so a client can mark the entity without parsing the sentence.
+   *
+   * A read of a plugin's entity (`refused: "read"`) is refused to everyone but
+   * a super-admin, since the plugin's rules left with it: the message says so,
+   * and gives the way back and the way to remove the data. Only a caller who
+   * holds the read permission is told it; anyone else gets the refusal they
+   * would get for any collection they may not read.
    */
   static removedFromCode(opts: {
     kind: "collection" | "single";
     slug: string;
     /** The plugin that contributed it, where one did. */
     plugin?: string;
+    /** What was refused: a change (the default), or a read of a plugin's entity. */
+    refused?: "change" | "read";
     logContext?: Record<string, unknown>;
   }): NextlyError {
     const thing = opts.kind === "single" ? "Single" : "collection";
     const its = opts.kind === "single" ? "it" : "its entries";
+    if (opts.refused === "read" && opts.plugin !== undefined) {
+      return new NextlyError({
+        code: "ENTITY_REMOVED_FROM_CODE",
+        publicMessage:
+          `The ${thing} "${opts.slug}" comes from the plugin "${opts.plugin}", ` +
+          `which is no longer in nextly.config.ts. Its data is kept, and only a ` +
+          `super-admin can read it. To use it again, add the plugin back. To ` +
+          `remove its data, add the plugin back and run ` +
+          `\`nextly plugins uninstall ${opts.plugin}\`.`,
+        publicData: { kind: opts.kind, slug: opts.slug },
+        logContext: {
+          kind: opts.kind,
+          slug: opts.slug,
+          refused: "read",
+          ...opts.logContext,
+        },
+      });
+    }
     // A plugin's entity names no retiring step: its data is kept until someone
     // chooses to drop it, and the way to change it is the plugin coming back.
     return new NextlyError({

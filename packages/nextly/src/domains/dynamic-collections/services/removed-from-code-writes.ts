@@ -141,6 +141,42 @@ export async function entityRemovedFromCode(
   return (await removedRow(kind, slug, options)) !== undefined;
 }
 
+/**
+ * Read for a decision about reading: through the registry row cache outside a
+ * transaction, which follows the registry's own count of writes, and on the
+ * caller's transaction within one. A Single's lookup reads through the cache
+ * already.
+ */
+const readRegistryRowForRead: RegistryLookup = async (kind, slug, executor) =>
+  kind === "single" || executor !== undefined
+    ? readRegistryRow(kind, slug, executor)
+    : getService("collectionRegistryService").getCollectionBySlugForRead(slug);
+
+/**
+ * The plugin whose departure left `slug`'s entity removed from code, or
+ * `null`: the entity is declared, is no plugin's, or is not removed. The one
+ * decision {@link refuseWriteIfRemovedFromCode} makes, narrowed to an entity a
+ * plugin contributed, for the access decision about reading it
+ * (`withDepartedPlugin`). An entity the app's own code stopped declaring is
+ * not among them: the next migration retires it with its data.
+ *
+ * A declared slug, or a process that published no configuration, reads
+ * nothing. Another slug reads its registry row through the registry row
+ * cache, so a change made elsewhere is seen within
+ * `REGISTRY_ROW_STALENESS_MS`.
+ */
+export async function departedPluginOf(
+  kind: RemovableEntityKind,
+  slug: string,
+  options: { executor?: unknown; lookup?: RegistryLookup } = {}
+): Promise<string | null> {
+  const row = await removedRow(kind, slug, {
+    executor: options.executor,
+    lookup: options.lookup ?? readRegistryRowForRead,
+  });
+  return (row && pluginOfSource(row.source)) ?? null;
+}
+
 /** The registry row of the entity `slug` names, where that is removed from code. */
 async function removedRow(
   kind: RemovableEntityKind,

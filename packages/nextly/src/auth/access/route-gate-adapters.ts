@@ -37,7 +37,13 @@ import { getRBACService, type ReadAccessCaller } from "../code-access";
 import type { AuthContext } from "../middleware";
 
 import { isSuperAdmin, type Actor, type KeyActor } from "./actor";
-import { decide, decidePermission, type AccessTarget } from "./decide";
+import {
+  decide,
+  decidePermission,
+  targetRefusal,
+  type AccessTarget,
+  type JudgedTarget,
+} from "./decide";
 import { declaredTarget } from "./declared-rules";
 import { aboutSubject, deviate } from "./deviations";
 import {
@@ -45,6 +51,7 @@ import {
   type CollectionQuestion,
   type GateVerdict,
 } from "./gate-adapters";
+import { withDepartedPluginOfSlug } from "./removed-with-plugin";
 import {
   actorForKey,
   actorForUser,
@@ -805,9 +812,13 @@ export function anyPermissionVerdict(
 /** {@link anyPermissionVerdict}, for the caller a gate judges. */
 async function anyPermissionVerdictOf(
   caller: GateCaller,
-  permissions: readonly RoutePermission[],
+  asked: readonly RoutePermission[],
   rules: RouteRules
 ): Promise<GateVerdict> {
+  // A permission on a departed plugin's entity, refused to this caller, is
+  // left out before any one of them is held.
+  const permissions = await withoutDeparted(caller, asked, rules);
+  if (permissions.length === 0) return verdictOf(false);
   // A retired `manage-` permission in the list is asked as the single gate
   // asks it, held only by the four plain permissions it stood for, never by
   // its own stored row; the rest are asked together, any one of them doing.
@@ -874,6 +885,69 @@ async function anyDecided(
   return false;
 }
 
+/** The target `resource` declares rules for, with or without the service; none for no resource. */
+function declaredOf(
+  resource: string,
+  rules: RouteRules
+): AccessTarget | undefined {
+  return resource === ""
+    ? undefined
+    : (declaredTarget(resource) ?? rules?.getRegisteredTarget(resource));
+}
+
+/**
+ * Whether one permission is an entity's operation on a collection or Single
+ * whose plugin left the configuration, refused to `actor` (`targetRefusal`).
+ * Asked ahead of every answer here that is given without the decision (a
+ * permission held, a schema list, any one of several permissions), so none
+ * passes a caller the decision refuses.
+ */
+async function departedRefuses(
+  actor: Actor,
+  action: string,
+  resource: string,
+  rules: RouteRules
+): Promise<boolean> {
+  const declared = declaredOf(resource, rules);
+  if (!asksTheEntity(action, resource, declared)) return false;
+  const target: JudgedTarget = await withDepartedPluginOfSlug(
+    resource,
+    declared
+  );
+  return targetRefusal(actor, target) !== null;
+}
+
+/**
+ * The permissions of `permissions` that a departed plugin's entity does not
+ * refuse the caller: one that does counts for nothing, as the decision
+ * refuses it. The caller is looked up only where one names such an entity.
+ */
+async function withoutDeparted(
+  caller: GateCaller,
+  permissions: readonly RoutePermission[],
+  rules: RouteRules
+): Promise<readonly RoutePermission[]> {
+  let actor: Promise<Actor> | undefined;
+  const kept: RoutePermission[] = [];
+  for (const permission of permissions) {
+    const declared = declaredOf(permission.resource, rules);
+    if (asksTheEntity(permission.action, permission.resource, declared)) {
+      const target = await withDepartedPluginOfSlug(
+        permission.resource,
+        declared
+      );
+      if (
+        target.departedPlugin !== null &&
+        targetRefusal(await (actor ??= actorOf(caller)), target) !== null
+      ) {
+        continue;
+      }
+    }
+    kept.push(permission);
+  }
+  return kept;
+}
+
 /**
  * The decision's answer for one permission: an entity's operation asked of
  * the target with the rules it declares, whether or not the access-control
@@ -886,17 +960,11 @@ async function decidedOne(
   resource: string,
   rules: RouteRules
 ): Promise<boolean> {
-  const declared =
-    resource === ""
-      ? undefined
-      : (declaredTarget(resource) ?? rules?.getRegisteredTarget(resource));
+  const declared = declaredOf(resource, rules);
   if (!asksTheEntity(action, resource, declared)) {
     return decidePermission(actor, action, resource).allowed;
   }
-  const target: AccessTarget = declared ?? {
-    kind: "collection",
-    slug: resource,
-  };
+  const target = await withDepartedPluginOfSlug(resource, declared);
   return allowsSome(
     await decide(actor, action as AccessOperation, target),
     action
@@ -1041,6 +1109,7 @@ async function heldPermission(
     // A key carrying its maker's super-admin authority holds every
     // permission, as a super-admin's session does.
     if (isSuperAdmin(actor)) return true;
+    if (await departedRefuses(actor, action, resource, rules)) return false;
     // A retired `manage-` permission is held as the route gate holds it: by
     // all four plain permissions it stood for, which the decision asks.
     const byPermission = decidePermission(actor, action, resource).allowed;
@@ -1198,6 +1267,9 @@ async function readByPermission(
   slug: string,
   rules: RouteRules
 ): Promise<boolean> {
+  // A departed plugin's collection is listed to a super-admin alone, who alone
+  // may read it.
+  if (await departedRefuses(actor, "read", slug, rules)) return false;
   const byPermission = decidePermission(actor, "read", slug).allowed;
   return deviate("schema-list-ignores-rules", byPermission, () =>
     decidedOne(actor, "read", slug, rules)

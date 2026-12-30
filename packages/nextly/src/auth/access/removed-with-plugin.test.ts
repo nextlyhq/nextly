@@ -1,0 +1,213 @@
+/**
+ * A collection or Single whose plugin left the configuration, its data kept,
+ * as the access decision reads and judges it: which entities are departed,
+ * that only super-admin authority reads one, that a plugin added back is read
+ * as before, and that no way in can judge a target it never looked up.
+ */
+import { readdirSync, readFileSync } from "node:fs";
+import { join, relative } from "node:path";
+
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+import {
+  departedPluginOf,
+  publishDeclaredEntities,
+} from "../../domains/dynamic-collections/services/removed-from-code-writes";
+import { makePrincipal } from "../../plugins/principals/principal";
+
+import {
+  keyActor,
+  principalActor,
+  systemActor,
+  userActor,
+  visitorActor,
+  type PermissionGrant,
+} from "./actor";
+import { decide, targetRefusal, type JudgedTarget } from "./decide";
+
+const reads = (slug: string): PermissionGrant[] => [
+  { slug: `read-${slug}`, action: "read", resource: slug },
+];
+
+/** A registry answering `rows` by slug, counting how often it is asked. */
+function registry(rows: Record<string, string>) {
+  const lookup = vi.fn((_kind: string, slug: string) =>
+    Promise.resolve(slug in rows ? { slug, source: rows[slug] } : null)
+  );
+  return lookup;
+}
+
+afterEach(() => {
+  publishDeclaredEntities(undefined);
+});
+
+describe("which entities a departed plugin left", () => {
+  const rows = {
+    orders: "plugin:@acme/shop",
+    notes: "code",
+    drafts: "builder",
+  };
+
+  it("names the plugin of an entity its plugin left, and reads the registry only for a slug not declared", async () => {
+    publishDeclaredEntities({ collections: [{ slug: "posts" }] });
+    const lookup = registry({ ...rows, posts: "code" });
+    expect(await departedPluginOf("collection", "orders", { lookup })).toBe(
+      "@acme/shop"
+    );
+    expect(await departedPluginOf("collection", "posts", { lookup })).toBe(
+      null
+    );
+    expect(lookup).toHaveBeenCalledTimes(1);
+  });
+
+  it("names none for an entity the app's own code stopped declaring, or a Schema Builder one", async () => {
+    publishDeclaredEntities({ collections: [] });
+    const lookup = registry(rows);
+    expect(await departedPluginOf("collection", "notes", { lookup })).toBe(
+      null
+    );
+    expect(await departedPluginOf("collection", "drafts", { lookup })).toBe(
+      null
+    );
+  });
+
+  it("names none while no configuration is published, and reads nothing", async () => {
+    const lookup = registry(rows);
+    expect(await departedPluginOf("collection", "orders", { lookup })).toBe(
+      null
+    );
+    expect(lookup).not.toHaveBeenCalled();
+  });
+
+  it("names none once the plugin is added back and the configuration reloaded", async () => {
+    publishDeclaredEntities({ collections: [] });
+    const lookup = registry(rows);
+    expect(await departedPluginOf("collection", "orders", { lookup })).toBe(
+      "@acme/shop"
+    );
+    // The reload publishes the plugin's collection among those declared.
+    publishDeclaredEntities({ collections: [{ slug: "orders" }] });
+    expect(await departedPluginOf("collection", "orders", { lookup })).toBe(
+      null
+    );
+  });
+});
+
+describe("the decision about a departed plugin's entity", () => {
+  const departed: JudgedTarget = {
+    kind: "collection",
+    slug: "orders",
+    departedPlugin: "@acme/shop",
+  };
+  const kept: JudgedTarget = { ...departed, departedPlugin: null };
+  const reader = userActor({
+    userId: "u1",
+    roles: ["editor"],
+    permissions: reads("orders"),
+  });
+
+  it("refuses a role holding the read, a key, a visitor holding it and a plugin's person", async () => {
+    const key = keyActor({
+      keyId: "k1",
+      userId: "u1",
+      roles: [],
+      permissions: reads("orders"),
+      superAdmin: false,
+    });
+    const visitor = visitorActor(reads("orders"));
+    const person = principalActor(makePrincipal("members:member", "m1", {}));
+    for (const actor of [reader, key, visitor, person]) {
+      expect(await decide(actor, "read", departed)).toEqual({
+        allowed: false,
+        reason: "removed-with-plugin",
+      });
+    }
+  });
+
+  it("lets super-admin authority and trusted server work read it", async () => {
+    const admin = userActor({
+      userId: "a1",
+      roles: ["super-admin"],
+      permissions: [],
+    });
+    expect(await decide(admin, "read", departed)).toEqual({ allowed: true });
+    expect(await decide(systemActor(), "read", departed)).toEqual({
+      allowed: true,
+    });
+    expect(targetRefusal(admin, departed)).toBeNull();
+  });
+
+  it("judges the same role as before where the plugin is declared", async () => {
+    expect(await decide(reader, "read", kept)).toEqual({ allowed: true });
+  });
+});
+
+/** The product files under `src`, relative to it. */
+function productFiles(dir: string, root = dir): string[] {
+  return readdirSync(dir, { withFileTypes: true }).flatMap(entry => {
+    const path = join(dir, entry.name);
+    if (entry.isDirectory()) {
+      return entry.name === "__tests__" ? [] : productFiles(path, root);
+    }
+    return /\.tsx?$/.test(entry.name) && !/\.test\.tsx?$/.test(entry.name)
+      ? [relative(root, path)]
+      : [];
+  });
+}
+
+describe("every way in looks a target up before it is judged", () => {
+  const src = join(__dirname, "..", "..");
+  const files = productFiles(src);
+
+  it("reads the files it rules on", () => {
+    // A scan that found nothing would pass whatever the files said.
+    expect(files).toContain("auth/access/gate-adapters.ts");
+    expect(files.length).toBeGreaterThan(500);
+  });
+
+  it("sets which plugin left a target only where the registry is read for it", () => {
+    // `JudgedTarget` makes the lookup a type: a target never looked up does
+    // not type-check where it is judged. A hand-written `departedPlugin` would
+    // pass that check without the lookup, so it is written in two places only:
+    // the lookup, and the declared rules that keep what the lookup read.
+    const writers = files.filter(file =>
+      /departedPlugin\s*:(?!\s*string)/.test(
+        readFileSync(join(src, file), "utf8")
+      )
+    );
+    expect(writers.sort()).toEqual([
+      "auth/access/declared-rules.ts",
+      "auth/access/removed-with-plugin.ts",
+    ]);
+  });
+
+  it("asks a departed plugin's refusal wherever an answer is kept apart from the decision", () => {
+    // A way in that keeps today's answer through a named deviation answers
+    // without the decision, so it must ask the departed refusal first, or it
+    // would pass a caller the decision refuses. The rest decide system
+    // resources, which no plugin leaves behind.
+    const SYSTEM_RESOURCES_ONLY = [
+      "auth/access/system-resource-read.ts",
+      "auth/resource-readable.ts",
+      "services/collections/trust-bound.ts",
+    ];
+    const DEFINITIONS = [
+      "auth/access/deviations.ts",
+      "auth/access/rule-answer.ts",
+    ];
+    const deviating = files.filter(file =>
+      /\bdeviate\(/.test(readFileSync(join(src, file), "utf8"))
+    );
+    expect(deviating).toEqual(
+      expect.arrayContaining([...SYSTEM_RESOURCES_ONLY, ...DEFINITIONS])
+    );
+    const unasked = deviating
+      .filter(
+        f => !SYSTEM_RESOURCES_ONLY.includes(f) && !DEFINITIONS.includes(f)
+      )
+      .filter(
+        f => !/\btargetRefusal\(/.test(readFileSync(join(src, f), "utf8"))
+      );
+    expect(unasked).toEqual([]);
+  });
+});

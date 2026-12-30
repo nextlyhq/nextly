@@ -8,6 +8,10 @@
  * - a plugin's person holds no role, so the target's rule decides alone, a
  *   target that declares none refuses, and a person never publishes or
  *   unpublishes;
+ * - a collection or Single whose plugin left the configuration, its data
+ *   kept, refuses everyone but a super-admin: the plugin's rules left with
+ *   its code, so a role's grant alone would otherwise read what the plugin
+ *   kept closed;
  * - a super-admin passes every collection and Single rule;
  * - everyone else needs the permission for the action, AND, where the target
  *   declares a rule for the action, a rule that answers exactly `true`. A
@@ -65,6 +69,20 @@ export interface AccessTarget {
 }
 
 /**
+ * A target as the decision judges it: with whether its plugin left the
+ * configuration, read for this target (`withDepartedPlugin`,
+ * `./removed-with-plugin`). The plugin's name where it did, `null` where it
+ * did not.
+ *
+ * Required, so a way in cannot hand the decision a target it never looked
+ * up: a registered target alone does not type-check here, and a lookup
+ * skipped would read a departed plugin's entity as any other.
+ */
+export interface JudgedTarget extends AccessTarget {
+  readonly departedPlugin: string | null;
+}
+
+/**
  * What a target's rule answered, as it answered it, and what that means.
  *
  * The raw value is kept for a way in that words a notice about it. Its
@@ -97,6 +115,9 @@ export type RefusalReason =
   // A super-admin, or a key with super-admin authority, asked a collection
   // marked closed to super-admin.
   | "closed-to-super-admin"
+  // The target's plugin left the configuration, and the caller is not a
+  // super-admin (`targetRefusal`).
+  | "removed-with-plugin"
   | "rule-refused"
   | "rule-threw"
   // A rule answered a filter that is not well formed.
@@ -266,6 +287,27 @@ export interface RuleOutcomes {
 }
 
 /**
+ * The refusal a target makes of a caller before anything else is read of
+ * them, or `null`: a collection or Single whose plugin left the
+ * configuration refuses every caller but trusted server work and super-admin
+ * authority, a plugin's person and a visitor included. The plugin's rules
+ * left with its code, so no rule remains to say what a grant may read, and
+ * its data is kept for a super-admin to export before it is dropped.
+ *
+ * The decision asks it first, and so does every way in that answers before
+ * the decision, ahead of the answer it keeps (`deviate`), so no shortcut
+ * passes a caller the decision refuses here.
+ */
+export function targetRefusal(
+  actor: Actor,
+  target: JudgedTarget
+): Extract<RefusalReason, "removed-with-plugin"> | null {
+  if (target.departedPlugin === null) return null;
+  if (actor.kind === "system" || isSuperAdmin(actor)) return null;
+  return "removed-with-plugin";
+}
+
+/**
  * The answer reached before any rule is read, or `null` when the rules
  * decide. One function for both the asking and the judging, so the rules
  * asked are exactly the ones the judgement reads.
@@ -273,9 +315,11 @@ export interface RuleOutcomes {
 function beforeRules(
   actor: Actor,
   action: AccessAction,
-  target: AccessTarget
+  target: JudgedTarget
 ): Decision | null {
   if (actor.kind === "system") return ALLOW;
+  const departed = targetRefusal(actor, target);
+  if (departed) return refuse(departed);
   if (actor.kind === "principal") {
     return isLifecycle(action) ? refuse("principal-cannot-publish") : null;
   }
@@ -314,7 +358,7 @@ function permissionRefusal(
 export async function askRules(
   actor: Actor,
   action: AccessAction,
-  target: AccessTarget
+  target: JudgedTarget
 ): Promise<RuleOutcomes | null> {
   if (actor.kind === "system" || beforeRules(actor, action, target)) {
     return null;
@@ -329,7 +373,7 @@ export async function askRules(
 export function judge(
   actor: Actor,
   action: AccessAction,
-  target: AccessTarget,
+  target: JudgedTarget,
   outcomes: RuleOutcomes | null
 ): Decision {
   const early = beforeRules(actor, action, target);
@@ -354,7 +398,7 @@ export function judge(
 export async function decide(
   actor: Actor,
   action: AccessAction,
-  target: AccessTarget
+  target: JudgedTarget
 ): Promise<Decision> {
   return judge(actor, action, target, await askRules(actor, action, target));
 }

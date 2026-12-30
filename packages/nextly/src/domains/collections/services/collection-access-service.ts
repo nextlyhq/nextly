@@ -379,6 +379,19 @@ export class CollectionAccessService extends BaseService {
     if (answer.answer === "missing") {
       return answeredAsMissing<T>(collectionName, operation);
     }
+    if (answer.answer === "explained") {
+      // A refusal the caller is told the reason for (a departed plugin's
+      // collection, to a caller holding the permission): its own code, status
+      // and words.
+      return {
+        success: false,
+        statusCode: answer.error.statusCode,
+        message: answer.error.publicMessage,
+        data: null,
+        refusalReason: `${operation} on ${collectionName}: ${answer.error.code}`,
+        ...errorEnvelopeFields(answer.error),
+      };
+    }
     return refusedInWords<T>({
       collectionName,
       operation,
