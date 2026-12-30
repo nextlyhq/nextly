@@ -1630,7 +1630,7 @@ describe("the declaration a provider is handed", () => {
     abilities: { imageInput: true },
     instructions: "Describe the image in one plain sentence.",
     reads: ["image", "caption"],
-    resultGoesTo: "suggestion",
+    resultGoesTo: "caller",
     cacheable: true,
     bulk: true,
     costHint: { inputTokens: 800, outputTokens: 40 },
@@ -1673,7 +1673,7 @@ describe("the declaration a provider is handed", () => {
       required: ["alt"],
     },
     reads: ["image", "caption"],
-    resultGoesTo: "suggestion",
+    resultGoesTo: "caller",
     cacheable: true,
     bulk: true,
     costHint: { inputTokens: 800, outputTokens: 40 },
@@ -1894,7 +1894,7 @@ describe("the declaration a provider is handed", () => {
       owner: "@test/media",
       name: "alt-text",
       role: "vision",
-      writesToTarget: true,
+      writesToTarget: false,
     });
     const handed = reachable(request);
     // The running task's own declaration is there...
