@@ -89,7 +89,6 @@ import {
 import { singleEntity } from "../../domains/schema/builder-save/stored-entity";
 import { adminAfterUpdate } from "../../domains/schema/builder-save/update-save";
 import { refuseMovesOffTheFile } from "../../domains/schema/field-moves/moves-road";
-import { refuseTranslatedMovesBeside } from "../../domains/schema/field-moves/plan-moves";
 import {
   parseFieldRenameAnswers,
   withFieldRenameAnswers,
@@ -155,7 +154,7 @@ import {
   checkBuilderSaveHistory,
   entityDialogQuestions,
   entityPushReason,
-  fieldsWithoutMoves,
+  preflightFieldsOf,
   reviewBuilderSchemaChange,
   writeBuilderSchemaChange,
 } from "../helpers/builder-save-change";
@@ -1957,14 +1956,13 @@ const SINGLES_METHODS: Record<string, MethodHandler<SinglesServices>> = {
                 localized: layout.isStored || layout.wasStored,
               }),
           });
-          // A move whose group starts or stops keeping other text in the same save is told so, before
-          // the translations preflight below refuses the same save for the text it sees left behind.
-          refuseTranslatedMovesBeside({
-            before: single.fields as unknown as FieldDefinition[],
-            after: fields as unknown as FieldDefinition[],
+          // Its fields without the ones the save moves, once such a move is judged (`preflightFieldsOf`).
+          const preflightFields = preflightFieldsOf(
+            single.fields as unknown as FieldDefinition[],
+            fields as unknown as FieldDefinition[],
             moves,
-            localized: layout.isStored,
-          });
+            layout.isStored
+          );
           // A field leaving translation has preconditions of its own, asked before the push alters
           // anything.
           await archiveFieldsLeavingTranslation({
@@ -1979,13 +1977,7 @@ const SINGLES_METHODS: Record<string, MethodHandler<SinglesServices>> = {
             adapter,
             entity: slug,
             kind: "single",
-            // Without the fields the save moves, whose text its file carries: read from the
-            // definitions, a group a move leaves with no text would be one whose text is lost.
-            ...fieldsWithoutMoves(
-              single.fields as unknown as FieldDefinition[],
-              fields as unknown as FieldDefinition[],
-              moves
-            ),
+            ...preflightFields,
             wasLocalized: layout.wasStored,
             isLocalized: layout.isStored,
             // This apply's push refuses a main-table column drop the admin did not confirm.

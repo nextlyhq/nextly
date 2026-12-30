@@ -65,7 +65,6 @@ import {
 import { entityRelations } from "../../domains/schema/builder-save/single-relations";
 import { fieldGroupEntity } from "../../domains/schema/builder-save/stored-entity";
 import { refuseMovesOffTheFile } from "../../domains/schema/field-moves/moves-road";
-import { refuseTranslatedMovesBeside } from "../../domains/schema/field-moves/plan-moves";
 import { refuseCompanionRenameSwitch } from "../../domains/schema/pipeline/companion-shape-switches";
 import { extractDatabaseNameFromUrl } from "../../domains/schema/pipeline/database-url";
 import { introspectLiveSnapshot } from "../../domains/schema/pipeline/diff/introspect-live";
@@ -99,7 +98,7 @@ import {
   checkBuilderSaveHistory,
   entityDialogQuestions,
   entityPushReason,
-  fieldsWithoutMoves,
+  preflightFieldsOf,
   reviewBuilderSchemaChange,
   writeBuilderSchemaChange,
 } from "../helpers/builder-save-change";
@@ -938,14 +937,13 @@ export const COMPONENTS_METHODS: Record<
                 localized: isStored || wasStored,
               }),
           });
-          // A move whose group starts or stops keeping other text in the same save is told so, before
-          // the translations preflight below refuses the same save for the text it sees left behind.
-          refuseTranslatedMovesBeside({
-            before: (component.fields ?? []) as unknown as FieldDefinition[],
-            after: fields as unknown as FieldDefinition[],
+          // Its fields without the ones the save moves, once such a move is judged (`preflightFieldsOf`).
+          const preflightFields = preflightFieldsOf(
+            (component.fields ?? []) as unknown as FieldDefinition[],
+            fields as unknown as FieldDefinition[],
             moves,
-            localized: isStored,
-          });
+            isStored
+          );
           // A field leaving translation has preconditions of its own, asked before the apply
           // alters anything.
           await archiveFieldsLeavingTranslation({
@@ -961,13 +959,7 @@ export const COMPONENTS_METHODS: Record<
             adapter,
             entity: slug,
             kind: "fieldGroup",
-            // Without the fields the save moves, whose text its file carries: read from the
-            // definitions, a group a move leaves with no text would be one whose text is lost.
-            ...fieldsWithoutMoves(
-              (component.fields ?? []) as unknown as FieldDefinition[],
-              fields as unknown as FieldDefinition[],
-              moves
-            ),
+            ...preflightFields,
             wasLocalized: wasStored,
             isLocalized: isStored,
             // This apply's push refuses a main-table column drop the admin did not confirm.

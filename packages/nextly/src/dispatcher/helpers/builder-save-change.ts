@@ -36,6 +36,7 @@ import {
   type PushReason,
   refuseMovesOffTheFile,
 } from "../../domains/schema/field-moves/moves-road";
+import { refuseTranslatedMovesBeside } from "../../domains/schema/field-moves/plan-moves";
 import { NextlyError } from "../../errors/nextly-error";
 import type { UiSchemaEntity } from "../../schemas/_zod/ui-schema";
 import type { FieldDefinition } from "../../schemas/dynamic-collections";
@@ -286,13 +287,24 @@ async function countedWithoutWriter(
 
 /**
  * A save's fields before and after, as a translations preflight that reads the definitions takes
- * them: without the fields it moves (`withoutMovedFields`), whose text its own file carries.
+ * them: without the fields it moves (`withoutMovedFields`), whose text its own file carries. A move
+ * whose group starts or stops keeping other text in the same save is refused first, with its own
+ * words (`refuseTranslatedMovesBeside`), where the preflight would refuse the same save for the
+ * text it sees left behind.
  */
-export function fieldsWithoutMoves(
+export function preflightFieldsOf(
   oldFields: readonly FieldDefinition[],
   newFields: readonly FieldDefinition[],
-  moves: readonly FieldMoveRequest[]
+  moves: readonly FieldMoveRequest[],
+  /** Whether the entity keeps its translatable values per language after the save. */
+  localized: boolean
 ): { oldFields: FieldDefinition[]; newFields: FieldDefinition[] } {
+  refuseTranslatedMovesBeside({
+    before: oldFields,
+    after: newFields,
+    moves,
+    localized,
+  });
   const { before, after } = withoutMovedFields(
     { before: oldFields, after: newFields },
     moves
