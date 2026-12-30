@@ -8,6 +8,7 @@ import type { SuggestionRow } from "./store";
 /** The activity-log kinds a suggestion writes, each under the package's slug. */
 export const SUGGESTION_KINDS = {
   made: "nextlyhq-plugin-ai.suggestion-made",
+  accepted: "nextlyhq-plugin-ai.suggestion-accepted",
   dismissed: "nextlyhq-plugin-ai.suggestion-dismissed",
 } as const;
 
@@ -26,6 +27,12 @@ export const SUGGESTION_AUDIT_KINDS: PluginAuditKindDeclaration[] = [
     kind: SUGGESTION_KINDS.made,
     type: "content",
     label: "AI suggestion made",
+    metadataKeys: FACTS,
+  },
+  {
+    kind: SUGGESTION_KINDS.accepted,
+    type: "content",
+    label: "AI suggestion accepted",
     metadataKeys: FACTS,
   },
   {
@@ -54,7 +61,7 @@ export function madeByWords(
     : `${cut(made.agentName ?? made.agentId)}, using the site's AI`;
 }
 
-/** Writes one line about a suggestion, as the person it was made for or who dismissed it. */
+/** Writes one line about a suggestion, as the person it was made for or who decided on it. */
 export async function writeSuggestionLine(
   audit: PluginContext["audit"],
   kind: (typeof SUGGESTION_KINDS)[keyof typeof SUGGESTION_KINDS],

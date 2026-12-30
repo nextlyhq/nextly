@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 
 import type { PluginContext, PluginTransaction } from "@nextlyhq/plugin-sdk";
-import { asc, desc, eq, lt } from "@nextlyhq/plugin-sdk/db";
+import { asc, desc, eq, inArray, lt } from "@nextlyhq/plugin-sdk/db";
 import {
   isUniqueViolation,
   type InferRow,
@@ -24,8 +24,9 @@ export type NewSuggestion = Omit<
   "id" | "state" | "openKey" | "createdAt" | "updatedAt"
 >;
 
-/** The state of a suggestion nobody has decided on. */
+/** The state of a suggestion nobody has decided on, and of one a person has put in its field. */
 const WAITING = "waiting";
+const ACCEPTED = "accepted";
 
 /** Tries made to replace a suggestion others keep replacing at the same moment. */
 const KEEP_TRIES = 3;
@@ -107,6 +108,38 @@ export function dismiss(
   return db.transaction(tx => discard(tx, row));
 }
 
+/**
+ * Marks a waiting suggestion accepted by `reviewerId` and its run's answer
+ * kept, and makes the person's save, all in one transaction: a save refused
+ * leaves the suggestion waiting, and of two accepts at once the second finds
+ * nothing waiting. Answers what the save answered, or null for that second.
+ */
+export function accept<T>(
+  db: Db,
+  row: Pick<SuggestionRow, "id" | "runId">,
+  reviewerId: string,
+  save: () => Promise<T>
+): Promise<T | null> {
+  return db.transaction(async tx => {
+    const table = tx.table(suggestions);
+    const now = new Date();
+    // First, so a second accept waits here rather than saving too.
+    const marked = await tx
+      .update(suggestions, {
+        state: ACCEPTED,
+        reviewerId,
+        reviewedAt: now,
+        updatedAt: now,
+        openKey: null,
+      })
+      .where(allOf(eq(table.id, row.id), eq(table.state, WAITING)));
+    if (marked === 0) return null;
+    const saved = await save();
+    if (row.runId !== null) await updateRunResult(tx, row.runId, "kept");
+    return saved;
+  });
+}
+
 /** One suggestion by its id, or null. */
 export function findSuggestion(
   db: Db,
@@ -157,6 +190,27 @@ export async function discardOlder(
     });
   }
   return old.length;
+}
+
+/** Takes away up to `batch` suggestions accepted before `before`. Answers how many. */
+export async function forgetAccepted(
+  db: Db,
+  before: Date,
+  batch: number
+): Promise<number> {
+  const table = db.table(suggestions);
+  const old = await db
+    .select(suggestions)
+    .where(allOf(eq(table.state, ACCEPTED), lt(table.reviewedAt, before)))
+    .limit(batch)
+    .all();
+  if (old.length === 0) return 0;
+  return db.delete(suggestions).where(
+    inArray(
+      table.id,
+      old.map(row => row.id)
+    )
+  );
 }
 
 /**

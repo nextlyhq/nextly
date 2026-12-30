@@ -43,13 +43,21 @@ export interface AdmittedDraft {
 }
 
 /** Judge the place `target` names for a draft made as `caller`, reading the entry as them. */
-export async function admitRunDraft(
+export function admitRunDraft(
   caller: ServiceOpts,
   target: AIRunTarget | null
 ): Promise<AdmittedDraft> {
-  const place = placeOf(target, "draft");
-  const { holds, required } = await heldPlace(place);
-  const { entry, version } = await entryAt(caller, place, "draft");
+  return draftAt(caller, placeOf(target, "draft"), "draft");
+}
+
+/** A place for a draft of `caller`'s, judged and read as them; a refusal words it as `as`. */
+export async function draftAt(
+  caller: ServiceOpts,
+  place: ResultPlace,
+  as: "draft" | "accept"
+): Promise<AdmittedDraft> {
+  const { holds, required } = await heldPlace(place, as);
+  const { entry, version } = await entryAt(caller, place, as);
   refuseSaveGoingLive(
     {
       hold: holds,
@@ -127,10 +135,11 @@ async function saveDraft(
  * a change to a live entry there waits as a draft, and which fields inside the field a row needs.
  */
 async function heldPlace(
-  place: ResultPlace
+  place: ResultPlace,
+  as: "draft" | "accept"
 ): Promise<{ holds: boolean; required: ReadonlySet<string> }> {
   const { collection, field } = place;
-  const { view, declared } = await fieldAt(place, "draft");
+  const { view, declared } = await fieldAt(place, as);
   if (view.status !== true) {
     refuseSaveGoingLive(
       {
@@ -144,8 +153,8 @@ async function heldPlace(
   }
   if (await fieldPartsHaveEditRules({ collection, field })) {
     throw noPlace(
-      "draft",
-      `parts of "${field}" have edit rules of their own, which a draft from AI can't be held to yet`
+      as,
+      `parts of "${field}" have edit rules of their own, which a result from AI can't be held to yet`
     );
   }
   return {

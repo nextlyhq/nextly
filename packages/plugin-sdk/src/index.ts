@@ -1547,10 +1547,14 @@ export type { FieldPartsCheck } from "nextly";
  *   and are shown the whole of that field and of every field it was made from,
  *   by today's rules. Null is the one answer for every reason, an entry that
  *   isn't there included, so a route passes it on as "not found" and never
- *   counts it.
+ *   counts it. `aiSuggestionToAccept` answers one of them for its person to
+ *   accept (`AISuggestionToAccept`): the field as they are shown it, and a
+ *   `save` that puts the value proposed in it as their own draft, never live,
+ *   in the transaction it is called in. Whether the caller is a signed-in
+ *   person is the route's to ask first.
  */
-export { aiSuggestionsShownTo } from "nextly";
-export type { AISuggestionAsked } from "nextly";
+export { aiSuggestionsShownTo, aiSuggestionToAccept } from "nextly";
+export type { AISuggestionAsked, AISuggestionToAccept } from "nextly";
 
 /**
  * Admin UI contributions (P5, D19–D23) — `contributes.admin` author surface.

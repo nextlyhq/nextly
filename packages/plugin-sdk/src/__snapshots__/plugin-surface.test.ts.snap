@@ -674,6 +674,7 @@ exports[`plugin-sdk public export surface > \`.\` (index) surface is unchanged 1
 [
   "AIAccessLevel (type)",
   "AISuggestionAsked (type)",
+  "AISuggestionToAccept (type)",
   "AITaskAbilities (type)",
   "AITaskContentReader (type)",
   "AITaskContext (type)",
@@ -1186,6 +1187,7 @@ exports[`plugin-sdk public export surface > \`.\` (index) surface is unchanged 1
   "WidgetView (type)",
   "addressOfRequest (value)",
   "addressableFields (value)",
+  "aiSuggestionToAccept (value)",
   "aiSuggestionsShownTo (value)",
   "callerReadOptions (value)",
   "checkPluginPackageDeclaration (value)",

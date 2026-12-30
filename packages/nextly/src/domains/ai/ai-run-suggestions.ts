@@ -23,10 +23,12 @@ import { readDocumentIn } from "../i18n/pipeline/document-access";
 
 import type {
   AIRunDocument,
+  AIRunDraftSaved,
   AIRunSuggestionPlace,
   AIRunTarget,
 } from "./ai-contract";
 import { entryAt, fieldAt, noPlace, placeOf } from "./ai-result-place";
+import { draftAt } from "./ai-run-drafts";
 
 type Fields = Readonly<Record<string, unknown>>;
 
@@ -124,6 +126,49 @@ const NOTHING_WAITS: AISuggestionAsked = {
   proposed: null,
   reads: [],
 };
+
+/** @experimental A suggestion a person may accept: its field as they are shown it, and the save that accepts it. */
+export interface AISuggestionToAccept {
+  readonly current: unknown;
+  /**
+   * Save the value proposed into the field as the person's draft, over the entry as `current` was
+   * read: refused as stale where it was saved since, and with nothing saved where it would change
+   * what visitors see. What they may not change is kept back and named. Joins the transaction it is
+   * called in.
+   */
+  save(): Promise<AIRunDraftSaved>;
+}
+
+/**
+ * @experimental One suggestion for `identity` to accept, or null where they aren't to be told of it
+ * (`aiSuggestionsShownTo`). Refused where no draft of theirs could hold it.
+ *
+ * Who may accept one at all, a signed-in person and nobody acting for them, is the route's to ask.
+ */
+export async function aiSuggestionToAccept(
+  identity: PluginRouteIdentity,
+  entry: { readonly collection: string; readonly id: string },
+  asked: AISuggestionAsked
+): Promise<AISuggestionToAccept | null> {
+  const [shown] = await aiSuggestionsShownTo(identity, entry, [asked]);
+  if (!shown) return null;
+  const { field, proposed } = asked;
+  // The person's identity as a route resolved it, its verified claims included.
+  const { user, authenticatedScope } = identity;
+  const draft = await draftAt(
+    {
+      as: "user",
+      user: user as ServiceOpts["user"],
+      ...(authenticatedScope === undefined ? {} : { authenticatedScope }),
+    },
+    { ...entry, field },
+    "accept"
+  );
+  return Object.freeze({
+    current: draft.entry[field] ?? null,
+    save: () => draft.save(proposed),
+  });
+}
 
 /** The entry as a save would read it: every field as it is stored, any waiting draft in place, no read hook run. */
 function storedEntry(collection: string, id: string): Promise<Fields | null> {

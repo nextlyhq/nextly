@@ -39,14 +39,14 @@ export interface AISuggestionView {
 }
 
 /** A stored suggestion's proposed value, out of the object it is kept in. */
-const proposedOf = (row: SuggestionRow): unknown =>
+export const proposedOf = (row: SuggestionRow): unknown =>
   (row.proposedValue as { value?: unknown } | null)?.value ?? null;
 
 /**
  * The fields a suggestion was made from, as it was kept. A row that doesn't
  * say answers undefined, and is shown to nobody.
  */
-function readFieldsOf(row: SuggestionRow): string[] | undefined {
+export function readFieldsOf(row: SuggestionRow): string[] | undefined {
   const names: unknown = row.readFields;
   return Array.isArray(names) &&
     names.every((name): name is string => typeof name === "string")

@@ -8,10 +8,13 @@ import {
 import type { AIRuntime } from "../runtime";
 
 import { suggestionSiteOf } from "./keep";
-import { discardOlder } from "./store";
+import { discardOlder, forgetAccepted } from "./store";
 
 /** How many days a suggestion waits for a person before it is taken away. */
 export const SUGGESTION_KEEP_DAYS = 30;
+
+/** How many days an accepted one is kept, as the record of who accepted it: thirteen months. */
+export const ACCEPTED_KEEP_DAYS = 396;
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 /** Suggestions taken away in one batch of the clean-up. */
@@ -27,7 +30,8 @@ export const SUGGESTIONS_CLEANUP_SCHEDULE: PluginSchedule = {
 
 /**
  * One pass of the clean-up: suggestions that have waited
- * {@link SUGGESTION_KEEP_DAYS} days taken away, a batch at a time, until none
+ * {@link SUGGESTION_KEEP_DAYS} days, and those accepted
+ * {@link ACCEPTED_KEEP_DAYS} days ago, taken away, a batch at a time, until none
  * is left or `deadline` comes. At least one batch goes, however late the pass
  * starts, and the next pass carries on from what is left.
  */
@@ -37,9 +41,11 @@ export async function suggestionsPass(
   deadline: Date,
   clock: () => number = Date.now
 ): Promise<"done" | "more"> {
-  const before = new Date(now.getTime() - SUGGESTION_KEEP_DAYS * DAY_MS);
+  const ago = (days: number) => new Date(now.getTime() - days * DAY_MS);
   for (;;) {
-    if ((await discardOlder(db, before, BATCH)) < BATCH) return "done";
+    const waited = await discardOlder(db, ago(SUGGESTION_KEEP_DAYS), BATCH);
+    const kept = await forgetAccepted(db, ago(ACCEPTED_KEEP_DAYS), BATCH);
+    if (waited < BATCH && kept < BATCH) return "done";
     if (clock() >= deadline.getTime()) return "more";
   }
 }

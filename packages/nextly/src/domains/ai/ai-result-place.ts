@@ -20,8 +20,8 @@ import { detachedSnapshot } from "../widgets/detached-snapshot";
 
 import type { AIRunDocument, AIRunTarget } from "./ai-contract";
 
-/** What a result is kept as, in a refusal's words. */
-export type KeptAs = "draft" | "suggestion";
+/** What a result is kept as, in a refusal's words; `accept` for a suggestion a person puts in its field. */
+export type KeptAs = "draft" | "suggestion" | "accept";
 
 export interface ResultPlace {
   readonly collection: string;
@@ -43,7 +43,10 @@ export function placeOf(target: AIRunTarget | null, as: KeptAs): ResultPlace {
 /** Refuse a run whose result has no place to be kept. */
 export function noPlace(as: KeptAs, why: string): NextlyError {
   return NextlyError.invalidInput({
-    message: `This AI task keeps its result as a ${as} ${as === "draft" ? "in" : "beside"} one field of one entry, and ${why}. Nothing was sent to a model.`,
+    message:
+      as === "accept"
+        ? `This suggestion can't be accepted: ${why}. Nothing was saved.`
+        : `This AI task keeps its result as a ${as} ${as === "draft" ? "in" : "beside"} one field of one entry, and ${why}. Nothing was sent to a model.`,
     logContext: { reason: `ai-${as}-no-place` },
   });
 }
