@@ -41,6 +41,18 @@ export type RateLimitPublicData = {
 };
 
 /**
+ * What an agent's run would have changed, and why it doesn't fit under the
+ * limit on agents' changes: what is left now and when to try again, or, for a
+ * plan that never fits, the most there is.
+ *
+ * @experimental
+ */
+export type AgentChangeLimitPublicData = {
+  /** How many items the run or the plan counts as. */
+  asked: number;
+} & ({ retryAfterSeconds: number; left: number } | { most: number });
+
+/**
  * Which rule a `RULE_COULD_NOT_RUN` is about: the collection or Single whose
  * rule it is, and the field, for a field's rule. The names of what the caller
  * asked to read or write, and a retry hint.
@@ -425,6 +437,7 @@ export type PublicData =
   | NotMigratedPublicData
   | ReleaseNotDeletablePublicData
   | RateLimitPublicData
+  | AgentChangeLimitPublicData
   | RuleCouldNotRunPublicData
   | SingleAbsentPublicData
   | ReleaseProblemsPublicData
