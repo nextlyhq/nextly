@@ -182,40 +182,57 @@ function fillEach(
     const own = functions?.[field.name];
     const declared =
       (field as { defaultValue?: unknown }).defaultValue ?? own?.defaultValue;
-    // Read as an OWN property: a field named after something on
-    // `Object.prototype` — `constructor`, `toString`, `valueOf` — would
-    // otherwise resolve through the prototype chain, so an empty request body
-    // would look as though it supplied an inherited function and the declared
-    // default would be skipped in favour of it.
-    const supplied = Object.prototype.hasOwnProperty.call(data, field.name)
-      ? data[field.name]
-      : undefined;
-    if (declared !== undefined && supplied === undefined) {
-      if (pass.fills(declared)) {
-        data[field.name] = cloneDefault(pass.valueOf(declared));
-      }
-    }
-
-    if (!field.fields) continue;
-
+    fillField(data, field.name, declared, pass);
     // Validation recurses into these, so a child's default has to be filled
     // before it runs or a required child fails on an entry the caller could
     // not have satisfied.
-    const part = pass.readFrom?.[field.name];
-    if (field.type === "group") {
-      fillGroup(data, field.name, field.fields, own?.fields, (target, f, fn) =>
-        pass.within(target, f, fn, part)
-      );
-    } else if (field.type === "repeater") {
-      const rows = Array.isArray(part) ? part : undefined;
-      fillRepeaterRows(
-        data,
-        field.name,
-        field.fields,
-        own?.fields,
-        (target, f, fn, index) => pass.within(target, f, fn, rows?.[index])
-      );
+    if (field.fields) {
+      fillContainer(data, field.name, field.type, field.fields, own, pass);
     }
+  }
+}
+
+/** `name` takes `declared` from this pass, when the caller left it absent. */
+function fillField(
+  data: Record<string, unknown>,
+  name: string,
+  declared: unknown,
+  pass: FillPass
+): void {
+  if (declared === undefined || !pass.fills(declared)) return;
+  // Read as an OWN property: a field named after something on
+  // `Object.prototype` — `constructor`, `toString`, `valueOf` — would
+  // otherwise resolve through the prototype chain, so an empty request body
+  // would look as though it supplied an inherited function and the declared
+  // default would be skipped in favour of it.
+  const supplied = Object.prototype.hasOwnProperty.call(data, name)
+    ? data[name]
+    : undefined;
+  if (supplied === undefined) data[name] = cloneDefault(pass.valueOf(declared));
+}
+
+/**
+ * The same pass over a group's children, or over each repeater row's, each
+ * reading its own part of what the pass reads.
+ */
+function fillContainer(
+  data: Record<string, unknown>,
+  name: string,
+  type: string,
+  children: readonly ValidatableField[],
+  own: DefaultFunctions[string] | undefined,
+  pass: FillPass
+): void {
+  const part = pass.readFrom?.[name];
+  if (type === "group") {
+    fillGroup(data, name, children, own?.fields, (target, f, fn) =>
+      pass.within(target, f, fn, part)
+    );
+  } else if (type === "repeater") {
+    const rows = Array.isArray(part) ? part : undefined;
+    fillRepeaterRows(data, name, children, own?.fields, (target, f, fn, i) =>
+      pass.within(target, f, fn, rows?.[i])
+    );
   }
 }
 
