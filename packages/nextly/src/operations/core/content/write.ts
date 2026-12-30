@@ -376,7 +376,7 @@ function assertMayAskForGood(
     new NextlyError({
       code: "FORBIDDEN",
       publicMessage:
-        "A text is written over for good (--replace-for-good) only at a terminal on the site's own machine, where the command line asks first, and never for a coding tool. Nothing was saved. Change parts of the text with richText and its edits instead, or change it in the admin.",
+        "A text is written over for good (--replace-for-good) only at a terminal on the site's own machine, where the command line asks first, and not where a coding tool says that it runs the command. Nothing was saved. Change parts of the text with richText and its edits instead, or change it in the admin.",
       publicData: { draftRefusal: "for-a-person" },
       logContext: { reason: "content-replace-for-good-not-at-a-terminal" },
     })

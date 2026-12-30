@@ -162,7 +162,7 @@ A release that is planned already and holds the entry publishes its draft at its
 | Checkbox                                           | `--<field>` for yes; `false` is given in `--data`                 |
 | Rich text                                          | `--<field>-file <path>`: a Markdown file, which is the whole text |
 
-The file is a `.md`, `.markdown`, `.mdx` or `.txt` in the project, in UTF-8 and up to 1 MB. Nothing outside the project is read, nor anything whose name or folder starts with a dot, whichever link leads there.
+The file is a `.md`, `.markdown`, `.mdx` or `.txt` in the project, in UTF-8 and up to 1 MB. A path that leads outside the project is refused, and so is a name or a folder that starts with a dot, links followed. The project is the folder the command runs in, or the one `--cwd` names. A second name of the same file (a hard link) can't be told from the file itself.
 
 `servedOn` is `--served-on`. `nextly posts create --help` lists them. Flags and `--data` go together, each field given once. In `--data` alone are:
 
@@ -172,34 +172,38 @@ The file is a `.md`, `.markdown`, `.mdx` or `.txt` in the project, in UTF-8 and 
 
 ### A text that couldn't be had back
 
-Before a text goes, the command looks whether what it says now stands anywhere else: in the live entry, or in a version that stays after the save. Where it doesn't, the change is refused:
+The command compares each text that is stored with what the change would leave of it, however the change is given: as Markdown, with `edits`, as it is stored, or by removing a row. Where the text stands nowhere else, neither in the live entry nor in a version that stays after the save, the change is refused if:
 
-- in a draft somebody left waiting, whatever the new text is;
-- in any other entry, where the new Markdown loses formatting, or where the text is cleared, or given as it is stored in place of another;
-- and the same for each text in a row that is removed or a group that is emptied.
+- nothing of the text would be left, as after `""` or `null`, or it is in a row that is removed or a group that is emptied;
+- it would lose formatting that Markdown can't write;
+- it is in a draft somebody left waiting, and less than half of its words would be left.
 
-This is about rich text, and in a draft left waiting about plain texts of 200 characters or more too. A shorter plain text, a number or a choice is changed without it.
+**Any other new text takes the place of the old one, and the old one is gone where no version keeps it.** In a collection without versions that is every ordinary rewrite of a plainly formatted text: nothing asks first. Keep versions where that matters.
 
-The message names the text. Add `--replace-for-good` to write over it all the same, or change parts of it with `edits`, which never needs that. A dry run names such texts in `forGood` and says that the run needs the flag.
+This is about rich text, and about plain texts of 200 characters or more, one inside a JSON field among them. A shorter plain text, a number or a choice is changed without it.
 
-That flag is taken only at a terminal, on the machine the site's database is on. An API key, a script, every run with `--site` and a run that a coding tool makes are refused, whatever the approval rules allow: they change parts of the text with `edits`, or somebody does it in the admin.
+It looks at one save at a time. Each save is a version, so where a collection keeps few of them (`maxPerDoc`), several saves one after another push out the version that had the old text, and none of them alone is refused for it. Keep more versions where agents write often.
+
+The message names the text. Add `--replace-for-good` to go on all the same, or change parts of it with `edits` that leave the rest. A dry run names such texts in `forGood` and says that the run needs the flag.
+
+That flag is taken only at a terminal, on the machine the site's database is on. An API key, a script, every run with `--site` and a run that a coding tool says it makes are refused, whatever the approval rules allow: they change parts of the text with `edits`, or somebody does it in the admin.
 
 Before anything is saved, the command shows each text that would go: its field, and the start of what it says now. Then it asks, and only `y` goes ahead. `--yes` never answers this question: a run given it here ends before anything is read, and says so. A dry run shows the same without asking. Such a run counts as one that removes data for good, so a database stamped as production needs [`--production-database`](/docs/environments) too.
 
 <Callout type="warn">
-  Nextly can tell a terminal, not who sits at it. The coding tools it knows say
-  that they run the command, and are refused. A program that doesn't say so, in
-  a terminal of its own, acts with your rights there, this one included. Let it
-  run commands without one, or keep it asking you before each command.
+  Nextly can tell a terminal, not who sits at it. A coding tool is refused where
+  it sets one of the marks Nextly knows. One that sets none, in a terminal of
+  its own, acts with your rights there, this one included. Let it run commands
+  without a terminal, or keep it asking you before each command.
 </Callout>
 
-This happens where a collection keeps no versions, or so few that the save removes the last one with the text.
+A refusal comes where a collection keeps no versions, or so few that the save removes the last one with the text.
 
 ## What is refused
 
 Nothing is saved, and the message says why:
 
-- **It would be live at once.** An entry can only be saved here where Draft/Published is on for its collection, and a published one only where its changes wait as drafts (`versions: { drafts: true }`). A Single likewise.
+- **It would be live at once.** That is also so for a draft that a release shows visitors already, its time having come before it has run. An entry can only be saved here where Draft/Published is on for its collection, and a published one only where its changes wait as drafts (`versions: { drafts: true }`). A Single likewise.
 - **Somebody has it open in the admin.** The message names them.
 - **It has changed since your read.** The message gives its revision now, and who changed it where you may know. An agent isn't given the revision, so that it reads the entry again. A revision of another language is refused too, and named as that.
 - **A text couldn't be had back.** See [above](#a-text-that-couldnt-be-had-back), which also says who may write over it.

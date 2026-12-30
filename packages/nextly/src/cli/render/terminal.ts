@@ -4,10 +4,13 @@
  * told about `--json`.
  *
  * Agent detection reads the product's one list of agent markers (`@nextlyhq/telemetry`'s
- * `detectAgent`, `AI_AGENT` first). It chooses these defaults and nothing else: never JSON, which
- * only `--json` or `NEXTLY_OUTPUT=json` asks for (`output-mode.ts`), and never whether anything
- * is allowed or refused. Who a run acts for is the run path's question, answered from the acting
- * identity; a guess from environment variables must not change what a run may do.
+ * `detectAgent`, `AI_AGENT` first). It chooses these defaults: never JSON, which only `--json` or
+ * `NEXTLY_OUTPUT=json` asks for (`output-mode.ts`). Who a run acts for is the run path's question,
+ * answered from the acting identity, and no marker gives a run anything it wouldn't have without
+ * one. A marker can only take away: a run on this machine that a known tool makes isn't taken for
+ * one at a terminal, so what is kept for a terminal is refused it, and it isn't told the revision an
+ * out-of-date change would need (`operations/run/cli.ts`). A tool that sets no marker is not told
+ * apart from a person.
  *
  * @module cli/render/terminal
  * @experimental
