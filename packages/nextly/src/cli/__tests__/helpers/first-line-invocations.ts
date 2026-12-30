@@ -222,6 +222,26 @@ export function commandPathOf(
 }
 
 /**
+ * Why `line` is not what a command with no action of its own answers with, or
+ * `undefined` when it is: `version` answers with the version, as the program
+ * answers `--version`, and a parent that only holds subcommands with its help.
+ */
+function wrongAnswerWithoutAction(
+  program: Command,
+  path: readonly string[],
+  line: string
+): string | undefined {
+  if (path.join(" ") === "version") {
+    return line === program.version()
+      ? undefined
+      : `expected the version ${String(program.version())}, got: ${line}`;
+  }
+  return line.startsWith("Usage:")
+    ? undefined
+    : `expected its help, got: ${line}`;
+}
+
+/**
  * Why `line`, the first a run of the command `path` names printed, is not the
  * one it declared, or `undefined` when it is: the database line (`● local · …`,
  * `● LIVE database …` or `● no database …`), its
@@ -238,17 +258,7 @@ export function wrongFirstLine(
   if (line === undefined) return "printed nothing";
   if (line.startsWith("error:")) return `refused before it ran: ${line}`;
   const command = commandAt(program, path);
-  // `version` has no action: the program answers it as it answers `--version`.
-  if (path.join(" ") === "version") {
-    return line === program.version()
-      ? undefined
-      : `expected the version ${String(program.version())}, got: ${line}`;
-  }
-  if (!hasAction(command)) {
-    return line.startsWith("Usage:")
-      ? undefined
-      : `expected its help, got: ${line}`;
-  }
+  if (!hasAction(command)) return wrongAnswerWithoutAction(program, path, line);
   const first = declaredFirstLine(command);
   if (first === undefined) return "declares no first line";
   if (first.kind === "database") {

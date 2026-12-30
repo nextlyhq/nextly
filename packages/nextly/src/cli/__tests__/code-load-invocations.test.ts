@@ -60,6 +60,18 @@ describe("whether a command has an action of its own", () => {
     expect(wrongFirstLine(built, ["media"], help)).toBeUndefined();
     expect(wrongFirstLine(built, ["media"], "Syncing...")).toBeDefined();
   });
+
+  it("holds `version`, which has no action, to the version rather than its help", () => {
+    // The program's own `version`: it answers as `--version` does, so the
+    // start-up check that times it expects the version as its first line.
+    expect(hasAction(commandAt(program, ["version"]))).toBe(false);
+    expect(
+      wrongFirstLine(program, ["version"], program.version())
+    ).toBeUndefined();
+    expect(
+      wrongFirstLine(program, ["version"], "Usage: nextly version [options]")
+    ).toBeDefined();
+  });
 });
 
 describe("the runs timed to their code loaded", () => {
