@@ -135,7 +135,7 @@ export function Summaries({ entries }: { entries: string[] }) {
 }
 ```
 
-`AIBulkConfirm` asks for the estimate as it opens and starts the job only when somebody presses Start. Show its button only to whoever may run bulk AI jobs: `permissions.bulk` in the site's [AI status](/docs/plugins/ai-tasks). `AIBulkJobPanel` shows the task's job, with its buttons for whoever may use them, and nothing where the reader is shown none. While its page is open and in view it moves the job along. Give it `onReview` to open your own review of what was made.
+`AIBulkConfirm` asks for the estimate as it opens and starts the job only when somebody presses Start. Show its button only to whoever may run bulk AI jobs: `permissions.bulk` in the site's [AI status](/docs/plugins/ai-tasks). `AIBulkJobPanel` shows each of the task's jobs that isn't over, with its buttons for whoever may use them, and nothing where the reader is shown none. One that stopped before its end stays until it is dismissed, and so does the newest that ended where no job is left to go on. While its page is open and in view it moves along the job the others wait for. Give it `onReview` to open your own review of what was made.
 
 ## Who may, and as whom
 

@@ -97,6 +97,14 @@ const STATES: Readonly<Record<string, Job>> = {
       leftMicroUsd: 561_200,
     },
   },
+  "with entries too long for its budget": {
+    ...RUNNING,
+    state: "paused",
+    pause: {
+      code: "entries_too_long",
+      text: "Several entries need more than is left of November 2026's site budget. Raise it and resume, or just resume: the others go first, and one still too long fails.",
+    },
+  },
   "without a runner": {
     ...RUNNING,
     noRunner: "https://nextlyhq.com/docs/background-jobs",

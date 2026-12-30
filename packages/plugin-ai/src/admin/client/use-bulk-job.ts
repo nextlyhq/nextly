@@ -2,8 +2,8 @@
  * Watching one job: read as the page opens, then again every few seconds
  * while it can move. Whoever may steer it moves it along with each look, so
  * it goes on where nothing drains the site's jobs queue; anyone else only
- * reads. Nothing is asked while the page isn't in view, nor once the job is
- * paused or over.
+ * reads, and so does whoever watches one that waits behind another. Nothing is
+ * asked while the page isn't in view, nor once the job is paused or over.
  *
  * @module admin/client/use-bulk-job
  */
@@ -12,7 +12,7 @@ import {
   readPluginRoute,
   writePluginRoute,
 } from "@nextlyhq/plugin-sdk/admin";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
 import { AI_PACKAGE, BULK_ROUTES, type JobDetail } from "../contract";
 
@@ -36,13 +36,18 @@ async function write(
   return answer?.item;
 }
 
-/** One look at the job: it is moved along too, where it can move and the reader may steer it. */
+/** One look at the job: with `moves` it is moved along too, where it can move and the reader may steer it. */
 function look(
   id: string,
   last: JobDetail | null,
+  moves: boolean,
   signal: AbortSignal
 ): Promise<JobDetail | undefined> {
-  return last !== null && last.maySteer && isLive(last) && !last.stopping
+  return moves &&
+    last !== null &&
+    last.maySteer &&
+    isLive(last) &&
+    !last.stopping
     ? write(BULK_ROUTES.advance(id), { signal })
     : readPluginRoute<JobDetail>({
         plugin: AI_PACKAGE,
@@ -64,12 +69,17 @@ export interface WatchedJob {
   readonly lookAgain: () => void;
 }
 
-/** Watches the job `id`. */
-export function useBulkJob(id: string): WatchedJob {
+/** Watches the job `id`, moving it along with each look while `moves`. */
+export function useBulkJob(id: string, moves: boolean): WatchedJob {
   const [job, setJob] = useState<JobDetail | null>(null);
   const [unread, setUnread] = useState<string | null>(null);
   // Raised to start watching afresh, from a job just steered.
   const [from, setFrom] = useState<{ last: JobDetail | null }>({ last: null });
+  // Read at each look: a job that comes to be first is moved from the next one.
+  const mayMove = useRef(moves);
+  useEffect(() => {
+    mayMove.current = moves;
+  });
 
   useEffect(() => {
     const over = new AbortController();
@@ -78,7 +88,7 @@ export function useBulkJob(id: string): WatchedJob {
       let seen = last;
       if (document.visibilityState !== "hidden") {
         try {
-          seen = (await look(id, last, over.signal)) ?? last;
+          seen = (await look(id, last, mayMove.current, over.signal)) ?? last;
           if (over.signal.aborted) return;
           setJob(seen);
           setUnread(null);

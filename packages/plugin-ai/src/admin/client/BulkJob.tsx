@@ -357,14 +357,17 @@ export function JobCard({
 /** One job by its id, watched while it moves. */
 function WatchedJobCard({
   id,
+  moves,
   onMoved,
   ...card
 }: {
   id: string;
+  /** Whether a look moves it along: not one that waits behind another. */
+  moves: boolean;
   /** Told when the job is first seen, and when it comes to another state or its turn. */
   onMoved: () => void;
 } & Omit<JobCardProps, "job" | "onSteer">): JSX.Element {
-  const { job, unread, steer, lookAgain } = useBulkJob(id);
+  const { job, unread, steer, lookAgain } = useBulkJob(id, moves);
   const told = useRef(onMoved);
   useEffect(() => {
     told.current = onMoved;
@@ -393,22 +396,27 @@ function WatchedJobCard({
   );
 }
 
-/** Where this browser keeps the last job of a task whose card was put away. */
+/** Where this browser keeps the jobs of a task whose cards were put away. */
 const dismissedKey = ({ owner, name }: JobTask): string =>
-  `nextly-ai-job-dismissed:${owner}/${name}`;
+  `nextly-ai-jobs-dismissed:${owner}/${name}`;
 
-/** The job put away last. A browser that keeps nothing shows the card again. */
-function dismissedJob(task: JobTask): string | null {
+/** The jobs put away, by id. A browser that keeps nothing shows them again. */
+function dismissedJobs(task: JobTask): readonly string[] {
   try {
-    return window.localStorage.getItem(dismissedKey(task));
+    const kept: unknown = JSON.parse(
+      window.localStorage.getItem(dismissedKey(task)) ?? "[]"
+    );
+    return Array.isArray(kept)
+      ? kept.filter((id): id is string => typeof id === "string")
+      : [];
   } catch {
-    return null;
+    return [];
   }
 }
 
-function keepDismissed(task: JobTask, id: string): void {
+function keepDismissed(task: JobTask, ids: readonly string[]): void {
   try {
-    window.localStorage.setItem(dismissedKey(task), id);
+    window.localStorage.setItem(dismissedKey(task), JSON.stringify(ids));
   } catch {
     // Kept for as long as the page is open, by the panel's own state.
   }
@@ -419,42 +427,51 @@ const isOpen = (job: JobView): boolean =>
   isLive(job) || job.state === "paused";
 
 /**
- * The job of `jobs` that the others wait for: of those not over, the first
- * started that doesn't wait, a paused one too, else the first that waits. With
- * none left it is the newest. Where nothing runs the site's background work,
- * this is the one to move along: a job behind it can't.
+ * Of `jobs`, those not over, the one the others wait for first: the first
+ * started that doesn't wait, a paused one too, then the rest as they started.
+ * Where nothing runs the site's background work, the first is the one to move
+ * along: a job behind it can't.
  */
-function jobAhead(jobs: readonly JobView[]): JobView | undefined {
-  const first = (some: readonly JobView[]) =>
-    [...some].sort((a, b) => (a.startedAt < b.startedAt ? -1 : 1))[0];
-  const open = jobs.filter(isOpen);
-  return first(open.filter(job => !job.waitsForTurn)) ?? first(open) ?? jobs[0];
+function openJobs(jobs: readonly JobView[]): readonly JobView[] {
+  const open = jobs
+    .filter(isOpen)
+    .sort((a, b) => (a.startedAt < b.startedAt ? -1 : 1));
+  const ahead = open.find(job => !job.waitsForTurn);
+  return ahead === undefined
+    ? open
+    : [ahead, ...open.filter(job => job !== ahead)];
 }
 
 /**
- * The jobs a panel draws, by id: the one ahead, and the one just started here
- * where that waits behind it.
+ * The jobs a panel draws, by id: every one that isn't over, with one just
+ * started that the list doesn't have yet; then those that stopped before their
+ * end, and the newest that ended where none is left to go on, each until it is
+ * put away.
  */
 function jobsDrawn(
   jobs: readonly JobView[],
-  started: string | null
+  started: string | null,
+  dismissed: readonly string[]
 ): readonly string[] {
-  const ahead = jobAhead(jobs);
-  if (started === null || started === ahead?.id) {
-    return ahead === undefined ? [] : [ahead.id];
+  const open = openJobs(jobs).map(job => job.id);
+  if (started !== null && !jobs.some(job => job.id === started)) {
+    open.push(started);
   }
-  const own = jobs.find(job => job.id === started);
-  if (own !== undefined && !isOpen(own)) {
-    return ahead === undefined ? [] : [ahead.id];
-  }
-  return ahead !== undefined && isOpen(ahead) ? [ahead.id, started] : [started];
+  const ended = jobs.filter(
+    (job, at) =>
+      job.state === "failed" || (at === 0 && open.length === 0 && !isOpen(job))
+  );
+  return [
+    ...open,
+    ...ended.map(job => job.id).filter(id => !dismissed.includes(id)),
+  ];
 }
 
 /** @experimental What {@link AIBulkJobPanel} is given. */
 export interface AIBulkJobPanelProps {
   readonly task: JobTask;
   readonly words: AIBulkWords;
-  /** The job just started here, which `AIBulkConfirm` told of: drawn too while it waits behind another. */
+  /** The job just started here, which `AIBulkConfirm` told of: drawn at once, before the task's jobs are read again. */
   readonly jobId?: string | null;
   /** Opens the feature's own review of what was made. */
   readonly onReview?: () => void;
@@ -462,9 +479,10 @@ export interface AIBulkJobPanelProps {
 
 /**
  * @experimental A task's job over many entries, for the screen of the feature
- * that starts it: the one under way or paused, or the newest until it is put
- * away, and below it one just started here that waits behind it. Nothing is
- * drawn where the reader is shown none.
+ * that starts it: every one under way, waiting or paused, the one the others
+ * wait for first, and each that stopped before its end until it is put away.
+ * With none left to go on, the newest that ended is drawn. Nothing is where the
+ * reader is shown none.
  */
 export function AIBulkJobPanel({
   task,
@@ -477,10 +495,10 @@ export function AIBulkJobPanel({
     `${BULK_ROUTES.jobs}?${asked.toString()}`,
     { fresh: true }
   );
-  const [dismissed, setDismissed] = useState(() => dismissedJob(task));
-  const drawn = jobsDrawn(jobs.data?.items ?? [], jobId).filter(
-    id => id !== dismissed
-  );
+  const [dismissed, setDismissed] = useState(() => dismissedJobs(task));
+  const listed = jobs.data?.items ?? [];
+  const ahead = openJobs(listed)[0]?.id;
+  const drawn = jobsDrawn(listed, jobId, dismissed);
   if (drawn.length === 0) {
     return jobs.error === null ? null : (
       <Refusal>This feature’s AI job couldn’t be read.</Refusal>
@@ -493,12 +511,17 @@ export function AIBulkJobPanel({
           key={id}
           id={id}
           words={words}
+          moves={ahead === undefined || id === ahead}
           // Which job is ahead changes as one ends or takes its turn.
           onMoved={jobs.refetch}
           onReview={onReview}
           onDismiss={() => {
-            keepDismissed(task, id);
-            setDismissed(id);
+            // One no longer listed isn't drawn, so it needn't be kept.
+            const kept = dismissed.filter(each =>
+              listed.some(job => job.id === each)
+            );
+            keepDismissed(task, [...kept, id]);
+            setDismissed([...kept, id]);
           }}
         />
       ))}

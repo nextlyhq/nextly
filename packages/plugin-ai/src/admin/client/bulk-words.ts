@@ -366,7 +366,11 @@ export function isStalled(
   return isLive(job) && job.runnerStopped;
 }
 
-/** Whether a job paused on a budget, which whoever manages the settings can raise. */
+/** Whether a job paused for want of room in a budget, which whoever manages the settings can raise. */
 export function pausedOnBudget({ pause }: Pick<JobDetail, "pause">): boolean {
-  return pause?.code.endsWith("_budget_used_up") ?? false;
+  return (
+    pause !== null &&
+    (pause.code.endsWith("_budget_used_up") ||
+      pause.code === "entries_too_long")
+  );
 }

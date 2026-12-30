@@ -166,6 +166,14 @@ describe("a job's card", () => {
       "A budget applies, and the model has no price",
       "Give it one in the AI settings",
     ],
+    [
+      {
+        code: "entries_too_long",
+        text: "Several entries need more than is left of November 2026's site budget. Raise it and resume, or just resume: the others go first, and one still too long fails.",
+      },
+      "Several entries need more than is left of November 2026's site budget",
+      "the others go first",
+    ],
   ])("says why it paused, and how it goes on (%#)", (pause, why, next) => {
     card({ state: "paused", pause });
     expect(title()).toBe(`Paused: ${why}`);
@@ -178,10 +186,21 @@ describe("a job's card", () => {
     expect(buttons()).not.toContain("Raise budget");
   });
 
-  it("offers to raise the budget to whoever may, on a budget's pause alone", () => {
-    card({ state: "paused", pause: BUDGET_PAUSE, managesSettings: true });
-    fireEvent.click(screen.getByRole("button", { name: "Raise budget" }));
-    expect(navigateTo).toHaveBeenCalledWith("/admin/settings/ai/usage");
+  it.each([BUDGET_PAUSE.code, "entries_too_long"])(
+    "offers to raise the budget to whoever may, on a budget's pause (%s)",
+    code => {
+      vi.mocked(navigateTo).mockClear();
+      const pause = { ...BUDGET_PAUSE, code };
+      card({ state: "paused", pause, managesSettings: true });
+      fireEvent.click(screen.getByRole("button", { name: "Raise budget" }));
+      expect(navigateTo).toHaveBeenCalledWith("/admin/settings/ai/usage");
+    }
+  );
+
+  it("offers no budget to raise on a pause for another reason", () => {
+    const pause = { code: "provider_not_answering", text: "It isn't." };
+    card({ state: "paused", pause, managesSettings: true });
+    expect(buttons()).not.toContain("Raise budget");
   });
 
   it("shows why a resume was refused, and moves to the title once it is taken", async () => {
@@ -464,17 +483,100 @@ describe("a task's panel", () => {
   const waiting = (over: Partial<JobDetail> = {}) =>
     job({ id: "newer", state: "running", waitsForTurn: true, ...over });
 
-  it("moves along the job in front, not a newer one that waits behind it", async () => {
+  const titles = () =>
+    screen
+      .queryAllByRole("heading", { level: 2 })
+      .map(each => each.textContent);
+
+  it("draws every job that isn't over and moves along the one in front, reading a newer one that waits behind it", async () => {
     const front = job({ startedAt: EARLIER });
     answerEach({ "job-1": front, newer: waiting() });
     panel([waiting(), front]);
     await wait();
     await wait(LOOK_AGAIN_MS);
     expect(written()).toEqual(["/bulk/jobs/job-1/advance"]);
-    expect(screen.getAllByRole("heading", { level: 2 })).toHaveLength(1);
+    expect(titles()).toEqual([
+      "Writing alt text for 214 images",
+      "Waiting: writing alt text for 214 images",
+    ]);
   });
 
-  it("draws the job just started here below the one it waits for, and keeps that one in reach though it is paused", async () => {
+  it("moves a job that waited once none is in front of it any more", async () => {
+    const front = job({ startedAt: EARLIER });
+    answerEach({ "job-1": front, newer: waiting() });
+    const { rerender } = panel([waiting(), front]);
+    await wait();
+    const over = doneJob({ startedAt: EARLIER });
+    answerEach({ "job-1": over, newer: waiting() });
+    vi.mocked(usePluginRoute).mockReturnValue({
+      data: { items: [waiting(), over] },
+      pending: false,
+      error: null,
+      refetch: vi.fn(),
+      fetching: false,
+    } as never);
+    rerender(<AIBulkJobPanel task={TASK} words={WORDS} />);
+    await wait(LOOK_AGAIN_MS);
+    expect(written()).toEqual(["/bulk/jobs/newer/advance"]);
+  });
+
+  it("draws a stopped job below a newer one that goes on, as the page is opened again too, until it is put away", async () => {
+    const stopped = job({ startedAt: EARLIER, state: "failed", error: "Gone." });
+    const newer = job({ id: "newer" });
+    answerEach({ "job-1": stopped, newer });
+    const both = [
+      "Writing alt text for 214 images",
+      "Stopped: alt text isn’t finished",
+    ];
+    for (let opened = 0; opened < 2; opened += 1) {
+      const { unmount } = panel([newer, stopped]);
+      await wait();
+      expect(titles()).toEqual(both);
+      expect(screen.getByRole("button", { name: "Resume" })).toBeTruthy();
+      unmount();
+    }
+    panel([newer, stopped]);
+    await wait();
+    fireEvent.click(screen.getByRole("button", { name: "Dismiss" }));
+    expect(titles()).toEqual([both[0]]);
+  });
+
+  it("draws a job whose runner stopped, though a newer one waits behind it", async () => {
+    const stalled = job({ startedAt: EARLIER, runnerStopped: true });
+    answerEach({ "job-1": stalled, newer: waiting() });
+    panel([waiting(), stalled]);
+    await wait();
+    expect(titles()).toEqual([
+      "Stopped: alt text isn’t finished",
+      "Waiting: writing alt text for 214 images",
+    ]);
+  });
+
+  it("draws a job that was put away and goes on again, and keeps several put away apart", async () => {
+    const one = job({ id: "one", state: "failed", startedAt: EARLIER });
+    const two = job({ id: "two", state: "failed" });
+    answerEach({ one, two });
+    const first = panel([two, one]);
+    await wait();
+    for (let left = 2; left > 0; left -= 1) {
+      fireEvent.click(
+        screen.getAllByRole("button", { name: "Dismiss" })[0] as HTMLElement
+      );
+      expect(titles()).toHaveLength(left - 1);
+    }
+    first.unmount();
+    const second = panel([two, one]);
+    expect(second.container.textContent).toBe("");
+    second.unmount();
+    // Resumed elsewhere, as from the command line.
+    const again = job({ id: "one", startedAt: EARLIER });
+    answerEach({ one: again, two });
+    panel([two, again]);
+    await wait();
+    expect(titles()).toEqual(["Writing alt text for 214 images"]);
+  });
+
+  it("draws the job just started here at once, before the list has it, below a paused one that stays in reach", async () => {
     const front = job({
       startedAt: EARLIER,
       state: "paused",
@@ -482,13 +584,9 @@ describe("a task's panel", () => {
     });
     const own = waiting({ behindPaused: true });
     answerEach({ "job-1": front, newer: own });
-    panel([own, front], "newer");
+    panel([front], "newer");
     await wait();
-    expect(
-      screen
-        .getAllByRole("heading", { level: 2 })
-        .map(each => each.textContent)
-    ).toEqual([
+    expect(titles()).toEqual([
       "Paused: November 2026's site budget is used up",
       "Waiting: writing alt text for 214 images",
     ]);
