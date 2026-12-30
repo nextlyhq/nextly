@@ -74,6 +74,7 @@ import {
   LIFECYCLE_STATUSES,
   isLifecycleStatus,
   transitionGrantNeeded,
+  statusWordRefusal,
   stripUndefinedStatus,
   unknownStatusRefusal,
 } from "../../../lib/status-transition";
@@ -1487,6 +1488,36 @@ export class SingleMutationService extends BaseService {
       )
     );
     return statuses.get(args.locale) ?? null;
+  }
+
+  /**
+   * `statusWordRefusal` for a save of this Single, judged against the status it writes over: the
+   * Single's own, or, for a save in another language, that language's own where it keeps one. That
+   * one is read only for a value that would be refused without it, so other saves ask the database
+   * nothing more.
+   */
+  private async refusedStatusWord(args: {
+    singleMeta: DynamicSingleRecord;
+    data: Record<string, unknown>;
+    document: Record<string, unknown>;
+    locale: string | undefined;
+  }): Promise<NextlyError | null> {
+    const { singleMeta, data, document, locale } = args;
+    if (
+      locale === undefined ||
+      locale === this.localization?.defaultLocale ||
+      this.translationsOf(singleMeta)?.hasStatus !== true
+    ) {
+      return statusWordRefusal(data, true, document.status);
+    }
+    if (statusWordRefusal(data, true) === null) return null;
+    const own = await this.ownLanguageStatusBeforeTransaction({
+      singleMeta,
+      documentId: String(document.id),
+      locale,
+      mainStatus: document.status,
+    });
+    return statusWordRefusal(data, true, own ?? document.status);
   }
 
   /**
@@ -4711,11 +4742,20 @@ export class SingleMutationService extends BaseService {
       // without the gate.
       stripUndefinedStatus(currentData);
       // Under a workflow, a status it cannot place is refused after every hook, trusted code
-      // included; a Single with none stores any value, as before.
-      const unknownStatus = unknownStatusRefusal(
-        currentData,
-        workflowAttachedTo("single", slug) !== undefined
-      );
+      // included; with none, `statusWordRefusal` answers.
+      const unknownStatus =
+        unknownStatusRefusal(
+          currentData,
+          workflowAttachedTo("single", slug) !== undefined
+        ) ??
+        (singleHasStatus
+          ? await this.refusedStatusWord({
+              singleMeta,
+              data: currentData,
+              document: existingDoc,
+              locale: writeLocale,
+            })
+          : null);
       if (unknownStatus) throw unknownStatus;
 
       // A status-only write was judged by its publish or unpublish gate in

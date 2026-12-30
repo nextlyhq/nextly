@@ -27,6 +27,7 @@ import type { SupportedDialect } from "../../types/database";
 import type { ChangedParts } from "./changed-parts";
 import type {
   VersionsDbApi,
+  VersionsSelectOptions,
   VersionsWhere,
   VersionsWhereCondition,
 } from "./db-api";
@@ -1239,7 +1240,7 @@ export class VersionsRepository {
     ref: VersionRef,
     locale: string | null | undefined
   ): Promise<VersionRow | undefined> {
-    const rows = await this.db.select<VersionRow>(TABLE, {
+    const recorded: Omit<VersionsSelectOptions, "columns" | "limit"> = {
       where: {
         and: [
           ...this.docWhere(ref),
@@ -1256,9 +1257,25 @@ export class VersionsRepository {
         ],
       },
       orderBy: [{ column: "versionNo", direction: "desc" }],
+    };
+    const [newest] = await this.db.select<VersionRow>(TABLE, {
+      ...recorded,
       limit: 1,
     });
-    return rows[0];
+    if (newest === undefined || newest.status === "published") return newest;
+    // `published` is asked of each version as `lib/exact-status` asks it of a
+    // row. Snapshots can be large, so the versions are looked through without.
+    const versions = await this.db.select<Pick<VersionRow, "id" | "status">>(
+      TABLE,
+      { ...recorded, columns: ["id", "status"] }
+    );
+    const published = versions.find(({ status }) => status === "published");
+    if (published === undefined) return undefined;
+    const [row] = await this.db.select<VersionRow>(TABLE, {
+      where: { and: [{ column: "id", op: "=", value: published.id }] },
+      limit: 1,
+    });
+    return row;
   }
 
   /** Fetch one durable version by its number, snapshot included. */
