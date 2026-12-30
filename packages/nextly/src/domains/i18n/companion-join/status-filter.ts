@@ -3,8 +3,10 @@
  * language.
  */
 
+import type { SupportedDialect } from "@nextlyhq/adapter-drizzle/types";
 import { sql, type SQL } from "drizzle-orm";
 
+import { statusIs } from "../../../lib/exact-status";
 import { nonBlankColumnSql } from "../non-blank-sql";
 import type { ProvenanceScope } from "../provenance/field-status";
 import type { TranslationFilterState } from "../translation-filter-states";
@@ -16,19 +18,6 @@ import {
   componentStaleCondition,
   componentTextExists,
 } from "./stale-sql";
-
-/**
- * `column` in `states`: an equality for one, a set for several, and no row
- * for none (an empty `IN ()` two dialects refuse).
- */
-function statusIn(column: SQL, states: readonly string[]): SQL {
-  if (states.length === 0) return sql`1=0`;
-  if (states.length === 1) return sql`${column} = ${states[0]}`;
-  return sql`${column} IN (${sql.join(
-    states.map(state => sql`${state}`),
-    sql`, `
-  )})`;
-}
 
 export interface TranslationStatusFilter {
   /** Target locale code. */
@@ -75,6 +64,8 @@ export function buildTranslationStatusCondition(args: {
   hasUpdatedAt?: boolean;
   defaultLocale: string;
   filter: TranslationStatusFilter;
+  /** The database read, which decides how `_status` is compared exactly. */
+  dialect: SupportedDialect;
   /**
    * The collection or Single, where its values' provenance is recorded (the table is there):
    * `stale` then judges a language by its recorded values where it has any.
@@ -184,7 +175,7 @@ export function buildTranslationStatusCondition(args: {
       // row's, as the overview reports it, and the content beside it may be that row's text or a
       // component's (`inComponents`), as the overview's `translated` counts either. A language
       // with component text and no row of its own has no status, and is in neither tab.
-      return sql`EXISTS (${own.rowFor(sql`${statusIn(sql`${own.t}.${sql.identifier("_status")}`, state === "published" && args.publicStates ? args.publicStates : [state])} AND (${inComponents.length === 0 ? own.nonBlank : sql`${own.nonBlank} OR ${sql.join(inComponents, sql` OR `)}`})`)})`;
+      return sql`EXISTS (${own.rowFor(sql`${statusIs(sql`${own.t}.${sql.identifier("_status")}`, state === "published" && args.publicStates ? args.publicStates : [state], args.dialect)} AND (${inComponents.length === 0 ? own.nonBlank : sql`${own.nonBlank} OR ${sql.join(inComponents, sql` OR `)}`})`)})`;
     case "stale":
       // Translated, but the source moved afterwards.
       //

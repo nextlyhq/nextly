@@ -120,14 +120,20 @@ export interface HookWarning {
  */
 export type AdvisoryNotice = Omit<HookWarning, "severity">;
 
-/** Reduce a failure to what may cross a public boundary. */
+/**
+ * Reduce a failure to what may cross a public boundary: of a hook's own read or write that the
+ * database is not migrated for, that alone.
+ */
 export function toHookWarning(failure: SideEffectHookFailure): HookWarning {
   return {
     severity: "failure",
     phase: failure.phase,
     collection: failure.collection,
     code: failure.error.code,
-    message: failure.error.publicMessage,
+    message:
+      failure.error.code === "ENTITY_NOT_MIGRATED"
+        ? "The database has not been migrated for what this hook reads or writes."
+        : failure.error.publicMessage,
     ...(failure.entryId ? { entryId: failure.entryId } : {}),
   };
 }
