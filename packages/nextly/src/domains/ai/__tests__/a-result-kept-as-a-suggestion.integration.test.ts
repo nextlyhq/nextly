@@ -272,7 +272,7 @@ describeEachDialect("an AI result kept as a suggestion", dialect => {
         { collection: POSTS, id },
         [{ field, proposed: value, reads, madeFor: EDITOR }]
       );
-      told[who] = one === null ? "nothing" : one;
+      told[who] = one === null ? "nothing" : { current: one.current };
     }
     return told;
   };

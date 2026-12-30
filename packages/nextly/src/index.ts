@@ -1259,6 +1259,7 @@ export {
 } from "./domains/ai/ai-run-suggestions";
 export type {
   AISuggestionAsked,
+  AISuggestionShown,
   AISuggestionToAccept,
 } from "./domains/ai/ai-run-suggestions";
 // Which waiting suggestions have nothing left to wait beside, for the clean-up of whoever keeps them.

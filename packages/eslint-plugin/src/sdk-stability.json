@@ -5,6 +5,7 @@
       "AIAccessLevel",
       "AISuggestionAsked",
       "AISuggestionPlace",
+      "AISuggestionShown",
       "AISuggestionToAccept",
       "AITaskAbilities",
       "AITaskContentReader",

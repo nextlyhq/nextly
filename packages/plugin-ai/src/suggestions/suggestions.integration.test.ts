@@ -341,6 +341,7 @@ describe.each(getConfiguredTestDialects())(
             current: "Before",
             currentHash: expect.stringMatching(/^[0-9a-f]{64}$/) as unknown,
             state: "waiting",
+            goesLive: false,
             madeBy: {
               task: { owner: "@test/words", name: "suggest", version: 2 },
               provider: "stub",
@@ -549,7 +550,7 @@ describe.each(getConfiguredTestDialects())(
           ]);
           expect(
             answers.find(({ status }) => status === 200)?.body
-          ).toMatchObject({ item: { id, keptBack: [] } });
+          ).toMatchObject({ item: { id, keptBack: [], live: false } });
           expect(await stored()).toMatchObject({
             summary: "From AI",
             status: "draft",
@@ -631,7 +632,7 @@ describe.each(getConfiguredTestDialects())(
       );
 
       it(
-        "is refused, and the suggestion still waits, where they may no longer change the field, a hook would publish it, or no draft can hold it",
+        "is refused, and the suggestion still waits, where they may no longer change the field, or a hook would publish the draft",
         async () => {
           const { accept } = await waiting("slogan");
           lockedFor = "editor";
@@ -639,17 +640,37 @@ describe.each(getConfiguredTestDialects())(
           lockedFor = undefined;
           hookPublishes = true;
           expect((await accept(who["editor"] ?? null)).status).toBe(409);
-          hookPublishes = false;
-          await site.nextly.update({
-            collection: "posts",
-            id: post,
-            data: { status: "published", _overwrite: true },
-            overrideAccess: true,
-          } as never);
-          expect((await accept(who["editor"] ?? null)).status).toBe(409);
           expect((await stored())["slogan"] ?? null).toBeNull();
           expect((await kept()).map(row => row.state)).toEqual(["waiting"]);
           expect(await results()).toEqual(["waiting"]);
+        },
+        SLOW
+      );
+
+      it(
+        "is live at once on a live entry that keeps no drafts, once it says they were told so, and never for an API key",
+        async () => {
+          await edit({ status: "published" });
+          const { id, seenHash, accept } = await waiting();
+          const [shown] = await listed(who["editor"] ?? null);
+          expect(shown).toMatchObject({ id, goesLive: true });
+
+          const unsaid = await accept(who["editor"] ?? null);
+          expect(unsaid.status).toBe(409);
+          const said = { seenHash, goesLive: true };
+          const byKey = await accept(who["editorKey"] ?? null, said);
+          expect(byKey.status).toBe(403);
+          expect(await stored()).toMatchObject({ summary: "Before" });
+          expect(await results()).toEqual(["waiting"]);
+
+          const accepted = await accept(who["editor"] ?? null, said);
+          expect(accepted.status).toBe(200);
+          expect(accepted.body).toMatchObject({ item: { id, live: true } });
+          expect(await stored()).toMatchObject({
+            summary: "From AI",
+            status: "published",
+          });
+          expect(await results()).toEqual(["kept"]);
         },
         SLOW
       );

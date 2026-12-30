@@ -29,4 +29,4 @@
 "@nextlyhq/module-specifiers": patch
 ---
 
-A signed-in person can accept an AI suggestion: the AI package's `POST /suggestions/:id/accept` saves its value in the field as their own draft, never live, and records who accepted it and when. The request says the value the person was shown (`seenHash`), so an edit made since is never written over. An API key or an agent can't accept one. Plugins can do the same with the SDK's experimental `aiSuggestionToAccept`.
+A signed-in person can accept an AI suggestion: the AI package's `POST /suggestions/:id/accept` saves its value in the field by their own ordinary save, and records who accepted it and when. The save is a draft of theirs; where the entry keeps no drafts it is live at once, which each suggestion says beforehand (`goesLive`) and the request has to say back. The request also says the value the person was shown (`seenHash`), so an edit made since is never written over. An API key or an agent can't accept one. Plugins can do the same with the SDK's experimental `aiSuggestionToAccept`.

@@ -1543,19 +1543,25 @@ export type { FieldPartsCheck } from "nextly";
  * @experimental What a route's caller is shown of the suggestions AI made for
  *   one entry (`AISuggestionAsked`: the field, the value proposed, the
  *   fields it was made from and the person it was made for): the field's value
- *   now, or null for one they aren't to be told of. They are shown one where
+ *   now and whether an accept is live at once (`AISuggestionShown`), or null for one they aren't to be told of. They are shown one where
  *   they may change its field, and are shown the whole of that field and of
  *   every field it was made from, by today's rules; and where one of those has
  *   changed since, only as the person it was made for. Null is the one answer
  *   for every reason, an entry that isn't there included, so a route passes it
  *   on as "not found" and never counts it. `aiSuggestionToAccept` answers one of them for its person to
- *   accept (`AISuggestionToAccept`): the field as they are shown it, and a
- *   `save` that puts the value proposed in it as their own draft, never live,
- *   in the transaction it is called in. Whether the caller is a signed-in
- *   person is the route's to ask first.
+ *   accept (`AISuggestionToAccept`): the same of it, and a `save` that puts
+ *   the value proposed in the field as their own draft, or as their own live
+ *   save where the entry keeps none (`goesLive`), in the transaction it is
+ *   called in. Tell the person before a save that goes live. An API key is
+ *   refused; whether anybody else acts for the person is the route's to ask
+ *   first.
  */
 export { aiSuggestionsShownTo, aiSuggestionToAccept } from "nextly";
-export type { AISuggestionAsked, AISuggestionToAccept } from "nextly";
+export type {
+  AISuggestionAsked,
+  AISuggestionShown,
+  AISuggestionToAccept,
+} from "nextly";
 
 /**
  * @experimental Which waiting AI suggestions have nothing left to wait beside

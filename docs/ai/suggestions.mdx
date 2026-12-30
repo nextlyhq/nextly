@@ -41,7 +41,7 @@ A suggestion keeps a hash of the value its field had when the run began. While t
 
 ## Accept one
 
-A signed-in person accepts a suggestion they are shown. Its value is saved in the field as their own draft, by the ordinary save: their permissions, the field's rules, the site's hooks and the entry's history apply, and nothing of it is live until somebody publishes the entry. What they may not change inside the field stays as it is, and `keptBack` names it, never its value.
+A signed-in person accepts a suggestion they are shown. Its value is saved in the field by their own ordinary save: their permissions, the field's rules, the site's hooks and the entry's history apply. What they may not change inside the field stays as it is, and `keptBack` names it, never its value.
 
 ```http
 POST /admin/api/plugins/@nextlyhq/plugin-ai/suggestions/<id>/accept
@@ -50,9 +50,26 @@ POST /admin/api/plugins/@nextlyhq/plugin-ai/suggestions/<id>/accept
 
 `seenHash` is the `currentHash` the suggestion was answered with: it says which value the person had before them. Where the field holds another by now, the accept is refused with `409` and nothing is saved, so an edit nobody looked at is never written over.
 
-The save, the suggestion's end and its run's line stand or fall together: they are one database transaction, which the site's hooks for that save run inside, those before it too. A hook that waits for another service holds the transaction open meanwhile, so keep it short. An accept is refused, and the suggestion goes on waiting, where the save would change what visitors see: a collection with Draft/Published off, a published entry whose collection keeps no drafts, or a hook that publishes it.
+The save, the suggestion's end and its run's line stand or fall together: they are one database transaction, which the site's hooks for that save run inside, those before it too. A hook that waits for another service holds the transaction open meanwhile, so keep it short. An accept that is refused leaves the suggestion waiting.
 
 Only a signed-in person accepts. An API key, an agent's key or an agent's pass can't, whatever it may otherwise do for that person.
+
+### Draft, or live at once
+
+| The entry                                                                           | What an accept makes                                     | `goesLive` |
+| ----------------------------------------------------------------------------------- | -------------------------------------------------------- | ---------- |
+| It is a draft, or it is published and its collection [keeps drafts](/docs/versions) | Their draft. Nothing of it is live until a publish.      | `false`    |
+| It is published and its collection keeps no drafts, or has Draft/Published off      | Their own live save. Visitors see the new value at once. | `true`     |
+
+Each suggestion is answered with `goesLive`. Where it is `true`, tell the person before they accept, and say in the request that you did:
+
+```json
+{ "seenHash": "<currentHash>", "goesLive": true }
+```
+
+Without it, such an accept is refused with `409` and nothing is saved. A live accept is allowed to whoever may save a change to that live entry themselves, and is judged as that save is. The answer's `live` says which of the two it was.
+
+Where the accept is a draft, it stays one: a hook that would publish the entry has it refused.
 
 ## The routes
 
@@ -62,7 +79,7 @@ Under `/admin/api/plugins/@nextlyhq/plugin-ai` in a scaffolded project, for a si
 | ------------------------------------- | ----------------------------------------------------------------------- |
 | `GET /suggestions?collection=&entry=` | The suggestions waiting for one entry that you are shown, newest first. |
 | `GET /suggestions/:id`                | One of them.                                                            |
-| `POST /suggestions/:id/accept`        | Accepts it, as the signed-in person. `{ "seenHash" }`.                  |
+| `POST /suggestions/:id/accept`        | Accepts it, as the signed-in person. `{ "seenHash", "goesLive" }`.      |
 | `DELETE /suggestions/:id`             | Dismisses it. It is taken away at once.                                 |
 
 Each suggestion is answered beside its field as it stands now, any waiting draft in place:
@@ -72,6 +89,7 @@ Each suggestion is answered beside its field as it stands now, any waiting draft
 | `proposed`               | The value proposed.                                                                                                                  |
 | `current`, `currentHash` | The field's value now, and its hash.                                                                                                 |
 | `state`                  | `waiting` or `outdated`.                                                                                                             |
+| `goesLive`               | Whether a person's accept is [live at once](#draft-or-live-at-once).                                                                 |
 | `madeBy`                 | The task and its version, the provider and model, the person the run was for by id, the agent where one acted for them, and the run. |
 
 An API key is shown a suggestion as its own access allows, and dismisses only those made for its owner.
