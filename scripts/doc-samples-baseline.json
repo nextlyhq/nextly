@@ -336,6 +336,10 @@
       "samples": 8,
       "compiled": 4
     },
+    "docs/plugins/mcp/allowed-hosts.mdx": {
+      "samples": 1,
+      "compiled": 1
+    },
     "docs/plugins/mcp/index.mdx": {
       "samples": 3,
       "compiled": 3
