@@ -68,7 +68,11 @@ async function detailOf(
       logContext: { reason: "ai-bulk-run-unreadable", runId: run.id },
     });
   }
-  return jobDetail(ctx.db, job, await maySteerJob(readerOf(ctx), run));
+  const reader = readerOf(ctx);
+  return jobDetail(ctx.db, job, {
+    maySteer: await maySteerJob(reader, run),
+    managesSettings: await managesSettings(reader),
+  });
 }
 
 /**

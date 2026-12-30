@@ -425,6 +425,8 @@ describe.each(getConfiguredTestDialects())(
 
         expect(asked()).toBe(3);
         expect(await job(id, runner.as)).toMatchObject({
+          maySteer: true,
+          managesSettings: false,
           state: "done",
           done: 3,
           failed: 0,
@@ -765,7 +767,10 @@ describe.each(getConfiguredTestDialects())(
         expect(await job(id)).toMatchObject({ state: "queued" });
         // Whoever only manages the settings follows it, and can't steer it.
         const watcher = await person(["manage-ai-settings"]);
-        expect(await job(id, watcher.as)).toMatchObject({ maySteer: false });
+        expect(await job(id, watcher.as)).toMatchObject({
+          maySteer: false,
+          managesSettings: true,
+        });
         expect((await steer(id, "cancel", watcher.as)).status).toBe(403);
         expect(await job(id, manager.as)).toMatchObject({ maySteer: true });
         expect((await steer(id, "cancel", manager.as)).status).toBe(200);
