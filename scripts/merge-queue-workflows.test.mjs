@@ -502,6 +502,52 @@ describe("a draft pull request, and the advisory checks", () => {
     });
   });
 
+  describe("the integration steps that follow a shard's suite", () => {
+    const LANE = /\blane:test:integration:([a-z0-9]+)/;
+    /** Each leg's steps that run a lane: the suite first, then what follows it on the same database. */
+    const legs = Object.entries(integration.jobs)
+      .map(([id, job]) => [id, (job.steps ?? []).filter(step => LANE.test(step.run ?? ""))])
+      .filter(([, lanes]) => lanes.length > 0);
+    /** The names of a shard's lane steps that run, and how the shard ends, where the steps in `red` fail: GitHub's rule, one step at a time. */
+    const shard = (lanes, { number = 1, red = [], cancelled = false } = {}) => {
+      const ran = [];
+      let failed = false;
+      for (const step of lanes) {
+        const known = { "success()": !failed && !cancelled, "failure()": failed && !cancelled, "cancelled()": cancelled, "matrix.shard": number };
+        const condition = String(step.if ?? "true");
+        const waits = !/\b(?:success|failure|cancelled|always)\(\)/.test(condition);
+        if ((waits && !known["success()"]) || (condition !== "true" && decide(condition, known) !== "true")) continue;
+        ran.push(step.name);
+        if (red.includes(step.name) && step["continue-on-error"] !== true) failed = true;
+      }
+      return { ran, failed };
+    };
+
+    it("are one on each of the three databases, after the suite", () => {
+      expect(legs.map(([, lanes]) => lanes.map(step => LANE.exec(step.run)[1]))).toEqual([
+        ["postgres", "playground"],
+        ["mysql", "playground"],
+        ["sqlite", "playground"],
+      ]);
+    });
+
+    it("run after a red suite, and the shard is red whichever of the two is", () => {
+      for (const [id, lanes] of legs) {
+        const [suite, after] = lanes.map(step => step.name);
+        expect(shard(lanes), id).toEqual({ ran: [suite, after], failed: false });
+        expect(shard(lanes, { red: [suite] }), id).toEqual({ ran: [suite, after], failed: true });
+        expect(shard(lanes, { red: [after] }), id).toEqual({ ran: [suite, after], failed: true });
+      }
+    });
+
+    it("run on the first shard alone, and in no run that was cancelled", () => {
+      for (const [id, lanes] of legs) {
+        expect(shard(lanes, { number: 2, red: [lanes[0].name] }).ran, id).toEqual([lanes[0].name]);
+        expect(shard(lanes, { cancelled: true }).ran, id).toEqual([]);
+      }
+    });
+  });
+
   it("still reports every required check on a draft", () => {
     // The Integration legs report `skipped`; `CI gate` and the comment check run.
     for (const name of ["Integration (postgres)", "Integration (mysql)", "Integration (sqlite)"]) {
