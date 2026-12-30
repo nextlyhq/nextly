@@ -4,6 +4,7 @@ import {
   type PluginContext,
   type PluginSchedule,
 } from "@nextlyhq/plugin-sdk";
+import { z } from "zod";
 
 import type { AIRuntime } from "../runtime";
 
@@ -25,41 +26,51 @@ export const SUGGESTIONS_CLEANUP_SCHEDULE: PluginSchedule = {
   job: SUGGESTIONS_CLEANUP_JOB,
 };
 
+/** Where a pass that ran out of time stopped: the last id it looked at, null before the first. */
+const STOPPED = z.object({ after: z.string().max(36).nullable() });
+
 /**
  * One pass of the clean-up: suggestions that have waited
- * {@link SUGGESTION_KEEP_DAYS} days, taken away, a batch at a time, until none
- * is left or `deadline` comes. At least one batch goes, however late the pass
- * starts, and the next pass carries on from what is left. Then those whose
- * field, or whose entry for good, is gone: what a pass has no time to look at
- * is looked at the next night.
+ * {@link SUGGESTION_KEEP_DAYS} days taken away, a batch at a time, then those
+ * whose field, or whose entry for good, is gone, looked at from the id
+ * `from` on. Ends once none is left or `deadline` comes, and answers where it
+ * stopped then, for the next pass to go on from. At least one batch is done,
+ * however late the pass starts.
  */
 export async function suggestionsPass(
   db: PluginContext["db"],
   now: Date,
   deadline: Date,
-  clock: () => number = Date.now
-): Promise<"done" | "more"> {
+  from: string | null = null,
+  batch = BATCH
+): Promise<"done" | z.infer<typeof STOPPED>> {
+  const outOfTime = () => Date.now() >= deadline.getTime();
   const before = new Date(now.getTime() - SUGGESTION_KEEP_DAYS * DAY_MS);
-  for (;;) {
-    if ((await discardOlder(db, before, BATCH)) < BATCH) break;
-    if (clock() >= deadline.getTime()) return "more";
+  while ((await discardOlder(db, before, batch)) === batch) {
+    if (outOfTime()) return { after: from };
   }
-  for (let after: string | null = null; clock() < deadline.getTime(); ) {
-    after = await discardLeftBehind(db, after, BATCH);
-    if (after === null) break;
-  }
-  return "done";
+  let after = from;
+  do {
+    after = await discardLeftBehind(db, after, batch);
+    if (after === null) return "done";
+  } while (!outOfTime());
+  return { after };
 }
 
-/** The clean-up as a job: a pass that runs out of time queues the next. */
+/** The clean-up as a job: a pass that runs out of time queues the next, from where it stopped. */
 export function suggestionsCleanupJob(runtime: AIRuntime): JobDefinition {
   return defineJob({
     slug: SUGGESTIONS_CLEANUP_JOB,
-    handler: async (_input, context) => {
+    handler: async (input, context) => {
       const { db, jobs } = suggestionSiteOf(runtime);
-      const pass = await suggestionsPass(db, context.now, context.deadline);
-      if (pass === "more") {
-        await jobs.queue({ task: SUGGESTIONS_CLEANUP_JOB, input: {} });
+      const pass = await suggestionsPass(
+        db,
+        context.now,
+        context.deadline,
+        STOPPED.safeParse(input).data?.after
+      );
+      if (pass !== "done") {
+        await jobs.queue({ task: SUGGESTIONS_CLEANUP_JOB, input: pass });
       }
     },
   });

@@ -39,15 +39,16 @@ describeEachDialect("a suggestion left behind", dialect => {
         onDelete: "cascade",
       },
     };
-    for (const [name, fields] of [
-      [AUTHORS, [{ name: "name", type: "text" }]],
-      [BOOKS, [{ name: "title", type: "text" }, writtenBy]],
+    // Books keep versions: an update's history event comes with one.
+    for (const [name, fields, more] of [
+      [AUTHORS, [{ name: "name", type: "text" }], {}],
+      [BOOKS, [{ name: "title", type: "text" }, writtenBy], { versions: true }],
     ] as const) {
       await dispatchCollections(
         {} as ServiceContainer,
         "createCollection",
         {},
-        { name, label: name, fields }
+        { name, label: name, fields, ...more }
       );
     }
   }, 300_000);
@@ -84,5 +85,46 @@ describeEachDialect("a suggestion left behind", dialect => {
     const { item } = await t.nextly.trash.empty({ overrideAccess: true });
     expect(item.removed.map(({ itemId }) => itemId)).toEqual([author]);
     expect(await left()).toEqual([true, true, ...field]);
+  });
+
+  it("isn't one whose entry, deleted for good once and made again under its id, is in the trash with another", async () => {
+    const TABLE = `dc_${BOOKS}`;
+    const first = await make(AUTHORS, { name: "Ada" });
+    const book = await make(BOOKS, { title: "Notes", writtenBy: first });
+    const [row] = await t.adapter.select<Record<string, unknown>>(TABLE, {
+      where: { and: [{ column: "id", op: "=", value: book }] },
+    });
+    const left = async () =>
+      (
+        await aiSuggestionsLeftBehind([
+          { collection: BOOKS, id: book, field: "title" },
+        ])
+      )[0];
+    await t.nextly.delete({ collection: AUTHORS, id: first });
+    await t.nextly.trash.empty({ overrideAccess: true });
+    expect(await left()).toBe(true);
+
+    const second = await make(AUTHORS, { name: "Grace" });
+    await t.adapter.insert(
+      TABLE,
+      Object.fromEntries(
+        Object.entries(row ?? {}).map(([column, value]) => [
+          column,
+          value === first ? second : value,
+        ])
+      )
+    );
+    await t.nextly.update({
+      collection: BOOKS,
+      id: book,
+      data: { title: "Notes, again", _overwrite: true },
+    } as never);
+    expect(await left()).toBe(false);
+    await t.nextly.delete({ collection: AUTHORS, id: second });
+    const books = await t.nextly.find({ collection: BOOKS });
+    expect(books.items.map(({ id }) => String(id))).not.toContain(book);
+    expect(await left()).toBe(false);
+    await t.nextly.trash.empty({ overrideAccess: true });
+    expect(await left()).toBe(true);
   });
 });

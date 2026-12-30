@@ -840,6 +840,32 @@ describe.each(getConfiguredTestDialects())(
       },
       SLOW
     );
+
+    it(
+      "is looked at by a pass that goes on where the one before ran out of time",
+      async () => {
+        await run();
+        await run("suggest", {}, "title");
+        await run("suggest", {}, "notes");
+        const looked = (await kept()).map(({ id }) => id).sort();
+        await site.nextly.delete({
+          collection: "posts",
+          id: post,
+          overrideAccess: true,
+        });
+        await site.nextly.trash.empty({ overrideAccess: true });
+        const now = new Date();
+        let from: string | null = null;
+        for (const id of looked) {
+          const pass = await suggestionsPass(db(), now, now, from, 1);
+          expect(pass).toEqual({ after: id });
+          from = id;
+        }
+        expect(await suggestionsPass(db(), now, now, from, 1)).toBe("done");
+        expect(await kept()).toEqual([]);
+      },
+      SLOW
+    );
   }
 );
 
