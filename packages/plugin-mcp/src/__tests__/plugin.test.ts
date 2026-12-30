@@ -162,8 +162,11 @@ describe("the plugin is published and inert", () => {
     // a person allows an app on, which only an app's request opens.
     expect(Object.keys(unlisted.contributes ?? {})).toEqual([
       "routes",
+      "limits",
       "admin",
     ]);
+    // What the endpoint counts its callers by, and none of sign-in's.
+    expect(unlisted.contributes?.limits).toEqual(CALL_LIMIT_RULES);
     expect(unlisted.contributes?.admin).toEqual({
       pages: [
         {
