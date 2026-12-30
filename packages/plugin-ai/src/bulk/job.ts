@@ -1,6 +1,7 @@
 import { z } from "zod";
 
 import { TASK_NAMED } from "../budgets/rules";
+import type { BudgetNamed } from "../pipeline/errors";
 
 /** The kind a bulk job's run is of, as `nextly jobs` shows it. */
 export const BULK_KIND = "nextlyhq-plugin-ai.bulk";
@@ -27,15 +28,27 @@ export type JobInput = {
   entries: string[];
   /** The estimate the starter confirmed, by its digest. */
   confirm: string;
+  /** The API key it was started on, by its id; null where its starter was signed in. */
+  startedOn: string | null;
+  /** What that estimate priced one entry at; null where the model had no price. */
+  entryCost: number | null;
 };
 
-/** What went wrong with some entries, by code: how many, and what they cost. */
+/**
+ * What went wrong with some entries, by code: how many, what they cost, and of
+ * how many a model answered at a cost nobody knows.
+ */
 export type FailedEntries = {
-  [code: string]: { entries: number; costMicroUsd: number };
+  [code: string]: { entries: number; costMicroUsd: number; unpriced: number };
 };
 
-/** An entry the provider failed, while it isn't known whether it is an outage. */
-export type OutageEntry = { index: number; code: string; costMicroUsd: number };
+/** An entry kept aside while it isn't known whether those after it fail alike. */
+export type RowEntry = {
+  index: number;
+  code: string;
+  costMicroUsd: number;
+  unpriced: number;
+};
 
 /** How far a job has got, saved with every entry. */
 export type JobPosition = {
@@ -48,10 +61,24 @@ export type JobPosition = {
   turn: "new" | "waiting" | "taken";
   /** The first entry not begun, by its place in the job's list. */
   next: number;
-  /** Entries to run again before it: those an outage took. */
+  /** Entries to run again before it: those put back by a pause. */
   again: number[];
-  /** The provider's failures in a row, up to the entry before this one. */
-  outage: OutageEntry[];
+  /**
+   * Entries passed over since a budget ran out, for the saved answers after
+   * them, and which budget that was.
+   */
+  held: number[];
+  heldFor: BudgetNamed | null;
+  /** The failures alike in a row, up to the entry before this one. */
+  row: RowEntry[];
+  /**
+   * What one entry was agreed to cost, and what it costs now where the job
+   * paused to ask about that; null is a price nobody knows.
+   */
+  price: {
+    agreed: number | null;
+    asked: { entryCost: number | null } | null;
+  };
   done: number;
   /** Of `done`, how many used a saved answer and cost nothing. */
   cached: number;
@@ -68,6 +95,8 @@ const JOB_INPUT = z.object({
   target: z.object({ collection: z.string(), field: z.string() }),
   entries: z.array(z.string()),
   confirm: z.string(),
+  startedOn: z.string().nullable(),
+  entryCost: COUNT.nullable(),
 });
 
 const JOB_POSITION = z.object({
@@ -75,14 +104,25 @@ const JOB_POSITION = z.object({
   turn: z.enum(["new", "waiting", "taken"]),
   next: COUNT,
   again: z.array(COUNT),
-  outage: z.array(
-    z.object({ index: COUNT, code: z.string(), costMicroUsd: COUNT })
+  held: z.array(COUNT),
+  heldFor: z.enum(["site", "person", "task"]).nullable(),
+  row: z.array(
+    z.object({
+      index: COUNT,
+      code: z.string(),
+      costMicroUsd: COUNT,
+      unpriced: COUNT,
+    })
   ),
+  price: z.object({
+    agreed: COUNT.nullable(),
+    asked: z.object({ entryCost: COUNT.nullable() }).nullable(),
+  }),
   done: COUNT,
   cached: COUNT,
   failed: z.record(
     z.string(),
-    z.object({ entries: COUNT, costMicroUsd: COUNT })
+    z.object({ entries: COUNT, costMicroUsd: COUNT, unpriced: COUNT })
   ),
   runs: COUNT,
   costMicroUsd: COUNT,
@@ -98,14 +138,20 @@ export function jobPositionOf(stored: unknown): JobPosition | null {
   return JOB_POSITION.safeParse(stored).data ?? null;
 }
 
-/** Where a job started at `now` begins. */
-export function firstPosition(now: Date): JobPosition {
+/** Where a job started at `now` begins, one entry agreed to cost `entryCost`. */
+export function firstPosition(
+  now: Date,
+  entryCost: number | null = null
+): JobPosition {
   return {
     startedAt: now.toISOString(),
     turn: "new",
     next: 0,
     again: [],
-    outage: [],
+    held: [],
+    heldFor: null,
+    row: [],
+    price: { agreed: entryCost, asked: null },
     done: 0,
     cached: 0,
     failed: {},

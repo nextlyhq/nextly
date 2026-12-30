@@ -15,7 +15,7 @@ export type Runs = Pick<PluginContext["services"]["runs"], "list">;
 const PAGE = 100;
 
 /** A job that isn't over, as its queue is worked out from. */
-interface LiveJob {
+export interface LiveJob {
   readonly run: RunView;
   readonly task: JobTask;
   readonly position: JobPosition;
@@ -52,7 +52,7 @@ export async function liveJobs(
 }
 
 /** Whether `a` was started before `b`; of two at one instant, the lower id. */
-function startedBefore(
+export function startedBefore(
   a: { readonly id: string; readonly startedAt: string },
   b: { readonly id: string; readonly startedAt: string }
 ): boolean {
@@ -84,20 +84,33 @@ function hasTurn({ run, position }: LiveJob): boolean {
  */
 export async function waitsBehind(
   runs: Runs,
-  own: {
-    readonly id: string;
-    readonly task: JobTask;
-    readonly startedAt: string;
-  }
+  own: Queued
 ): Promise<boolean> {
-  const others = (await liveJobs(runs, own.task)).filter(
-    ({ run }) => run.id !== own.id
-  );
-  return others.some(
-    other =>
-      startedBefore(
-        { id: other.run.id, startedAt: other.position.startedAt },
-        own
-      ) || hasTurn(other)
-  );
+  return (await jobInFront(runs, own)) !== null;
+}
+
+/** A job's place in its task's queue. */
+interface Queued {
+  readonly id: string;
+  readonly task: JobTask;
+  readonly startedAt: string;
+}
+
+/** The job `own` waits behind, or null where it waits for none: the one with the turn, else the first of those before it. */
+export async function jobInFront(
+  runs: Runs,
+  own: Queued
+): Promise<LiveJob | null> {
+  const place = ({ run, position }: LiveJob) => ({
+    id: run.id,
+    startedAt: position.startedAt,
+  });
+  const before = (await liveJobs(runs, own.task))
+    .filter(
+      each =>
+        each.run.id !== own.id &&
+        (startedBefore(place(each), own) || hasTurn(each))
+    )
+    .sort((a, b) => (startedBefore(place(a), place(b)) ? -1 : 1));
+  return before.find(hasTurn) ?? before[0] ?? null;
 }

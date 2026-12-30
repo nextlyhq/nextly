@@ -1,7 +1,9 @@
 import {
   defineRunKind,
+  describeAITask,
   NextlyError,
   type RunKind,
+  type RunPauseReason,
   type RunStepContext,
   type RunStepOutcome,
 } from "@nextlyhq/plugin-sdk";
@@ -9,6 +11,7 @@ import {
 import type { AIRuntime } from "../runtime";
 
 import { BULK_NEEDS, mayReadJob, maySteerJob } from "./access";
+import { hasRoom } from "./budgets";
 import { runEntry, type EntryEnd } from "./entry";
 import {
   BULK_KIND,
@@ -18,13 +21,26 @@ import {
   type JobInput,
   type JobPosition,
 } from "./job";
-import { costOf, jobRunCount, jobRuns, modelAnswered } from "./ledger";
-import { afterEntry, entryNow, failedCount } from "./progress";
+import {
+  costOf,
+  hasUnpriced,
+  jobRunCount,
+  jobRuns,
+  modelAnswered,
+} from "./ledger";
+import { entryCostNow, priceBefore } from "./price";
+import {
+  afterEntry,
+  entryNow,
+  failedCount,
+  heldBack,
+  heldPutBack,
+} from "./progress";
 import { waitsBehind } from "./queue";
 import { bulkSiteOf, type BulkSite } from "./started";
 import { keptBy } from "./suggestions";
 import { ledgerOfJob, progressOf } from "./view";
-import { outagePause } from "./words";
+import { budgetPause, outagePause, pricePause } from "./words";
 
 /** How long a job waits before it asks again whether its turn has come. */
 const TURN_RETRY_MS = 30_000;
@@ -43,6 +59,23 @@ function at(position: JobPosition, total: number, stage: string): Outcome {
   };
 }
 
+/** The job saved at `position`, paused until somebody resumes it. */
+function paused(
+  position: JobPosition,
+  total: number,
+  reason: RunPauseReason
+): Outcome {
+  return { ...at(position, total, "paused"), pause: { reason } };
+}
+
+/** What a step works with. */
+interface Work {
+  readonly site: BulkSite;
+  readonly runtime: AIRuntime;
+  readonly step: Step;
+  readonly job: JobInput;
+}
+
 /**
  * What came of the entry whose turn it is. A step cut off before it was saved
  * may have done the entry: its run is then in the ledger beyond those counted,
@@ -50,9 +83,7 @@ function at(position: JobPosition, total: number, stage: string): Outcome {
  * model is asked again.
  */
 async function entryEnd(
-  site: BulkSite,
-  { runId, runAs }: Step,
-  job: JobInput,
+  { site, step: { runId, runAs }, job }: Work,
   position: JobPosition,
   entryId: string
 ): Promise<EntryEnd> {
@@ -79,12 +110,97 @@ async function entryEnd(
 }
 
 /**
+ * The job once an entry is behind it: going on with the next, or at its end.
+ * Entries passed over for want of room in a budget are what is left then: they
+ * are run after all where there is room again, else the job pauses with them
+ * still to do.
+ */
+async function onFrom(work: Work, position: JobPosition): Promise<Outcome> {
+  const { site, runtime, step, job } = work;
+  const total = job.entries.length;
+  if (entryNow(position, total) !== null) return at(position, total, "running");
+  if (position.heldFor === null) {
+    return finished(site, step.runId, position, total);
+  }
+  const back = heldPutBack(position);
+  return (await hasRoom(site.db, runtime, job.task, step.runAs?.user.id ?? null))
+    ? at(back, total, "running")
+    : paused(back, total, budgetPause(position.heldFor, step.now));
+}
+
+/** Whether an entry with a saved answer may still come: only a task whose answers are kept has any. */
+const mayBeSaved = (job: JobInput): boolean =>
+  describeAITask(job.task)?.declaration.cacheable === true;
+
+/** Runs the entry whose turn it is, and says how the job goes on. */
+async function takeEntry(
+  work: Work,
+  position: JobPosition,
+  index: number,
+  entryId: string
+): Promise<Outcome> {
+  const { site, step, job } = work;
+  const total = job.entries.length;
+  const end = await entryEnd(work, position, entryId);
+  const rows = await jobRuns(site.db, {
+    id: step.runId,
+    startedAt: position.startedAt,
+  });
+  const spent = { runs: rows.length, costMicroUsd: costOf(rows) };
+  if (end.end === "pause") {
+    return paused({ ...position, ...spent }, total, end.reason);
+  }
+  if (end.end === "no-room") {
+    return mayBeSaved(job)
+      ? onFrom(work, heldBack(position, index, end.budget, spent))
+      : paused(
+          { ...position, ...spent },
+          total,
+          budgetPause(end.budget, step.now)
+        );
+  }
+  const own = rows.slice(position.runs);
+  const after = afterEntry(
+    position,
+    index,
+    end.end === "done"
+      ? { end: "done", cached: own.at(-1)?.result === "cached" }
+      : {
+          end: "failed",
+          code: end.code,
+          inARow: end.inARow,
+          answered: modelAnswered(own),
+          unpriced: hasUnpriced(own),
+        },
+    spent
+  );
+  if (!after.pause) return onFrom(work, after.position);
+  return paused(after.position, total, pauseOfRow(end, step.now));
+}
+
+/** Why several failures alike in a row paused a job: a budget near its end, or the provider. */
+function pauseOfRow(last: EntryEnd, now: Date): RunPauseReason {
+  if (last.end !== "failed") return outagePause("");
+  return last.budget === undefined
+    ? outagePause(last.code)
+    : budgetPause(last.budget, now);
+}
+
+/**
  * One step: one entry, run as the starter, and its place saved. The runner
  * works out from the longest step how many fit a pass, so a pass starts no
  * entry it can't finish. What an entry keeps, a suggestion and a ledger row,
  * is written by its own run, before the step is saved.
+ *
+ * Before the entry, its cost now is held to what was agreed to: the model a
+ * task's role is mapped to and its price can change while a job runs, and a job
+ * then asks before it spends more.
  */
-async function takeStep(site: BulkSite, step: Step): Promise<Outcome> {
+async function takeStep(
+  site: BulkSite,
+  runtime: AIRuntime,
+  step: Step
+): Promise<Outcome> {
   const job = jobInputOf(step.input);
   const position = jobPositionOf(step.position);
   if (job === null || position === null) {
@@ -92,16 +208,13 @@ async function takeStep(site: BulkSite, step: Step): Promise<Outcome> {
       logContext: { reason: "ai-bulk-run-unreadable", runId: step.runId },
     });
   }
-  const { startedAt } = position;
   const total = job.entries.length;
-
-  if (
-    await waitsBehind(site.runs, {
-      id: step.runId,
-      task: job.task,
-      startedAt,
-    })
-  ) {
+  const own = {
+    id: step.runId,
+    task: job.task,
+    startedAt: position.startedAt,
+  };
+  if (await waitsBehind(site.runs, own)) {
     return {
       ...at({ ...position, turn: "waiting" }, total, "waiting_for_its_turn"),
       retryAt: new Date(step.now.getTime() + TURN_RETRY_MS),
@@ -109,46 +222,22 @@ async function takeStep(site: BulkSite, step: Step): Promise<Outcome> {
   }
   // Said before any work, so the next step's look at the queue is made with
   // every other job able to read that this one has the turn.
-  if (position.turn === "waiting") {
-    return at({ ...position, turn: "taken" }, total, "running");
-  }
+  const taken: JobPosition = { ...position, turn: "taken" };
+  if (position.turn === "waiting") return at(taken, total, "running");
 
+  const work: Work = { site, runtime, step, job };
   const index = entryNow(position, total);
   const entryId = index === null ? undefined : job.entries[index];
-  if (index === null || entryId === undefined) {
-    return finished(site, step.runId, position, total);
-  }
+  if (index === null || entryId === undefined) return onFrom(work, taken);
 
-  const end = await entryEnd(site, step, job, position, entryId);
-  const rows = await jobRuns(site.db, { id: step.runId, startedAt });
-  const spent = { runs: rows.length, costMicroUsd: costOf(rows) };
-  const turn = "taken" as const;
-  if (end.end === "pause") {
-    return {
-      ...at({ ...position, ...spent, turn }, total, "paused"),
-      pause: { reason: end.reason },
-    };
-  }
-  const own = rows.slice(position.runs);
-  const after = afterEntry(
-    { ...position, turn },
-    index,
-    end.end === "done"
-      ? { end: "done", cached: own.at(-1)?.result === "cached" }
-      : { ...end, answered: modelAnswered(own) },
-    spent
+  const price = priceBefore(
+    position.price,
+    await entryCostNow(site.db, runtime, job.task, step.now)
   );
-  if (after.outage) {
-    return {
-      ...at(after.position, total, "paused"),
-      pause: {
-        reason: outagePause(end.end === "failed" ? end.code : ""),
-      },
-    };
-  }
-  return entryNow(after.position, total) === null
-    ? finished(site, step.runId, after.position, total)
-    : at(after.position, total, "running");
+  const priced: JobPosition = { ...taken, price };
+  return price.asked === null
+    ? takeEntry(work, priced, index, entryId)
+    : paused(priced, total, pricePause(price.agreed, price.asked.entryCost));
 }
 
 /** The job's end, with its summary: what waits, what failed and why, and the whole cost. */
@@ -174,9 +263,13 @@ async function finished(
  * stopped it, so one that isn't written to be read, as a database's or a
  * driver's isn't, is logged by its class and answered in fixed words.
  */
-async function guardedStep(site: BulkSite, step: Step): Promise<Outcome> {
+async function guardedStep(
+  site: BulkSite,
+  runtime: AIRuntime,
+  step: Step
+): Promise<Outcome> {
   try {
-    return await takeStep(site, step);
+    return await takeStep(site, runtime, step);
   } catch (error) {
     if (NextlyError.is(error)) throw error;
     site.logger.error("A step of a bulk AI job failed", {
@@ -208,11 +301,11 @@ export function bulkRunKind(
     runAs: { permissions: BULK_NEEDS },
     start: (input, { now }) =>
       Promise.resolve({
-        position: firstPosition(now),
+        position: firstPosition(now, input.entryCost),
         stage: "queued",
         counts: { entries: { done: 0, total: input.entries.length } },
       }),
-    step: step => guardedStep(bulkSiteOf(runtime), step),
+    step: step => guardedStep(bulkSiteOf(runtime), runtime, step),
     maySteer: maySteerJob,
     // What it made is counts, codes and this package's own words for them.
     mayRead: mayReadJob,

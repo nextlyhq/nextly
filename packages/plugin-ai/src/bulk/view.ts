@@ -19,6 +19,8 @@ export type JobFailure = {
   why: string;
   entries: number;
   costMicroUsd: number;
+  /** Of `entries`, how many a model answered at a cost nobody knows. */
+  unpriced: number;
 };
 
 /** How far a job is: `done`, `failed` and `left` always add up to `entries`. */
@@ -83,8 +85,21 @@ export type JobView = JobProgress & {
   waitsForTurn: boolean;
   /** Why it is paused, while it is. */
   pause: { code: string; text: string } | null;
+  /**
+   * What it asks before it goes on, where it paused because the price
+   * changed: an entry's cost now and as it was agreed to, and what the entries
+   * left come to. Null for a price nobody knows. A resume says `entryMicroUsd`
+   * back.
+   */
+  newPrice: {
+    entryMicroUsd: number | null;
+    wasMicroUsd: number | null;
+    leftMicroUsd: number | null;
+  } | null;
   /** Why it stopped before its end, where it did. */
   error: string | null;
+  /** Whether what ran it stopped part-way: it can be resumed or cancelled. */
+  runnerStopped: boolean;
   /** The page that says how to set a jobs runner up, where the site has none running. */
   noRunner: string | null;
   startedBy: string | null;
@@ -101,8 +116,25 @@ function pauseOf({ state, stage }: RunView): JobView["pause"] {
     : { code: stage.slice(0, end), text: stage.slice(end + 2) };
 }
 
+/** What a job paused over a changed price asks, or null for any other. */
+function newPriceOf(
+  { run, position }: Job,
+  left: number
+): JobView["newPrice"] {
+  const { agreed, asked } = position.price;
+  if (run.state !== "paused" || asked === null) return null;
+  const { entryCost } = asked;
+  return {
+    entryMicroUsd: entryCost,
+    wasMicroUsd: agreed,
+    leftMicroUsd: entryCost === null ? null : entryCost * left,
+  };
+}
+
 /** `job` as a list answers it. */
-export function jobView({ run, input, position }: Job): JobView {
+export function jobView(job: Job): JobView {
+  const { run, input, position } = job;
+  const progress = progressOf(position, input.entries.length);
   return {
     id: run.id,
     task: input.task,
@@ -113,12 +145,14 @@ export function jobView({ run, input, position }: Job): JobView {
       position.turn === "waiting" &&
       (run.state === "queued" || run.state === "running"),
     pause: pauseOf(run),
+    newPrice: newPriceOf(job, progress.left),
     error: run.state === "failed" ? run.error : null,
+    runnerStopped: run.runnerStopped,
     noRunner: run.noRunner?.docs ?? null,
     startedBy: run.startedBy,
     startedAt: position.startedAt,
     endedAt: run.endedAt?.toISOString() ?? null,
-    ...progressOf(position, input.entries.length),
+    ...progress,
   };
 }
 
@@ -131,7 +165,17 @@ export type JobDetail = JobView & {
   /** What the caller may do about it: cancel and resume it, and change budgets, keys and models. */
   maySteer: boolean;
   managesSettings: boolean;
+  /** Whether the caller started it, so that its results are theirs to review. */
+  startedByYou: boolean;
+  /** Whether the job it waits behind is paused, so that both stand until that one is resumed or cancelled. */
+  behindPaused: boolean;
 };
+
+/** What a job's detail says beside the job itself: of its reader, and of the job in front of it. */
+export type JobAround = Pick<
+  JobDetail,
+  "maySteer" | "managesSettings" | "startedByYou" | "behindPaused"
+>;
 
 /** What the ledger says of a job now. */
 export async function ledgerOfJob(
@@ -150,12 +194,12 @@ export async function ledgerOfJob(
 export async function jobDetail(
   db: PluginContext["db"],
   job: Job,
-  may: Pick<JobDetail, "maySteer" | "managesSettings">
+  around: JobAround
 ): Promise<JobDetail> {
   const { startedAt } = job.position;
   return {
     ...jobView(job),
     ...(await ledgerOfJob(db, { id: job.run.id, startedAt })),
-    ...may,
+    ...around,
   };
 }

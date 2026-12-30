@@ -17,6 +17,7 @@ import {
 } from "../pipeline/errors";
 
 import { endOfFailure } from "./entry";
+import { budgetPause, pricePause } from "./words";
 
 const asked = vi.hoisted(() => ({ status: vi.fn() }));
 vi.mock("@nextlyhq/plugin-sdk", async original => ({
@@ -30,9 +31,10 @@ const job = {
   target: { collection: "posts", field: "summary" },
 };
 const NOW = new Date("2026-11-12T10:00:00Z");
-const end = (error: unknown) => endOfFailure(error, caller, job, NOW);
-const used = (budget: "site" | "person" | "task") =>
+const end = (error: unknown) => endOfFailure(error, caller, job);
+const used = (budget: "site" | "person" | "task", measured = false) =>
   budgetUsedUp("t", {
+    measured,
     budget,
     used: "$1.00",
     limit: "$1.00",
@@ -50,11 +52,11 @@ describe("a failed run, as its job takes it", () => {
     ["person", "person_budget_used_up", "the person who started this"],
     ["task", "task_budget_used_up", "this task"],
   ] as const)(
-    "pauses on the %s budget, saying which and from when",
+    "finds no room in the %s budget, which the job's pause names, and from when it can go on",
     async (budget, code, words) => {
-      const got = await end(used(budget));
-      expect(got).toMatchObject({ end: "pause", reason: { code } });
-      const text = got.end === "pause" ? got.reason.text : "";
+      expect(await end(used(budget))).toEqual({ end: "no-room", budget });
+      const { code: said, text } = budgetPause(budget, NOW);
+      expect(said).toBe(code);
       expect(text).toContain(words);
       expect(text).toContain("1 December 2026, or after the budget is raised");
       // No amount: a job is shown to people who may not manage budgets.
@@ -62,6 +64,26 @@ describe("a failed run, as its job takes it", () => {
       expect(text.length).toBeLessThanOrEqual(200);
     }
   );
+
+  it("fails one entry too long for what is left, where one of the usual length still fits", async () => {
+    expect(await end(used("site", true))).toEqual({
+      end: "failed",
+      code: "TOO_LONG_FOR_BUDGET",
+      inARow: true,
+      budget: "site",
+    });
+  });
+
+  it("says what an entry costs now and what was agreed to, in full, where the price changed", () => {
+    // Both would round to a cent: whoever resumes must see which is more.
+    const { text } = pricePause(4_200, 6_100);
+    expect(text).toContain("$0.0061 now");
+    expect(text).toContain("was at $0.0042");
+    expect(pricePause(4_200, null).text).toContain("a cost nobody knows");
+    for (const each of [text, pricePause(4_200, null).text]) {
+      expect(each.length).toBeLessThanOrEqual(200);
+    }
+  });
 
   it("pauses where a model has no price, or the site can't run the task", async () => {
     expect(await end(modelNotPriced("t", "p", "m"))).toMatchObject({
@@ -79,10 +101,10 @@ describe("a failed run, as its job takes it", () => {
     expect(await end(providerFailed(call, 503, 3))).toEqual({
       end: "failed",
       code: "AI_PROVIDER_FAILED",
-      byProvider: true,
+      inARow: true,
     });
     expect(await end(providerRefused(call, 401, true))).toMatchObject({
-      byProvider: true,
+      inARow: true,
     });
   });
 
@@ -91,7 +113,13 @@ describe("a failed run, as its job takes it", () => {
       callerNoLongerStands("t"),
       NextlyError.authRequired(),
     ]) {
-      await expect(end(error)).rejects.toBe(error);
+      // Not in the words a sign-in is refused with, which say nothing here.
+      await expect(end(error)).rejects.toMatchObject({
+        code: "AI_CALLER_NO_LONGER_STANDS",
+        publicMessage: expect.stringContaining(
+          "the person who started it"
+        ) as unknown,
+      });
     }
   });
 
@@ -100,7 +128,7 @@ describe("a failed run, as its job takes it", () => {
       expect(await end(error)).toEqual({
         end: "failed",
         code: String(error.code),
-        byProvider: false,
+        inARow: false,
       });
     }
     expect(asked.status).toHaveBeenCalledWith(caller, job.task, {
@@ -134,13 +162,13 @@ describe("a failed run, as its job takes it", () => {
     const unusable = NextlyError.externalService({ publicMessage: "x" });
     expect(await end(unusable)).toMatchObject({
       code: "AI_ANSWER_UNUSABLE",
-      byProvider: false,
+      inARow: false,
     });
     for (const error of [new Error("driver: secret"), NextlyError.internal()]) {
       expect(await end(error)).toEqual({
         end: "failed",
         code: "FAILED_UNEXPECTEDLY",
-        byProvider: false,
+        inARow: false,
       });
     }
   });

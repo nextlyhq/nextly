@@ -11,9 +11,9 @@ import type { BudgetNamed } from "../pipeline/errors";
 import type { JobInput } from "./job";
 import {
   ANSWER_UNUSABLE,
-  budgetPause,
   FAILED_UNEXPECTEDLY,
   PRICE_PAUSE,
+  TOO_LONG,
   UNAVAILABLE_PAUSE,
 } from "./words";
 
@@ -30,8 +30,13 @@ export type EntryEnd =
   | {
       readonly end: "failed";
       readonly code: string;
-      readonly byProvider: boolean;
+      /** Whether several in a row say it is no fault of their entries. */
+      readonly inARow: boolean;
+      /** The budget it was too long for, where that is why. */
+      readonly budget?: BudgetNamed;
     }
+  /** A budget has no room for an entry, whatever its length. */
+  | { readonly end: "no-room"; readonly budget: BudgetNamed }
   | { readonly end: "pause"; readonly reason: RunPauseReason };
 
 /** The codes of a run whose caller no longer stands. */
@@ -76,6 +81,17 @@ async function taskStillTheirs(
   });
 }
 
+/** The stop of a job whose starter no longer stands. */
+function starterFell(): NextlyError {
+  return new NextlyError({
+    code: "AI_CALLER_NO_LONGER_STANDS",
+    statusCode: 401,
+    publicMessage:
+      "This job stopped: the person who started it, or the API key they started it on, can no longer run it. What's done is kept.",
+    logContext: { reason: "ai-bulk-starter-no-longer-stands" },
+  });
+}
+
 /** Whose budget a used-up refusal names: the site's where it says none. */
 function budgetOf(error: NextlyError): BudgetNamed {
   const budget = error.logContext?.["budget"];
@@ -84,25 +100,29 @@ function budgetOf(error: NextlyError): BudgetNamed {
 
 /**
  * What a run's failure means to its job. Some are of the one entry, which
- * fails while the job goes on. Some are of the whole job, where every entry
- * left would end alike: it pauses, for somebody to put right and resume, and
- * the entry is still to do. One whose caller no longer stands, or lost a right
- * the job needs, is thrown: the job stops.
+ * fails while the job goes on: one too long for what a budget has left is,
+ * where one of the task's usual length still fits. Some are of the whole job,
+ * where every entry left would end alike: it pauses, for somebody to put right
+ * and resume, and the entry is still to do. One whose caller no longer stands,
+ * or lost a right the job needs, is thrown: the job stops, and says so in
+ * words of its own, since a run's refusal of its caller says nothing of why.
  */
 export async function endOfFailure(
   error: unknown,
   caller: RunAsCaller,
-  job: Pick<JobInput, "task" | "target">,
-  now: Date
+  job: Pick<JobInput, "task" | "target">
 ): Promise<Exclude<EntryEnd, { end: "done" }>> {
-  const failed = (code: string, byProvider = false) =>
-    ({ end: "failed", code, byProvider }) as const;
+  const failed = (code: string, inARow = false) =>
+    ({ end: "failed", code, inARow }) as const;
   if (!NextlyError.is(error)) return failed(FAILED_UNEXPECTEDLY);
   const code = String(error.code);
-  if (CALLER_FELL.has(code)) throw error;
+  if (CALLER_FELL.has(code)) throw starterFell();
   if (PROVIDER_FAILED.has(code)) return failed(code, true);
   if (code === "AI_BUDGET_USED_UP") {
-    return { end: "pause", reason: budgetPause(budgetOf(error), now) };
+    const budget = budgetOf(error);
+    return error.logContext?.["measured"] === true
+      ? { ...failed(TOO_LONG, true), budget }
+      : { end: "no-room", budget };
   }
   if (code === "AI_MODEL_NOT_PRICED") {
     return { end: "pause", reason: PRICE_PAUSE };
@@ -142,7 +162,7 @@ export async function runEntry(
     });
     return { end: "done" };
   } catch (error) {
-    const end = await endOfFailure(error, caller, job, new Date());
+    const end = await endOfFailure(error, caller, job);
     if (end.end === "failed" && end.code === FAILED_UNEXPECTEDLY) told(error);
     return end;
   }

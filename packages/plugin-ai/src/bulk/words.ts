@@ -1,5 +1,6 @@
 import type { RunPauseReason } from "@nextlyhq/plugin-sdk";
 
+import { microToUsd } from "../budgets/money";
 import { monthName, monthOf, startsAgainOn } from "../ledger/month";
 import type { BudgetNamed } from "../pipeline/errors";
 
@@ -16,6 +17,26 @@ export function budgetPause(budget: BudgetNamed, now: Date): RunPauseReason {
   return {
     code: `${budget}_budget_used_up`,
     text: `${monthName(month)}'s ${BUDGET_NAMES[budget]} is used up. Resume it from ${startsAgainOn(month)}, or after the budget is raised.`,
+  };
+}
+
+/** What a pause over a changed price is known by. */
+export const PRICE_CHANGED = "price_changed";
+
+/**
+ * Why a job paused where an entry costs more now than was agreed to: what it
+ * costs now, in full, as whoever resumes it agrees to that.
+ */
+export function pricePause(
+  agreed: number | null,
+  now: number | null
+): RunPauseReason {
+  return {
+    code: PRICE_CHANGED,
+    text:
+      now === null
+        ? "The price changed: the model has none any more. Resume to go on at a cost nobody knows, or give it a price in the AI settings first."
+        : `The price changed. An entry is estimated at $${microToUsd(now)} now${agreed === null ? "" : `, and was at $${microToUsd(agreed)}`}. Resume to go on at the new price.`,
   };
 }
 
@@ -47,6 +68,9 @@ export function outagePause(lastCode: string): RunPauseReason {
 /** The code of an answer that didn't fit its task's shape, which was paid for. */
 export const ANSWER_UNUSABLE = "AI_ANSWER_UNUSABLE";
 
+/** The code of an entry longer than its task's estimate, and than what a budget has left. */
+export const TOO_LONG = "TOO_LONG_FOR_BUDGET";
+
 /** The code of an entry that failed for a reason nobody foresaw. */
 export const FAILED_UNEXPECTEDLY = "FAILED_UNEXPECTEDLY";
 
@@ -54,6 +78,7 @@ export const FAILED_UNEXPECTEDLY = "FAILED_UNEXPECTEDLY";
 const FAILURE_WORDS: Readonly<Record<string, string>> = {
   [ANSWER_UNUSABLE]:
     "The answer couldn't be used: it didn't match the expected shape",
+  [TOO_LONG]: "The entry is longer than the budget has room for",
   [FAILED_UNEXPECTEDLY]: "Something went wrong; the server's log says what",
   AI_PROVIDER_REFUSED: "The provider refused the request",
   AI_PROVIDER_TIMED_OUT: "The provider didn't answer in time",

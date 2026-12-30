@@ -9,7 +9,7 @@ import type { RunView } from "@nextlyhq/plugin-sdk";
 import { describe, expect, it } from "vitest";
 
 import { BULK_KIND, firstPosition, type JobPosition } from "./job";
-import { waitsBehind, type Runs } from "./queue";
+import { jobInFront, waitsBehind, type Runs } from "./queue";
 
 const TASK = { owner: "@test/words", name: "alt" };
 
@@ -30,6 +30,8 @@ function job(
       target: { collection: "posts", field: "summary" },
       entries: ["1"],
       confirm: "c",
+      startedOn: null,
+      entryCost: null,
     },
     position: { ...firstPosition(at(minute)), turn },
     queuedAt: at(queued),
@@ -127,6 +129,19 @@ describe("the queue of a task's jobs", () => {
       false,
       true,
     ]);
+  });
+
+  it("names the job in front: the one with the turn, else the first of those before it", async () => {
+    const all = [
+      job("a", 0, "paused", "waiting"),
+      job("b", 1, "paused", "taken"),
+      job("c", 2, "running", "waiting"),
+    ];
+    const front = (own: string, startedAt: string) =>
+      jobInFront(runsOf(all), { id: own, task: TASK, startedAt });
+    const { startedAt } = firstPosition(new Date(Date.UTC(2026, 11, 2)));
+    expect((await front("c", startedAt))?.run.id).toBe("b");
+    expect((await front("b", startedAt))?.run.id).toBe("a");
   });
 
   it("finds the job in front beyond the first page of runs", async () => {

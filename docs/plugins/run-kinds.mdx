@@ -138,6 +138,8 @@ defineRunKind({
 });
 ```
 
+`steerer.apiKeyId` is the API key they ask on, and absent for somebody who asks themselves, so a kind whose runs are started on a key can hold each run to its own.
+
 `maySteer` can only restrict: someone who may not follow the run still can't steer it, and a check that throws, or answers anything but `true`, refuses the steer with [`BACKGROUND_RUN_STEER_REFUSED`](/docs/cli/errors/background-run-steer-refused). A kind that declares none is steered by whoever may follow it. Your own routes, which steer through `ctx.services.runs`, make their own checks.
 
 The check covers the run, not the background job that takes its next steps: someone with `manage-background-jobs` can retry or cancel that job whatever the kind answers. While your plugin is off or gone there is no check to ask, and whoever may follow the run may steer it.

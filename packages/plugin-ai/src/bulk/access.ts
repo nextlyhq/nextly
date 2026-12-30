@@ -10,7 +10,7 @@ import type { AIPermissionKey } from "nextly/ai-contract";
 
 import { AI_PERMISSION_REFS } from "../permissions";
 
-import { BULK_KIND } from "./job";
+import { BULK_KIND, jobInputOf } from "./job";
 import { jobOf, type Job } from "./view";
 
 /** One of the AI permissions, spelled as stored (`use-ai`). */
@@ -37,8 +37,11 @@ export async function mayReadJob(
 }
 
 /**
- * Whether `steerer` may cancel or resume the job `run`: one they are shown,
- * while they may run bulk jobs themselves. The one rule, as above.
+ * Whether `steerer` may cancel, resume or move along the job `run`, while they
+ * may run bulk jobs themselves: any job where they manage the AI settings, else
+ * their own. One of a person's API keys steers only the jobs started on that
+ * very key, as a key does no more than was made for it; the person, signed in,
+ * steers those started on their keys too. The one rule, as above.
  */
 export async function maySteerJob(
   steerer: RunSteerer,
@@ -47,7 +50,12 @@ export async function maySteerJob(
   for (const permission of BULK_NEEDS) {
     if (!(await steerer.holds(permission))) return false;
   }
-  return mayReadJob(steerer, run);
+  if (await steerer.holds(MANAGE)) return true;
+  if (steerer.id !== run.startedBy) return false;
+  return (
+    steerer.apiKeyId === undefined ||
+    steerer.apiKeyId === jobInputOf(run.input)?.startedOn
+  );
 }
 
 /** The route's caller, who must be signed in or on an API key. */
@@ -68,6 +76,7 @@ export function readerOf(ctx: PluginRouteContext): RunSteerer {
   const asked = new Map<string, Promise<boolean>>();
   return {
     id: String(ctx.user?.id),
+    ...(caller.apiKeyId === undefined ? {} : { apiKeyId: caller.apiKeyId }),
     holds: permission => {
       const ref = Object.values(AI_PERMISSION_REFS).find(
         ({ action, resource }) => `${action}-${resource}` === permission

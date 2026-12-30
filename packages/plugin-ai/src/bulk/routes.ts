@@ -9,7 +9,6 @@ import {
 } from "@nextlyhq/plugin-sdk";
 import { z } from "zod";
 
-import { checkSpend } from "../budgets/check";
 import { TASK_NAMED } from "../budgets/rules";
 import { jsonBody } from "../keys/routes";
 import type { AIRuntime } from "../runtime";
@@ -23,7 +22,7 @@ import {
   readerOf,
   shownJob,
 } from "./access";
-import { budgetsLeft } from "./budgets";
+import { assertRoom, budgetsLeft } from "./budgets";
 import {
   askedOf,
   bulkTask,
@@ -31,8 +30,9 @@ import {
   estimateJob,
   planOf,
 } from "./estimate";
-import { BULK_KIND } from "./job";
-import { liveJobs } from "./queue";
+import { BULK_KIND, jobInputOf, type JobTask } from "./job";
+import { costKept } from "./price";
+import { jobInFront, liveJobs, startedBefore } from "./queue";
 import { jobDetail, jobOf, jobView, type Job, type JobDetail } from "./view";
 
 /** A job is its starter's and the managers' to see: no cache keeps an answer. */
@@ -69,10 +69,55 @@ async function detailOf(
     });
   }
   const reader = readerOf(ctx);
+  // Whose job is in front isn't said, only whether both stand until it moves.
+  const inFront = jobView(job).waitsForTurn
+    ? await jobInFront(ctx.services.runs, {
+        id: run.id,
+        task: job.input.task,
+        startedAt: job.position.startedAt,
+      })
+    : null;
   return jobDetail(ctx.db, job, {
     maySteer: await maySteerJob(reader, run),
     managesSettings: await managesSettings(reader),
+    startedByYou: run.startedBy === reader.id,
+    behindPaused: inFront?.run.state === "paused",
   });
+}
+
+/**
+ * The one job of those `person` started for the same estimate that goes on:
+ * the first. Two estimates of one job can be confirmed at the same instant, as
+ * from two windows, and neither start then finds the other's. Each looks again
+ * once its own is recorded, so the later look finds both, and cancels every one
+ * but the first.
+ */
+async function onlyOne(
+  ctx: PluginRouteContext,
+  started: RunView,
+  asked: { readonly task: JobTask; readonly shown: string }
+): Promise<RunView> {
+  const twins = (await liveJobs(ctx.services.runs, asked.task))
+    .filter(
+      ({ run }) =>
+        run.startedBy === started.startedBy &&
+        jobInputOf(run.input)?.confirm === asked.shown
+    )
+    .sort((a, b) =>
+      startedBefore(
+        { id: a.run.id, startedAt: a.position.startedAt },
+        { id: b.run.id, startedAt: b.position.startedAt }
+      )
+        ? -1
+        : 1
+    );
+  const [first, ...others] = twins;
+  if (first === undefined) return started;
+  for (const { run } of others) {
+    // One that ended meanwhile, or that the other start cancelled, is over.
+    await ctx.services.runs.cancel(run.id).catch(() => undefined);
+  }
+  return first.run;
 }
 
 /**
@@ -118,38 +163,61 @@ async function startJob(
   }
   const run = await ctx.services.runs.start({
     kind: BULK_KIND,
-    input: { ...asked, confirm: shown },
+    input: {
+      ...asked,
+      confirm: shown,
+      startedOn: ctx.caller?.apiKeyId ?? null,
+      entryCost: costKept(plan.entryCost),
+    },
     as: caller,
     once: confirm,
   });
-  return {
-    detail: await detailOf(ctx, run),
-    // One found under this estimate may be well on its way, or over.
-    started: run.state === "queued",
-  };
+  // One found under this estimate may be well on its way, or over.
+  if (run.state !== "queued") {
+    return { detail: await detailOf(ctx, run), started: false };
+  }
+  const first = await onlyOne(ctx, run, { task: asked.task, shown });
+  return { detail: await detailOf(ctx, first), started: first.id === run.id };
 }
 
+/** A resume's body: nothing, or the new price it agrees to. */
+const RESUME_BODY = z.strictObject({
+  entryMicroUsd: z.number().int().nonnegative().nullable().optional(),
+});
+
 /**
- * Resumes a job for its starter, whoever asks. Refused with the budget's own
+ * Resumes a job for its starter, whoever asks. One that paused because the
+ * price changed is resumed only by a request that says the new price back, so
+ * nobody agrees to a price they weren't shown. Refused with the budget's own
  * refusal while a budget it uses has no room for one more entry, so a resume
  * that could only pause again isn't made.
  */
 async function resumeJob(
+  req: Request,
   ctx: PluginRouteContext,
   runtime: AIRuntime
 ): Promise<JobDetail> {
-  const { run, input } = await jobToSteer(ctx, readerOf(ctx));
-  const { owner, name, role, declaration } = bulkTask(input.task);
-  await checkSpend(
-    ctx.db,
-    runtime.options.providers,
-    {
-      task: { ...declaration, owner, name },
-      role: await runtime.role(role),
-      personId: run.startedBy,
-    },
-    new Date()
-  );
+  const job = await jobToSteer(ctx, readerOf(ctx));
+  const { run, input } = job;
+  const said = RESUME_BODY.safeParse(await jsonBody(req));
+  if (!said.success) {
+    throw NextlyError.invalidInput({
+      message:
+        'Send {}, or { "entryMicroUsd": the job\'s newPrice.entryMicroUsd } where it asks about a new price.',
+      logContext: { reason: "ai-bulk-resume-invalid" },
+    });
+  }
+  const { newPrice } = jobView(job);
+  if (newPrice !== null && said.data.entryMicroUsd !== newPrice.entryMicroUsd) {
+    throw NextlyError.conflict({
+      reason: "state",
+      message:
+        "The price changed since this job was agreed to, so it wasn't resumed. Look at its new price, then resume it with that.",
+      logContext: { reason: "ai-bulk-new-price-not-agreed", runId: run.id },
+    });
+  }
+  bulkTask(input.task);
+  await assertRoom(ctx.db, runtime, input.task, run.startedBy);
   return detailOf(ctx, await ctx.services.runs.resume(run.id));
 }
 
@@ -291,10 +359,10 @@ export function bulkRoutes(runtime: AIRuntime): PluginRoute[] {
       method: "POST",
       path: "/bulk/jobs/:id/resume",
       checksAccess: true,
-      handler: async (_req, ctx) =>
+      handler: async (req, ctx) =>
         respondMutation(
           "The job is resumed.",
-          await resumeJob(ctx, runtime),
+          await resumeJob(req, ctx, runtime),
           PRIVATE
         ),
     },

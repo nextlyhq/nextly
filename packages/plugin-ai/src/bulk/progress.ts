@@ -1,7 +1,10 @@
-import type { FailedEntries, JobPosition } from "./job";
+import type { BudgetNamed } from "../pipeline/errors";
 
-/** How many failures of the provider in a row pause a job. */
-export const OUTAGE_FAILURES = 5;
+import type { FailedEntries, JobPosition, RowEntry } from "./job";
+import { TOO_LONG } from "./words";
+
+/** How many failures alike in a row pause a job, their entries put back. */
+export const FAILURES_IN_A_ROW = 5;
 
 /** What came of one entry, for the job's count. */
 export type EntrySettled =
@@ -9,11 +12,22 @@ export type EntrySettled =
   | {
       readonly end: "failed";
       readonly code: string;
-      /** Whether the provider failed, rather than anything about the entry. */
-      readonly byProvider: boolean;
+      /**
+       * Whether it may be no fault of the entry's, so that several in a row
+       * say something of what they all met: the provider, or a budget's end.
+       */
+      readonly inARow: boolean;
       /** Whether a model answered all the same, so the provider is there. */
       readonly answered: boolean;
+      /** Whether that answer's cost is known to nobody. */
+      readonly unpriced: boolean;
     };
+
+/** The job's ledger as it now stands. */
+interface Spent {
+  readonly runs: number;
+  readonly costMicroUsd: number;
+}
 
 /** The entry whose turn it is, by its place in the list, or null once none is left. */
 export function entryNow(position: JobPosition, total: number): number | null {
@@ -26,78 +40,119 @@ export function failedCount({ failed }: Pick<JobPosition, "failed">): number {
   return Object.values(failed).reduce((sum, each) => sum + each.entries, 0);
 }
 
-/** `failed` with `entries` more (or fewer) under `code`; a code with none left goes. */
+/** `failed` with `entry` in it, or taken out of it (`by` -1); a code with none left goes. */
 function withFailed(
   failed: FailedEntries,
-  code: string,
-  entries: number,
-  costMicroUsd: number
+  { code, costMicroUsd, unpriced }: Omit<RowEntry, "index">,
+  by: 1 | -1
 ): FailedEntries {
-  const held = failed[code] ?? { entries: 0, costMicroUsd: 0 };
+  const held = failed[code] ?? { entries: 0, costMicroUsd: 0, unpriced: 0 };
   const { [code]: _was, ...others } = failed;
   const now = {
-    entries: held.entries + entries,
-    costMicroUsd: held.costMicroUsd + costMicroUsd,
+    entries: held.entries + by,
+    costMicroUsd: held.costMicroUsd + by * costMicroUsd,
+    unpriced: held.unpriced + by * unpriced,
   };
   return now.entries > 0 ? { ...others, [code]: now } : others;
 }
+
+/** The position once the entry whose turn it was is taken off what is to come. */
+function past(position: JobPosition, spent: Spent): JobPosition {
+  const taken =
+    position.again.length > 0
+      ? { again: position.again.slice(1) }
+      : { next: position.next + 1 };
+  return { ...position, ...taken, ...spent };
+}
+
+/** Whether two failures are of what both met: the provider, or a budget's end. */
+const alike = (a: string, b: string): boolean =>
+  (a === TOO_LONG) === (b === TOO_LONG);
 
 /**
  * The position once the entry `index` came to `settled`, with the job's
  * ledger as it now stands (`spent`). What the entry cost is what the ledger
  * gained since the last save, so money a lost step spent is counted too.
  *
- * Failures of the provider are kept aside while they come in a row. Fewer
- * than {@link OUTAGE_FAILURES} are failures of their entries. That many are an
- * outage: `outage` is true, and those entries are put back to be run again,
- * since nothing was wrong with them. A saved answer, or a refusal before the
- * provider was asked, says nothing of the provider and leaves the row as it is.
+ * Failures that may be no fault of their entries are kept aside while they
+ * come in a row, all of the provider or all of a budget near its end. Fewer
+ * than {@link FAILURES_IN_A_ROW} are failures of their entries. That many
+ * pause the job: `pause` is true, and those entries are put back to be run
+ * again, since nothing was wrong with them. A saved answer, or a refusal
+ * before the provider was asked, says nothing of either and leaves the row as
+ * it is.
  */
 export function afterEntry(
   position: JobPosition,
   index: number,
   settled: EntrySettled,
-  spent: { readonly runs: number; readonly costMicroUsd: number }
-): { readonly position: JobPosition; readonly outage: boolean } {
-  const taken =
-    position.again.length > 0
-      ? { again: position.again.slice(1) }
-      : { next: position.next + 1 };
-  const at: JobPosition = { ...position, ...taken, ...spent };
-  const costMicroUsd = Math.max(0, spent.costMicroUsd - position.costMicroUsd);
+  spent: Spent
+): { readonly position: JobPosition; readonly pause: boolean } {
+  const at = past(position, spent);
   if (settled.end === "done") {
     return {
       position: {
         ...at,
         done: at.done + 1,
         cached: at.cached + (settled.cached ? 1 : 0),
-        outage: settled.cached ? at.outage : [],
+        row: settled.cached ? at.row : [],
       },
-      outage: false,
+      pause: false,
     };
   }
-  const { code, byProvider, answered } = settled;
-  const failed = withFailed(at.failed, code, 1, costMicroUsd);
-  if (!byProvider) {
+  const { code, inARow, answered, unpriced } = settled;
+  const entry: RowEntry = {
+    index,
+    code,
+    costMicroUsd: Math.max(0, spent.costMicroUsd - position.costMicroUsd),
+    unpriced: unpriced ? 1 : 0,
+  };
+  const failed = withFailed(at.failed, entry, 1);
+  if (!inARow) {
     return {
-      position: { ...at, failed, outage: answered ? [] : at.outage },
-      outage: false,
+      position: { ...at, failed, row: answered ? [] : at.row },
+      pause: false,
     };
   }
-  const outage = [...at.outage, { index, code, costMicroUsd }];
-  if (outage.length < OUTAGE_FAILURES) {
-    return { position: { ...at, failed, outage }, outage: false };
+  const row = [...at.row.filter(each => alike(each.code, code)), entry];
+  if (row.length < FAILURES_IN_A_ROW) {
+    return { position: { ...at, failed, row }, pause: false };
   }
   return {
     position: {
       ...at,
-      failed: outage.reduce(
-        (left, each) => withFailed(left, each.code, -1, -each.costMicroUsd),
-        failed
-      ),
-      again: [...outage.map(each => each.index), ...at.again],
-      outage: [],
+      failed: row.reduce((rest, each) => withFailed(rest, each, -1), failed),
+      again: [...row.map(each => each.index), ...at.again],
+      row: [],
     },
-    outage: true,
+    pause: true,
+  };
+}
+
+/**
+ * The position once the entry `index` was passed over because `budget` has no
+ * room: those after it may have a saved answer, which costs nothing. It is
+ * neither done nor failed, and is still to do.
+ */
+export function heldBack(
+  position: JobPosition,
+  index: number,
+  budget: BudgetNamed,
+  spent: Spent
+): JobPosition {
+  return {
+    ...past(position, spent),
+    held: [...position.held, index],
+    heldFor: budget,
+  };
+}
+
+/** The position with the entries passed over to be run again. */
+export function heldPutBack(position: JobPosition): JobPosition {
+  return {
+    ...position,
+    again: [...position.held, ...position.again],
+    held: [],
+    heldFor: null,
   };
 }

@@ -12,16 +12,14 @@ import {
 import type { AIModelRole } from "nextly/ai-contract";
 import { z } from "zod";
 
-import { runEstimateMicroUsd } from "../budgets/check";
-import { readPriceOverrides } from "../budgets/price-store";
 import { TASK_NAMED } from "../budgets/rules";
-import { dayOf } from "../ledger/month";
 import type { BudgetNamed } from "../pipeline/errors";
 import type { ResolvedRole } from "../roles/resolve";
 import type { AIRuntime } from "../runtime";
 
 import { budgetsLeft, budgetsTold, type BudgetLeft } from "./budgets";
 import { BULK_MAX_ENTRIES, type JobTarget, type JobTask } from "./job";
+import { costKept, entryCostOf, type EntryCost } from "./price";
 import { digestOf } from "./suggestions";
 
 type Db = PluginContext["db"];
@@ -55,10 +53,24 @@ const START_BODY = z.strictObject({
 
 const once = (entries: readonly string[]): string[] => [...new Set(entries)];
 
-/** The refusal of a body that asks for no job. */
-function askRefused(confirm: boolean): NextlyError {
+/** How many entries a body names, where it names a list of them. */
+function namedEntries(body: unknown): number {
+  const entries =
+    typeof body === "object" && body !== null && "entries" in body
+      ? body.entries
+      : undefined;
+  return Array.isArray(entries) ? entries.length : 0;
+}
+
+/** The refusal of a body that asks for no job, or for one too large. */
+function askRefused(body: unknown, confirm: boolean): NextlyError {
+  const named = namedEntries(body);
+  const most = BULK_MAX_ENTRIES.toLocaleString("en-US");
   return NextlyError.invalidInput({
-    message: `Send { "task": { "owner", "name" }, "target": { "collection", "field" }, "entries": [ids]${confirm ? ', "confirm": the estimate\'s' : ""} }, with 1 to ${BULK_MAX_ENTRIES} entries.`,
+    message:
+      named > BULK_MAX_ENTRIES
+        ? `A job takes at most ${most} entries, and this one has ${named.toLocaleString("en-US")}. Run it in parts.`
+        : `Send { "task": { "owner", "name" }, "target": { "collection", "field" }, "entries": [ids]${confirm ? ', "confirm": the estimate\'s' : ""} }, with 1 to ${most} entries.`,
     logContext: { reason: "ai-bulk-body-invalid" },
   });
 }
@@ -66,7 +78,7 @@ function askRefused(confirm: boolean): NextlyError {
 /** What an estimate's body asks for, or its refusal. */
 export function askedOf(body: unknown): JobAsked {
   const parsed = ESTIMATE_BODY.safeParse(body);
-  if (!parsed.success) throw askRefused(false);
+  if (!parsed.success) throw askRefused(body, false);
   return { ...parsed.data, entries: once(parsed.data.entries) };
 }
 
@@ -82,7 +94,7 @@ export interface JobConfirmed {
 /** What a start's body asks for, with the estimate it confirms. */
 export function confirmedOf(body: unknown): JobConfirmed {
   const parsed = START_BODY.safeParse(body);
-  if (!parsed.success) throw askRefused(true);
+  if (!parsed.success) throw askRefused(body, true);
   const { confirm, ...asked } = parsed.data;
   return {
     asked: { ...asked, entries: once(asked.entries) },
@@ -122,29 +134,25 @@ export interface JobPlan {
   readonly shown: string;
 }
 
-/** One entry's estimated cost, or the refusal that names the model with no price. */
-async function entryCostOf(
-  db: Db,
-  runtime: AIRuntime,
-  { owner, name, declaration }: AITaskDescribed,
-  role: ResolvedRole,
-  now: Date
-): Promise<number | NextlyError> {
-  const task = { ...declaration, owner, name };
-  const overrides = await readPriceOverrides(db);
-  try {
-    return runEstimateMicroUsd(
-      { task, role },
-      runtime.options.providers,
-      overrides,
-      dayOf(now)
-    );
-  } catch (error) {
-    if (NextlyError.is(error) && String(error.code) === "AI_MODEL_NOT_PRICED") {
-      return error;
-    }
-    throw error;
-  }
+/**
+ * The digest of what an estimate shows: of the entries in any order, the task's
+ * version, the model and its fallback, and what one entry costs. A change to
+ * any of them is another job than the one confirmed.
+ */
+export function shownOf(
+  asked: JobAsked,
+  version: number,
+  role: Pick<ResolvedRole, "provider" | "model" | "fallback">,
+  entryCost: EntryCost
+): string {
+  return digestOf({
+    ...asked,
+    entries: [...asked.entries].sort(),
+    version,
+    model: [role.provider, role.model],
+    fallback: [role.fallback?.provider, role.fallback?.model],
+    entryCost,
+  });
 }
 
 /**
@@ -179,14 +187,12 @@ export async function planOf(
     task,
     role,
     entryCost,
-    shown: digestOf({
-      ...asked,
-      entries: [...asked.entries].sort(),
-      version: task.declaration.version,
-      model: [role.provider, role.model],
-      fallback: [role.fallback?.provider, role.fallback?.model],
-      entryCost: typeof entryCost === "number" ? entryCost : null,
-    }),
+    shown: shownOf(
+      asked,
+      task.declaration.version,
+      role,
+      costKept(entryCost)
+    ),
   };
 }
 

@@ -51,7 +51,7 @@ import {
 } from "../test-support/stub-model-server";
 
 import { BULK_KIND } from "./job";
-import { OUTAGE_FAILURES } from "./progress";
+import { FAILURES_IN_A_ROW } from "./progress";
 
 const SLOW = 180_000;
 const ORIGIN = "http://localhost";
@@ -98,7 +98,7 @@ const task = (name: string, over: Doc = {}) => ({
   output: z.object({ alt: z.string() }),
   role: "fast" as const,
   instructions: "Describe the entry in one sentence.",
-  reads: ["title", "notes"],
+  reads: ["title", "body", "notes"],
   resultGoesTo: "suggestion" as const,
   bulk: true,
   costHint: HINT,
@@ -175,8 +175,58 @@ describe.each(getConfiguredTestDialects())(
       expect(status).toBe(200);
       return body;
     };
-    const steer = (id: string, verb: "cancel" | "resume", as: Who) =>
-      call("POST", `jobs/${id}/${verb}`, as, {});
+    const steer = (
+      id: string,
+      verb: "cancel" | "resume" | "advance",
+      as: Who,
+      body: Doc = {}
+    ) => call("POST", `jobs/${id}/${verb}`, as, body);
+    /** The jobs that aren't over. */
+    const open = () =>
+      plugin().services.runs.list({
+        kind: BULK_KIND,
+        states: ["queued", "running", "paused"],
+      });
+    /** The model the tasks' role is mapped to, saved as an owner does. */
+    const model = async (name: string, fallback?: string) => {
+      const { status } = await call("PUT", "../roles/fast", owner.as, {
+        provider: "stub",
+        model: name,
+        ...(fallback === undefined
+          ? {}
+          : { fallback: { provider: "backup", model: fallback } }),
+      });
+      expect(status).toBe(200);
+    };
+    /** Every model's price, `times` the usual; none with 0. */
+    const price = async (times = 1) => {
+      const one = {
+        inUsdPerMillion: times * PRICE.inUsdPerMillion,
+        outUsdPerMillion: times * PRICE.outUsdPerMillion,
+      };
+      const { status } = await call("PUT", "../prices", owner.as, {
+        overrides:
+          times === 0
+            ? []
+            : [
+                { provider: "stub", model: "small", ...one },
+                { provider: "stub", model: "large", ...one },
+                { provider: "backup", model: "small", ...one },
+              ],
+      });
+      expect(status).toBe(200);
+    };
+    /** An API key of `who`'s that may run bulk jobs: how a request carries it. */
+    const keyOf = async (who: Person, name: string) => {
+      const key = await site.nextly.apiKeys.create({
+        userId: who.id,
+        name,
+        tokenType: "role-based",
+        roleId: who.roleId,
+        expiresIn: "30d",
+      });
+      return { bearer: key.key };
+    };
     const drive = (id: string) => plugin().services.runs.driveNow(id);
     /** Runs the job's passes until none is due. */
     const driveOn = async (id: string) => {
@@ -245,7 +295,7 @@ describe.each(getConfiguredTestDialects())(
       );
       return { id, roleId, as: { cookie: `nextly_session=${token}` } };
     };
-    const posts = async (count: number) => {
+    const posts = async (count: number, body = "") => {
       const ids: string[] = [];
       for (let at = 0; at < count; at += 1) {
         const { item } = await site.nextly.create({
@@ -253,6 +303,7 @@ describe.each(getConfiguredTestDialects())(
           data: {
             title: `Post ${at}`,
             summary: "Before",
+            body,
             notes: NOTES,
             status: "published",
           },
@@ -284,8 +335,14 @@ describe.each(getConfiguredTestDialects())(
               baseURL: server.baseURL,
               apiKeyEnv: "AI_STUB_KEY",
             },
+            {
+              kind: "openai-compatible",
+              id: "backup",
+              baseURL: server.baseURL,
+              apiKeyEnv: "AI_STUB_KEY",
+            },
           ],
-          roles: { fast: { provider: "stub", model: "small" } },
+          // The role's model is saved in the settings, so a case can change it.
         },
         runtime =>
           // No retry, so each run is one request.
@@ -308,9 +365,11 @@ describe.each(getConfiguredTestDialects())(
           {
             slug: "posts",
             status: true,
+            versions: { drafts: true },
             fields: [
               { name: "title", type: "text" as const },
               { name: "summary", type: "text" as const },
+              { name: "body", type: "textarea" as const },
               {
                 name: "notes",
                 type: "text" as const,
@@ -343,10 +402,6 @@ describe.each(getConfiguredTestDialects())(
       owner = await person();
       ownerId = owner.id;
       runner = await person(RUNS_BULK);
-      const priced = await call("PUT", "../prices", owner.as, {
-        overrides: [{ provider: "stub", model: "small", ...PRICE }],
-      });
-      expect(priced.status).toBe(200);
     }, SLOW);
 
     beforeEach(async () => {
@@ -364,6 +419,8 @@ describe.each(getConfiguredTestDialects())(
         await db.delete(table).where(isNotNull(db.table(table).id));
       }
       await budget(null);
+      await model("small");
+      await price();
       before = server.requests.length;
     }, SLOW);
 
@@ -407,12 +464,7 @@ describe.each(getConfiguredTestDialects())(
           confirm: body["confirm"],
         });
         expect(other.status).toBe(409);
-        expect(
-          await plugin().services.runs.list({
-            kind: BULK_KIND,
-            states: ["queued", "running", "paused"],
-          })
-        ).toEqual([]);
+        expect(await open()).toEqual([]);
 
         const id = await start(runner.as, entries);
         expect(await job(id)).toMatchObject({
@@ -591,17 +643,22 @@ describe.each(getConfiguredTestDialects())(
       async () => {
         const entries = await posts(4);
         await budget(450);
-        expect((await estimate(runner.as, entries)).body).toMatchObject({
-          overBudget: "site",
-          budgets: expect.arrayContaining([
-            {
-              budget: "site",
-              applies: true,
-              limitMicroUsd: 450_000_000,
-              leftMicroUsd: 450_000_000,
-              over: true,
-            },
-          ]) as unknown,
+        const siteBudget = async (as: Who) => {
+          const { body } = await estimate(as, entries);
+          expect(body["overBudget"]).toBe("site");
+          return (body["budgets"] as Doc[])[0];
+        };
+        const over = { budget: "site", applies: true, over: true };
+        // Its amounts are for whoever manages the settings.
+        expect(await siteBudget(owner.as)).toEqual({
+          ...over,
+          limitMicroUsd: 450_000_000,
+          leftMicroUsd: 450_000_000,
+        });
+        expect(await siteBudget(runner.as)).toEqual({
+          ...over,
+          limitMicroUsd: null,
+          leftMicroUsd: null,
         });
         const id = await start(runner.as, entries);
         await driveOn(id);
@@ -635,7 +692,7 @@ describe.each(getConfiguredTestDialects())(
     it(
       "pauses after the provider failed several times in a row, keeping what is done, and runs those entries again on a resume",
       async () => {
-        const entries = await posts(OUTAGE_FAILURES + 2);
+        const entries = await posts(FAILURES_IN_A_ROW + 2);
         const id = await start(runner.as, entries);
         reply = count => (count === 1 ? ANSWER : { status: 503 });
         await driveOn(id);
@@ -644,12 +701,12 @@ describe.each(getConfiguredTestDialects())(
           pause: { code: "provider_not_answering" },
           done: 1,
           failed: 0,
-          left: OUTAGE_FAILURES + 1,
+          left: FAILURES_IN_A_ROW + 1,
           waitingForReview: 1,
         });
-        expect(asked()).toBe(1 + OUTAGE_FAILURES);
+        expect(asked()).toBe(1 + FAILURES_IN_A_ROW);
         reply = () => ANSWER;
-        await steer(id, "resume", runner.as);
+        expect((await steer(id, "resume", runner.as)).status).toBe(200);
         await driveOn(id);
         expect(await job(id)).toMatchObject({
           state: "done",
@@ -657,7 +714,7 @@ describe.each(getConfiguredTestDialects())(
           failed: 0,
           waitingForReview: entries.length,
         });
-        expect(asked()).toBe(OUTAGE_FAILURES + entries.length);
+        expect(asked()).toBe(FAILURES_IN_A_ROW + entries.length);
       },
       SLOW
     );
@@ -704,11 +761,14 @@ describe.each(getConfiguredTestDialects())(
         await driveOn(id);
         const stopped = await job(id);
         expect(stopped).toMatchObject({ state: "failed" });
-        expect(stopped["error"]).toEqual(expect.any(String));
+        // In words that say what happened, not those a sign-in is refused with.
+        expect(stopped["error"]).toEqual(
+          expect.stringContaining("person who started")
+        );
         // The rest is left to do, not counted as failed one by one.
         expect(Number(stopped["left"])).toBeGreaterThanOrEqual(3);
         expect(asked()).toBe(2);
-        await steer(id, "resume", owner.as);
+        expect((await steer(id, "resume", owner.as)).status).toBe(200);
         await driveOn(id);
         expect(await job(id)).toMatchObject({ state: "failed" });
         expect(asked()).toBe(2);
@@ -866,12 +926,298 @@ describe.each(getConfiguredTestDialects())(
     );
 
     it(
+      "goes on as one job when two estimates of it are confirmed at the same instant",
+      async () => {
+        const entries = await posts(2);
+        const confirmed = async () => ({
+          ...ask(entries),
+          confirm: (await estimate(runner.as, entries)).body["confirm"],
+        });
+        const windows = [await confirmed(), await confirmed()];
+        expect(windows[0]?.confirm).not.toBe(windows[1]?.confirm);
+        const started = await Promise.all(
+          windows.map(body => call("POST", "jobs", runner.as, body))
+        );
+        for (const { status } of started) expect([200, 201]).toContain(status);
+        const left = await open();
+        expect(left).toHaveLength(1);
+        const id = left[0]?.id ?? "";
+        await driveOn(id);
+        expect(await job(id)).toMatchObject({ state: "done", done: 2 });
+        expect(asked()).toBe(2);
+      },
+      SLOW
+    );
+
+    it(
+      "is refused at its start once the model, its fallback or the price is another than was estimated",
+      async () => {
+        const entries = await posts(1);
+        const changes: readonly (() => Promise<void>)[] = [
+          () => model("large"),
+          () => model("small", "small"),
+          () => price(2),
+        ];
+        for (const change of changes) {
+          const { body } = await estimate(runner.as, entries);
+          await change();
+          const late = await call("POST", "jobs", runner.as, {
+            ...ask(entries),
+            confirm: body["confirm"],
+          });
+          expect(late.status).toBe(409);
+          await model("small");
+          await price();
+        }
+        expect(await open()).toEqual([]);
+        expect(asked()).toBe(0);
+      },
+      SLOW
+    );
+
+    it(
+      "is refused at its start with no price while a budget applies, and runs without a budget at a cost nobody knows",
+      async () => {
+        const entries = await posts(1);
+        await price(0);
+        await budget(1_000);
+        const { body } = await estimate(runner.as, entries);
+        expect(body["costMicroUsd"]).toBeNull();
+        const refused = await call("POST", "jobs", runner.as, {
+          ...ask(entries),
+          confirm: body["confirm"],
+        });
+        expect(refused.status).toBe(503);
+        expect(await open()).toEqual([]);
+
+        await budget(null);
+        const id = await start(runner.as, entries);
+        await driveOn(id);
+        expect(await job(id)).toMatchObject({
+          state: "done",
+          done: 1,
+          unpriced: true,
+          costMicroUsd: 0,
+        });
+      },
+      SLOW
+    );
+
+    it(
+      "asks before it goes on once an entry costs more than was confirmed, and is resumed only at the price it shows",
+      async () => {
+        const entries = await posts(3);
+        const id = await start(runner.as, entries);
+        reply = async count => {
+          if (count === 1) await price(2);
+          return ANSWER;
+        };
+        await driveOn(id);
+        expect(await job(id)).toMatchObject({
+          state: "paused",
+          pause: { code: "price_changed" },
+          done: 1,
+          failed: 0,
+          left: 2,
+          newPrice: {
+            entryMicroUsd: 2 * ESTIMATED,
+            wasMicroUsd: ESTIMATED,
+            leftMicroUsd: 4 * ESTIMATED,
+          },
+        });
+        expect(asked()).toBe(1);
+
+        for (const said of [{}, { entryMicroUsd: ESTIMATED }]) {
+          expect((await steer(id, "resume", runner.as, said)).status).toBe(409);
+        }
+        expect(await job(id)).toMatchObject({ state: "paused" });
+        const twice = { entryMicroUsd: 2 * ESTIMATED };
+        expect((await steer(id, "resume", runner.as, twice)).status).toBe(200);
+        // It rose again before the job went on: that was shown to nobody.
+        await price(3);
+        await driveOn(id);
+        expect(await job(id)).toMatchObject({
+          state: "paused",
+          newPrice: {
+            entryMicroUsd: 3 * ESTIMATED,
+            wasMicroUsd: 2 * ESTIMATED,
+          },
+        });
+        expect(asked()).toBe(1);
+        const thrice = { entryMicroUsd: 3 * ESTIMATED };
+        expect((await steer(id, "resume", runner.as, thrice)).status).toBe(200);
+        await driveOn(id);
+        expect(await job(id)).toMatchObject({ state: "done", done: 3 });
+        expect(asked()).toBe(3);
+      },
+      SLOW
+    );
+
+    it(
+      "fails an entry too long for what a budget has left, alone, and goes on with those that fit",
+      async () => {
+        const [first = "", last = ""] = await posts(2);
+        const [long = ""] = await posts(1, "x".repeat(8_000));
+        // After the first, room for an entry of the usual length and no longer.
+        await budget((COST + ESTIMATED + 500_000) / 1_000_000);
+        const id = await start(runner.as, [first, long, last]);
+        await driveOn(id);
+        expect(await job(id)).toMatchObject({
+          state: "done",
+          done: 2,
+          failed: 1,
+          failures: [
+            { code: "TOO_LONG_FOR_BUDGET", entries: 1, costMicroUsd: 0 },
+          ],
+        });
+        expect(asked()).toBe(2);
+      },
+      SLOW
+    );
+
+    it(
+      "uses the saved answers behind an entry a used-up budget has no room for, then pauses with only the paid ones left",
+      async () => {
+        const entries = await posts(4);
+        const saved = entries.filter((_, at) => at % 2 === 1);
+        await driveOn(await start(runner.as, saved, "kept"));
+        expect(asked()).toBe(2);
+        await budget(1);
+        const id = await start(runner.as, entries, "kept");
+        await driveOn(id);
+        expect(await job(id)).toMatchObject({
+          state: "paused",
+          pause: { code: "site_budget_used_up" },
+          done: 2,
+          saved: 2,
+          failed: 0,
+          left: 2,
+        });
+        expect(asked()).toBe(2);
+        await budget(5_000);
+        expect((await steer(id, "resume", runner.as)).status).toBe(200);
+        await driveOn(id);
+        expect(await job(id)).toMatchObject({ state: "done", done: 4 });
+        expect(asked()).toBe(4);
+      },
+      SLOW
+    );
+
+    it(
+      "is steered on an API key only where it was started on that key; the person steers it either way",
+      async () => {
+        const mine = await keyOf(runner, "one key");
+        const another = await keyOf(runner, "another key");
+        const verbs = ["advance", "resume", "cancel"] as const;
+
+        const signedIn = await start(runner.as, await posts(1));
+        expect(await job(signedIn, mine)).toMatchObject({ maySteer: false });
+        for (const verb of verbs) {
+          expect((await steer(signedIn, verb, mine)).status).toBe(403);
+        }
+        expect(await job(signedIn)).toMatchObject({ state: "queued" });
+        expect((await steer(signedIn, "cancel", runner.as)).status).toBe(200);
+
+        const onKey = await start(mine, await posts(1));
+        for (const verb of verbs) {
+          expect((await steer(onKey, verb, another)).status).toBe(403);
+        }
+        expect(asked()).toBe(0);
+        expect((await steer(onKey, "advance", mine)).status).toBe(200);
+        const second = await start(mine, await posts(1));
+        expect((await steer(second, "cancel", runner.as)).status).toBe(200);
+      },
+      SLOW
+    );
+
+    it(
+      "says that its runner stopped, and goes on once it is resumed",
+      async () => {
+        const id = await start(runner.as, await posts(2));
+        // As a process that ended part-way leaves it, its hold long lapsed.
+        await site.adapter.update(
+          "nextly_data_runs",
+          {
+            state: "running",
+            runner_id: "a-pass-that-ended#0.1",
+            held_until: new Date(0),
+          },
+          { and: [{ column: "id", op: "=", value: id }] }
+        );
+        expect(await job(id)).toMatchObject({
+          state: "running",
+          runnerStopped: true,
+        });
+        expect((await steer(id, "resume", runner.as)).status).toBe(200);
+        await driveOn(id);
+        expect(await job(id)).toMatchObject({
+          state: "done",
+          runnerStopped: false,
+          done: 2,
+        });
+        expect(asked()).toBe(2);
+      },
+      SLOW
+    );
+
+    it(
+      "leaves a person's waiting draft as it was, and what visitors see",
+      async () => {
+        const [entry = ""] = await posts(1);
+        // Beside a live entry whose collection keeps drafts, a change waits.
+        await site.nextly.update({
+          collection: "posts",
+          id: entry,
+          data: { title: "A person's draft" },
+          overrideAccess: true,
+        } as never);
+        const draft = () =>
+          site.nextly.findByID({
+            collection: "posts",
+            id: entry,
+            status: "all",
+            draft: true,
+            overrideAccess: true,
+          } as never);
+        const live = () =>
+          site.nextly.findByID({
+            collection: "posts",
+            id: entry,
+            overrideAccess: true,
+          } as never);
+        const was = [await draft(), await live()];
+        expect(was).toMatchObject([
+          { title: "A person's draft" },
+          { title: "Post 0" },
+        ]);
+        await driveOn(await start(runner.as, [entry]));
+        expect(asked()).toBe(1);
+        expect([await draft(), await live()]).toEqual(was);
+        expect(await waiting()).toHaveLength(1);
+      },
+      SLOW
+    );
+
+    it(
+      "says in plain words that a job of more than 1,000 entries is too large",
+      async () => {
+        const entries = Array.from({ length: 1_001 }, (_, at) => `e${at}`);
+        const { status, body } = await estimate(runner.as, entries);
+        expect(status).toBe(400);
+        expect(JSON.stringify(body)).toContain(
+          "A job takes at most 1,000 entries, and this one has 1,001."
+        );
+      },
+      SLOW
+    );
+
+    it(
       "moves along for whoever watches it, and only for whoever may steer it",
       async () => {
         const entries = await posts(2);
         const id = await start(runner.as, entries);
         const other = await person(RUNS_BULK);
-        const advance = (as: Who) => call("POST", `jobs/${id}/advance`, as, {});
+        const advance = (as: Who) => steer(id, "advance", as);
         expect((await advance(other.as)).status).toBe(404);
         expect(asked()).toBe(0);
         const moved = await advance(runner.as);
