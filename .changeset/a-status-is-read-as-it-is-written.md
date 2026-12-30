@@ -30,3 +30,5 @@
 ---
 
 With Draft/Published on, the status that publishes is the word `published`, written so. A write that does not keep to this, or sends a list or an object as its status, is refused with UNKNOWN_STATUS, naming `status`; any other word is stored as it is sent.
+
+On a collection or Single without Draft/Published, a field declared as `Status` is judged by its own rule and options, and a body names it as it is declared.

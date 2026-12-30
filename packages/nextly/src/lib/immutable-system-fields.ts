@@ -389,6 +389,11 @@ const NOT_STORED_KEYS: ReadonlySet<string> = new Set([
   ...WRITE_OPTION_KEYS,
 ]);
 
+/** Whether a field is declared under exactly `name`. */
+function declaresField(fields: unknown, name: string): boolean {
+  return addressableFields(fields).some(field => field.name === name);
+}
+
 /**
  * The keys of a write's body that name nothing a write of that entity may carry: no declared
  * field under its declared name, no system column of the entity, none of the keys that say how
@@ -412,8 +417,18 @@ function undeclaredWriteKeys(
     DOCUMENT_RESTORED_FROM_KEY,
     ...NOT_STORED_KEYS,
   ]);
+  let statusIsAField = false;
   for (const field of addressableFields(fields)) {
-    if (typeof field.name === "string") allowed.add(field.name);
+    if (typeof field.name !== "string") continue;
+    allowed.add(field.name);
+    statusIsAField ||=
+      toSnakeCase(field.name) === "status" && fieldProducesColumn(field);
+  }
+  // A field declared `Status` is stored in the column `status`, which is then that field's and no
+  // lifecycle's (with one, the configuration refuses the field). A body names that field as it is
+  // declared, as it names any other, unless a field is declared as `status` too.
+  if (statusIsAField && !declaresField(fields, "status")) {
+    allowed.delete("status");
   }
   return Object.keys(data).filter(key => !allowed.has(key));
 }
