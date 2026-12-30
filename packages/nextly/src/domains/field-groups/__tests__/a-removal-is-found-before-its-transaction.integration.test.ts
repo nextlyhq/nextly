@@ -230,8 +230,9 @@ describe.each(getConfiguredTestDialects())(
 
 /**
  * A field type judging its value being dropped: a value `kept` may not be
- * taken, and one that can't be read may not either, so a removal of either
- * is refused and any other removal passes.
+ * taken, nor one `kept-live` by a write that publishes, and one that can't be
+ * read may not either, so a removal of any of them is refused and any other
+ * removal passes.
  */
 const guardPlugin = definePlugin({
   name: "@test/removal-guard",
@@ -248,6 +249,13 @@ const guardPlugin = definePlugin({
           const dropped = args.dropped;
           if (dropped === undefined) return true;
           if (!dropped.readable) return "An unread guard may not be dropped";
+          if (
+            dropped.stored === "kept-live" &&
+            (args.data as { status?: unknown } | undefined)?.status ===
+              "published"
+          ) {
+            return "A kept guard may not be dropped";
+          }
           return dropped.stored === "kept"
             ? "A kept guard may not be dropped"
             : true;
@@ -485,6 +493,71 @@ describe.each(getConfiguredTestDialects())(
       expect(await save({ status: "published" })).toBe("saved");
       expect((await live()).one ?? null).toBeNull();
     });
+
+    it.each([
+      ["free", "publishes"],
+      // Kept from a write that publishes alone: held, then judged as it goes live.
+      ["kept-live", "refuses"],
+    ])(
+      "judges a held clear a Single's publish of every language puts live from the field group's own table (%s guard: %s)",
+      async (guarded: string, verdict: string) => {
+        const handle = await boot();
+        await handle.adapter.executeQuery(
+          `ALTER TABLE ${q("fg_fallnote")} ADD COLUMN ${q("heading")} text`
+        );
+        const save = (data: Doc) =>
+          outcome(
+            handle.nextly.updateSingle({
+              slug: HELD_HOME,
+              data: { ...data, _overwrite: true },
+            } as never)
+          );
+        const live = async () =>
+          (await handle.nextly.findSingle({
+            slug: HELD_HOME,
+            depth: 1,
+          } as never)) as Doc;
+        expect(
+          await save({
+            title: "Home",
+            status: "published",
+            one: { heading: "Hello", guard: guarded },
+          })
+        ).toBe("saved");
+        // No status sent: the clear is held as the Single's pending change.
+        expect(await save({ one: null })).toBe("saved");
+        const companion = "fg_fallnote_locales";
+        await handle.adapter.executeQuery(
+          `DROP TABLE IF EXISTS ${q(companion)}`
+        );
+        forgetCompanionReadiness(handle.adapter, companion);
+
+        // Every language published at once: the clear it puts live is the
+        // pending change's, judged from the field group's own table.
+        const said = await outcome(
+          handle
+            .getService("singleEntryService")
+            .publishAllLocales(HELD_HOME, {
+              overrideAccess: true,
+              data: { _overwrite: true },
+            })
+            .then(result => {
+              if ((result as { success?: boolean }).success === false) {
+                throw result;
+              }
+              return result;
+            })
+        );
+
+        if (verdict === "publishes") {
+          expect(said).toBe("saved");
+          expect((await live()).one ?? null).toBeNull();
+        } else {
+          expect(said).toContain("A kept guard may not be dropped");
+          expect(((await live()).one as Doc).guard).toBe("kept-live");
+        }
+      }
+    );
 
     it("judges a held clear an entry's status-only publish puts live from the field group's own table", async () => {
       const handle = await boot();
