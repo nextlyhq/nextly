@@ -76,7 +76,7 @@ export const RUN_AS_INPUT_KEY = "nextly:runAs";
 export const RUN_STARTER_NO_LONGER_STANDS = "RUN_STARTER_NO_LONGER_STANDS";
 
 /** The run's `error` when its starter no longer stands: the code, and no detail. */
-export const STARTER_FELL_ERROR = `${RUN_STARTER_NO_LONGER_STANDS}: The person who started this run, or the API key they started it on, can no longer run it, so it stopped before its next step.`;
+export const STARTER_FELL_ERROR = `${RUN_STARTER_NO_LONGER_STANDS}: The person who started this run, or the API key they started it on, can no longer run it, or it can no longer be held to them, so it stopped before its next step.`;
 
 /** Why a starter no longer stands, for the server's log; the run says none of it. */
 export type RunAsRefusal =
@@ -305,6 +305,24 @@ export function storedStarter(input: RunJson | null): KeptStarter | null {
   const keyId = (kept as { keyId?: unknown }).keyId;
   if (keyId === null) return { keyId };
   return typeof keyId === "string" && keyId !== "" ? { keyId } : null;
+}
+
+/** Whether a run's input keeps a starter for its steps to act as, readable or not. */
+export function keepsStarter(input: RunJson | null): boolean {
+  return input !== null && Object.hasOwn(input, RUN_AS_INPUT_KEY);
+}
+
+/** The fields core itself gives a caller's `user` (`buildUserContext`). */
+const OWN_USER_FIELDS = new Set(["id", "name", "email", "roles", "role"]);
+
+/**
+ * Whether `caller`'s sign-in carried claims of its own, which a rule may
+ * decide on: anything on its user beyond what core itself gives one.
+ */
+export function carriesClaims(caller: ReadCaller): boolean {
+  return Object.entries(caller.user).some(
+    ([field, value]) => value !== undefined && !OWN_USER_FIELDS.has(field)
+  );
 }
 
 /** A run's input as a step or a plugin is shown it: without core's key. */

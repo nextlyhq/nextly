@@ -47,6 +47,7 @@ import {
 import { CliError } from "../../cli/errors/cli-error";
 import { approvalRequestView } from "../../domains/agent-access/approvals/request-view";
 import { failureCode } from "../../domains/audit/system-run";
+import type { DataRunView } from "../../domains/data/runs/data-runs";
 import type { RunSteerer } from "../../domains/data/runs/run-kinds";
 import { NextlyError } from "../../errors/nextly-error";
 import { getNextlyLogger } from "../../observability/logger";
@@ -245,7 +246,11 @@ function contextFor(
   dependencies: OperationRunDependencies
 ): OperationContext | { outcome: OperationRunOutcome } {
   const { access } = ready;
-  const runs = runsContextOf(ready.follows, dependencies.runs);
+  const runs = runsContextOf(
+    ready.follows,
+    dependencies.runs,
+    request.caller
+  );
   const approvals = approvalsContextOf(op, dependencies.approvals);
   // The person's keys only for an operation that hands a secret over: no
   // other operation's code is handed a way to make one.
@@ -285,12 +290,14 @@ function contextFor(
 
 /**
  * The runs an operation judged on the run it reads or steers is given: the record (to read and
- * steer only), the long operation each run's kind names, and the runs the access step found this
- * person may follow. None for any other operation, and none on a door that keeps no runs.
+ * steer only), the long operation each run's kind names, the runs the access step found this
+ * person may follow, and whether they may read what one made. None for any other operation, and
+ * none on a door that keeps no runs.
  */
 function runsContextOf(
   follows: FollowedRuns | undefined,
-  runs: OperationRunsDependency | undefined
+  runs: OperationRunsDependency | undefined,
+  caller: RunCaller
 ): OperationRunsContext | undefined {
   if (follows === undefined || runs === undefined) return undefined;
   const { record, operations } = runs;
@@ -302,6 +309,13 @@ function runsContextOf(
       resume: (id: string) => record.resume(id),
     },
     longOperation: (kind: string) => longOperationOf(operations, kind),
+    // Only a person is ever let follow runs; anyone else reads none of what they made.
+    mayRead: async (run: DataRunView) =>
+      caller.kind === "person" &&
+      record.mayRead(run, {
+        id: caller.person.id,
+        holds: permission => caller.holds(permission),
+      }),
     follows,
   });
 }

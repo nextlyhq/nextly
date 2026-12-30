@@ -169,9 +169,9 @@ export interface RunStepOutcome<TPosition extends RunJson> {
 }
 
 /**
- * @experimental Who asks to steer a run (cancel or resume it) through the
- * command line's `nextly jobs cancel|resume`: the person, and whether they
- * hold a permission, spelled as stored (`read-posts`).
+ * @experimental Who asks to steer a run (cancel or resume it), or to read
+ * what it made, through `nextly jobs`: the person, and whether they hold a
+ * permission, spelled as stored (`read-posts`).
  */
 export interface RunSteerer {
   id: string;
@@ -185,6 +185,13 @@ export interface RunAsNeeds {
    * key they started on) must still hold for each step to run.
    */
   permissions: readonly string[];
+  /**
+   * Take a starter whose sign-in carries claims of its own, such as a tenant
+   * or a plan. The run keeps none, so its steps act as them without: a rule
+   * that decides on a claim finds it missing. Left out, such a person can't
+   * start the run.
+   */
+  withoutClaims?: true;
 }
 
 /** A kind of long data run. */
@@ -220,6 +227,14 @@ export interface RunKind<
    * run is.
    */
   maySteer?(steerer: RunSteerer, run: RunView): Promise<boolean>;
+  /**
+   * @experimental Who may read what a run of this kind made, through the
+   * site's doors: whoever may follow runs sees its state and how far it got,
+   * and its result and the names of what it counts only where this answers
+   * true. A kind that declares none shows them to nobody there, nor does one
+   * whose check throws. On the person's own machine they are shown.
+   */
+  mayRead?(reader: RunSteerer, run: RunView): Promise<boolean>;
 }
 
 /**
@@ -239,6 +254,7 @@ export interface AnyRunKind {
   ): Promise<RunStepOutcome<RunJson>>;
   runAs?: RunAsNeeds;
   maySteer?(steerer: RunSteerer, run: RunView): Promise<boolean>;
+  mayRead?(reader: RunSteerer, run: RunView): Promise<boolean>;
 }
 
 /**
@@ -285,6 +301,7 @@ function checkedRunAs(
   }
   return Object.freeze({
     permissions: Object.freeze([...new Set(permissions)]),
+    ...(runAs.withoutClaims === true ? { withoutClaims: true as const } : {}),
   });
 }
 
@@ -298,7 +315,7 @@ function named<TInput extends RunJson, TPosition extends RunJson>(
 ): RunKind<TInput, TPosition> {
   const kind = normalizeRunKindName(definition.kind);
   const runAs = checkedRunAs(kind, definition.runAs);
-  const maySteer = definition.maySteer;
+  const { maySteer, mayRead } = definition;
   return {
     kind,
     start: (input, context) => definition.start(input, context),
@@ -309,6 +326,12 @@ function named<TInput extends RunJson, TPosition extends RunJson>(
       : {
           maySteer: (steerer: RunSteerer, run: RunView) =>
             maySteer.call(definition, steerer, run),
+        }),
+    ...(mayRead === undefined
+      ? {}
+      : {
+          mayRead: (reader: RunSteerer, run: RunView) =>
+            mayRead.call(definition, reader, run),
         }),
   };
 }

@@ -357,6 +357,8 @@ function runRecord() {
     cancel: vi.fn(() => Promise.resolve(run)),
     resume: vi.fn(() => Promise.resolve(run)),
     kindOf: vi.fn(() => Promise.resolve(run.kind)),
+    maySteer: vi.fn(() => Promise.resolve(true)),
+    mayRead: vi.fn(() => Promise.resolve(false)),
   } satisfies OperationRunRecord;
 }
 

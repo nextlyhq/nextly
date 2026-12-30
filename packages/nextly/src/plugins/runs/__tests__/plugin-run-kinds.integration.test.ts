@@ -27,6 +27,7 @@
 import { afterEach, describe, expect, it } from "vitest";
 
 import { readCaller } from "../../../api/authenticated-read";
+import { runWithAccessMemo } from "../../../auth/access/request-memo";
 import { defineCollection, text } from "../../../config";
 import { AGENT_KEY_AGENT } from "../../../domains/agent-access/caller/agent-key";
 import { forgetAILock, recordAILock } from "../../../domains/ai/ai-switch";
@@ -44,6 +45,10 @@ import {
   role,
 } from "../../../domains/workflows/__tests__/helpers/step-harness";
 import { NextlyError } from "../../../errors/nextly-error";
+import {
+  currentRequest,
+  runWithRequestScope,
+} from "../../../hooks/request-scope";
 import type { ReadCaller } from "../../../services/dashboard/readable-resources";
 import { definePlugin, type PluginContext } from "../../plugin-context";
 import {
@@ -59,11 +64,12 @@ afterEach(async () => {
   current = undefined;
 });
 
-/** Each step a kind took: its run, and who it acted as. */
+/** Each step a kind took: its run, who it acted as, and the request it ran in. */
 interface Taken {
   run: string;
   as: RunAsCaller | undefined;
   input: unknown;
+  request?: Request;
 }
 
 const HOUR_MS = 60 * 60 * 1000;
@@ -109,7 +115,7 @@ function plugins(taken: Taken[]) {
         // Its step reads as its starter, naming only the person.
         defineRunKind<Record<string, never>, { i: number }>({
           kind: "test-runs.reading",
-          runAs: { permissions: ["read-posts"] },
+          runAs: { permissions: ["read-posts"], withoutClaims: true },
           start: async () => ({
             position: { i: 0 },
             stage: "reading",
@@ -166,6 +172,7 @@ function plugins(taken: Taken[]) {
               run: context.runId,
               as: context.runAs,
               input: context.input,
+              request: currentRequest(),
             });
             const i = context.position.i + 1;
             return i === 1
@@ -540,6 +547,39 @@ describe.each(getConfiguredTestDialects())(
         expect(await found(key.as)).toEqual({ found: "FORBIDDEN" });
       });
 
+      it("runs a pass driven from a request outside it, and judges the starter as they stand by then", async () => {
+        const site = await install(dialect);
+        const own = await site.runs.start({
+          kind: "test-runs.count",
+          input: { total: 5 },
+          as: await signedIn("ed"),
+        });
+        const nobodys = await site.runs.start({
+          kind: "test-runs.pausing",
+          input: {},
+        });
+        const request = new Request("https://site.example/admin/api/progress");
+        // As a route serves a request: with the request in force, and what it
+        // looked up about its callers kept for the rest of it.
+        await runWithRequestScope(request, () =>
+          runWithAccessMemo(async () => {
+            expect(currentRequest()).toBe(request);
+            await site.runs.driveNow(nobodys.id);
+            await site.runs.driveNow(own.id);
+            expect(site.taken).toHaveLength(2);
+            expect(site.taken[0]).toMatchObject({
+              run: nobodys.id,
+              request: undefined,
+            });
+
+            await emptyRole(site, "holds-ed");
+            await site.runs.driveNow(own.id);
+          })
+        );
+        expect(site.taken).toHaveLength(2);
+        expect((await site.runs.get(own.id))?.state).toBe("failed");
+      });
+
       it("records what a step writes under the person, or the key it was started on, with the agent behind an agent's key", async () => {
         const site = await install(dialect);
         // An agent's key stands only while AI access is on.
@@ -631,6 +671,36 @@ describe.each(getConfiguredTestDialects())(
           ).toBe("INVALID_INPUT");
         }
         expect(await site.runs.list()).toEqual([]);
+      });
+
+      it("is not started by somebody whose sign-in carries claims, unless the kind takes them without", async () => {
+        const site = await install(dialect);
+        const claimed = () =>
+          readCaller({
+            userId: "ed",
+            authMethod: "session",
+            permissions: [],
+            roles: [],
+            claims: { tenant: "acme" },
+          });
+        expect(
+          await codeOf(
+            site.runs.start({
+              kind: "test-runs.count",
+              input: { total: 1 },
+              as: await claimed(),
+            })
+          )
+        ).toBe("INVALID_INPUT");
+        expect(await site.runs.list()).toEqual([]);
+
+        const taken = await site.runs.start({
+          kind: "test-runs.reading",
+          input: {},
+          as: await claimed(),
+        });
+        await site.runs.driveNow(taken.id);
+        expect((await site.runs.get(taken.id))?.state).toBe("done");
       });
 
       it("refuses caller input carrying the key core keeps for itself, and never shows a step that key", async () => {

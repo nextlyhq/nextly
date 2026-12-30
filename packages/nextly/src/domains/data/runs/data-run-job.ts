@@ -5,7 +5,8 @@
  * A pass takes the run's steps until the jobs runner's pass deadline is near
  * (see `run-steps`), then, if the run has work left, queues the next pass.
  * So a run of any length finishes across many short passes, each inside the
- * host's time limit.
+ * host's time limit, and while other jobs are due it takes part of a pass
+ * rather than all of it (`JobDefinition.sharesPass`).
  *
  * A pass that dies (a timeout, a crash, a redeploy) leaves its job leased.
  * The jobs runner takes the job again once the lease lapses, and the pass
@@ -31,7 +32,8 @@
  * - A pass queues the next one and hands the run to it (by the job's id, for
  *   whichever execution of it comes) in ONE transaction, so either both
  *   happen or neither does. A pass run again after that finds the run handed
- *   on and leaves it.
+ *   on and leaves it. Where a step put the run off, that transaction is the
+ *   step's own, so the wait is kept wherever the step is.
  *
  * A pass whose job runs out of attempts leaves the run with no pass to come.
  * A person's Retry of that job takes the run up again, and once the run's
@@ -40,6 +42,7 @@
  * @module domains/data/runs/data-run-job
  */
 
+import type { TransactionContext } from "@nextlyhq/adapter-drizzle/types";
 import { z } from "zod";
 
 import { NextlyError } from "../../../errors";
@@ -184,7 +187,7 @@ export interface DataRunJobDeps {
 export function createDataRunJob(
   deps: DataRunJobDeps
 ): JobDefinition<{ runId: string }> {
-  return defineJob<{ runId: string }>({
+  const job = defineJob<{ runId: string }>({
     slug: DATA_RUN_JOB_SLUG,
     handler: async (stored, context) => {
       const now = deps.now ?? (() => new Date());
@@ -196,12 +199,21 @@ export function createDataRunJob(
       const execution = await currentExecution(db, context.jobId);
       if (execution === null || execution.attempt !== context.attempt) return;
       const runner = passRunner(context.jobId, execution);
+      const from = { holder: runner.id, job: context.jobId };
       const result = await runSteps(
         {
           store: new RunsRepository(db),
           kinds: deps.kinds,
           heldEffects: deps.heldEffects ?? NO_HELD_EFFECTS,
           runAs: deps.runAs ?? runAsResolver(liveRunAsReads(db)),
+          passLater: (tx, id, dueAt) =>
+            handToNextPass(tx, new RunsRepository(db), {
+              runId: id,
+              from,
+              at: now(),
+              runAt: dueAt,
+              waitsUntil: dueAt,
+            }),
           now,
         },
         {
@@ -212,19 +224,8 @@ export function createDataRunJob(
           marginMs: deps.marginMs,
         }
       );
-      const from = { holder: runner.id, job: context.jobId };
       if (result.outcome === "more") {
         await queueNextPass(db, { runId, from, now, runAt: null });
-      } else if (result.outcome === "later") {
-        // A step put the run off: its next pass is due then, not now. The
-        // step already held the time to at most a day ahead.
-        await queueNextPass(db, {
-          runId,
-          from,
-          now,
-          runAt: result.retryAt ?? null,
-          putOff: true,
-        });
       } else if (result.outcome === "no_kind") {
         // Tried again later rather than thrown: a throw is charged to this
         // job's attempts, which a rolling deploy can use up before an
@@ -236,6 +237,57 @@ export function createDataRunJob(
         await queueNextPass(db, { runId, from, now, runAt: later });
       }
     },
+  });
+  // A run goes on for as long as its pass lets it: it leaves the site's other
+  // scheduled work its share of every pass (`run-jobs`).
+  return { ...job, sharesPass: true };
+}
+
+/**
+ * Queue the run's next pass and hand the run to it, in the caller's
+ * transaction, answering that pass's job. Throws where the run is no longer
+ * this pass's to hand on (another pass holds it, or it ended), so the queued
+ * pass rolls back with the caller's transaction.
+ */
+async function handToNextPass(
+  tx: TransactionContext,
+  repo: RunsRepository,
+  pass: {
+    runId: string;
+    /** This pass, as the run's holder and by its job. */
+    from: { holder: string; job: string };
+    at: Date;
+    runAt: Date | null;
+    /** Until when the run itself waits, so its hold runs from then. */
+    waitsUntil: Date | null;
+  },
+  notOurs: () => NextlyError = () => heldElsewhere(pass.runId, pass.from.holder)
+): Promise<string> {
+  const next = await enqueueInTransaction(tx, {
+    slug: DATA_RUN_JOB_SLUG,
+    input: { runId: pass.runId },
+    runAt: pass.runAt,
+    runAsUserId: null,
+    now: pass.at,
+  });
+  const handed = await repo.passOn(
+    tx,
+    pass.runId,
+    pass.from,
+    next.id,
+    pass.at,
+    pass.waitsUntil
+  );
+  if (!handed) throw notOurs();
+  return next.id;
+}
+
+/** A pass that would hand on a run another pass holds. */
+function heldElsewhere(runId: string, holder: string): NextlyError {
+  return NextlyError.conflict({
+    reason: "state",
+    message: "The data run is held by another pass.",
+    logContext: { runId, pass: holder },
   });
 }
 
@@ -252,39 +304,20 @@ async function queueNextPass(
     from: { holder: string; job: string };
     now: () => Date;
     runAt: Date | null;
-    /** The run itself waits until `runAt`, so its hold runs from then. */
-    putOff?: true;
   }
 ): Promise<void> {
-  const repo = new RunsRepository(db);
-  const at = pass.now();
+  const { runId, from, runAt } = pass;
   // Thrown inside the transaction only to roll the queued pass back.
-  const notOurs = NextlyError.conflict({
-    reason: "state",
-    message: "The data run is held by another pass.",
-    logContext: { runId: pass.runId, pass: pass.from.holder },
-  });
+  const notOurs = heldElsewhere(runId, from.holder);
   try {
-    await db.transaction(async tx => {
-      const next = await enqueueInTransaction(tx, {
-        slug: DATA_RUN_JOB_SLUG,
-        input: { runId: pass.runId },
-        runAt: pass.runAt,
-        runAsUserId: null,
-        now: at,
-      });
-      const handed = await repo.passOn(
+    await db.transaction(tx =>
+      handToNextPass(
         tx,
-        pass.runId,
-        pass.from,
-        next.id,
-        at,
-        pass.putOff === true ? pass.runAt : null
-      );
-      if (!handed) {
-        throw notOurs;
-      }
-    });
+        new RunsRepository(db),
+        { runId, from, at: pass.now(), runAt, waitsUntil: null },
+        () => notOurs
+      )
+    );
   } catch (error) {
     if (error !== notOurs) throw error;
   }
