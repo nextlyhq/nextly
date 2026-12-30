@@ -227,6 +227,22 @@ describe("pluginRegistry", () => {
       expect(sent.map(each => each === `Bearer ${TOKEN}`)).toEqual([true]);
     });
 
+    it("are the registry's however its address spells the port that is its scheme's own", async () => {
+      const token = `//npm.acme.example/:_authToken=${TOKEN}`;
+      expect(await read("http://npm.acme.example:80/", token)).toEqual({
+        kind: "not-https",
+        sent: [],
+      });
+      const { kind, sent } = await read("https://npm.acme.example:443/", token);
+      expect(kind).toBe("found");
+      expect(sent.map(each => each === `Bearer ${TOKEN}`)).toEqual([true]);
+      // Another port is another registry's.
+      expect(await read("http://npm.acme.example:4873/", token)).toEqual({
+        kind: "found",
+        sent: [undefined],
+      });
+    });
+
     it("leave a plain http registry with none, or with another's, to be read", async () => {
       expect(await read("http://npm.acme.example/")).toEqual({
         kind: "found",

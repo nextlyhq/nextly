@@ -2257,6 +2257,15 @@ export default defineConfig({ plugins });
         },
       ],
       [
+        "is named twice, and comes from elsewhere where it is optional",
+        {
+          dependencies: { "@acme/helper": "^1.0.0" },
+          optionalDependencies: {
+            "@acme/helper": "https://files.acme.example/helper-1.0.0.tgz",
+          },
+        },
+      ],
+      [
         "is a peer it can do without",
         {
           peerDependencies: { "@acme/helper": "^1.0.0" },

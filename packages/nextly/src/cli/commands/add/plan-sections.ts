@@ -88,15 +88,19 @@ async function peersInstalled(
   return required.filter((_, at) => installed[at] === undefined);
 }
 
-/** The plugin's own dependencies, but those its archive carries, which nothing is asked for. */
+/**
+ * The plugin's own dependencies, but those its archive carries, which nothing
+ * is asked for. One named as optional too is fetched as that entry says.
+ */
 function dependenciesFetched(manifest: PackageManifest): [string, string][] {
   const carried = manifest.bundleDependencies ?? manifest.bundledDependencies;
   if (carried === true) return [];
   const names: readonly unknown[] = Array.isArray(carried) ? carried : [];
-  return [
+  const fetched = new Map([
     ...textEntries(manifest.dependencies),
     ...textEntries(manifest.optionalDependencies),
-  ].filter(([name]) => !names.includes(name));
+  ]);
+  return [...fetched].filter(([name]) => !names.includes(name));
 }
 
 /**

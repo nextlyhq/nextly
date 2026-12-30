@@ -243,13 +243,17 @@ const CREDENTIAL_KEYS = ["_authtoken", "_auth", "username", "_password"];
  * settings scope to it (`//host/path/:<key>`), as npm sends them: a token as
  * Bearer, `_auth` (base64 of `user:pass`) as Basic, and `username` with
  * `_password` (base64) as Basic. The longest matching prefix wins, so a
- * credential is sent to its own registry and to no other.
+ * credential is sent to its own registry and to no other. The address is
+ * matched as it is written and as npm reads it, without a port that is its
+ * scheme's own: `https://host:443/` is the registry `//host/` names.
  */
 function authorizationFor(
   settings: Record<string, string>,
   registry: string
 ): string | undefined {
-  const bare = withHostInLowerCase(registry.replace(/^[a-z]+:/i, ""));
+  const spellings = [registry, registryUrl(registry)?.href ?? registry].map(
+    address => withHostInLowerCase(address.replace(/^[a-z]+:/i, ""))
+  );
   // Each registry prefix's credentials, by key. The setting's name is read in
   // lower case (one set in the environment comes that way) and so is the
   // host, which is never told apart by case; the path keeps its own case, so
@@ -265,7 +269,7 @@ function authorizationFor(
     byPrefix.set(prefix, { ...byPrefix.get(prefix), [name]: value });
   }
   const prefix = [...byPrefix.keys()]
-    .filter(each => bare.startsWith(each))
+    .filter(each => spellings.some(address => address.startsWith(each)))
     .sort((a, b) => b.length - a.length)[0];
   const found = prefix === undefined ? undefined : byPrefix.get(prefix);
   if (found === undefined) return undefined;
