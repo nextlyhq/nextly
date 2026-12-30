@@ -47,9 +47,11 @@ const ASKED = {
 };
 const ESTIMATE_BODY = z.strictObject(ASKED);
 /** An estimate's `confirm`: the digest of what it showed, and what is its alone. */
-export const CONFIRM = z.string().regex(/^[0-9a-f]{64}\.[0-9a-f]{32}$/, {
-  message: "give it as the estimate gave it",
-});
+export const CONFIRM: z.ZodString = z
+  .string()
+  .regex(/^[0-9a-f]{64}\.[0-9a-f]{32}$/, {
+    message: "give it as the estimate gave it",
+  });
 const START_BODY = z.strictObject({ ...ASKED, confirm: CONFIRM });
 
 const once = (entries: readonly string[]): string[] => [...new Set(entries)];

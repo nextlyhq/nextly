@@ -44,7 +44,10 @@ export interface Decider {
 }
 
 /** What a person was shown, which every accept says back. */
-export const SEEN = {
+export const SEEN: {
+  seenHash: z.ZodString;
+  goesLive: z.ZodDefault<z.ZodBoolean>;
+} = {
   /** The hash of the field's value they saw beside the suggestion. */
   seenHash: z.string().regex(/^[0-9a-f]{64}$/),
   /** Whether they were told that the value goes live at once. */

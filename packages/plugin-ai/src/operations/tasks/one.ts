@@ -28,6 +28,7 @@ import {
   FIELD,
   published,
   titleOf,
+  type Cost,
   type Estimate,
 } from "./shapes";
 
@@ -131,13 +132,20 @@ function resultLine(
 }
 
 /** What a run of a task's operation answers. */
-const resultShape = (task: AITaskOfPlugin) =>
+interface TaskResult {
+  /** The model's answer, checked against the task's own shape. */
+  result: unknown;
+  /** The suggestion that waits for a person, for a task that makes one. */
+  suggestion: { id: string } | null;
+  /** The draft that was saved, for a task that saves one. */
+  draft: { versionNo: number | null; keptBack: string[] } | null;
+  estimate: Estimate;
+  cost: Cost;
+}
+const resultShape = (task: AITaskOfPlugin): z.ZodType<TaskResult> =>
   z.object({
-    /** The model's answer, checked against the task's own shape. */
     result: published(task.output, "output"),
-    /** The suggestion that waits for a person, for a task that makes one. */
     suggestion: z.object({ id: z.string() }).nullable(),
-    /** The draft that was saved, for a task that saves one. */
     draft: z
       .object({
         versionNo: z.number().nullable(),
@@ -147,7 +155,6 @@ const resultShape = (task: AITaskOfPlugin) =>
     estimate: ESTIMATE,
     cost: COST,
   });
-type TaskResult = z.infer<ReturnType<typeof resultShape>>;
 
 /** A run's answer as a person reads it: what was kept, or the answer itself, then its cost. */
 export function taskText({

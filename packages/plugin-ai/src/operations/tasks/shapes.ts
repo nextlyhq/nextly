@@ -29,25 +29,40 @@ export function published(
 }
 
 /** The collection a run works on, as core's target takes it. */
-export const COLLECTION = z.string().min(1).max(100);
-export const ENTRY_ID = z.string().min(1).max(64);
-export const FIELD = z.string().min(1).max(200);
+export const COLLECTION: z.ZodString = z.string().min(1).max(100);
+export const ENTRY_ID: z.ZodString = z.string().min(1).max(64);
+export const FIELD: z.ZodString = z.string().min(1).max(200);
 
 /** Millionths of a US dollar, or null where the model has no price. */
-export const MICRO_USD = z.number().int().nonnegative().nullable();
+export const MICRO_USD: z.ZodType<number | null> = z
+  .number()
+  .int()
+  .nonnegative()
+  .nullable();
 
 /** What a task's run is estimated at before it is sent. */
-export const ESTIMATE = z.object({
+export interface Estimate {
+  provider: string;
+  model: string;
+  costMicroUsd: number | null;
+  /** Whether a saved answer is used: nothing is sent, and it costs nothing. */
+  saved: boolean;
+}
+export const ESTIMATE: z.ZodType<Estimate> = z.object({
   provider: z.string(),
   model: z.string(),
   costMicroUsd: MICRO_USD,
-  /** Whether a saved answer is used: nothing is sent, and it costs nothing. */
   saved: z.boolean(),
 });
-export type Estimate = z.infer<typeof ESTIMATE>;
 
 /** What a run used, as the usage ledger keeps it. */
-export const COST = z.object({
+export interface Cost {
+  model: string | null;
+  tokensIn: number;
+  tokensOut: number;
+  costMicroUsd: number | null;
+}
+export const COST: z.ZodType<Cost> = z.object({
   model: z.string().nullable(),
   tokensIn: z.number(),
   tokensOut: z.number(),

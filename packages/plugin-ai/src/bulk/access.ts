@@ -18,8 +18,8 @@ const slugOf = (key: AIPermissionKey): string =>
   `${AI_PERMISSION_REFS[key].action}-${AI_PERMISSION_REFS[key].resource}`;
 
 /** "Use AI" and "Run bulk AI jobs", spelled as stored. */
-export const USE_PERMISSION = slugOf("use");
-export const BULK_PERMISSION = slugOf("bulk");
+export const USE_PERMISSION: string = slugOf("use");
+export const BULK_PERMISSION: string = slugOf("bulk");
 const MANAGE = slugOf("manage");
 
 /** What whoever starts, resumes or cancels a job holds, and each of its steps needs. */
