@@ -145,6 +145,15 @@ const TELLINGS: Readonly<
           ],
           action: mayChange === true ? "open-access" : null,
         },
+  // An app has no way here then: the page was opened by its address, or by an
+  // app that asked before sign-in was turned off.
+  MCP_SIGN_IN_OFF: () => ({
+    tone: "no",
+    icon: "off",
+    heading: "Sign-in is off",
+    lines: ["No AI app can connect to this site yet.", CLOSE],
+    action: null,
+  }),
 };
 
 const isEnding = (code: string): code is Ending =>
