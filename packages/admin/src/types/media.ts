@@ -90,7 +90,11 @@ export interface MediaFolder {
   name: string;
   description?: string | null;
   parentId?: string | null;
-  createdBy: string;
+  /**
+   * The user who made the folder: `null` when no signed-in user made it, or
+   * once that user is deleted. The folder and what is filed in it stay.
+   */
+  createdBy: string | null;
   createdAt: Date;
   updatedAt: Date;
 }

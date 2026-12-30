@@ -70,8 +70,11 @@ export function mediaColumns() {
     // Ownership and timestamps
     // Nullable: CLI seeds, data imports, and other system-context uploads
     // may not have a user to attribute the upload to.
+    // Deleting the user empties the uploader and keeps the file, whatever
+    // path removes the user row: an asset library is the site's, and only
+    // the attribution belonged to the person.
     uploadedBy: text("uploaded_by").references(() => users.id, {
-      onDelete: "cascade",
+      onDelete: "set null",
     }),
     uploadedAt: timestamp("uploaded_at", { withTimezone: false })
       .defaultNow()
@@ -173,9 +176,12 @@ export const mediaFolders = pgTable(
     }), // Null for root folders
 
     // Ownership and timestamps
-    createdBy: text("created_by")
-      .notNull()
-      .references(() => users.id, { onDelete: "cascade" }),
+    // Empty when no signed-in user made the folder, or once its creator is
+    // deleted: the folder, its subfolders (whoever made them) and the media
+    // filed in them all stay.
+    createdBy: text("created_by").references(() => users.id, {
+      onDelete: "set null",
+    }),
     createdAt: timestamp("created_at", { withTimezone: false })
       .defaultNow()
       .notNull(),

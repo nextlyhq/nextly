@@ -1080,12 +1080,13 @@ export const nextlyTables: TableDefinition[] = [
         name: "uploaded_by",
         type: "text",
         // Nullable: CLI seeds, data imports, and other system-context uploads
-        // may not have a user to attribute the upload to.
+        // may not have a user to attribute the upload to. Emptied, not
+        // cascaded, when the user is deleted, as the real table does.
         nullable: true,
         references: {
           table: "users",
           column: "id",
-          onDelete: "cascade",
+          onDelete: "set null",
         },
       },
       {
@@ -1171,11 +1172,13 @@ export const nextlyTables: TableDefinition[] = [
       {
         name: "created_by",
         type: "text",
-        nullable: false,
+        // Empty when no signed-in user made the folder, or once its creator
+        // is deleted, as the real table does: the folder stays.
+        nullable: true,
         references: {
           table: "users",
           column: "id",
-          onDelete: "cascade",
+          onDelete: "set null",
         },
       },
       {

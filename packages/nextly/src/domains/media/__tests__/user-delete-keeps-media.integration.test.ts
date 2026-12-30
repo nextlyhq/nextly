@@ -1,19 +1,12 @@
 /**
- * Deleting a user must not destroy the files they uploaded.
+ * Deleting a user through nextly keeps the files they uploaded and the folders
+ * they made.
  *
- * `media.uploaded_by` declares ON DELETE CASCADE, and that rule is still in the
- * schema — this is NOT a test that the database keeps the rows. It covers the
- * application detach: `UserMutationService.deleteUser` sets `uploaded_by` to
- * null inside its own transaction, so by the time the user row goes the cascade
- * has nothing left to act on.
- *
- * That boundary is the point. Every deletion path today goes through
- * `deleteUser`, so every path is covered; a future one that removes a user row
- * without it — a raw statement, a cascade arriving from somewhere else — would
- * still destroy the files, and nothing here would notice. Moving the guarantee
- * beneath the application layer needs the constraint changed, which is blocked
- * on the schema pipeline being able to carry a foreign-key change on
- * PostgreSQL.
+ * This covers the application detach: `UserMutationService.deleteUser` empties
+ * `uploaded_by` and `created_by` inside its own transaction, and records each
+ * file's change as every other media change is recorded. The database's own
+ * rules keep the rows on a path that skips this method; that is covered in
+ * `user-row-delete-keeps-media-and-folders.integration.test.ts`.
  *
  * Run against every dialect the process is configured for, because the detach
  * is a transactional write and transactions are where the three dialects differ
@@ -89,8 +82,47 @@ async function readMediaRow(
   return row ? { id: row.id, uploadedBy: row.uploadedBy ?? null } : undefined;
 }
 
+/** A folder row written straight to the table, at a fixed past time. */
+async function insertFolderOwnedBy(
+  handle: TestNextly,
+  creatorId: string,
+  id: string,
+  parentId: string | null
+): Promise<void> {
+  await handle.adapter.insert("media_folders", {
+    id,
+    name: id,
+    parentId,
+    createdBy: creatorId,
+    createdAt: STORED_AT,
+    updatedAt: STORED_AT,
+  });
+}
+
+/** The stored folder row, straight from the table, by field name. */
+async function readFolderRow(
+  handle: TestNextly,
+  folderId: string
+): Promise<
+  | {
+      parentId?: string | null;
+      createdBy?: string | null;
+      updatedAt?: Date | string;
+    }
+  | undefined
+> {
+  const rows = (await handle.adapter.select("media_folders", {
+    where: { and: [{ column: "id", op: "=", value: folderId }] },
+  })) as Array<{
+    parentId?: string | null;
+    createdBy?: string | null;
+    updatedAt?: Date | string;
+  }>;
+  return rows[0];
+}
+
 describe.each(getConfiguredTestDialects())(
-  "deleting a user and their uploads (%s)",
+  "deleting a user, their uploads and their folders (%s)",
   (dialect: TestDialect) => {
     it("keeps the files and clears only the attribution", async () => {
       current = await createTestNextly({ dialect });
@@ -239,6 +271,64 @@ describe.each(getConfiguredTestDialects())(
       expect((await readMediaRow(handle, "not-theirs"))?.uploadedBy).toBe(
         "staying-2"
       );
+    });
+
+    it("keeps the folders they made, and what is filed in them", async () => {
+      current = await createTestNextly({ dialect });
+      const handle = current;
+
+      for (const id of ["departing-5", "staying-5"]) {
+        await handle.adapter.insert("users", {
+          id,
+          email: `${id}@test.local`,
+        });
+      }
+      // Another account's subfolder inside the departing account's folder:
+      // the subfolder went with its parent before, whoever made it.
+      await insertFolderOwnedBy(handle, "departing-5", "their-folder", null);
+      await insertFolderOwnedBy(
+        handle,
+        "staying-5",
+        "inner-folder",
+        "their-folder"
+      );
+      await handle.adapter.insert("media", {
+        id: "filed",
+        filename: "filed.pdf",
+        originalFilename: "filed.pdf",
+        mimeType: "application/pdf",
+        size: 1,
+        url: "/uploads/filed.pdf",
+        folderId: "inner-folder",
+        uploadedBy: "staying-5",
+        uploadedAt: STORED_AT,
+        updatedAt: STORED_AT,
+      });
+
+      // The fixture control: the folder really is the departing account's.
+      expect((await readFolderRow(handle, "their-folder"))?.createdBy).toBe(
+        "departing-5"
+      );
+
+      await handle.nextly.users.delete({ id: "departing-5" });
+
+      const theirs = await readFolderRow(handle, "their-folder");
+      expect(theirs, "the folder must outlive the account").toBeDefined();
+      expect(theirs?.createdBy).toBeNull();
+      // Refreshed, against a fixed past stamp: the creator changing is a
+      // change to the folder.
+      expect(new Date(theirs?.updatedAt as string).getTime()).toBeGreaterThan(
+        STORED_AT.getTime()
+      );
+
+      const inner = await readFolderRow(handle, "inner-folder");
+      expect(inner?.parentId).toBe("their-folder");
+      expect(inner?.createdBy).toBe("staying-5");
+
+      const filed = (await handle.adapter.select("media", {
+        where: { and: [{ column: "id", op: "=", value: "filed" }] },
+      })) as Array<{ folderId?: string | null }>;
+      expect(filed[0]?.folderId).toBe("inner-folder");
     });
   }
 );

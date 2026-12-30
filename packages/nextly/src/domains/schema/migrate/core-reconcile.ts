@@ -62,6 +62,11 @@ import { coreTableWithLiveContributions } from "../services/core-table-contribut
 
 import { fillCoreData } from "./core-data-steps";
 import {
+  changeDeleteRulesBeforePush,
+  deleteRuleChanges,
+  describeDeleteRuleLeft,
+} from "./core-delete-rules";
+import {
   bundleCarryingRetiredColumns,
   carriedColumnBuilders,
   CORE_UPGRADE_STEPPING_STONE,
@@ -345,6 +350,9 @@ export async function reconcileCore(
       // composed in, so the kit plans nothing against them — no drop, no
       // rename pairing, and on SQLite a rebuild that copies them. What is not
       // yet live stays out; adding it is the app migration stream's.
+      // A changed delete rule goes first on PostgreSQL, where the push
+      // cannot carry it on a database an earlier release made.
+      await changeDeleteRulesBeforePush(db, dialect, pushOps);
       const result = await applyCore(dialect, db, bundle);
 
       // 2. Bootstrap the ledger out-of-band, after applyCore and before
@@ -713,7 +721,19 @@ async function assertCoreComplete(deps: ReconcileCoreDeps): Promise<void> {
   );
   const missingTables = findMissingCoreTables(live, desired);
   const missingColumns = findCoreSchemaDrift(live, desired);
-  if (missingTables.length === 0 && missingColumns.length === 0) return;
+  // A delete rule the push left as it was is named too: the upgrade is not
+  // done while a user's deletion would still delete what this version keeps.
+  const rulesLeft = deleteRuleChanges(live, deps.dialect);
+  if (
+    missingTables.length === 0 &&
+    missingColumns.length === 0 &&
+    rulesLeft.length === 0
+  ) {
+    return;
+  }
+  if (missingTables.length === 0 && missingColumns.length === 0) {
+    throw coreDeleteRulesLeft(rulesLeft.map(describeDeleteRuleLeft));
+  }
   const what = [
     ...missingTables.map(table => `table ${table}`),
     ...missingColumns.map(
@@ -730,6 +750,19 @@ export function coreUpgradeIncomplete(what: readonly string[]): NextlyError {
     publicMessage:
       `The core upgrade ran, but Nextly's own tables still lack what this version declares (${what.join("; ")}). ` +
       `Run \`npx nextly@${CORE_UPGRADE_STEPPING_STONE} migrate\` first, then this version's \`nextly migrate\`.`,
+  });
+}
+
+/**
+ * A core upgrade that ran and left delete rules as they were. Run again, it
+ * plans them again from the database as it then stands.
+ */
+function coreDeleteRulesLeft(what: readonly string[]): NextlyError {
+  return new NextlyError({
+    code: "NEXTLY_CORE_UPGRADE_INCOMPLETE",
+    publicMessage:
+      `The core upgrade ran, but these delete rules are still not the ones this version declares (${what.join("; ")}). ` +
+      "Run `nextly migrate` again to finish them.",
   });
 }
 
@@ -839,7 +872,13 @@ async function diffCore(deps: ReconcileCoreDeps) {
       return setAside === undefined ? table : withoutElements(table, setAside);
     }),
   };
-  const ops = diffSnapshots(live, desired);
+  // The comparison never sees a core table's foreign keys, so a delete rule
+  // this version changed is read for itself, by column, and planned with the
+  // rest: the push that carries it is the same one.
+  const ops = [
+    ...diffSnapshots(live, desired),
+    ...deleteRuleChanges(introspected, dialect),
+  ];
   // The state the push reaches: Nextly's core tables, each with the
   // contributions the database already holds composed in, so the kit plans
   // nothing against them (no drop, and on SQLite a rebuild that copies them).

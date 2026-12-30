@@ -115,7 +115,12 @@ export interface MediaFolder {
   color?: string | null;
   icon?: string | null;
   parentId?: string | null;
-  createdBy: string;
+  /**
+   * The user who made the folder: `null` when no signed-in user made it, or
+   * once that user is deleted. The folder, its subfolders and its media stay
+   * either way.
+   */
+  createdBy: string | null;
   createdAt: Date;
   updatedAt: Date;
 }

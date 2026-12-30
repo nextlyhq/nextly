@@ -13,9 +13,11 @@
  * It had drifted twice: `users` was missing `must_change_password` and `media`
  * was missing `focal_x`, `focal_y` and `sizes`.
  *
- * Columns only. Types, defaults and constraints are deliberately out of scope:
- * SQLite's affinity rules make a type comparison mostly noise, and the failure
- * this guards is a column that is not there at all.
+ * Columns, and two of their rules: whether each may be empty, and its foreign
+ * key's delete rule, since a rule that differs changes what a delete does to
+ * other rows on a database built from this DDL. Types and defaults are
+ * deliberately out of scope: SQLite's affinity rules make a type comparison
+ * mostly noise.
  */
 import { getTableConfig } from "drizzle-orm/sqlite-core";
 import { describe, expect, it } from "vitest";
@@ -96,6 +98,120 @@ function schemaTables(): Map<string, SchemaTable> {
         unique: Boolean(index.config.unique),
       })),
     });
+  }
+  return tables;
+}
+
+/**
+ * The rules a column carries that decide what a write or a delete does to a
+ * row: whether it may be empty, and the delete rule of the foreign key it
+ * holds (`null` where it holds none).
+ */
+interface ColumnRules {
+  nullable: boolean;
+  onDelete: string | null;
+  /** The table its foreign key points at, where the schema side reads it. */
+  references?: string;
+}
+
+/** How one column's rules read in a failure message. */
+function spellRules(rules: ColumnRules | undefined): string {
+  if (rules === undefined) return "absent";
+  const empty = rules.nullable ? "may be empty" : "NOT NULL";
+  return rules.onDelete === null
+    ? empty
+    : `${empty}, ON DELETE ${rules.onDelete}`;
+}
+
+/**
+ * Per table, each column's rules as the bootstrap DDL writes them, primary
+ * keys left out, a composite one's columns too. Every column definition here
+ * sits on a line of its own and every foreign key is written inline
+ * (`REFERENCES "t"("c")`), so one line is one column; a key with no
+ * `ON DELETE` takes SQLite's default, `no action`.
+ */
+function ddlRules(): Map<string, Map<string, ColumnRules>> {
+  const tables = new Map<string, Map<string, ColumnRules>>();
+  for (const statement of generateSqliteCoreTableStatements()) {
+    const table = /CREATE TABLE IF NOT EXISTS "([a-z0-9_]+)"/.exec(
+      statement
+    )?.[1];
+    if (table === undefined) continue;
+    const compositeKey = new Set(
+      [
+        ...(/PRIMARY KEY \(([^)]*)\)/.exec(statement)?.[1] ?? "").matchAll(
+          /"([a-z0-9_]+)"/g
+        ),
+      ].map(m => m[1])
+    );
+    const columns = new Map<string, ColumnRules>();
+    for (const line of statement.split("\n")) {
+      const column =
+        /^\s*"([a-z0-9_]+)"\s+(?:TEXT|INTEGER|REAL|BLOB)\b(.*)$/.exec(line);
+      if (
+        column === null ||
+        /PRIMARY KEY/.test(column[2]) ||
+        compositeKey.has(column[1])
+      ) {
+        continue;
+      }
+      const reference =
+        /REFERENCES\s+"[a-z0-9_]+"\s*\("[a-z0-9_]+"\)(?:\s+ON DELETE\s+(SET NULL|SET DEFAULT|CASCADE|RESTRICT|NO ACTION))?/.exec(
+          column[2]
+        );
+      columns.set(column[1], {
+        nullable: !/NOT NULL/.test(column[2]),
+        onDelete:
+          reference === null
+            ? null
+            : (reference[1] ?? "NO ACTION").toLowerCase(),
+      });
+    }
+    tables.set(table, columns);
+  }
+  return tables;
+}
+
+/**
+ * Per table, each column's rules as the canonical schema declares them,
+ * primary keys left out, a composite one's columns too (the key makes them
+ * NOT NULL whatever the column says), read from the dialect bundle as
+ * `schemaTables` reads its columns.
+ */
+function schemaRules(): Map<string, Map<string, ColumnRules>> {
+  const tables = new Map<string, Map<string, ColumnRules>>();
+  for (const value of Object.values(sqliteBundle)) {
+    let config;
+    try {
+      config = getTableConfig(value as never);
+    } catch {
+      continue;
+    }
+    if (!config?.name) continue;
+    const keys = new Map<string, { onDelete: string; references: string }>();
+    for (const key of config.foreignKeys) {
+      const reference = key.reference();
+      for (const column of reference.columns) {
+        keys.set(column.name, {
+          onDelete: key.onDelete ?? "no action",
+          references: getTableConfig(reference.foreignTable).name,
+        });
+      }
+    }
+    const compositeKey = new Set(
+      config.primaryKeys.flatMap(key => key.columns.map(column => column.name))
+    );
+    const columns = new Map<string, ColumnRules>();
+    for (const column of config.columns) {
+      if (column.primary || compositeKey.has(column.name)) continue;
+      const key = keys.get(column.name);
+      columns.set(column.name, {
+        nullable: !column.notNull,
+        onDelete: key?.onDelete ?? null,
+        references: key?.references,
+      });
+    }
+    tables.set(config.name, columns);
   }
   return tables;
 }
@@ -303,6 +419,71 @@ describe("the SQLite bootstrap DDL", () => {
       ).toEqual([]);
     }
   );
+
+  /**
+   * Each column's nullability and foreign-key delete rule, for every
+   * bootstrapped table.
+   *
+   * The comparison above sees a column that is missing, not one whose rules
+   * differ, and a rule decides what a delete does to other rows: a `CASCADE`
+   * here where the schema says `SET NULL` deletes, on a database built from
+   * this fallback, the rows every other database keeps.
+   */
+  it.each([...ddlRules().keys()])(
+    "declares each column's rules as the schema does for %s",
+    table => {
+      const declared = schemaRules().get(table);
+      // A table with no canonical `sqliteTable` has nothing to compare against.
+      if (declared === undefined) return;
+      const written = ddlRules().get(table) ?? new Map<string, ColumnRules>();
+      // A key to a table this DDL never creates (one NOT_BOOTSTRAPPED names)
+      // is left out of it on purpose: SQLite would refuse every write naming
+      // a row there. So the schema's key to such a table is compared as none.
+      const created = ddlRules();
+      const expected = (rules: ColumnRules): ColumnRules =>
+        rules.references !== undefined && !created.has(rules.references)
+          ? { nullable: rules.nullable, onDelete: null }
+          : rules;
+      const differing = [...declared]
+        .map(([column, rules]) => [column, expected(rules)] as const)
+        .filter(([column, rules]) => {
+          const ddl = written.get(column);
+          // A missing column is the comparison above's to report.
+          return (
+            ddl !== undefined &&
+            (ddl.nullable !== rules.nullable || ddl.onDelete !== rules.onDelete)
+          );
+        })
+        .map(
+          ([column, rules]) =>
+            `${column}: the schema says ${spellRules(rules)}, the DDL ` +
+            spellRules(written.get(column))
+        );
+      expect(
+        differing,
+        `${table}: the bootstrap DDL's rules differ from the schema's`
+      ).toEqual([]);
+    }
+  );
+
+  it("compares real rules rather than empty maps", () => {
+    // The premise of the check above: a parser that read no references, or a
+    // bundle walk that found no foreign keys, would pass every table while
+    // asserting nothing. So the two columns whose rules matter most are read
+    // back from both sides, and the totals are floored.
+    for (const rules of [ddlRules(), schemaRules()]) {
+      expect(spellRules(rules.get("media")?.get("uploaded_by"))).toBe(
+        "may be empty, ON DELETE set null"
+      );
+      expect(spellRules(rules.get("media_folders")?.get("created_by"))).toBe(
+        "may be empty, ON DELETE set null"
+      );
+      const keys = [...rules.values()].flatMap(columns =>
+        [...columns.values()].filter(column => column.onDelete !== null)
+      );
+      expect(keys.length).toBeGreaterThan(20);
+    }
+  });
 
   /**
    * What a replay over an EXISTING database may run.

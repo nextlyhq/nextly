@@ -1356,11 +1356,14 @@ export class MediaService {
       parentId: input.parentId,
     });
 
+    // A folder made with no signed-in user records no creator. A stand-in
+    // name such as "anonymous" is a user that does not exist, which the
+    // creator's foreign key refuses wherever foreign keys are enforced.
     const legacyInput: LegacyCreateFolderInput = {
       name: input.name,
       description: input.description,
       parentId: input.parentId ?? undefined,
-      createdBy: context.user?.id ?? "anonymous",
+      createdBy: context.user?.id ?? null,
     };
 
     const result = await this.legacyFolderService.createFolder(legacyInput);

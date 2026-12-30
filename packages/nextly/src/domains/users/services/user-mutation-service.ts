@@ -153,7 +153,10 @@ import { erasePersonFromJobActions } from "../../jobs/erase-person-from-job-acti
 import { revalidateMedia } from "../../media/revalidate-media";
 import { pluginSettingsSecrets } from "../../plugins/settings-service";
 import { stopReleasesHolding } from "../../releases/early-stop";
-import { introspectLiveSnapshot } from "../../schema/pipeline/diff/introspect-live";
+import {
+  introspectLiveColumns,
+  introspectLiveSnapshot,
+} from "../../schema/pipeline/diff/introspect-live";
 import { eraseTrashActor } from "../../trash/erase-trash-actor";
 import { VersionsRepository } from "../../versions/versions-repository";
 import { recordMutationEventInTx } from "../../webhooks/record-mutation-event";
@@ -243,6 +246,14 @@ type DrizzleChainMethod = (
  * (NodePgTransaction / MySql2Transaction / BetterSQLite3Database),
  * but the fluent query API is identical across all three.
  */
+/**
+ * The media folders' creator column on this database: no folders table, a
+ * creator that may be empty, or one that still refuses empty (and so still
+ * cascades), as on a database that has not run `nextly migrate` since it
+ * stopped.
+ */
+type FolderCreatorColumn = "absent" | "emptiable" | "required";
+
 interface DrizzleTransactionLike {
   insert(table: unknown): { values(data: unknown): Promise<unknown> };
   update(table: unknown): {
@@ -2752,6 +2763,73 @@ export class UserMutationService extends BaseService {
   }
 
   /**
+   * The media folders' creator column as this database has it, for a probe
+   * taken BEFORE the delete transaction opens: absent with its table, or
+   * whether it may be empty yet, which it may not on a database that has not
+   * run `nextly migrate` since it stopped cascading.
+   *
+   * Read as emptiable when the catalogue cannot answer, so the detach is
+   * attempted: against a column that refuses empty it fails, and takes the
+   * deletion with it rather than letting the cascade delete the folders.
+   */
+  private async folderCreatorColumn(): Promise<FolderCreatorColumn> {
+    if (!(await this.tablePresent("media_folders"))) return "absent";
+    try {
+      const { tables } = await introspectLiveColumns(this.db, this.dialect, [
+        "media_folders",
+      ]);
+      const creator = tables[0]?.columns.find(
+        column => column.name === "created_by"
+      );
+      return creator?.nullable === false ? "required" : "emptiable";
+    } catch {
+      return "emptiable";
+    }
+  }
+
+  /**
+   * Empty the creator of every folder `userId` made, keeping the folders, their
+   * subfolders and the media filed in them.
+   *
+   * Where the creator may not be empty yet, the column still cascades:
+   * deleting the account would delete every folder it made and every
+   * subfolder under those, whoever made them. A deletion that would reach any
+   * is refused until `nextly migrate` has run, rather than destroying them; an
+   * account that made none is deleted as before.
+   */
+  private async detachFolders(
+    txDb: DrizzleTransactionLike,
+    userId: number | string,
+    column: FolderCreatorColumn
+  ): Promise<void> {
+    if (column === "absent") return;
+    const { mediaFolders } = this.tables;
+    const madeByAccount = eq(mediaFolders.createdBy as Column, userId);
+    if (column === "required") {
+      const reached = await txDb
+        .select({ id: mediaFolders.id })
+        .from(mediaFolders)
+        .where(madeByAccount)
+        .limit(1);
+      if (reached.length === 0) return;
+      throw new NextlyError({
+        code: "INTERNAL_ERROR",
+        publicMessage: "An unexpected error occurred.",
+        logMessage:
+          "media_folders.created_by still refuses an empty value, so " +
+          "deleting this user would delete every media folder they made " +
+          "and every subfolder under those. Run `nextly migrate` to apply " +
+          "the core schema.",
+        logContext: { operation: "deleteUser" },
+      });
+    }
+    await txDb
+      .update(mediaFolders)
+      .set({ createdBy: null, updatedAt: new Date() })
+      .where(madeByAccount);
+  }
+
+  /**
    * Whether a table is present, for a probe taken BEFORE the delete
    * transaction opens.
    *
@@ -3246,10 +3324,12 @@ export class UserMutationService extends BaseService {
     const tokenTables = await this.presentTokenTables();
 
     // Asked out here for the same reason, and treated as present when the
-    // probe cannot answer, for the same reason too. `media.uploaded_by`
-    // cascades, so skipping the detach on a transient metadata failure would
-    // delete the account and let the database destroy its files — silently and
-    // permanently, since no later run revisits a deletion that has happened.
+    // probe cannot answer, for the same reason too. On a database that has not
+    // run `nextly migrate` since `media.uploaded_by` stopped cascading, it
+    // still cascades, so skipping the detach on a transient metadata failure
+    // would delete the account and let the database destroy its files —
+    // silently and permanently, since no later run revisits a deletion that
+    // has happened.
     // Attempting it against a genuinely absent table fails the UPDATE and takes
     // the deletion with it, which is the invariant the audit erasure protects:
     // an account is never removed while data belonging to it is left behind.
@@ -3259,6 +3339,10 @@ export class UserMutationService extends BaseService {
     // first-run setup nor boot repairs an existing database that is missing
     // one.
     const mediaExists = await this.tablePresent("media");
+    // The account's media folders, probed out here for the same reason: what
+    // the folder step below may write depends on whether this database's
+    // folder creator may be empty yet.
+    const folderCreator = await this.folderCreatorColumn();
 
     // The account's dashboard arrangement, probed out here for the same reason
     // as the three above: a failed statement aborts an open Postgres
@@ -3559,20 +3643,21 @@ export class UserMutationService extends BaseService {
 
         // Detach the account's uploads before the row goes.
         //
-        // `media.uploaded_by` declares ON DELETE CASCADE, so without this the
-        // database destroys every image, document and video the account ever
-        // added — beneath every service, hook and access check, with nothing
-        // able to intercept it and nothing to warn the admin who asked only to
-        // remove a person. An asset library is shared property: a logo uploaded
-        // by someone who has since left is still the site's logo, and the
+        // `media.uploaded_by` empties itself when its user goes, but only on a
+        // database that has run `nextly migrate` since it stopped cascading.
+        // Before that it still cascades, and without this the database
+        // destroys every image, document and video the account ever added —
+        // beneath every service, hook and access check, with nothing able to
+        // intercept it and nothing to warn the admin who asked only to remove a
+        // person. An asset library is shared property: a logo uploaded by
+        // someone who has since left is still the site's logo, and the
         // attribution is the only part that belonged to them.
         //
-        // Nulling the column first leaves the cascade nothing to act on, which
-        // is why this is a write rather than a change to the constraint: the
-        // rule itself cannot be altered on an existing PostgreSQL database
-        // without resolver support the schema pipeline does not have yet.
-        // Inside the transaction, so files are never detached from an account
-        // whose removal then rolls back.
+        // Nulling the column first leaves either rule nothing to act on, and
+        // records the change the way every other media change is recorded (a
+        // fresh `updatedAt` and a `media.updated` event below), which the
+        // database's own rule does not. Inside the transaction, so files are
+        // never detached from an account whose removal then rolls back.
         // OUTSIDE the media guard: a database with no media table still has
         // plugin settings, and the scrub was skipped entirely on one — leaving
         // the deleted user's id in `updated_by` on exactly the installs least
@@ -3652,6 +3737,11 @@ export class UserMutationService extends BaseService {
             detachedMediaIds = detaching.map(row => String(row.id));
           }
         }
+
+        // The folders the account made stay too, with their subfolders and
+        // the media filed in them, the creator emptied. In the transaction for
+        // the same reason as the uploads.
+        await this.detachFolders(txDb, userId, folderCreator);
 
         // Strip the person out of the delivery log for the same reason, and in
         // the same transaction: those rows carry a keyed hash of the address,
