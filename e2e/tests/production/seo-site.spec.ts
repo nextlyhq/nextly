@@ -29,6 +29,8 @@ import {
  *   plugin's sitemap and `llms.txt`.
  * - An address made Gone answers 410 with the site's own page where
  *   `gonePage` names one, and with the plugin's plain page where none does.
+ * - A page of a route that waits for its address without saying so answers after
+ *   a save, with the new text only, on every instance.
  * - An address no route matches, answered by Next.js's `global-not-found`
  *   page, is logged as the plugin's guide shows.
  * - The verification codes saved in the SEO settings are meta tags in the home
@@ -42,6 +44,7 @@ import {
 // install's (`PORT + 1` on the default slot) and of the other specs' servers
 // (`PORT + 6` and `PORT + 7`).
 const SITE_PORT = PORT + 4;
+const OTHER_PORT = PORT + 8;
 
 /** The codes saved for each service, and one other service's tag. */
 const VERIFICATION = {
@@ -146,6 +149,22 @@ async function makeGone(from: string): Promise<void> {
   expect(response.status(), await response.text()).toBeLessThan(300);
 }
 
+/** Renames a post through the admin's route, as a person does; answers its new title. */
+async function renamePost(slug: string, to: string): Promise<string> {
+  if (admin === undefined) throw new Error("not signed in");
+  const entries = "/admin/api/collections/posts/entries";
+  const list = (await (await admin.get(entries)).json()) as {
+    items: Array<{ id: string; slug: string }>;
+  };
+  const post = list.items.find(item => item.slug === slug);
+  const response = await admin.patch(`${entries}/${post?.id ?? ""}`, {
+    headers: await changeHeaders(),
+    data: { title: to, _overwrite: true },
+  });
+  expect(response.status(), await response.text()).toBe(200);
+  return to;
+}
+
 test.beforeAll(async () => {
   // A production build of the fixture, with its database readied first.
   test.setTimeout(12 * 60 * 1000);
@@ -215,6 +234,111 @@ test.describe("the SEO plugin on a production build of a site", () => {
     expect(answer.status).toBe(410);
     expect(answer.headers.location).toBeUndefined();
     expect(answer.body).toContain("This page was retired on purpose");
+  });
+
+  test.describe("a route that waits for its address without saying so", () => {
+    /** A page's text, with the markers React puts between its parts left out. */
+    const textOf = (body: string) => body.replace(/<!--.*?-->/g, "");
+
+    test("answers after a save, with the new text only, listed by the build or not", async ({
+      request,
+    }) => {
+      const before = await visit(request, "/notes/first-post");
+      expect(before.status).toBe(200);
+      expect(textOf(before.body)).toContain("<h1>first post</h1>");
+      expect(textOf(before.body)).toContain(
+        "Contents: first post, second post"
+      );
+
+      const title = await renamePost("first-post", `Renamed ${run}`);
+      // `second-post` is opened here for the first time, so all its page has
+      // is the shell, which held the titles as they were at the build.
+      for (const [path, heading] of [
+        ["/notes/first-post", title],
+        ["/notes/second-post", "second post"],
+      ] as const) {
+        for (const visited of ["first", "second"]) {
+          const page = await visit(request, path);
+          const text = textOf(page.body);
+          expect(page.status, `${path}, ${visited}`).toBe(200);
+          expect(text, `${path}, ${visited}`).toContain(`<h1>${heading}</h1>`);
+          expect(text, `${path}, ${visited}`).toContain(
+            `Contents: ${title}, second post`
+          );
+          expect(text, `${path}, ${visited}`).not.toContain("first post");
+        }
+      }
+    });
+
+    test("sends a move within the site the new text as well", async ({
+      request,
+    }) => {
+      const title = await renamePost("first-post", `Moved to ${run}`);
+      // What the browser asks for on a link's click: the page's data, not HTML.
+      const response = await request.get(`${started().url}/notes/second-post`, {
+        headers: { cookie: "", rsc: "1" },
+      });
+      expect(response.status()).toBe(200);
+      expect(response.headers()["content-type"]).toContain("text/x-component");
+      const data = await response.text();
+      expect(data).toContain(title);
+      expect(data).not.toContain(`Renamed ${run}`);
+    });
+
+    test("answers with the new text on another instance too", async ({
+      request,
+    }) => {
+      const other = await started().another(OTHER_PORT);
+      const ask = async (path: string) => {
+        const response = await request.get(`${other.url}${path}`, {
+          headers: { cookie: "" },
+        });
+        return {
+          status: response.status(),
+          text: textOf(await response.text()),
+        };
+      };
+      expect((await ask("/notes/first-post")).status).toBe(200);
+      const title = await renamePost("first-post", `Shared ${run}`);
+      const statuses = new Set<number>();
+      await expect
+        .poll(
+          async () => {
+            const page = await ask("/notes/first-post");
+            statuses.add(page.status);
+            return page.text;
+          },
+          // An instance asks what others expired every five seconds.
+          { timeout: 20_000, intervals: [250] }
+        )
+        .toContain(`<h1>${title}</h1>`);
+      const unlisted = await ask("/notes/second-post");
+      expect(unlisted.status).toBe(200);
+      expect(unlisted.text).toContain(`Contents: ${title}, second post`);
+      // Not one of the visits in between was an error.
+      expect([...statuses]).toEqual([200]);
+    });
+
+    test("answers after a tag is marked stale with a profile", async ({
+      request,
+    }) => {
+      const marked = await request.post(`${started().url}/api/revalidate`, {
+        data: { tag: "nextly:posts" },
+      });
+      expect(marked.status()).toBe(200);
+      for (const path of ["/notes/first-post", "/notes/second-post"]) {
+        for (const visited of ["first", "second"]) {
+          const page = await visit(request, path);
+          expect(page.status, `${path}, ${visited}`).toBe(200);
+          expect(textOf(page.body)).toContain(`Contents: Shared ${run}`);
+        }
+      }
+    });
+
+    test("was never asked to be drawn as a shell", () => {
+      // Next.js names the route when it refuses to draw its empty shell.
+      expect(started().serverLog()).not.toContain('Route "/notes/[slug]"');
+    });
   });
 
   test("an address no route matches is logged from the global-not-found page", async ({
