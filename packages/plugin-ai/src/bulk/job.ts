@@ -1,4 +1,3 @@
-import type { RunJson } from "@nextlyhq/plugin-sdk";
 import { z } from "zod";
 
 import { TASK_NAMED } from "../budgets/rules";
@@ -17,14 +16,15 @@ export type JobTarget = { collection: string; field: string };
 
 /**
  * What a job was started with, kept on its run and never changed: the entries
- * by id, so what is left is always known, and the input every one of them is
- * run with. What an entry holds is read when its turn comes, as the starter.
+ * by id, so what is left is always known. What an entry holds is read when its
+ * turn comes, as the starter. There is no input of its own for the task: a
+ * suggestion made from one is shown to its person alone, and a job's results
+ * wait for whoever may change the entry.
  */
 export type JobInput = {
   task: JobTask;
   target: JobTarget;
   entries: string[];
-  input: RunJson;
   /** The estimate the starter confirmed, by its digest. */
   confirm: string;
 };
@@ -67,7 +67,6 @@ const JOB_INPUT = z.object({
   task: z.object(TASK_NAMED),
   target: z.object({ collection: z.string(), field: z.string() }),
   entries: z.array(z.string()),
-  input: z.record(z.string(), z.json()),
   confirm: z.string(),
 });
 

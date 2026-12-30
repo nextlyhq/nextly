@@ -128,6 +128,8 @@ export type JobDetail = JobView & {
   waitingForReview: number;
   /** Whether a model answered at a cost nobody knows, having no price. */
   unpriced: boolean;
+  /** Whether the caller may cancel and resume it. */
+  maySteer: boolean;
 };
 
 /** What the ledger says of a job now. */
@@ -146,11 +148,13 @@ export async function ledgerOfJob(
 /** `job` as its own route answers it. */
 export async function jobDetail(
   db: PluginContext["db"],
-  job: Job
+  job: Job,
+  maySteer: boolean
 ): Promise<JobDetail> {
   const { startedAt } = job.position;
   return {
     ...jobView(job),
     ...(await ledgerOfJob(db, { id: job.run.id, startedAt })),
+    maySteer,
   };
 }

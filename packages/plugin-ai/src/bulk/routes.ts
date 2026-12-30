@@ -14,10 +14,18 @@ import { TASK_NAMED } from "../budgets/rules";
 import { jsonBody } from "../keys/routes";
 import type { AIRuntime } from "../runtime";
 
-import { bulkCaller, jobsShownTo, jobToSteer, shownJob } from "./access";
+import {
+  bulkCaller,
+  jobToSteer,
+  managesSettings,
+  mayReadJob,
+  maySteerJob,
+  readerOf,
+  shownJob,
+} from "./access";
+import { budgetsLeft } from "./budgets";
 import {
   askedOf,
-  budgetsLeft,
   bulkTask,
   confirmedOf,
   estimateJob,
@@ -43,22 +51,32 @@ const LIST_QUERY = z
   })
   .refine(({ owner, name }) => (owner === undefined) === (name === undefined));
 
+/**
+ * How long a call that moves a watched job along may go on starting entries:
+ * short, as somebody waits for its answer. An entry under way isn't cut off.
+ */
+const ADVANCE_MS = 5_000;
+
 /** The run `run` as a job's detail; it was made here, so it can be read. */
-function detailOf(ctx: PluginRouteContext, run: RunView): Promise<JobDetail> {
+async function detailOf(
+  ctx: PluginRouteContext,
+  run: RunView
+): Promise<JobDetail> {
   const job = jobOf(run);
   if (job === null) {
     throw NextlyError.internal({
       logContext: { reason: "ai-bulk-run-unreadable", runId: run.id },
     });
   }
-  return jobDetail(ctx.db, job);
+  return jobDetail(ctx.db, job, await maySteerJob(readerOf(ctx), run));
 }
 
 /**
  * Starts the job a person confirmed. Refused where it is no longer the one
  * they were shown, and where a budget applies to a model with no price, since
- * its first entry would be. The same job asked for twice, as by a second
- * press of the button, is started once.
+ * its first entry would be. The same job asked for twice is started once: by
+ * one estimate for good, at the same instant too, and by another while the
+ * first job isn't over.
  */
 async function startJob(
   req: Request,
@@ -66,10 +84,10 @@ async function startJob(
   runtime: AIRuntime
 ): Promise<{ detail: JobDetail; started: boolean }> {
   const caller = await bulkCaller(ctx);
-  const { confirm, ...asked } = confirmedOf(await jsonBody(req));
+  const { asked, shown, confirm } = confirmedOf(await jsonBody(req));
   const now = new Date();
   const plan = await planOf(ctx.db, runtime, caller, asked, now);
-  if (plan.confirm !== confirm) {
+  if (plan.shown !== shown) {
     throw NextlyError.conflict({
       reason: "state",
       message:
@@ -78,22 +96,33 @@ async function startJob(
     });
   }
   if (typeof plan.entryCost !== "number") {
-    const budgets = await budgetsLeft(ctx.db, asked.task, caller.user.id, now);
-    if (budgets.some(each => each.limitMicroUsd !== null)) throw plan.entryCost;
+    const budgets = await budgetsLeft(
+      ctx.db,
+      asked.task,
+      caller.user.id,
+      null,
+      now
+    );
+    if (budgets.some(each => each.applies)) throw plan.entryCost;
   }
   const same = (await liveJobs(ctx.services.runs, asked.task)).find(
     ({ run }) =>
-      run.startedBy === caller.user.id && jobOf(run)?.input.confirm === confirm
+      run.startedBy === caller.user.id && jobOf(run)?.input.confirm === shown
   );
   if (same !== undefined) {
     return { detail: await detailOf(ctx, same.run), started: false };
   }
   const run = await ctx.services.runs.start({
     kind: BULK_KIND,
-    input: { ...asked, confirm },
+    input: { ...asked, confirm: shown },
     as: caller,
+    once: confirm,
   });
-  return { detail: await detailOf(ctx, run), started: true };
+  return {
+    detail: await detailOf(ctx, run),
+    // One found under this estimate may be well on its way, or over.
+    started: run.state === "queued",
+  };
 }
 
 /**
@@ -105,7 +134,7 @@ async function resumeJob(
   ctx: PluginRouteContext,
   runtime: AIRuntime
 ): Promise<JobDetail> {
-  const { run, input } = await jobToSteer(ctx);
+  const { run, input } = await jobToSteer(ctx, readerOf(ctx));
   const { owner, name, role, declaration } = bulkTask(input.task);
   await checkSpend(
     ctx.db,
@@ -134,7 +163,7 @@ async function listJobs(
       logContext: { reason: "ai-bulk-query-invalid" },
     });
   }
-  const isShown = await jobsShownTo(ctx);
+  const reader = readerOf(ctx);
   const asked = query.data;
   const jobs: Job[] = [];
   let last: RunView | undefined;
@@ -147,7 +176,7 @@ async function listJobs(
         : { after: { queuedAt: last.queuedAt, id: last.id } }),
     });
     for (const run of runs) {
-      const job = isShown(run) ? jobOf(run) : null;
+      const job = (await mayReadJob(reader, run)) ? jobOf(run) : null;
       if (
         job !== null &&
         (asked.owner === undefined ||
@@ -171,7 +200,9 @@ async function listJobs(
  * - `GET /bulk/jobs?owner=&name=`: the newest the caller is shown;
  * - `GET /bulk/jobs/:id`: one, with what waits for review and its cost now;
  * - `POST /bulk/jobs/:id/cancel` and `/resume`: stop it, or go on from where it
- *   stopped, by its starter or whoever manages the AI settings.
+ *   stopped, by its starter or whoever manages the AI settings;
+ * - `POST /bulk/jobs/:id/advance`: move it along now, as a page that watches it
+ *   does, so it goes on where nothing drains the site's jobs queue.
  */
 export function bulkRoutes(runtime: AIRuntime): PluginRoute[] {
   return [
@@ -183,7 +214,13 @@ export function bulkRoutes(runtime: AIRuntime): PluginRoute[] {
         const caller = await bulkCaller(ctx);
         const asked = askedOf(await jsonBody(req));
         return respondDoc(
-          await estimateJob(ctx.db, runtime, caller, asked),
+          await estimateJob(
+            ctx.db,
+            runtime,
+            caller,
+            asked,
+            await managesSettings(readerOf(ctx))
+          ),
           PRIVATE
         );
       },
@@ -225,15 +262,17 @@ export function bulkRoutes(runtime: AIRuntime): PluginRoute[] {
       method: "GET",
       path: "/bulk/jobs/:id",
       checksAccess: true,
-      handler: async (_req, ctx) =>
-        respondDoc(await jobDetail(ctx.db, await shownJob(ctx)), PRIVATE),
+      handler: async (_req, ctx) => {
+        const { run } = await shownJob(ctx, readerOf(ctx));
+        return respondDoc(await detailOf(ctx, run), PRIVATE);
+      },
     },
     {
       method: "POST",
       path: "/bulk/jobs/:id/cancel",
       checksAccess: true,
       handler: async (_req, ctx) => {
-        const { run } = await jobToSteer(ctx);
+        const { run } = await jobToSteer(ctx, readerOf(ctx));
         const cancelled = await ctx.services.runs.cancel(run.id);
         return respondMutation(
           cancelled.state === "cancelled"
@@ -254,6 +293,24 @@ export function bulkRoutes(runtime: AIRuntime): PluginRoute[] {
           await resumeJob(ctx, runtime),
           PRIVATE
         ),
+    },
+    {
+      method: "POST",
+      path: "/bulk/jobs/:id/advance",
+      checksAccess: true,
+      handler: async (_req, ctx) => {
+        const reader = readerOf(ctx);
+        const { run } = await jobToSteer(ctx, reader);
+        const { ran } = await ctx.services.runs.driveNow(run.id, {
+          maxDurationMs: ADVANCE_MS,
+        });
+        const now = await shownJob(ctx, reader);
+        return respondMutation(
+          ran ? "The job moved along." : "Nothing is due now.",
+          await detailOf(ctx, now.run),
+          PRIVATE
+        );
+      },
     },
   ];
 }

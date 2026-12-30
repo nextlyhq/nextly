@@ -166,6 +166,25 @@ describe("a plugin's own runs", () => {
     });
   });
 
+  it("hands on what a start is known by, and refuses one that says nothing or too much", async () => {
+    const { host: h, record } = host();
+    const runs = pluginRunsService("@acme/billing", h);
+    const start = (once: unknown) =>
+      runs.start({
+        kind: "acme-billing.export",
+        input: {},
+        once: once as string,
+      });
+    for (const once of ["", "x".repeat(201), 7]) {
+      expect(await codeOf(start(once))).toBe("INVALID_INPUT");
+    }
+    expect(record.start).not.toHaveBeenCalled();
+    await start("form-1");
+    expect(record.start).toHaveBeenCalledWith(
+      expect.objectContaining({ once: "form-1" })
+    );
+  });
+
   it("lists only its own kinds, and nothing for another's kind asked by name", async () => {
     const { host: h, record } = host();
     const runs = pluginRunsService("@acme/billing", h);

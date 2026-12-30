@@ -16,33 +16,32 @@ POST /admin/api/plugins/@nextlyhq/plugin-ai/bulk/estimate
 {
   "task": { "owner": "@acme/summaries", "name": "summary" },
   "target": { "collection": "posts", "field": "summary" },
-  "entries": ["<id>", "<id>"],
-  "input": {}
+  "entries": ["<id>", "<id>"]
 }
 ```
 
-`entries` takes 1 to 1,000 entry ids, and `input` is what every entry's run is given. The answer says:
+`entries` takes 1 to 1,000 entry ids. A job gives its task no `input`: [a suggestion made from one](/docs/ai/suggestions#who-is-shown-a-suggestion) is shown to its person alone, and a job's results wait for whoever may change each entry. So a task whose input shape needs a value can't run in a job, and one whose shape fills in defaults makes suggestions only the starter is shown. The answer says:
 
-| Key                         | What it holds                                                                                            |
-| --------------------------- | -------------------------------------------------------------------------------------------------------- |
-| `entries`, `saved`          | How many entries, and how many have a [saved answer](/docs/ai/cache), which costs nothing.               |
-| `cannotRun`                 | Entries that aren't there, or that you may not have a result for.                                        |
-| `notLooked`                 | Entries the estimate had no time to look at. They count as sent.                                         |
-| `toSend`                    | Entries a model will be asked about.                                                                     |
-| `role`, `provider`, `model` | Which model that is.                                                                                     |
-| `costMicroUsd`              | The estimated cost, in millionths of a US dollar. `null` where the model has no price.                   |
-| `budgets`                   | The site's, your and the task's [monthly budget](/docs/ai/usage), and what is left of each.              |
-| `overBudget`                | The first budget with less left than the job may cost. The job may start all the same, and pauses there. |
-| `confirm`                   | What you send back to start this very job.                                                               |
+| Key                         | What it holds                                                                                                                                                              |
+| --------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `entries`, `saved`          | How many entries, and how many have a [saved answer](/docs/ai/cache), which costs nothing.                                                                                 |
+| `cannotRun`                 | Entries that aren't there, or that you may not have a result for.                                                                                                          |
+| `notLooked`                 | Entries the estimate had no time to look at. They count as sent.                                                                                                           |
+| `toSend`                    | Entries a model will be asked about.                                                                                                                                       |
+| `role`, `provider`, `model` | Which model that is.                                                                                                                                                       |
+| `costMicroUsd`              | The estimated cost, in millionths of a US dollar. `null` where the model has no price.                                                                                     |
+| `budgets`                   | The site's, your and the task's [monthly budget](/docs/ai/usage): whether one `applies`, its limit, what is left, and whether that is less than the job may cost (`over`). |
+| `overBudget`                | The first budget with less left than the job may cost. The job may start all the same, and pauses there.                                                                   |
+| `confirm`                   | What you send back to start this very job.                                                                                                                                 |
 
 Show it to whoever decides, then start the job with the same body and its `confirm`:
 
 ```http
 POST /admin/api/plugins/@nextlyhq/plugin-ai/bulk/jobs
-{ "task": …, "target": …, "entries": […], "input": {}, "confirm": "<confirm>" }
+{ "task": …, "target": …, "entries": […], "confirm": "<confirm>" }
 ```
 
-Where the entries, the input, the task, the model or its price differ from what was estimated, the start is refused with `409` and nothing is started.
+Where the entries, the task, the model or its price differ from what was estimated, the start is refused with `409` and nothing is started. One estimate starts one job: its `confirm` sent again, at the same instant too, answers the job it started.
 
 ## Follow and steer a job
 
@@ -52,10 +51,11 @@ Where the entries, the input, the task, the model or its price differ from what 
 | `GET /bulk/jobs/:id`          | One of them, with what waits for review and its cost now.                                       |
 | `POST /bulk/jobs/:id/cancel`  | Stops it: at once, or once the entry under way ends. What is done is kept and waits for review. |
 | `POST /bulk/jobs/:id/resume`  | Goes on with a paused or stopped job from where it is.                                          |
+| `POST /bulk/jobs/:id/advance` | Moves it along now, for a page that watches it.                                                 |
 
 A job says how many entries are `done`, `failed` and `left`, which always add up, what it cost so far, and in `failures` why entries failed, how many of each, and what those cost. It never holds an entry's title or text. It shows in [`nextly jobs`](/docs/plugins/run-kinds) too.
 
-A job moves when something drains the site's jobs queue, as other background work does. Where nothing does, `noRunner` names the page that says how to set that up.
+A job moves when something drains the site's jobs queue, as other background work does. Where nothing does, `noRunner` names the page that says how to set that up. A page that watches a job can move it along with `/advance`, a few entries a call; a call takes as long as its last entry does.
 
 One job of a task works at a time. The next one waits (`waitsForTurn`) until it ends. A paused job keeps its turn until it is resumed or cancelled.
 
@@ -73,6 +73,7 @@ A paused job keeps what is done and says why in `pause`. It never goes on by its
 ## Who may, and as whom
 
 - To estimate, start, cancel or resume a job you need "Use AI" and "Run bulk AI jobs". On an API key, the key needs both.
+- Somebody whose sign-in carries claims of its own, such as a tenant or a plan, can't start one: the job keeps none of them, and an access rule could decide otherwise without them.
 - You are shown, and may steer, the jobs you started. Whoever holds "Manage AI settings" is shown every job, and may steer any with the two permissions above.
 
 Every entry is run as the person who started the job, or the API key they started it on, whoever resumes it. They are judged again before each entry, and before each read and each call to a model:

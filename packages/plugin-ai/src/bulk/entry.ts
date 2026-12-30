@@ -134,7 +134,8 @@ export async function runEntry(
   try {
     await runAITaskAs(caller, {
       task: job.task,
-      input: job.input,
+      // None: see `JobInput`.
+      input: {},
       target: { ...job.target, id: entryId },
       jobId,
       deadlineMs: ENTRY_MOST_MS,

@@ -1,3 +1,5 @@
+import { randomBytes } from "node:crypto";
+
 import {
   aiTaskStatusAs,
   describeAITask,
@@ -6,28 +8,23 @@ import {
   type AITaskDescribed,
   type PluginContext,
   type PluginRouteIdentity,
-  type RunJson,
 } from "@nextlyhq/plugin-sdk";
 import type { AIModelRole } from "nextly/ai-contract";
 import { z } from "zod";
 
 import { runEstimateMicroUsd } from "../budgets/check";
 import { readPriceOverrides } from "../budgets/price-store";
-import { budgetsFor, TASK_NAMED } from "../budgets/rules";
-import { budgetStatuses } from "../budgets/status";
-import { readBudgets } from "../budgets/store";
-import { dayOf, monthOf } from "../ledger/month";
+import { TASK_NAMED } from "../budgets/rules";
+import { dayOf } from "../ledger/month";
 import type { BudgetNamed } from "../pipeline/errors";
 import type { ResolvedRole } from "../roles/resolve";
 import type { AIRuntime } from "../runtime";
 
+import { budgetsLeft, budgetsTold, type BudgetLeft } from "./budgets";
 import { BULK_MAX_ENTRIES, type JobTarget, type JobTask } from "./job";
 import { digestOf } from "./suggestions";
 
 type Db = PluginContext["db"];
-
-/** The most the input of a job may take as JSON: it is kept with the run and sent for every entry. */
-const INPUT_MOST_BYTES = 32 * 1024;
 
 /** How long an estimate looks for saved answers; entries it didn't reach count as paid. */
 const LOOK_MS = 15_000;
@@ -40,7 +37,6 @@ export interface JobAsked {
   readonly target: JobTarget;
   /** The entries, by id, each once. */
   readonly entries: string[];
-  readonly input: RunJson;
 }
 
 const ASKED = {
@@ -50,17 +46,11 @@ const ASKED = {
     field: z.string().min(1).max(200),
   }),
   entries: z.array(z.string().min(1).max(64)).min(1).max(BULK_MAX_ENTRIES),
-  input: z
-    .record(z.string(), z.json())
-    .default({})
-    .refine(
-      input => Buffer.byteLength(JSON.stringify(input)) <= INPUT_MOST_BYTES
-    ),
 };
 const ESTIMATE_BODY = z.strictObject(ASKED);
 const START_BODY = z.strictObject({
   ...ASKED,
-  confirm: z.string().regex(/^[0-9a-f]{64}$/),
+  confirm: z.string().regex(/^[0-9a-f]{64}\.[0-9a-f]{32}$/),
 });
 
 const once = (entries: readonly string[]): string[] => [...new Set(entries)];
@@ -68,7 +58,7 @@ const once = (entries: readonly string[]): string[] => [...new Set(entries)];
 /** The refusal of a body that asks for no job. */
 function askRefused(confirm: boolean): NextlyError {
   return NextlyError.invalidInput({
-    message: `Send { "task": { "owner", "name" }, "target": { "collection", "field" }, "entries": [ids], "input": {}${confirm ? ', "confirm": the estimate\'s' : ""} }, with 1 to ${BULK_MAX_ENTRIES} entries and an input of at most 32 KB.`,
+    message: `Send { "task": { "owner", "name" }, "target": { "collection", "field" }, "entries": [ids]${confirm ? ', "confirm": the estimate\'s' : ""} }, with 1 to ${BULK_MAX_ENTRIES} entries.`,
     logContext: { reason: "ai-bulk-body-invalid" },
   });
 }
@@ -80,11 +70,25 @@ export function askedOf(body: unknown): JobAsked {
   return { ...parsed.data, entries: once(parsed.data.entries) };
 }
 
+/** A start as asked for: the job, and the estimate it confirms. */
+export interface JobConfirmed {
+  readonly asked: JobAsked;
+  /** The digest of what the estimate showed. */
+  readonly shown: string;
+  /** The whole of what the estimate gave, which starts one job however often it is sent. */
+  readonly confirm: string;
+}
+
 /** What a start's body asks for, with the estimate it confirms. */
-export function confirmedOf(body: unknown): JobAsked & { confirm: string } {
+export function confirmedOf(body: unknown): JobConfirmed {
   const parsed = START_BODY.safeParse(body);
   if (!parsed.success) throw askRefused(true);
-  return { ...parsed.data, entries: once(parsed.data.entries) };
+  const { confirm, ...asked } = parsed.data;
+  return {
+    asked: { ...asked, entries: once(asked.entries) },
+    shown: confirm.slice(0, confirm.indexOf(".")),
+    confirm,
+  };
 }
 
 /** The task `name` names, refused where it isn't one a job may run. */
@@ -114,8 +118,8 @@ export interface JobPlan {
   readonly role: ResolvedRole;
   /** In micro-dollars, or the refusal a run gets where a model has no price. */
   readonly entryCost: number | NextlyError;
-  /** What the starter confirms: it changes with anything they were shown to decide on. */
-  readonly confirm: string;
+  /** The digest of what the starter confirms: it changes with anything they were shown to decide on. */
+  readonly shown: string;
 }
 
 /** One entry's estimated cost, or the refusal that names the model with no price. */
@@ -146,7 +150,7 @@ async function entryCostOf(
 /**
  * The job `asked` as it would run now for `caller`, who is refused where they
  * may not run its task on the collection. The estimate and the start both make
- * it, so a start whose `confirm` differs is asking for something else than was
+ * it, so a start that confirms another digest is asking for something else than was
  * shown: other entries, another model, or another price.
  */
 export async function planOf(
@@ -175,7 +179,7 @@ export async function planOf(
     task,
     role,
     entryCost,
-    confirm: digestOf({
+    shown: digestOf({
       ...asked,
       entries: [...asked.entries].sort(),
       version: task.declaration.version,
@@ -213,7 +217,7 @@ async function lookAt(
   asked: JobAsked
 ): Promise<Looked> {
   const until = Date.now() + LOOK_MS;
-  const { entries, target, task, input } = asked;
+  const { entries, target, task } = asked;
   let next = 0;
   let saved = 0;
   let stopped = false;
@@ -222,7 +226,7 @@ async function lookAt(
     try {
       const { output } = await runAITaskAs(caller, {
         task,
-        input,
+        input: {},
         target: { ...target, id },
         probe: true,
       });
@@ -253,38 +257,6 @@ async function lookAt(
   };
 }
 
-/** A monthly budget a job uses, or none of its kind where it has no limit. */
-export interface BudgetLeft {
-  readonly budget: BudgetNamed;
-  readonly limitMicroUsd: number | null;
-  readonly leftMicroUsd: number | null;
-}
-
-const BUDGETS: readonly BudgetNamed[] = ["site", "person", "task"];
-
-/** The three budgets a job of `task` for `personId` uses, and what this month left of each. */
-export async function budgetsLeft(
-  db: Db,
-  task: JobTask,
-  personId: string,
-  now: Date
-): Promise<BudgetLeft[]> {
-  const applied = budgetsFor(await readBudgets(db), { personId, ...task });
-  const statuses = await budgetStatuses(db, monthOf(now), applied);
-  return BUDGETS.map(budget => {
-    const status = statuses.find(each => each.budget.scope.kind === budget);
-    if (status === undefined) {
-      return { budget, limitMicroUsd: null, leftMicroUsd: null };
-    }
-    const { limitMicroUsd } = status.budget;
-    return {
-      budget,
-      limitMicroUsd,
-      leftMicroUsd: Math.max(0, limitMicroUsd - status.usedMicroUsd),
-    };
-  });
-}
-
 /** A job's estimate, shown before it starts. Every amount is an estimate, in micro-dollars. */
 export interface JobEstimate {
   readonly task: JobTask & { readonly title: string };
@@ -305,7 +277,7 @@ export interface JobEstimate {
   readonly budgets: readonly BudgetLeft[];
   /** The first budget with less left than the job may cost: it may start, and pauses there. */
   readonly overBudget: BudgetNamed | null;
-  /** Sent back to start this very job. */
+  /** Sent back to start this very job, once. */
   readonly confirm: string;
 }
 
@@ -314,10 +286,11 @@ export async function estimateJob(
   db: Db,
   runtime: AIRuntime,
   caller: PluginRouteIdentity,
-  asked: JobAsked
+  asked: JobAsked,
+  managesSettings: boolean
 ): Promise<JobEstimate> {
   const now = new Date();
-  const { task, role, entryCost, confirm } = await planOf(
+  const { task, role, entryCost, shown } = await planOf(
     db,
     runtime,
     caller,
@@ -329,12 +302,12 @@ export async function estimateJob(
   const toSend = entries - looked.saved - looked.cannotRun;
   const costMicroUsd =
     typeof entryCost === "number" ? entryCost * toSend : null;
-  const budgets = await budgetsLeft(db, asked.task, caller.user.id, now);
-  const over = budgets.find(
-    ({ leftMicroUsd }) =>
-      leftMicroUsd !== null &&
-      costMicroUsd !== null &&
-      costMicroUsd > leftMicroUsd
+  const budgets = await budgetsLeft(
+    db,
+    asked.task,
+    caller.user.id,
+    costMicroUsd,
+    now
   );
   return {
     task: { ...asked.task, title: task.title },
@@ -346,8 +319,10 @@ export async function estimateJob(
     provider: role.provider,
     model: role.model,
     costMicroUsd,
-    budgets,
-    overBudget: over?.budget ?? null,
-    confirm,
+    budgets: budgetsTold(budgets, managesSettings),
+    overBudget: budgets.find(each => each.over)?.budget ?? null,
+    // The digest, and what is this estimate's alone: sent twice, by a second
+    // press of the button, it starts one job.
+    confirm: `${shown}.${randomBytes(16).toString("hex")}`,
   };
 }

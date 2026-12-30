@@ -29,7 +29,6 @@ function job(
       task,
       target: { collection: "posts", field: "summary" },
       entries: ["1"],
-      input: {},
       confirm: "c",
     },
     position: { ...firstPosition(at(minute)), turn },

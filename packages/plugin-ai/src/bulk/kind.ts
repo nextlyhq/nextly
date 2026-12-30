@@ -8,7 +8,7 @@ import {
 
 import type { AIRuntime } from "../runtime";
 
-import { BULK_NEEDS, maySteerJob } from "./access";
+import { BULK_NEEDS, mayReadJob, maySteerJob } from "./access";
 import { runEntry, type EntryEnd } from "./entry";
 import {
   BULK_KIND,
@@ -203,6 +203,8 @@ export function bulkRunKind(
 ): RunKind<JobInput, JobPosition> {
   return defineRunKind<JobInput, JobPosition>({
     kind: BULK_KIND,
+    // Nobody whose sign-in carries claims of its own (a tenant, a plan): a
+    // step has none, and an access rule could decide otherwise without them.
     runAs: { permissions: BULK_NEEDS },
     start: (input, { now }) =>
       Promise.resolve({
@@ -212,5 +214,7 @@ export function bulkRunKind(
       }),
     step: step => guardedStep(bulkSiteOf(runtime), step),
     maySteer: maySteerJob,
+    // What it made is counts, codes and this package's own words for them.
+    mayRead: mayReadJob,
   });
 }

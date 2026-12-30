@@ -157,7 +157,6 @@ describe.each(getConfiguredTestDialects())(
       task: { owner: OWNER, name },
       target: { collection: "posts", field: "summary" },
       entries,
-      input: {},
     });
     const estimate = async (as: Who, entries: string[], name = "alt") =>
       call("POST", "estimate", as, ask(entries, name));
@@ -393,9 +392,9 @@ describe.each(getConfiguredTestDialects())(
           model: "small",
           costMicroUsd: 3 * ESTIMATED,
           budgets: [
-            { budget: "site", limitMicroUsd: null },
-            { budget: "person", limitMicroUsd: null },
-            { budget: "task", limitMicroUsd: null },
+            { budget: "site", applies: false },
+            { budget: "person", applies: false },
+            { budget: "task", applies: false },
           ],
           overBudget: null,
         });
@@ -595,8 +594,10 @@ describe.each(getConfiguredTestDialects())(
           budgets: expect.arrayContaining([
             {
               budget: "site",
+              applies: true,
               limitMicroUsd: 450_000_000,
               leftMicroUsd: 450_000_000,
+              over: true,
             },
           ]) as unknown,
         });
@@ -762,6 +763,11 @@ describe.each(getConfiguredTestDialects())(
           expect((await call("GET", "jobs", who.as)).body["items"]).toEqual([]);
         }
         expect(await job(id)).toMatchObject({ state: "queued" });
+        // Whoever only manages the settings follows it, and can't steer it.
+        const watcher = await person(["manage-ai-settings"]);
+        expect(await job(id, watcher.as)).toMatchObject({ maySteer: false });
+        expect((await steer(id, "cancel", watcher.as)).status).toBe(403);
+        expect(await job(id, manager.as)).toMatchObject({ maySteer: true });
         expect((await steer(id, "cancel", manager.as)).status).toBe(200);
         expect(await job(id)).toMatchObject({ state: "cancelled" });
         expect(asked()).toBe(0);
@@ -828,6 +834,49 @@ describe.each(getConfiguredTestDialects())(
           done: 2,
         });
         expect(asked()).toBe(4);
+      },
+      SLOW
+    );
+
+    it(
+      "starts one job for one estimate, sent several times at the same instant and again once it is over",
+      async () => {
+        const entries = await posts(2);
+        const { body } = await estimate(runner.as, entries);
+        const confirmed = { ...ask(entries), confirm: body["confirm"] };
+        const press = () => call("POST", "jobs", runner.as, confirmed);
+        const pressed = await Promise.all([press(), press(), press(), press()]);
+        const ids = pressed.map(each => (each.body["item"] as Doc)["id"]);
+        expect(new Set(ids).size).toBe(1);
+        const [id = ""] = ids as string[];
+        await driveOn(id);
+        const late = await press();
+        expect(late.status).toBe(200);
+        expect(late.body["item"]).toMatchObject({ id, state: "done", done: 2 });
+        expect(asked()).toBe(2);
+        // The same entries again is another job, once it is estimated again.
+        expect(await start(runner.as, entries)).not.toBe(id);
+      },
+      SLOW
+    );
+
+    it(
+      "moves along for whoever watches it, and only for whoever may steer it",
+      async () => {
+        const entries = await posts(2);
+        const id = await start(runner.as, entries);
+        const other = await person(RUNS_BULK);
+        const advance = (as: Who) => call("POST", `jobs/${id}/advance`, as, {});
+        expect((await advance(other.as)).status).toBe(404);
+        expect(asked()).toBe(0);
+        const moved = await advance(runner.as);
+        expect(moved.status).toBe(200);
+        expect(Number((moved.body["item"] as Doc)["done"])).toBeGreaterThan(0);
+        for (let calls = 0; calls < 5; calls += 1) await advance(runner.as);
+        expect(await job(id)).toMatchObject({ state: "done", done: 2 });
+        // Over, it is due no more: a page that goes on asking moves nothing.
+        expect((await advance(runner.as)).status).toBe(200);
+        expect(asked()).toBe(2);
       },
       SLOW
     );

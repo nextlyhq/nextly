@@ -55,14 +55,14 @@ Each step starts from the position the last saved step returned, does a bounded 
 
 `ctx.services.runs` sees only your plugin's own kinds:
 
-| Method                            | Does                                                                                                                         |
-| --------------------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
-| `start({ kind, input, as })`      | Records a run queued for the jobs runner. `as` is who starts it (below).                                                     |
-| `get(id)`                         | One of your runs, or `null`.                                                                                                 |
-| `list({ kind, states })`          | Your runs, newest first, 20 at a time unless told (at most 100).                                                             |
-| `cancel(id)`                      | Stops the run: at once when no step is under way, otherwise at the end of the current one. What it did is kept.              |
-| `resume(id)`                      | Goes on with a paused or failed run, or one whose runner stopped, from where it stopped.                                     |
-| `driveNow(id, { maxDurationMs })` | Runs the pass the run waits on now, from the request that asked, starting steps for at most 20 seconds. `ran` is false when no pass is due. |
+| Method                             | Does                                                                                                                                        |
+| ---------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
+| `start({ kind, input, as, once })` | Records a run queued for the jobs runner. `as` is who starts it, and `once` keeps a repeated start from making two (below).                 |
+| `get(id)`                          | One of your runs, or `null`.                                                                                                                |
+| `list({ kind, states })`           | Your runs, newest first, 20 at a time unless told (at most 100).                                                                            |
+| `cancel(id)`                       | Stops the run: at once when no step is under way, otherwise at the end of the current one. What it did is kept.                             |
+| `resume(id)`                       | Goes on with a paused or failed run, or one whose runner stopped, from where it stopped.                                                    |
+| `driveNow(id, { maxDurationMs })`  | Runs the pass the run waits on now, from the request that asked, starting steps for at most 20 seconds. `ran` is false when no pass is due. |
 
 A run of another plugin's kind, or of Nextly's own, reads as not there: `get` answers `null`, `list` leaves it out, and `cancel`, `resume` and `driveNow` refuse it as `NOT_FOUND`. Starting a kind that isn't yours is refused as `FORBIDDEN`.
 
@@ -114,6 +114,8 @@ The run keeps only who started it: the person's id and, for a caller on an API k
 What a step calls is held to its starter too. On an API key, a call that names only the person (`{ as: "user", user: runAs.user }`) is judged by the key, as in a route, and what it writes is recorded as the key's. For a key marked as an agent's, the agent is recorded behind it.
 
 The run keeps none of the claims a sign-in carries, such as a tenant or a plan. So somebody whose sign-in carries any can't start such a run: it is refused (`INVALID_INPUT`), and nothing is recorded. A kind whose steps need none of them says so with `runAs: { permissions: [...], withoutClaims: true }`, and takes such a person. Its steps then act without the claims, and an access rule that decides on one finds it missing: a rule that lets everybody in but those with `user.restricted` lets such a step in too.
+
+Where a start may be asked for twice, as by a second press of a button, give it `once`: a token of your own, 1 to 200 characters, such as one your form was given. The same person's start with the same token answers the run it began the first time, at the same instant too, and however far that run has got.
 
 Once they no longer stand, the run fails before the step, with no work done for it, and its error begins `RUN_STARTER_NO_LONGER_STANDS`. A run started by someone who doesn't stand, or lacks a permission, is refused when it is started (`FORBIDDEN`), and nothing is recorded.
 

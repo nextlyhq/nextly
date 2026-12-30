@@ -17,13 +17,43 @@ import { jobOf, type Job } from "./view";
 const slugOf = (key: AIPermissionKey): string =>
   `${AI_PERMISSION_REFS[key].action}-${AI_PERMISSION_REFS[key].resource}`;
 
+const BULK = slugOf("bulk");
+const MANAGE = slugOf("manage");
+
 /** What whoever starts, resumes or cancels a job holds, and each of its steps needs. */
-export const BULK_NEEDS: readonly string[] = [slugOf("use"), slugOf("bulk")];
+export const BULK_NEEDS: readonly string[] = [slugOf("use"), BULK];
 
-/** A route's caller, who must be signed in or on an API key. */
-type Caller = NonNullable<PluginRouteContext["caller"]>;
+/**
+ * Whether `reader` is shown the job `run`: every job where they manage the AI
+ * settings, else their own while they may run bulk jobs. The one rule, for the
+ * package's routes and for `nextly jobs`.
+ */
+export async function mayReadJob(
+  reader: RunSteerer,
+  run: RunView
+): Promise<boolean> {
+  if (await reader.holds(MANAGE)) return true;
+  return reader.id === run.startedBy && reader.holds(BULK);
+}
 
-function callerOf(ctx: PluginRouteContext): Caller {
+/**
+ * Whether `steerer` may cancel or resume the job `run`: one they are shown,
+ * while they may run bulk jobs themselves. The one rule, as above.
+ */
+export async function maySteerJob(
+  steerer: RunSteerer,
+  run: RunView
+): Promise<boolean> {
+  for (const permission of BULK_NEEDS) {
+    if (!(await steerer.holds(permission))) return false;
+  }
+  return mayReadJob(steerer, run);
+}
+
+/** The route's caller, who must be signed in or on an API key. */
+function callerOf(
+  ctx: PluginRouteContext
+): NonNullable<PluginRouteContext["caller"]> {
   if (ctx.caller === null || ctx.user === null) {
     throw NextlyError.authRequired({
       logContext: { reason: "ai-bulk-no-caller" },
@@ -32,9 +62,29 @@ function callerOf(ctx: PluginRouteContext): Caller {
   return ctx.caller;
 }
 
-/** Whether the caller holds one of the AI permissions. */
-const holds = (caller: Caller, key: AIPermissionKey): Promise<boolean> =>
-  caller.can(AI_PERMISSION_REFS[key].action, AI_PERMISSION_REFS[key].resource);
+/** The route's caller as the rules above ask about them, each permission asked once. */
+export function readerOf(ctx: PluginRouteContext): RunSteerer {
+  const caller = callerOf(ctx);
+  const asked = new Map<string, Promise<boolean>>();
+  return {
+    id: String(ctx.user?.id),
+    holds: permission => {
+      const ref = Object.values(AI_PERMISSION_REFS).find(
+        ({ action, resource }) => `${action}-${resource}` === permission
+      );
+      if (ref === undefined) return Promise.resolve(false);
+      const held =
+        asked.get(permission) ?? caller.can(ref.action, ref.resource);
+      asked.set(permission, held);
+      return held;
+    },
+  };
+}
+
+/** Whether `reader` manages the AI settings. */
+export function managesSettings(reader: RunSteerer): Promise<boolean> {
+  return reader.holds(MANAGE);
+}
 
 /** The caller, refused unless they may run bulk AI jobs. */
 export async function bulkCaller(
@@ -45,26 +95,16 @@ export async function bulkCaller(
   return identity;
 }
 
-/**
- * Which jobs the caller is shown: their own while they may run bulk jobs, and
- * every one where they manage the AI settings.
- */
-export async function jobsShownTo(
-  ctx: PluginRouteContext
-): Promise<(run: RunView) => boolean> {
-  const caller = callerOf(ctx);
-  if (await holds(caller, "manage")) return () => true;
-  if (!(await holds(caller, "bulk"))) return () => false;
-  const own = String(ctx.user?.id);
-  return run => run.startedBy === own;
-}
-
-/** The job the path names, where the caller is shown it; any other isn't there. */
-export async function shownJob(ctx: PluginRouteContext): Promise<Job> {
-  const isShown = await jobsShownTo(ctx);
+/** The job the path names, where `reader` is shown it; any other isn't there. */
+export async function shownJob(
+  ctx: PluginRouteContext,
+  reader: RunSteerer
+): Promise<Job> {
   const run = await ctx.services.runs.get(ctx.params["id"] ?? "");
   const job =
-    run !== null && run.kind === BULK_KIND && isShown(run) ? jobOf(run) : null;
+    run !== null && run.kind === BULK_KIND && (await mayReadJob(reader, run))
+      ? jobOf(run)
+      : null;
   if (job === null) {
     throw NextlyError.notFound({
       logContext: { reason: "ai-bulk-job-not-found" },
@@ -73,25 +113,16 @@ export async function shownJob(ctx: PluginRouteContext): Promise<Job> {
   return job;
 }
 
-/**
- * The job the path names, for a caller who may cancel or resume it: one they
- * are shown, while they may run bulk jobs themselves.
- */
-export async function jobToSteer(ctx: PluginRouteContext): Promise<Job> {
-  const job = await shownJob(ctx);
-  await bulkCaller(ctx);
-  return job;
-}
-
-/** The same rule for `nextly jobs cancel` and `nextly jobs resume`. */
-export async function maySteerJob(
-  steerer: RunSteerer,
-  run: RunView
-): Promise<boolean> {
-  for (const permission of BULK_NEEDS) {
-    if (!(await steerer.holds(permission))) return false;
+/** The job the path names, refused to whoever is shown it but may not steer it. */
+export async function jobToSteer(
+  ctx: PluginRouteContext,
+  reader: RunSteerer
+): Promise<Job> {
+  const job = await shownJob(ctx, reader);
+  if (!(await maySteerJob(reader, job.run))) {
+    throw NextlyError.forbidden({
+      logContext: { reason: "ai-bulk-job-not-theirs-to-steer" },
+    });
   }
-  return (
-    steerer.id === run.startedBy || (await steerer.holds(slugOf("manage")))
-  );
+  return job;
 }

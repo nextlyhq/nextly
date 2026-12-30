@@ -75,6 +75,27 @@ export interface PluginStartRun {
    * otherwise, where it only says who started the run.
    */
   as?: ReadCaller;
+  /**
+   * What this start is known by, 1 to 200 characters of the plugin's own, such
+   * as a token a form was given: asked for again by the same person, at the
+   * same instant too, it starts nothing and answers the run it started.
+   */
+  once?: string;
+}
+
+/** The most a start's `once` may hold, in characters. */
+const ONCE_MOST = 200;
+
+/** Refuses a `once` that says nothing, or too much. */
+function assertOnce(once: unknown): void {
+  if (
+    once !== undefined &&
+    (typeof once !== "string" || once === "" || once.length > ONCE_MOST)
+  ) {
+    throw NextlyError.invalidInput({
+      message: `A run's "once" is 1 to ${ONCE_MOST} characters.`,
+    });
+  }
 }
 
 /** @experimental Which of the plugin's runs a `list` answers. */
@@ -247,6 +268,7 @@ export function pluginRunsService(
           },
         });
       }
+      assertOnce(request.once);
       if (!isJsonObject(request.input)) {
         throw NextlyError.invalidInput({
           message: "A run's input is a JSON object.",
@@ -271,6 +293,7 @@ export function pluginRunsService(
         kind,
         input: request.input,
         runsIn: "jobs",
+        ...(request.once === undefined ? {} : { once: request.once }),
         ...(request.as === undefined ? {} : { as: request.as }),
       });
       return runViewOf(run);
