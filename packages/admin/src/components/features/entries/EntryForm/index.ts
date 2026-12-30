@@ -78,9 +78,6 @@ export {
 // A plugin's document view, as a page hands it to the editor.
 export type { DocumentViewMount } from "./DocumentViewBody";
 
-// Show JSON dialog
-export { ShowJSONDialog, type ShowJSONDialogProps } from "./ShowJSONDialog";
-
 // Entry context (provides entryId and collectionSlug to nested field components)
 export {
   EntryFormContextProvider,

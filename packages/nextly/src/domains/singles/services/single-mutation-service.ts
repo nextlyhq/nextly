@@ -5476,14 +5476,9 @@ export class SingleMutationService extends BaseService {
           lockedDocumentId = existingDoc.id;
           // The main row's version, read under the lock as it is now: a save
           // committed since the caller read leaves it out of date. Kept for an
-          // overwrite, whose history names whom it replaced from this read. Its
-          // languages, and the version an overwrite is compared with below, are
-          // read as committed now too (`lockingReads`): at REPEATABLE READ a
-          // plain read answers from the transaction's first snapshot, where a
-          // save committed since is not yet made.
-          const current = lockingReads(tx, this.adapter.dialect);
+          // overwrite, whose history names whom it replaced from this read.
           const mainBefore = await refuseIfMainMoved(
-            current,
+            tx,
             this.adapter.dialect,
             versionCheck,
             {
@@ -5510,7 +5505,7 @@ export class SingleMutationService extends BaseService {
               // here where `_rev` named none for the read above.
               overwriteLanguages === judgedLanguages
                 ? mainBefore
-                : await readDocumentRevision(current, {
+                : await readDocumentRevision(tx, {
                     dialect: this.adapter.dialect,
                     table: singleMeta.tableName,
                     id: existingDoc.id,

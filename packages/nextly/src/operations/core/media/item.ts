@@ -12,8 +12,8 @@ import type { MediaFile } from "../../../domains/media/types";
 import { NextlyError } from "../../../errors/nextly-error";
 import type { OperationContext } from "../../definition";
 
-/** An item's fields, each as `--fields` may name it. */
-const MEDIA_FIELDS = [
+/** An item's fields up to its folder, and after it, each as `--fields` may name it. */
+const FIELDS_TO_FOLDER = [
   "id",
   "filename",
   "originalFilename",
@@ -26,12 +26,19 @@ const MEDIA_FIELDS = [
   "caption",
   "tags",
   "folderId",
-  "uploadedBy",
-  "uploadedAt",
-  "updatedAt",
+] as const;
+const FIELDS_AFTER_FOLDER = ["uploadedBy", "uploadedAt", "updatedAt"] as const;
+
+const MEDIA_FIELDS = [...FIELDS_TO_FOLDER, ...FIELDS_AFTER_FOLDER] as const;
+
+/** A listed item's fields: an item's own, with the name of its folder beside the folder's ID. */
+const MEDIA_LIST_FIELDS = [
+  ...FIELDS_TO_FOLDER,
+  "folderName",
+  ...FIELDS_AFTER_FOLDER,
 ] as const;
 
-type MediaField = (typeof MEDIA_FIELDS)[number];
+type MediaListField = (typeof MEDIA_LIST_FIELDS)[number];
 
 /** A media item, as these operations answer it, at version 1. */
 export const MEDIA_ITEM = z.object({
@@ -54,9 +61,22 @@ export const MEDIA_ITEM = z.object({
 
 export type MediaItem = z.infer<typeof MEDIA_ITEM>;
 
+/** An item as the list answers it: `folderName` is null for an item in no folder. */
+export const MEDIA_LIST_ITEM = MEDIA_ITEM.extend({
+  folderName: z.string().nullable(),
+});
+
+type MediaListItem = z.infer<typeof MEDIA_LIST_ITEM>;
+
 /** Only these fields of each item, where `--fields` names some. */
 export const MEDIA_FIELDS_INPUT = z
   .array(z.enum(MEDIA_FIELDS))
+  .min(1)
+  .optional();
+
+/** Only these fields of each listed item, where `--fields` names some. */
+export const MEDIA_LIST_FIELDS_INPUT = z
+  .array(z.enum(MEDIA_LIST_FIELDS))
   .min(1)
   .optional();
 
@@ -98,16 +118,16 @@ export function mediaItemOf(file: MediaFile): MediaItem {
 }
 
 /** `item` with only `fields`, where some are named. */
-export function pickedFields(
-  item: MediaItem,
-  fields: readonly MediaField[] | undefined
-): Partial<MediaItem> {
+export function pickedFields<Item extends MediaItem>(
+  item: Item,
+  fields: readonly MediaListField[] | undefined
+): Partial<Item> {
   if (fields === undefined) return item;
   return Object.fromEntries(
     Object.entries(item).filter(([key]) =>
       (fields as readonly string[]).includes(key)
     )
-  ) as Partial<MediaItem>;
+  ) as Partial<Item>;
 }
 
 /**
@@ -158,12 +178,14 @@ const LIST_COLUMNS = [
  * items so that a default column is missing, the fields they do carry, in the declared order. Read
  * from the items themselves, since the text view is handed the result alone.
  */
-export function listColumns(items: readonly Partial<MediaItem>[]): string[] {
+export function listColumns(
+  items: readonly Partial<MediaListItem>[]
+): string[] {
   const first = items[0];
   if (first === undefined) return [...LIST_COLUMNS];
   const narrowed = LIST_COLUMNS.some(column => !(column in first));
   return narrowed
-    ? MEDIA_FIELDS.filter(field => field in first)
+    ? MEDIA_LIST_FIELDS.filter(field => field in first)
     : [...LIST_COLUMNS];
 }
 
@@ -182,7 +204,7 @@ export function printable(value: string): string {
  * control acts on a terminal too.
  */
 export function printableItems(
-  items: readonly Partial<MediaItem>[]
+  items: readonly Partial<MediaListItem>[]
 ): Record<string, unknown>[] {
   return items.map(item =>
     Object.fromEntries(

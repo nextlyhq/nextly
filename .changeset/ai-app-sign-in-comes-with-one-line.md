@@ -29,4 +29,4 @@
 "@nextlyhq/module-specifiers": patch
 ---
 
-Core services called inside a plugin's `ctx.db.transaction` read on that transaction's own connection, as plain reads. They see what the transaction has written, and on a pool of one connection (the usual serverless setting) an update, a write check or a held save made inside a plugin's transaction completes. The reads that decide a locked write (whether a save is held, what a publish puts live, the drafts it promotes) read as committed under the row lock.
+What AI apps signing in needs of a site comes with the site's own line. The MCP plugin keeps it in a part that core merges only where `nextly.config.ts` lists the plugin in `auth.aiAppPassPlugins`: without the line the plugin starts as it does today, with no table, nothing to migrate and no AI apps on the list of what is connected, and with it the site gets sign-in whole once `nextly migrate` has run. On a site without the line, the page a person allows an app on says that sign-in is off. Sign-in isn't served in this version, with the line or without it, so nothing changes for a site.

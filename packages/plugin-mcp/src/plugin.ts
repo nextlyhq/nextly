@@ -14,9 +14,10 @@
  * address are held to, apps a person who manages AI access adds by hand, the
  * record of the connections people make with them (`connections/`), the apps
  * the site blocks (`blocks/`), and the authorization server
- * (`oauth/sign-in/`). A site is given all of it together, and only with every
- * part sign-in needs (`oauth/sign-in/parts.ts`). This version doesn't bring
- * them all, so a site has none of it yet: no table, no migration, no route.
+ * (`oauth/sign-in/`). A site is given all of it together, where its config lists
+ * the plugin in `auth.aiAppPassPlugins`, and only with every part sign-in needs
+ * (`oauth/sign-in/parts.ts`). This version doesn't bring them all, so a site
+ * has none of it yet, listed or not: no table, no migration, no route.
  *
  * Installing the package still changes nothing. The endpoint exists only once
  * an operator passes `enabled: true`, and while it is off the plugin
@@ -32,6 +33,7 @@
 import {
   definePlugin,
   routePathIsLiteral,
+  type PluginAllowedPart,
   type PluginContext,
   type PluginDefinition,
   type PluginRoute,
@@ -52,7 +54,7 @@ import {
   SHIPPED_SIGN_IN_PARTS,
   type SignInParts,
 } from "./oauth/sign-in/parts";
-import { signInRoutes } from "./oauth/sign-in/routes";
+import { consentRequestRoute, signInRoutes } from "./oauth/sign-in/routes";
 import {
   clientCheckDeps,
   endConnections,
@@ -193,30 +195,27 @@ function apiRouteOrRefuse(apiRoute: string): string {
   );
 }
 
-/** What AI apps signing in adds to the plugin's definition. */
+/** What AI apps signing in brings to the plugin. */
 interface AiApps {
-  readonly definition: Pick<
-    PluginDefinition,
-    "schemaVersion" | "capabilities" | "init"
-  >;
+  /** The part that comes where the site lists the plugin (`whenAllowed`). */
+  readonly part: PluginAllowedPart;
+  /** What the consent page asks, there either way as the page is. */
   readonly routes: PluginRoute[];
-  readonly contributes: Omit<
-    NonNullable<PluginDefinition["contributes"]>,
-    "routes"
-  >;
+  /** What the admin is given either way: core draws no page of a part. */
+  readonly admin: NonNullable<PluginDefinition["contributes"]>["admin"];
 }
 
 /**
  * What AI apps signing in need of a site: the tables, their migrations and the
  * version they reach, the routes of apps added by hand, blocked apps and
- * sign-in, what those record and reserve, the page a person allows an app on,
- * the connections core lists and revokes, the job that forgets apps nobody
- * uses, and the passes asked of core. One group, so a site has all of it or
- * none.
+ * sign-in, what those record and reserve, the connections core lists and
+ * revokes, the job that forgets apps nobody uses, and the passes asked of
+ * core. One part, so a site has all of it or none: it comes with the site's own
+ * line in `auth.aiAppPassPlugins`, and without that line the plugin serves the
+ * endpoint to API keys alone, with no table and nothing to migrate.
  *
- * A production start is refused while a plugin's migrations are behind the
- * version it declares. A site that serves the endpoint to API keys alone uses
- * no table, so it isn't given one, or the start condition that comes with it.
+ * The page a person allows an app on is there either way, with the one route
+ * it asks first, which says that sign-in is off where it is.
  *
  * The door's address is registered in `init`, the one time core takes it,
  * and core's answer is the one string sign-in names it by from then on.
@@ -235,54 +234,54 @@ function aiAppsOf(
     address: () => address,
   };
   return {
-    definition: {
+    routes: [consentRequestRoute(path, serving)],
+    admin: {
+      // The page a person allows an app on, reached from an app's request alone.
+      pages: [
+        {
+          ...CONSENT_PAGE,
+          section: "none",
+          frame: "solo",
+          forbidsFraming: true,
+        },
+      ],
+      clientConfig: { endpoint: path } satisfies McpClientConfig,
+    },
+    part: {
       schemaVersion: mcpSchemaPlugin.schemaVersion,
-      // Asked only where sign-in is served: a site must list a plugin that
-      // asks (`auth.aiAppPassPlugins`) before it starts.
       capabilities: { auth: { aiAppPasses: true } },
       init: ctx => {
         address = signInAddress(passesOf(ctx).registerAudience(doorPath));
         started = ctx;
       },
-    },
-    routes: [
-      // Apps added by hand, under the endpoint's own address.
-      ...appsByHandRoutes(path, {
-        endConnections: (ctx, clientId) =>
-          endConnections(ctx, serving, { clientId }),
-        // A site with no address of its own signs nobody in.
-        isOnSite: (ctx, uri) =>
-          address !== null && returnsToSite(uri, clientCheckDeps(ctx, serving)),
-      }),
-      ...signInRoutes(path, serving),
-      ...blockedAppsRoutes(path, serving),
-    ],
-    contributes: {
-      schema: mcpSchema,
-      connections: [connectedAppsSource(serving)],
-      // The page a person allows an app on, reached from an app's request alone.
-      admin: {
-        pages: [
-          {
-            ...CONSENT_PAGE,
-            section: "none",
-            frame: "solo",
-            forbidsFraming: true,
-          },
+      contributes: {
+        schema: mcpSchema,
+        connections: [connectedAppsSource(serving)],
+        routes: [
+          // Apps added by hand, under the endpoint's own address.
+          ...appsByHandRoutes(path, {
+            endConnections: (ctx, clientId) =>
+              endConnections(ctx, serving, { clientId }),
+            // A site with no address of its own signs nobody in.
+            isOnSite: (ctx, uri) =>
+              address !== null &&
+              returnsToSite(uri, clientCheckDeps(ctx, serving)),
+          }),
+          ...signInRoutes(path, serving),
+          ...blockedAppsRoutes(path, serving),
         ],
-        clientConfig: { endpoint: path } satisfies McpClientConfig,
-      },
-      // Only sign-in meets apps that publish their own details.
-      jobs: [forgetJob(() => started)],
-      schedules: [FORGET_SCHEDULE],
-      // What a client metadata document fetch, and a token request, reserve on.
-      limits: { ...CLIENT_DOCUMENT_LIMIT_RULES, ...TOKEN_LIMIT_RULES },
-      audit: {
-        kinds: [
-          ...APPS_AUDIT.kinds,
-          ...SIGN_IN_AUDIT.kinds,
-          ...BLOCKS_AUDIT.kinds,
-        ],
+        // Only sign-in meets apps that publish their own details.
+        jobs: [forgetJob(() => started)],
+        schedules: [FORGET_SCHEDULE],
+        // What a client metadata document fetch, and a token request, reserve on.
+        limits: { ...CLIENT_DOCUMENT_LIMIT_RULES, ...TOKEN_LIMIT_RULES },
+        audit: {
+          kinds: [
+            ...APPS_AUDIT.kinds,
+            ...SIGN_IN_AUDIT.kinds,
+            ...BLOCKS_AUDIT.kinds,
+          ],
+        },
       },
     },
   };
@@ -353,10 +352,9 @@ export function buildMcpPlugin(
     // other: this is the half testable from inside the package, and core's is
     // the half that holds for a definition built any other way.
     //
-    // What AI apps signing in need comes only with sign-in (`aiAppsOf`).
+    // What AI apps signing in need comes with the site's own line (`aiAppsOf`).
     ...(enabled
       ? {
-          ...aiApps?.definition,
           contributes: {
             routes: [
               ...mcpEndpointRoutes({
@@ -366,10 +364,14 @@ export function buildMcpPlugin(
               }),
               ...(aiApps?.routes ?? []),
             ],
-            ...aiApps?.contributes,
-            // What the endpoint counts calls by, with or without sign-in.
-            limits: { ...CALL_LIMIT_RULES, ...aiApps?.contributes.limits },
+            // What the endpoint counts calls by, with or without sign-in,
+            // whose own rules come with its part.
+            limits: CALL_LIMIT_RULES,
+            ...(aiApps === null ? {} : { admin: aiApps.admin }),
           },
+          ...(aiApps === null
+            ? {}
+            : { whenAllowed: { aiAppPasses: aiApps.part } }),
         }
       : {}),
   });
