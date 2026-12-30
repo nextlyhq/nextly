@@ -444,7 +444,7 @@ export type {
 } from "../migration";
 
 // Named classes: reusable style presets a node applies by id.
-export type { NamedClass } from "../style/named-class";
+export type { NamedClass, StarredLookReach } from "../style/named-class";
 export {
   // A block type's own look, and the edits to its base a site's library holds.
   // `@experimental` (with `blockOwnLooks` and `overlaidStyles`) until the
@@ -455,9 +455,11 @@ export {
   isLook,
   isUsableNamedClass,
   ownLooksRead,
-  // Which style is each block type's ★ default, as the compiler reads it.
+  // Which style is each block type's ★ default, as the compiler reads it, and
+  // which blocks it reaches, for a reader of the styles a page draws with.
   // `@experimental` until the Styles tab that moves ★ settles.
   starredLooksOf,
+  starredLookReach,
   LOOK_CLASS_PREFIX,
   namedClassName,
   orderedNamedClasses,
@@ -626,3 +628,33 @@ export {
   type SiteTextRole,
   type SiteTextUnderline,
 } from "../style/site-text";
+/**
+ * Word styles: the site's named looks for a few words, each a size relative
+ * to the text around them and optionally a colour and a weight. Public
+ * because the plugin stores and judges the list, the editor makes them and
+ * offers them in the text toolbar, and the renderer and the CMS's HTML draw
+ * the mark that names one, all by one reading.
+ *
+ * @experimental
+ */
+export {
+  MAX_WORD_STYLE_NAME_LENGTH,
+  MAX_WORD_STYLES,
+  renameWordStyle,
+  usableWordStyles,
+  WORD_STYLE_SIZE_RANGE,
+  WORD_STYLE_WEIGHTS,
+  wordStyleEm,
+  wordStyleIdFor,
+  wordStylesCss,
+  wordStylesIssues,
+  wordStyleValues,
+  type WordStyle,
+} from "../style/word-styles";
+export {
+  isWordStyleId,
+  WORD_STYLE_CLASS_PREFIX,
+  WORD_STYLE_STATE_KEY,
+  wordStyleClassName,
+  wordStyleOf,
+} from "../rich-text-word-style";

@@ -37,7 +37,7 @@ alert for everyone who holds a permission. Declare each with `defineNoticeKind` 
 `@nextlyhq/plugin-sdk`, list them in `contributes.notices`, and record them from your server code
 with `ctx.notices.record`. A kind says what it is for, who may receive it and how it reaches them
 by default; it is never an advert and never critical. See
-[A plugin's own kinds](/docs/notices#a-plugins-own-kinds) for the rules and a worked example.
+[A plugin's own Inbox kinds](/docs/notices/plugins) for the rules and a worked example.
 
 ### Email the site's owners
 
@@ -97,8 +97,13 @@ Core sends it, and enforces each of these rules itself:
   an address; the result says only how many.
 - **Limited.** At most `perDay` (1 to 3) of an event, and 5 across all your events, in any 24
   hours, counted in the site's database whatever limit store the site uses, so a restart or
-  another instance finds every count. A `dedupeKey` already sent for the event is skipped and costs nothing, even when two
-  calls with it arrive at once; a key is held for at least 30 days.
+  another instance finds every count. A `dedupeKey` already sent for the event is skipped and costs
+  nothing; a sent key is held for at least 30 days. Of two calls with one key at once, one sends and
+  the other is `skipped`, or `unavailable` while the first has not sent yet. A call whose emails
+  could not be queued answers `unavailable`, and gives its key and its count back at once where the
+  database still answers. Where it doesn't, or the process stops before anything is sent, the key is
+  free after 10 minutes, and the call still counts towards `perDay` and the 5 for 24 hours, so a
+  call made meanwhile can be `refused` with when to try again.
 - **Recorded.** Each email writes one row to the Activity log that only owners can read. It names
   your plugin, the event and how many owners, never the subject or the body.
 - **Plain text, prefixed.** The subject reads `[Your plugin's label] Your subject`, one line of at
@@ -121,8 +126,8 @@ Core sends it, and enforces each of these rules itself:
   reordering character is refused.
 
 It never throws: the result is `queued`, `skipped` (with why), `refused` (rate-limited, with when
-to try again), `invalid` (your mistake, by code) or `unavailable`. Call it outside any
-transaction. Your plugin learns how many owners an email went to, and why one was skipped, by
+to try again), `invalid` (your mistake, by code) or `unavailable` (not sent, or not known to be:
+ask again later with the same `dedupeKey`). Call it outside any transaction. Your plugin learns how many owners an email went to, and why one was skipped, by
 design: never who they are. Owners can turn each of your emails off in **Settings › Plugin
 emails** (`/admin/settings/plugin-emails`), which lists every plugin's emails with the `label`
 and `why` you declared; `GET /api/plugin-super-admin-emails` lists them and `PATCH` turns one

@@ -57,6 +57,25 @@ describe("assertFieldGroupPathsFilterable", () => {
     ).rejects.toMatchObject({ statusCode: 400 });
   });
 
+  it("judges a target without a path by every field, and names a sort as one", async () => {
+    registry.registerFieldFunctions("fieldGroup", "note", [
+      { name: "label" },
+      { name: "secret", access: { read: () => false } },
+    ]);
+    const held = (slug: string) =>
+      assertFieldGroupPathsFilterable(
+        [{ key: "box", componentSlugs: [slug] }],
+        { caller: { user: USER } },
+        "sort"
+      );
+    await expect(held("note")).rejects.toMatchObject({
+      publicData: {
+        errors: [{ path: "sort.box", code: "FIELD_NOT_SORTABLE" }],
+      },
+    });
+    await expect(held("plain")).resolves.toBeUndefined();
+  });
+
   it("resolves the caller's grants once for every target and field group", async () => {
     for (const slug of ["note", "card"]) {
       registry.registerFieldFunctions("fieldGroup", slug, [

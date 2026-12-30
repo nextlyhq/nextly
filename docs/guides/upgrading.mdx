@@ -255,6 +255,35 @@ Several of the SEO plugin's keys are required and unique: `claim_key`, `source_k
 can take the setting before it moves anything. On a site with one language they always can.
 Otherwise it refuses, names the field and how many entries are in the way, and changes nothing.
 
+### Nextly's own tables
+
+A new version can add tables and columns to the ones Nextly keeps for itself, such as
+`nextly_jobs`. How a database gets them depends on where it is:
+
+- **On a development database they are added for you.** The next start of `next dev` adds what is
+  missing and says so in one line, and so does `npx nextly db:sync`, whether or not your project
+  has migration files. Your content stays as it is, and no column is removed. Where the new version changes a column's type
+  or makes it required, a line names the column before the change. Where the database refuses,
+  the start warns once and goes on, and `db:sync` stops with
+  [`CORE_TABLES_NOT_RECONCILED`](/docs/cli/errors/core-tables-not-reconciled).
+- **A database [stamped](/docs/environments#the-stamp) `production` or `staging` gets additions
+  only.** A start and `db:sync` add missing tables and columns there, and leave stored rows as they
+  are: a site that still runs the earlier version on that database may read them. A line says how
+  many were left. Where the new version also changes a column's type, makes one required or makes a
+  value unique, they change nothing at all and name each change. A hosted development database
+  usually carries the stamp `production`: there, `npx nextly db:sync --production-database` does the
+  rest. On a live site, `nextly migrate` does.
+
+  The new version works with rows left as they are: it uses a webhook address stored readable, for
+  example. But it refuses a password-reset or email-verification link sent before the upgrade until
+  the rows are brought up to date.
+
+- **On a production database, run `nextly migrate`**, as step 4 does. A production start adds
+  nothing itself, unless your configuration runs migrations at start (`db.runMigrationsOnBoot`).
+
+A development start leaves them alone when you turn its schema changes off with
+`NEXTLY_DISABLE_BOOT_APPLY=1`. It then names what is missing, and `npx nextly db:sync` adds it.
+
 ## 1. Back up the database
 
 Take a backup of the production database before you start, and check that you can restore it.

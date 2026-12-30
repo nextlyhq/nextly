@@ -51,7 +51,11 @@ describe("the older unique indexes a file drops for a field that stops being uni
     expect(sqlite.dropped).toEqual([
       { table: "dc_posts", column: "code", index: LEFTOVER },
     ]);
-    expect(leftoverUniqueNotice(sqlite.dropped[0])).toContain(LEFTOVER);
+    const notice = leftoverUniqueNotice(sqlite.dropped[0]);
+    expect(notice).toContain(`${LEFTOVER} on dc_posts (code)`);
+    expect(notice).toContain(
+      "Values in dc_posts.code will no longer have to be unique"
+    );
     expect(warn).not.toHaveBeenCalled();
 
     const postgres = await leftoverUniqueDrops({
@@ -76,6 +80,7 @@ describe("the older unique indexes a file drops for a field that stops being uni
       warn,
     });
     expect(mysql.statements[0]).toContain(`INDEX_NAME = '${LEFTOVER}'`);
+    expect(mysql.statements[0]).toContain("COLUMN_NAME = 'code'");
   });
 
   it("drops neither Nextly's own index again, nor one no statement drops by name", async () => {
@@ -181,9 +186,18 @@ describe("the older unique indexes a file drops for a field that stops being uni
         warn: vi.fn(),
       });
       expect(dropped.dropped).toEqual([
-        { table: "dc_posts", column: "code", index: LEFTOVER },
+        {
+          table: "dc_posts",
+          column: "code",
+          index: LEFTOVER,
+          renamedTo: "ref",
+        },
       ]);
       expect(dropped.statements.join("\n")).toContain(LEFTOVER);
+      // The drop runs after the rename, so MySQL's looks for the column under its new name.
+      if (dialect === "mysql") {
+        expect(dropped.statements[0]).toContain("COLUMN_NAME = 'ref'");
+      }
     }
     // Still unique under its new name: nothing to drop.
     const stillUnique = await leftoverUniqueDrops({

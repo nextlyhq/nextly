@@ -107,7 +107,7 @@ function bodyWidths(page: Page): Promise<number[]> {
     .evaluateAll(bodies => bodies.map(body => body.clientWidth));
 }
 
-test("lists Text top to bottom at the panel's narrowest: fonts, text styles, default text, screen sizes, then the values", async ({
+test("lists Text top to bottom at the panel's narrowest: fonts, text styles, default text, word styles, screen sizes, then the values", async ({
   page,
 }) => {
   test.setTimeout(120_000);
@@ -129,15 +129,16 @@ test("lists Text top to bottom at the panel's narrowest: fonts, text styles, def
     .evaluateAll(sections =>
       sections.map(section => section.getAttribute("data-group"))
     );
-  expect(order.slice(0, 5)).toEqual([
+  expect(order.slice(0, 6)).toEqual([
     "font-roles",
     "text-styles",
     "site-text",
+    "word-styles",
     "fluid-range",
     "type",
   ]);
   // The font and weight values, where the site has some, come last.
-  expect(order.slice(5).every(group => group === "fonts")).toBe(true);
+  expect(order.slice(6).every(group => group === "fonts")).toBe(true);
   // Each link on its section's header row.
   const headOf = (name: string) =>
     panel.locator(".nx-vars__group-head").filter({

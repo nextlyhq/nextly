@@ -53,7 +53,8 @@ export function settingsNavAccess(
  * has no route to it. `canViewSettings` covers every destination outside
  * People, Email included, since it is read off the panel's own table. A
  * plugin's menu item placed inside Settings or Users counts too, for a reader
- * who may open it: its place puts it nowhere else.
+ * who may open it: its place puts it nowhere else. And while AI is on the panel
+ * lists the AI access page, open to every reader, so every reader has the entry.
  *
  * Shown while the grants are still resolving, matching the rest of the rail.
  * The alternative flashes: an entry appearing a moment after the page settles
@@ -76,11 +77,17 @@ export function hasSettingsSection(
      * permission; the place grants nothing).
      */
     hasPluginItem?: boolean;
+    /**
+     * Whether the panel lists a page every reader may open
+     * (`settingsOpenToEveryone`): the AI access page, while AI is on.
+     */
+    openToEveryone?: boolean;
   }
 ): boolean {
   if (inputs.isPending) return true;
   return (
     inputs.hasPluginItem === true ||
+    inputs.openToEveryone === true ||
     capabilities.canViewSettings ||
     capabilities.canViewUsers ||
     capabilities.canViewRoles ||

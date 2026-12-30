@@ -97,34 +97,42 @@ function adapterError(cause: Error): Error {
   });
 }
 
-// A Single's write answers with whatever its work threw, through the shared
-// envelope, rather than through `toDbError`: the same bounds have to give it
-// the same answers a collection write gets.
+// A Single's write answers with whatever its work threw, in an envelope of its
+// own: the same bounds have to give it the same answers a collection write gets.
 describe("a Single's write meeting the bounds", () => {
   it.each([
     [
       "PostgreSQL 55P03",
+      "postgresql",
       pgError("55P03", "canceling statement due to lock timeout"),
     ],
     [
       "MySQL 1205",
+      "mysql",
       mysqlError("ER_LOCK_WAIT_TIMEOUT", 1205, "Lock wait timeout exceeded"),
     ],
-  ] as const)("is answered busy with a retry hint (%s)", (_, error) => {
-    for (const thrown of [
-      error,
-      wrappedByDrizzle(error),
-      adapterError(error),
-    ]) {
-      const result = buildSingleErrorResult(thrown, "Could not save");
-      expect(result).toMatchObject({
-        success: false,
-        statusCode: 503,
-        code: "DATABASE_BUSY",
-        publicData: { retryAfterSeconds: expect.any(Number) },
-      });
+  ] as const)(
+    "is answered busy with a retry hint (%s)",
+    (_, dialect, error) => {
+      for (const thrown of [
+        error,
+        wrappedByDrizzle(error),
+        adapterError(error),
+      ]) {
+        const result = buildSingleErrorResult(
+          thrown,
+          "Could not save",
+          dialect
+        );
+        expect(result).toMatchObject({
+          success: false,
+          statusCode: 503,
+          code: "DATABASE_BUSY",
+          publicData: { retryAfterSeconds: expect.any(Number) },
+        });
+      }
     }
-  });
+  );
 
   it("is answered as a cancelled save when the database ended it idle (PostgreSQL 25P03)", () => {
     const error = pgError(
@@ -137,7 +145,11 @@ describe("a Single's write meeting the bounds", () => {
       wrappedByDrizzle(error),
       adapterError(error),
     ]) {
-      const result = buildSingleErrorResult(thrown, "Could not save");
+      const result = buildSingleErrorResult(
+        thrown,
+        "Could not save",
+        "postgresql"
+      );
       expect(result).toMatchObject({
         success: false,
         statusCode: 503,

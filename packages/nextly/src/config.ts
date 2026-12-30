@@ -218,9 +218,13 @@ export {
   pluginPageAddress,
   pluginSettingsPageAddress,
 } from "./plugins/plugin-slug";
+export { UNFRAMED_PAGES_PREFIX } from "./plugins/unframed-pages";
 // The Settings addresses core's own pages use, which a plugin's settings
 // group may not take: start-up refuses one, and the admin routes none.
-export { CORE_SETTINGS_SEGMENTS } from "./plugins/settings-segments";
+export {
+  CORE_PAGES_IN_SHARED_GROUPS,
+  CORE_SETTINGS_SEGMENTS,
+} from "./plugins/settings-segments";
 // The eight tints a plugin's tile can take, from the module the declaration's
 // format and the plugin's admin config read: import-free, so the admin draws
 // exactly the palette a declaration may name. @experimental.
@@ -611,6 +615,9 @@ export type { AcceptedFormat } from "./services/upload-validation/mime";
 // The most media items one delete may name: the admin refuses a larger
 // selection before asking, from the number the endpoint enforces.
 export { MEDIA_DELETE_LIMIT } from "./domains/media/media-delete-limit";
+// The most collections one delete may name: the admin's collections list stops
+// a selection there, from the number the endpoint enforces.
+export { COLLECTION_DELETE_LIMIT } from "./domains/collections/collection-delete-limit";
 export type { WebFontFormat } from "./services/upload-validation/web-fonts";
 
 // The API-key authorization policy. Exported here so the admin's route guards

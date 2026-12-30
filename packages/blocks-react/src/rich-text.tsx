@@ -3,6 +3,8 @@ import {
   isFollowedLink,
   isRichTextNode,
   isRichTextValue,
+  wordStyleClassName,
+  wordStyleOf,
   type RichTextNode,
 } from "@nextlyhq/blocks-engine";
 import type { ReactNode } from "react";
@@ -570,12 +572,21 @@ const NODE_VIEWS: Readonly<
  * The class comes from the engine so this and the CMS's HTML agree about which
  * class a token type gets; a token whose type the engine rejects renders as
  * bare text rather than in an element that would carry no styling anyway.
+ * A word style on the token is its class around that, as on any other words
+ * (`formatted`), so code an author marked looks on the page as it did while
+ * they edited it.
  */
 function CodeTokenView({ node }: { node: RichTextNode }): ReactNode {
   const text = typeof node.text === "string" ? node.text : "";
   const className = codeTokenClass(node.highlightType);
-  if (className === undefined) return <>{text}</>;
-  return <span className={className}>{text}</span>;
+  const token =
+    className === undefined ? text : <span className={className}>{text}</span>;
+  const wordStyle = wordStyleOf(node);
+  return wordStyle === undefined ? (
+    <>{token}</>
+  ) : (
+    <span className={wordStyleClassName(wordStyle)}>{token}</span>
+  );
 }
 
 function RichTextNodeView({
@@ -642,11 +653,14 @@ function RichTextNodeView({
   }
 
   if (typeof node.text === "string")
+    // The word style by the engine's one reading of the mark, so only an id
+    // the format can draw ever reaches a class name.
     return formatted(
       node.text,
       node.format,
       node.style,
-      draw.host?.tokenPrefix
+      draw.host?.tokenPrefix,
+      wordStyleOf(node)
     );
 
   // Unknown node: keep the words, lose the wrapper. See the module docblock.

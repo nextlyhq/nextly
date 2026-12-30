@@ -1,0 +1,24 @@
+---
+title: AGENTS_NOT_A_PROJECT
+description: "`nextly agents setup` was run in a folder with no `nextly` installed, so it could not tell which version of `@nextlyhq/plugin-mcp` the project needs, and nothing was changed."
+---
+
+## Cause
+
+`nextly agents setup` was run in a folder with no `nextly` installed, so it could not tell which version of `@nextlyhq/plugin-mcp` the project needs, and nothing was changed.
+
+The coding tools start the project's own `nextly mcp` (`npx --no nextly mcp`), which loads `@nextlyhq/plugin-mcp` at exactly the project's version of `nextly`. The command reads that version from the installed `nextly` package, from the project's folder up, and found none, so it stopped before writing anything.
+
+## Fix
+
+- Run the command in your Nextly project's folder, or name it with `--cwd`.
+- Install the project's packages first (`npm install`, `pnpm install`, `yarn` or `bun install`).
+
+## Example
+
+```text
+✗ No `nextly` is installed for /home/sara/notes, so the coding tools were not set up. Nothing was changed.
+  Why:  The coding tools start the project's own `nextly mcp`, which needs @nextlyhq/plugin-mcp at exactly the project's version of `nextly`.
+  Next: Run `nextly agents setup` in your Nextly project's folder, or name it with `--cwd`, once its packages are installed.
+  Docs: https://nextlyhq.com/docs/cli/errors/agents-not-a-project  (AGENTS_NOT_A_PROJECT)
+```

@@ -10,7 +10,8 @@
  * names that points at a removed column, wherever it is: on a table in another schema or database,
  * or on columns the change removes too. A plugin's key on its own column, like its column, is not
  * taken for drift on any dialect. A record of other owners' elements that cannot be read refuses the
- * change, never counting them as none.
+ * change, never counting them as none. The plugin is listed in the configuration; the index of one
+ * no longer listed that stands on the removed field's column alone goes with it instead.
  *
  * The Schema Builder makes the collection and the field group; the plugin's elements are then made by
  * their DDL and recorded in the owner rows, as a development push writes them. The rows are the test's:
@@ -67,6 +68,13 @@ const CARDS = "fco_cards";
 const CARDS_TABLE = fieldGroupTableNameFor("current", CARDS);
 
 const PLUGIN = "@t/fco-indexer";
+
+/** The plugin the cases build elements for, as the configuration lists it: it declares nothing. */
+const listed = definePlugin({
+  name: PLUGIN,
+  version: "1.0.0",
+  nextly: ">=0.0.0",
+});
 const MARKER = "marker";
 
 type Field = Record<string, unknown>;
@@ -146,7 +154,16 @@ async function databaseFor(dialect: TestDialect): Promise<string> {
   return scratch.url;
 }
 
-async function start(dialect: TestDialect, url: string): Promise<TestNextly> {
+async function start(
+  dialect: TestDialect,
+  url: string,
+  /**
+   * The plugins the configuration lists: the one whose elements the cases build, unless a case
+   * takes it out. What a listed plugin built on the app's tables is another owner's, which a change
+   * of the app's never takes.
+   */
+  plugins: CreateTestNextlyOptions["plugins"] = [listed]
+): Promise<TestNextly> {
   // The app's own dialect and database, which the Builder's files are written for.
   vi.stubEnv("DB_DIALECT", dialect);
   vi.stubEnv("DATABASE_URL", url);
@@ -159,6 +176,7 @@ async function start(dialect: TestDialect, url: string): Promise<TestNextly> {
     basePath,
     db: DB,
     localization: LOCALIZATION,
+    plugins,
   });
   return instance;
 }
@@ -185,8 +203,11 @@ async function startWith(
 }
 
 /** TAGS, POSTS and CARDS, made by the Builder as a person makes them. */
-async function boot(dialect: TestDialect): Promise<TestNextly> {
-  const t = await start(dialect, await databaseFor(dialect));
+async function boot(
+  dialect: TestDialect,
+  plugins?: CreateTestNextlyOptions["plugins"]
+): Promise<TestNextly> {
+  const t = await start(dialect, await databaseFor(dialect), plugins);
   for (const [name, fields] of [
     [TAGS, [{ name: "name", type: "text" }]],
     [POSTS, POSTS_FIELDS],
@@ -548,7 +569,9 @@ describe.each(getConfiguredTestDialects())(
     });
 
     it("refuses removing a many-to-many whose join table holds a plugin's column, changing nothing", async () => {
-      const t = await boot(dialect);
+      // Its plugin is no longer listed: what it added to a table removed whole is refused. A listed
+      // plugin that declares none of it would have it go with the table.
+      const t = await boot(dialect, []);
       await build(t, { table: LINKS_TABLE, kind: "column", name: MARKER });
       const files = await filesWritten();
 
@@ -1023,7 +1046,7 @@ describe.each(getConfiguredTestDialects())(
       ).toBe("demoted");
       await pushed.destroy();
 
-      const t = await start(dialect, url);
+      const t = await start(dialect, url, []);
       clearRegistryRowCache();
       const registered = await t
         .getService("collectionRegistryService")
@@ -1056,19 +1079,67 @@ describe.each(getConfiguredTestDialects())(
       return { t, table, index, save, fields, coded, declaring };
     }
 
-    it("refuses removing a field a removed plugin's index stands on, once its collection is handed to the Builder", async () => {
+    it("takes a removed plugin's index with the field it alone stands on, once its collection is handed to the Builder", async () => {
       const { t, table, index, save, fields } =
         await handedWithRemovedPluginsIndex("fco_handed");
 
-      const refused = await save(
+      const saved = await save(
         fields.filter(field => field.name !== "code"),
         dropping("code")
       );
 
-      expectNamesTheElement(refused, { field: "code", kind: "index", table });
-      expect((refused as NextlyError).publicMessage).toContain(index);
+      // The index stood on `code` alone, and its plugin is gone: it goes with the column.
+      expect(saved).toBeUndefined();
+      expect(await columnsOf(t, table)).not.toContain("code");
+      expect(await indexesOf(t, table)).not.toContain(index);
+      // The save's change file, apart from the file adopting the handed table and, on MySQL, the
+      // file of its own that converts the push's `varchar(255)` text fields to `text`.
+      const changes = (await filesWritten()).filter(
+        ([name]) =>
+          name.endsWith(".sql") &&
+          name.includes("fco_handed") &&
+          !name.includes("adopt") &&
+          !name.includes("convert")
+      );
+      expect(changes.length, "the save wrote its change file").toBe(1);
+      const [up, down = ""] = (changes[0]?.[1] ?? "").split("-- DOWN");
+      // The way down brings the column back without the index, as the history before it has it.
+      expect(down).toMatch(/ADD (COLUMN )?[`"]?code[`"]?/i);
+      expect(down).not.toContain(index);
+      if (dialect === "sqlite") {
+        // SQLite cannot drop a column an index stands on: the file drops the index first.
+        expect(up).toContain(index);
+      } else {
+        // PostgreSQL and MySQL drop the index with its column: the file names it nowhere.
+        expect(up).not.toContain(index);
+      }
+    });
+
+    it("takes a removed plugin's index with its field on a later save, once an earlier save adopted the handed table", async () => {
+      const { t, table, index, save, fields } =
+        await handedWithRemovedPluginsIndex("fco_later");
+      // The first save changes nothing the index stands on, and adopts the table without it.
+      expect(
+        await save([...fields, { name: "extra", type: "text" } as Field], {})
+      ).toBeUndefined();
       expect(await indexesOf(t, table)).toContain(index);
-      expect(await columnsOf(t, table)).toContain("code");
+      clearRegistryRowCache();
+      const after = (
+        (
+          await t
+            .getService("collectionRegistryService")
+            .getCollectionBySlug("fco_later")
+        )?.fields ?? []
+      ).map(field => ({ ...field }) as Field);
+
+      const saved = await save(
+        after.filter(field => field.name !== "code"),
+        dropping("code")
+      );
+
+      expect(saved, String(saved)).toBeUndefined();
+      expect(await columnsOf(t, table)).not.toContain("code");
+      expect(await indexesOf(t, table)).not.toContain(index);
     });
 
     it("nextly migrate applies the Builder's adopting files on a second database that holds the same plugin index", async () => {
@@ -1145,6 +1216,113 @@ describe.each(getConfiguredTestDialects())(
         await stopInstance();
         await dropSecond?.();
       }
+    });
+
+    it("nextly migrate applies the Builder's files taking a removed plugin's index with its field on a second database that holds the same index", async () => {
+      const { table, index, save, fields, coded, declaring } =
+        await handedWithRemovedPluginsIndex("fco_second_gone");
+      // The history begins with a collection the Builder makes, as in the case above.
+      await dispatchCollections(
+        {} as ServiceContainer,
+        "createCollection",
+        {},
+        {
+          name: "fco_first_gone",
+          label: "fco_first_gone",
+          fields: [{ name: "name", type: "text" }],
+        }
+      );
+      clearRegistryRowCache();
+      // The Builder adopts the table and removes `code`, taking the plugin's index with it.
+      expect(
+        await save(
+          fields.filter(field => field.name !== "code"),
+          dropping("code")
+        )
+      ).toBeUndefined();
+      await stopInstance();
+
+      let second: string;
+      let dropSecond: (() => Promise<void>) | undefined;
+      if (dialect === "sqlite") {
+        second = `file:${join(basePath, "second.db")}`;
+      } else {
+        const scratch = await createScratchDatabase(dialect, "fco3");
+        second = scratch.url;
+        dropSecond = scratch.drop;
+      }
+      const migrateOn = (adapter: DrizzleAdapter, step?: number) =>
+        runFileMigrations({
+          adapter: adapter as never,
+          db: adapter.getDrizzle(),
+          dialect,
+          migrationsDir: join(basePath, "migrations"),
+          logger: createLogger({ quiet: true }),
+          // The site's configuration, the plugin taken out of it.
+          configuredPlugins: new Set<string>(),
+          ...(step === undefined ? {} : { step }),
+        });
+      try {
+        const bare = await startWith(dialect, second, {});
+        await migrateOn(bare.adapter as unknown as DrizzleAdapter, 1);
+        await stopInstance();
+        // A development start pushed the same collection with the same plugin's index there,
+        // recorded as the plugin's, and handed it to the Builder the same way.
+        const pushed = await startWith(dialect, second, {
+          collections: [coded],
+          plugins: [declaring],
+        });
+        expect(await indexesOf(pushed, table)).toContain(index);
+        expect(
+          await demoteCollection({
+            collection: coded as never,
+            logger: createLogger({ quiet: true }),
+            registry: new CollectionRegistryService(
+              pushed.adapter as unknown as DrizzleAdapter,
+              createLogger({ quiet: true }) as never
+            ),
+            adapter: pushed.adapter as unknown as DrizzleAdapter,
+            confirm: async () => true,
+          })
+        ).toBe("demoted");
+
+        await migrateOn(pushed.adapter as unknown as DrizzleAdapter);
+
+        // The file that drops the index by name is not refused as drift: the field and the index go.
+        expect(await columnsOf(pushed, table)).not.toContain("code");
+        expect(await indexesOf(pushed, table)).not.toContain(index);
+      } finally {
+        await stopInstance();
+        await dropSecond?.();
+      }
+    });
+
+    it("keeps a removed plugin's index on a field the save renames, once its collection is handed to the Builder", async () => {
+      const { t, table, index, save, fields } =
+        await handedWithRemovedPluginsIndex("fco_renamed");
+
+      const saved = await save(
+        fields.map(field =>
+          field.name === "code"
+            ? ({ ...field, name: "renamed" } as Field)
+            : field
+        ),
+        {
+          renameResolutions: [
+            {
+              tableName: table,
+              fromColumn: "code",
+              toColumn: "renamed",
+              choice: "rename",
+            },
+          ],
+        }
+      );
+
+      expect(saved, String(saved)).toBeUndefined();
+      expect(await columnsOf(t, table)).toContain("renamed");
+      // The column keeps its name's change and its values; the plugin's index stays on it.
+      expect(await indexesOf(t, table)).toContain(index);
     });
 
     // A collection pushed with a plugin's hidden column and its index, handed to the Builder, the
@@ -1226,7 +1404,7 @@ describe.each(getConfiguredTestDialects())(
       ).toBe("demoted");
       await pushed.destroy();
 
-      const t = await start(dialect, url);
+      const t = await start(dialect, url, []);
       clearRegistryRowCache();
       const fields = [
         ...(

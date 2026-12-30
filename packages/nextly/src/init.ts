@@ -39,7 +39,7 @@ import {
 } from "./cache-components";
 import type { SanitizedNextlyConfig } from "./collections/config/define-config";
 import { checkConsumerDrizzleVersion } from "./database/drizzle-version";
-import { outsideTransactionBounds } from "./database/transaction-bounds";
+import { startAlone } from "./di/boot/start-alone";
 import { recordRegisteredLocalization } from "./di/registered-localization";
 import {
   getService,
@@ -281,6 +281,7 @@ function buildNextlyInstance(
     contentEvents: directAPI.contentEvents,
     // Deleted entries (@experimental), forwarded for the same reason.
     trash: directAPI.trash,
+    fields: directAPI.fields,
     // A collection's private files, the checked download, for the same reason.
     files: directAPI.files,
     // A person's own notices, forwarded for the same reason.
@@ -458,8 +459,8 @@ export async function getNextly(options: GetNextlyOptions): Promise<Nextly> {
   // (none, or those a plugin's pass names) however it was begun. Entered
   // synchronously, so nothing awaits between the check above and publishing
   // the start below. The caller's own flow keeps its bounds: only the start's
-  // flow leaves them.
-  const initPromise = outsideTransactionBounds(async (): Promise<Nextly> => {
+  // flow leaves them. Nor is it held to the request's key (`startAlone`).
+  const initPromise = startAlone(async (): Promise<Nextly> => {
     // Released once this boot has seeded, or by the `finally` on any other way
     // out, so a boot waiting on the gate is never left waiting.
     let releaseSeeding: (() => void) | undefined;

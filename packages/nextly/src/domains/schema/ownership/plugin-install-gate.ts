@@ -50,23 +50,27 @@ function uninstallCommand(name: string, keepData: boolean): string {
 
 /**
  * Refuse a plugin whose recorded state is an uninstall, finished or not —
- * in every environment, enabled or not. An installed record passes.
+ * in every environment, enabled or not. An installed record passes. One
+ * switched off is told to be switched on first: neither its install nor its
+ * uninstall runs a hook while it is off, so neither would change this state.
  */
 function refuseUninstallState(
   name: string,
-  record: PluginLifecycleRecord
+  record: PluginLifecycleRecord,
+  enabled: boolean
 ): void {
+  const run = enabled ? "Run" : "Switch it on, then run";
   if (record.state === "uninstalling") {
     throw new NextlyError({
       code: "PLUGIN_UNINSTALL_UNFINISHED",
-      publicMessage: `The uninstall of the plugin "${name}" began and did not finish. Run "${uninstallCommand(name, record.keepData)}" to finish it, or "nextly plugins install ${name}" to reinstate it.`,
+      publicMessage: `The uninstall of the plugin "${name}" began and did not finish. ${run} "${uninstallCommand(name, record.keepData)}" to finish it, or "nextly plugins install ${name}" to reinstate it.`,
       logContext: { plugin: name, keepData: record.keepData },
     });
   }
   if (record.state === "uninstalled" || record.state === "orphaned") {
     throw new NextlyError({
       code: "PLUGIN_SCHEMA_UNINSTALLED",
-      publicMessage: `The plugin "${name}" has been uninstalled${record.state === "orphaned" ? ", keeping its data," : ""} but is still listed in your config. Run "nextly plugins install ${name}" to reinstate it, or remove it from the config.`,
+      publicMessage: `The plugin "${name}" has been uninstalled${record.state === "orphaned" ? ", keeping its data," : ""} but is still listed in your config. ${run} "nextly plugins install ${name}" to reinstate it, or remove it from the config.`,
       logContext: { plugin: name, state: record.state },
     });
   }
@@ -76,7 +80,7 @@ function refuseUninstallState(
   if (record.state === "removed-from-code") {
     throw new NextlyError({
       code: "PLUGIN_SCHEMA_UNINSTALLED",
-      publicMessage: `The plugin "${name}" was removed from your config with its data kept, and is listed again. Run "nextly plugins install ${name}" to reinstate it with its data, or remove it from the config.`,
+      publicMessage: `The plugin "${name}" was removed from your config with its data kept, and is listed again. ${run} "nextly plugins install ${name}" to reinstate it with its data, or remove it from the config.`,
       logContext: { plugin: name, state: record.state },
     });
   }
@@ -110,7 +114,7 @@ export function assertPluginsInstalled(args: {
       if (enabled !== false) notInstalled.push(name);
       continue;
     }
-    refuseUninstallState(name, record);
+    refuseUninstallState(name, record, enabled !== false);
   }
   if (notInstalled.length === 0) return;
   // Development that applies the plugins' schema itself has nothing for a

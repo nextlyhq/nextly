@@ -339,6 +339,19 @@ export type ApprovalBlockedPublicData = {
 };
 
 /**
+ * Which operations of a plan sent to the command door an error is about, by
+ * their place in the plan, counting from 0: the one whose refusal refused the
+ * whole plan, or the two that would change the same entry. Carried beside the
+ * error's own words and data, which stay what that operation alone would
+ * answer, so the message never names a place in the plan.
+ *
+ * @experimental
+ */
+export type PlanItemsPublicData = {
+  planItems: number[];
+};
+
+/**
  * Which failure kept Nextly from starting, carried by a `SERVICE_UNAVAILABLE`
  * outside production only, so the admin can say Nextly could not start rather
  * than that it cannot reach the server, and show the error's message, which
@@ -348,9 +361,37 @@ export type StartFailurePublicData = {
   startFailure: "sqlite-driver-not-built" | "sqlite-driver-other-build";
 };
 
+/** Connections of one kind, of one source, counted. */
+type ConnectionCount = { source: string; kind: string; count: number };
+
+/**
+ * What "revoke all" of the connected apps and devices would end now. Sent
+ * with the refusal of one confirmed for a state that has changed since, so
+ * the person is asked again with the new numbers.
+ *
+ * @experimental
+ */
+export type ConnectionsEndingPublicData = {
+  /** Whose: the person's own, or everybody's. */
+  of: "mine" | "everybody";
+  /** One value for exactly these connections, which names none of them. */
+  version: string;
+  ends: ConnectionCount[];
+  /** Of how many people, and whether the one asking is among them. */
+  people: number;
+  you: boolean;
+  /** What it leaves, and why: `not-allowed`, the person may not end that kind. */
+  leaves: (ConnectionCount & { why: "not-allowed" })[];
+  /** How many of a source one call does not reach, being too many for one. */
+  overLimit: { source: string; count: number }[];
+  /** The sources that could not say what they hold; none of theirs would end. */
+  failed: string[];
+};
+
 export type PublicData =
   | ValidationPublicData
   | StartFailurePublicData
+  | ConnectionsEndingPublicData
   | JobActionRefusalPublicData
   | UnknownNamePublicData
   | StoppedSavePublicData
@@ -371,4 +412,5 @@ export type PublicData =
   | WorkflowSubmitPublicData
   | ProtocolVersionPublicData
   | ApprovalBlockedPublicData
+  | PlanItemsPublicData
   | undefined;

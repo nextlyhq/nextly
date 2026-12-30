@@ -30,6 +30,10 @@ import { isReservedEventName } from "../events/event-bus";
 import { contributedListFilters } from "./admin-filters";
 import { contributedAdminContributions } from "./admin-place-contributions";
 import { collectAdminPlaces } from "./admin-places-registry";
+import {
+  declaredPluginsWithParts,
+  transformedPluginsWithoutParts,
+} from "./allowed-parts";
 import { validateCapabilities, validateRequires } from "./capabilities";
 import { assertDocumentSurfaces } from "./document-surfaces";
 import { collectHookPoints, publishHookPoints } from "./hook-points";
@@ -37,7 +41,6 @@ import { assertLimitRules } from "./limits/limit-rules";
 import {
   assertConsentDeclaredBeforeSetup,
   assertPluginConsent,
-  copyPluginDefinitions,
   decidePluginGrants,
   NO_PLUGIN_CONSENT,
   type PluginConsent,
@@ -392,14 +395,21 @@ export function resolvePlugins(
  *
  * Resolved from copies (`copyPluginDefinitions`), so the list the boot or CLI
  * goes on to use shares no object with the app's config, and recorded
- * (`recordPreSetupPlugins`) before any transformer can run. The boot and the
- * CLI both start from this.
+ * (`recordPreSetupPlugins`) before any transformer can run. The boot, the CLI
+ * and `nextly plugins info` all start from this.
+ *
+ * Each plugin's optional parts are settled first (`declaredPluginsWithParts`),
+ * so every check here, the consent and the record judge a listed plugin as if
+ * it had always declared its part, and an unlisted one as if it never had.
  */
 export function resolveDeclaredPlugins(
   plugins: readonly PluginDefinition[],
   opts: ResolvePluginsOptions
 ): { plugins: PluginDefinition[]; preSetup: readonly PreSetupPlugin[] } {
-  const resolved = resolvePlugins(copyPluginDefinitions(plugins), opts);
+  const resolved = resolvePlugins(
+    declaredPluginsWithParts(plugins, opts.consent ?? NO_PLUGIN_CONSENT),
+    opts
+  );
   return { plugins: resolved, preSetup: recordPreSetupPlugins(resolved) };
 }
 
@@ -423,9 +433,10 @@ export function resolveTransformedPlugins<
 ): { config: C & { plugins: PluginDefinition[] }; grants: PluginGrants } {
   // Copied first, so every check below and everything after it reads one
   // snapshot of what the transformers returned, and an accessor on a
-  // transformer-built definition is read once rather than at each check.
+  // transformer-built definition is read once rather than at each check. No
+  // optional part is merged here: one a transformer brought is left out.
   const plugins = resolvePlugins(
-    copyPluginDefinitions(config.plugins ?? []),
+    transformedPluginsWithoutParts(config.plugins ?? [], opts.declared),
     opts
   );
   // With the consent, so the owner's private hosts are guarded like the

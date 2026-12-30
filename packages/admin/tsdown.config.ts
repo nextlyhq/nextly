@@ -9,7 +9,7 @@ import {
   NOTICES_FILE,
   packageFileOf,
   thirdPartyNotices,
-} from "./scripts/third-party-notices.mjs";
+} from "../../scripts/third-party-notices.mjs";
 
 // ESM __dirname equivalent
 const __filename = fileURLToPath(import.meta.url);
@@ -173,7 +173,8 @@ const recordBundleModules: Rolldown.Plugin = {
  * The build drops each module's `@license` banner (`comments.legal: false`
  * below): `lucide-react` alone repeats one per icon, about 32 KB of what the
  * admin ships. The licences still travel with the code, written here from each
- * bundled package's own licence file (`scripts/third-party-notices.mjs`).
+ * bundled package's own licence file (the root's
+ * `scripts/third-party-notices.mjs`).
  */
 const writeThirdPartyNotices: Rolldown.Plugin = {
   name: "nextly:third-party-notices",
@@ -184,7 +185,7 @@ const writeThirdPartyNotices: Rolldown.Plugin = {
     this.emitFile({
       type: "asset",
       fileName: NOTICES_FILE,
-      source: thirdPartyNotices(moduleIds),
+      source: thirdPartyNotices(moduleIds, "@nextlyhq/admin"),
     });
   },
 };

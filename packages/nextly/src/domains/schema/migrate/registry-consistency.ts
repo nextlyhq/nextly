@@ -498,6 +498,11 @@ export function registryDisagreementLines(
   return lines;
 }
 
+/** One row a run brought in line with the record, and how it had differed. */
+export function rowBroughtInLine(row: RowBehindSource): string {
+  return `${kindLabel(row.kind)} "${row.slug}" (${row.row === "missing" ? "it had no registry row" : differences(row)})`;
+}
+
 /** What differs in a row behind the record: the fields each side lacks. */
 function differences(row: RowBehindSource): string {
   const parts = [

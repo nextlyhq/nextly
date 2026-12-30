@@ -326,8 +326,14 @@ test("a saved header draft is in Preview this version, and only there", async ({
   // The preview's address changed by one character: no draft header.
   const forged = new URL(previewLink);
   const token = forged.searchParams.get("token")!;
-  const last = token.at(-1) === "A" ? "B" : "A";
-  forged.searchParams.set("token", `${token.slice(0, -1)}${last}`);
+  // In the middle of its signature: the last character of base64url text can
+  // hold unused bits, so changing that one may leave the same signature.
+  const at = Math.floor((token.lastIndexOf(".") + 1 + token.length) / 2);
+  const other = token[at] === "A" ? "B" : "A";
+  forged.searchParams.set(
+    "token",
+    `${token.slice(0, at)}${other}${token.slice(at + 1)}`
+  );
   const stranger = await browser.newContext({ baseURL });
   try {
     const opened = await stranger.request.get(forged.toString(), {

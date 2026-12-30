@@ -197,6 +197,77 @@ describe.each(getConfiguredTestDialects())(
       expect(client.getServerVersion()).toMatchObject({ name: "nextly" });
     });
 
+    it.each(SERVED_REVISIONS.map(revision => [revision]))(
+      "says on %s that it offers tools, whose list sends no notice of a change",
+      async revision => {
+        const client = await clientOn(revision);
+
+        expect(client.getServerCapabilities()).toEqual({
+          tools: { listChanged: false },
+        });
+      }
+    );
+
+    it("ends a subscription to list changes at once, agreeing to none of them", async () => {
+      const request = post(
+        {
+          jsonrpc: "2.0",
+          id: 5,
+          method: "subscriptions/listen",
+          params: {
+            notifications: { toolsListChanged: true },
+            _meta: {
+              "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+              "io.modelcontextprotocol/clientCapabilities": {},
+            },
+          },
+        },
+        {
+          ...bearer(key),
+          "mcp-protocol-version": "2026-07-28",
+          "mcp-method": "subscriptions/listen",
+        }
+      );
+      const response = await handlers.POST(request, params("mcp"));
+      expect(response.status).toBe(200);
+
+      // The whole answer, which only a stream that ends has. One held open is told apart by the
+      // clock, and closed so it outlives no test.
+      let waited: ReturnType<typeof setTimeout> | undefined;
+      const heldOpen = new Promise<string>(resolve => {
+        waited = setTimeout(() => resolve("held open"), 2_000);
+      });
+      const reader = response.body
+        ?.pipeThrough(new TextDecoderStream())
+        .getReader();
+      const whole = async () => {
+        let text = "";
+        for (;;) {
+          const part = await reader?.read();
+          if (part === undefined || part.done) return text;
+          text += part.value;
+        }
+      };
+      const answer = await Promise.race([whole(), heldOpen]);
+      clearTimeout(waited);
+      await reader?.cancel();
+
+      const messages = answer
+        .split("\n")
+        .filter(line => line.startsWith("data: "))
+        .map(line => JSON.parse(line.slice(6)) as Record<string, unknown>);
+      expect(messages, answer).toEqual([
+        expect.objectContaining({
+          method: "notifications/subscriptions/acknowledged",
+          params: expect.objectContaining({ notifications: {} }),
+        }),
+        expect.objectContaining({
+          id: 5,
+          result: expect.objectContaining({ resultType: "complete" }),
+        }),
+      ]);
+    });
+
     it("keeps no session: no client is issued a session id", async () => {
       const seen: Exchange[] = [];
       const first = await clientOn("2025-11-25", seen);

@@ -33,6 +33,7 @@ import {
   adapterOf,
   minute,
 } from "../../cli/__tests__/helpers/local-people";
+import { dryRunLines } from "../../cli/dry-run";
 import type { ResolvedPerson } from "../../cli/local-owner/person";
 import type { GateAnswer } from "../../cli/local-owner/setup-only";
 import { CliError } from "../../cli/errors/cli-error";
@@ -47,11 +48,13 @@ import {
   type TestNextly,
 } from "../../plugins/test-nextly";
 import { recordStatements } from "../../__tests__/helpers/record-statements";
+import { pdfDocument } from "../../services/upload-validation/__tests__/format-fixtures";
 import {
   FIXTURE_KIND,
   fixtureRunKind,
 } from "../../domains/data/runs/__tests__/helpers/fixture-run-kind";
 import { CORE_OPERATIONS } from "../core";
+import { provideUpgradeCommandLine } from "../core/upgrade";
 import { levelRank } from "../levels";
 import { assembleOperationList, type OperationList } from "../list";
 import type { ApprovalDecider } from "../run/approval";
@@ -246,6 +249,33 @@ async function postCount(n: TestNextly): Promise<number> {
   return (await n.nextly.find({ collection: FIXTURE_POSTS })).items.length;
 }
 
+/**
+ * Hands `upgrade` what the command line's program hands it, with package work that reports one
+ * move: its own asks the npm registry which releases exist, and is held to change nothing by its
+ * own tests. A run that is not a dry run ends the test.
+ */
+function handTheUpgradeItsCommandLine(): void {
+  provideUpgradeCommandLine(() =>
+    Promise.resolve({
+      upgradePackages: args => {
+        if (!args.dryRun) throw new Error("the sweep makes dry runs only");
+        args.report({
+          changes: [{ action: "move", target: "nextly from 1.0.0 to 1.1.0" }],
+        });
+        return Promise.resolve(undefined);
+      },
+      announceStart: () => {},
+      planSteps: report => dryRunLines(report),
+      logger: () => ({ info: () => {} }),
+      // As a project no coding tool was set up in answers.
+      refreshCodingTools: input => {
+        if (!input.dryRun) throw new Error("the sweep makes dry runs only");
+        return Promise.resolve({ kind: "not-set-up" });
+      },
+    })
+  );
+}
+
 describe.each(getConfiguredTestDialects())("the local door (%s)", dialect => {
   it("refuses an editor what they lack, naming the permission, with the operation's code never called and nothing changed", async () => {
     const { n, list, fixtures, ed } = await install(dialect);
@@ -327,11 +357,30 @@ describe.each(getConfiguredTestDialects())("the local door (%s)", dialect => {
     // their plans read the run an ID names, and an example's ID names none.
     const run = await backgroundRun(n);
     const sitesProject = projectSaving("live");
+    handTheUpgradeItsCommandLine();
     const inputs: Record<string, unknown> = {
       [`${FIXTURE_POSTS}.feature`]: { id: postId },
       "jobs.cancel": { id: run },
       "jobs.resume": { id: run },
     };
+    // The media writes plan against a file on this machine and an item the site holds, which
+    // their examples name neither of. The item is removed after the sweep, with its file.
+    const mediaFile = join(
+      scratchFolder("nextly-local-door-media-"),
+      "menu.pdf"
+    );
+    writeFileSync(mediaFile, pdfDocument("sweep"));
+    const mediaPdf = pdfDocument("held");
+    const mediaItem = await n.nextly.media.upload({
+      file: {
+        data: mediaPdf,
+        name: "held.pdf",
+        mimetype: "application/pdf",
+        size: mediaPdf.length,
+      },
+    });
+    inputs["media.upload"] = { file: mediaFile };
+    inputs["media.delete"] = { id: mediaItem.id };
     // A dry run of the locked create is refused at the access step for Ed,
     // not Ada; the sweep runs as Ada, so it is planned like the rest.
     // The operations this door runs: one on a site's door alone (`approvals.reject`) is refused
@@ -401,6 +450,11 @@ describe.each(getConfiguredTestDialects())("the local door (%s)", dialect => {
       state: "draft",
     });
     expect(await postCount(n)).toBe(1);
+    // The media dry runs stored nothing and deleted nothing: the one item the setup stored.
+    expect(
+      (await n.nextly.media.find({ limit: 10 })).items.map(item => item.id)
+    ).toEqual([mediaItem.id]);
+    await n.nextly.media.delete({ id: mediaItem.id });
   });
 
   it("catches a plan that writes, with the same check (control); and the plan's own handle refuses to write", async () => {

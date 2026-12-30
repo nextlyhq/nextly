@@ -131,6 +131,27 @@ describe.each(getConfiguredTestDialects())(
       ).toEqual([["applied", 0]]);
     });
 
+    it("hands the migrate step a core reconcile of its own, whose wait for a busy table is bounded", async () => {
+      const handed: unknown[] = [];
+      await migrateAtDevBoot({
+        migrateCore: async deps => {
+          handed.push(deps.reconcileCoreFn);
+          return {
+            applied: 0,
+            pluginModulesApplied: 0,
+            metadata: { collectionsRegistered: 0, singlesRegistered: 0 },
+          };
+        },
+        adapter: handle.adapter,
+        extensionSchema: undefined,
+        pluginMigrations: await pluginMigrationArgs([]),
+        migrationsDir,
+        logger: createLogger({ quiet: true }),
+        label: "[test]",
+      });
+      expect(handed).toEqual([expect.any(Function)]);
+    });
+
     it("runs a plugin's pending module when the app has no migrations directory", async () => {
       const module = await pluginModule();
       const plugin = {

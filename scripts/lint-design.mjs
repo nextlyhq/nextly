@@ -15,7 +15,8 @@
  *      canvas paper), `url(...)` data URIs, `placeholder` example values, the page-theme
  *      output defaults in `style-compiler.ts`, and any line marked `design-lint-ok`.
  *
- *   3. No stray `!important` in plugin packages. The admin keeps a small reviewed baseline
+ *   3. No stray `!important` in plugin packages, but a line marked `design-lint-ok`, which
+ *      says what it has to outweigh. The admin keeps a small reviewed baseline
  *      (each one documented in place); the guard fails only if that count grows.
  *
  *   4. No Tailwind palette utilities — `text-green-600`, `bg-amber-50/30`, `dark:border-rose-200`.
@@ -295,9 +296,9 @@ export function auditFile(file, source) {
     }
 
     if (line.includes("!important")) {
-      if (isPlugin) {
+      if (isPlugin && !hasExemptionDirective(line)) {
         violations.push(`${at}  !important not allowed in plugins: ${line.trim()}`);
-      } else {
+      } else if (!isPlugin) {
         adminImportant += 1;
       }
     }
