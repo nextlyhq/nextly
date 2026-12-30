@@ -21843,7 +21843,8 @@ export class CollectionMutationService extends BaseService {
       // answered, since that verdict is never remembered: the write is handed it.
       // A promotion puts the pending change live with what the update sends, so
       // what that change takes is discovered beside the payload's own: the
-      // payload's values win, as they win in the fold.
+      // payload laid over it as the fold lays it (`mergeComponentPatches`), a
+      // nested clear the change holds kept beside a sibling the payload sends.
       const pending =
         promoteRestoreCtx === null ? undefined : await pendingChange();
       const pendingFieldGroups =
@@ -21860,7 +21861,12 @@ export class CollectionMutationService extends BaseService {
       const preMigrationCompanions =
         await this.fieldGroupDataService?.assertLocalizedFieldGroupsWritable({
           fields: fields as unknown as FieldConfig[],
-          data: { ...pendingFieldGroups, ...componentFieldData },
+          data: mergeComponentPatches(
+            pendingFieldGroups,
+            componentFieldData,
+            fields as unknown as FieldConfig[],
+            splitComponentSchemas ?? null
+          ),
           locale: params.locale,
           parentId: params.entryId,
           parentTable: tableName,

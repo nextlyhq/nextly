@@ -5201,8 +5201,9 @@ export class SingleMutationService extends BaseService {
       // the discovery reads nothing there. A companion found not there yet is
       // answered, since that verdict is never remembered: the write is handed it.
       // A publish puts the pending change live with what it sends, so what that
-      // change takes is discovered beside the payload's own: the payload's
-      // values win, as they win in the promotion.
+      // change takes is discovered beside the payload's own: the payload laid
+      // over it as the promotion lays it (`mergeComponentPatches`), a nested
+      // clear the change holds kept beside a sibling the payload sends.
       const pendingFieldGroups =
         singleHoldsWorkingDrafts && finalStatus === "published"
           ? await this.pendingFieldGroupValues({
@@ -5215,7 +5216,12 @@ export class SingleMutationService extends BaseService {
       const preMigrationCompanions =
         await this.fieldGroupDataService?.assertLocalizedFieldGroupsWritable({
           fields: fieldConfigs,
-          data: { ...pendingFieldGroups, ...componentFieldData },
+          data: mergeComponentPatches(
+            pendingFieldGroups,
+            componentFieldData,
+            fieldConfigs,
+            singleComponentSchemas ?? null
+          ),
           locale: options.locale,
           parentId: String(documentId),
           parentTable: singleMeta.tableName,

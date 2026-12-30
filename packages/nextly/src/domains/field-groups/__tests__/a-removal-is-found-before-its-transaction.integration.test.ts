@@ -598,10 +598,44 @@ describe("a field cleared inside a kept instance, found before its transaction",
             fieldGroup({ name: "wrap", component: "coldwrap" }),
           ],
         }),
+        defineCollection({
+          // Drafts kept: a save of a published entry that sends no status
+          // is held as its working draft.
+          slug: "coldheldpages",
+          localized: true,
+          status: true,
+          versions: { drafts: true },
+          fields: [
+            text({ name: "title" }),
+            fieldGroup({ name: "wrap", component: "coldwrap" }),
+          ],
+        }),
+      ],
+      singles: [
+        defineSingle({
+          slug: "coldhome",
+          localized: true,
+          status: true,
+          versions: { drafts: true },
+          fields: [
+            text({ name: "title" }),
+            fieldGroup({ name: "wrap", component: "coldwrap" }),
+          ],
+        }),
       ],
     } as never);
     return t;
   }
+
+  /** The stored document: a deck holding a translated tile, published. */
+  const published = {
+    title: "Home",
+    status: "published",
+    wrap: {
+      label: "w",
+      deck: { title: "d", tile: { caption: "c", guard: "free" } },
+    },
+  };
 
   it("takes a stored descendant of the cleared field as a top-level clear does", async () => {
     previousDialect = process.env.DB_DIALECT;
@@ -637,6 +671,73 @@ describe("a field cleared inside a kept instance, found before its transaction",
     expect(said).toBe("saved");
     expect(await cold.adapter.select("fg_coldtile", {})).toEqual([]);
   }, 120_000);
+
+  /**
+   * A held change clearing the deck (`wrap: { deck: null }`), published by a
+   * save that sends a sibling of it alone (`wrap: { label }`): the promotion
+   * lays the publish over the held change field by field, so the deck's clear
+   * goes live with it, and the discovery before the transaction finds what it
+   * takes the same way, a stored tile no definition places among it.
+   */
+  it.each(["collection", "Single"])(
+    "takes what a held nested clear removes, published by a %s save that sends a sibling",
+    async kind => {
+      previousDialect = process.env.DB_DIALECT;
+      dir = mkdtempSync(join(tmpdir(), "held-nested-clear-"));
+      const dbPath = join(dir, "nextly.db");
+      await boot(dbPath, true);
+      let id = "";
+      if (kind === "collection") {
+        const { item } = await new Nextly({ overrideAccess: true }).create({
+          collection: "coldheldpages",
+          data: published,
+        } as never);
+        id = String((item as Doc).id);
+      } else {
+        expect(
+          await outcome(
+            t!.nextly.updateSingle({
+              slug: "coldhome",
+              data: { ...published, _overwrite: true },
+            } as never)
+          )
+        ).toBe("saved");
+      }
+
+      // The deck no longer places the tile: only its stored row leads to it.
+      const cold = await boot(dbPath, false);
+      const save = (data: Doc) =>
+        outcome(
+          kind === "collection"
+            ? new Nextly({ overrideAccess: true }).update({
+                collection: "coldheldpages",
+                id,
+                data: { ...data, _overwrite: true },
+              } as never)
+            : cold.nextly.updateSingle({
+                slug: "coldhome",
+                data: { ...data, _overwrite: true },
+              } as never)
+        );
+      // Published again as this worker reads it, so the change below begins
+      // from live values it can read; the tile stays stored.
+      expect(await save({ title: "Home 2", status: "published" })).toBe(
+        "saved"
+      );
+      // No status sent: the clear is held as the pending change.
+      expect(await save({ wrap: { deck: null } })).toBe("saved");
+      expect(await cold.adapter.select("fg_coldtile", {})).toHaveLength(1);
+      // Published on a worker cold for the tile: nothing it has resolved names
+      // the tile's companion, and the publish names neither deck nor tile.
+      forgetCompanionReadiness(cold.adapter, "fg_coldtile_locales");
+
+      expect(
+        await save({ wrap: { label: "updated" }, status: "published" })
+      ).toBe("saved");
+      expect(await cold.adapter.select("fg_coldtile", {})).toEqual([]);
+    },
+    120_000
+  );
 });
 
 /**
