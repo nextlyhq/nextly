@@ -123,7 +123,8 @@ describe.each(getConfiguredTestDialects())(
         { params: Promise.resolve({ params: pathname.split("/") }) }
       );
       const body = (await response.json()) as Doc;
-      return { status: response.status, body };
+      const cached = response.headers.get("cache-control");
+      return { status: response.status, body, cached };
     };
     const list = async (as: Who, entry = post) =>
       call("GET", `?collection=posts&entry=${entry}`, as);
@@ -327,8 +328,9 @@ describe.each(getConfiguredTestDialects())(
         const { suggestion } = await run("suggest", {
           agent: { id: "agent-1", name: "Docs Agent" },
         });
-        const { status, body } = await list(who["editor"] ?? null);
+        const { status, body, cached } = await list(who["editor"] ?? null);
         expect(status).toBe(200);
+        expect(cached).toBe("private, no-store");
         expect(body["meta"]).toMatchObject({ total: 1, totalPages: 1 });
         const [row] = await kept();
         expect(body["items"]).toEqual([
@@ -362,6 +364,7 @@ describe.each(getConfiguredTestDialects())(
           id: suggestion?.id,
           current: "Before",
         });
+        expect(one.cached).toBe("private, no-store");
         // The run waits with it, under the id the suggestion names.
         const [spent] = await db().select(usageTable).all();
         expect(spent).toMatchObject({ id: row?.runId, result: "waiting" });
@@ -406,10 +409,16 @@ describe.each(getConfiguredTestDialects())(
     it(
       "gives way to a newer one for its field, one alone however many come at once, each run it replaced discarded",
       async () => {
-        await run();
-        const { suggestion } = await run();
+        const first = (await run()).suggestion?.id;
+        const { suggestion } = await run("suggest", {
+          user: { id: ids["owner"] },
+        });
         expect((await kept()).map(row => row.id)).toEqual([suggestion?.id]);
         expect(await results()).toEqual(["discarded", "waiting"]);
+        // Told in the log, as whose run took its place.
+        const line = await lineOf("suggestion-replaced");
+        expect(line).toMatchObject({ actorUserId: ids["owner"] });
+        expect(line.metadata).toMatchObject({ suggestionId: first });
         await Promise.all([run(), run(), run()]);
         expect(await kept()).toHaveLength(1);
         expect(

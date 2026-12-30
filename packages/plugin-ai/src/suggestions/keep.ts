@@ -33,7 +33,8 @@ export function suggestionSiteOf(runtime: AIRuntime): SuggestionSite {
  * of `checked`, the hash the field had when the run was admitted, so an edit
  * made while the model answered leaves the suggestion outdated, the fields it
  * was made from, and what made it. One waiting for the same field is replaced.
- * One activity line says it was made; the suggestion stands without it.
+ * One activity line says it was made, and one what it replaced, as the person
+ * of this run; the suggestion stands without them.
  */
 export async function keepRunSuggestion(
   run: PipelineRun,
@@ -69,7 +70,19 @@ export async function keepRunSuggestion(
     agentName: request.agent?.name?.slice(0, AGENT_NAME_MAX) ?? null,
     runId,
   };
-  const id = await keepSuggestion(site.db, site.dialect, suggestion);
+  const { id, replaced } = await keepSuggestion(
+    site.db,
+    site.dialect,
+    suggestion
+  );
+  for (const row of replaced) {
+    await writeSuggestionLine(
+      site.audit,
+      SUGGESTION_KINDS.replaced,
+      request.personId,
+      row
+    ).catch(() => undefined);
+  }
   await writeSuggestionLine(
     site.audit,
     SUGGESTION_KINDS.made,

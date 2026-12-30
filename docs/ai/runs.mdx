@@ -72,7 +72,7 @@ A run that fails writes nothing, and ends with a plain message naming the provid
 | [`AI_PROVIDER_UNREACHABLE`](/docs/cli/errors/ai-provider-unreachable)           | the provider couldn't be reached                                                              |
 | [`AI_PROVIDER_FAILED`](/docs/cli/errors/ai-provider-failed)                     | the provider kept failing, or answered with something unreadable                              |
 | [`AI_ANSWER_UNUSABLE`](/docs/cli/errors/ai-answer-unusable)                     | the answer wasn't in the task's shape (on the command line)                                   |
-| [`AI_RESULT_TARGET_UNAVAILABLE`](/docs/cli/errors/ai-result-target-unavailable) | the task keeps its result where this version can't write it yet                               |
+| [`AI_RESULT_TARGET_UNAVAILABLE`](/docs/cli/errors/ai-result-target-unavailable) | the task keeps its result as a suggestion or a draft, and this Nextly gives it no place to    |
 | [`AI_IMAGE_INPUT_UNAVAILABLE`](/docs/cli/errors/ai-image-input-unavailable)     | the task needs a model to see an image, which this version can't send yet                     |
 
 ## Tracing

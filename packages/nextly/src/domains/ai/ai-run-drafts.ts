@@ -38,6 +38,7 @@ import {
   fieldAt,
   placeOf,
   refusePartsWithEditRules,
+  refuseSharedWhileLive,
   type ResultPlace,
 } from "./ai-result-place";
 
@@ -60,6 +61,7 @@ export async function admitRunDraft(
   refuseSaveGoingLive(editOver(judged), { ...place });
   const { entry, version } = await entryAt(caller, place, "draft");
   refuseSaveGoingLive(editOver(judged, entry), { ...place });
+  await refuseSharedWhileLive({ ...place, id: entry.id }, judged.at, "draft");
   return Object.freeze({
     entry,
     save: (value: unknown) =>
@@ -214,12 +216,20 @@ function editOver(
 async function judgedPlace(
   place: ResultPlace,
   as: "draft" | "accept"
-): Promise<Drafts & { readonly required: ReadonlySet<string> }> {
-  const { view, declared } = await fieldAt(place, as);
+): Promise<
+  Drafts & {
+    readonly required: ReadonlySet<string>;
+    /** The field as its collection declares it. */
+    readonly at: Awaited<ReturnType<typeof fieldAt>>;
+  }
+> {
+  const at = await fieldAt(place, as);
+  const { view, declared } = at;
   await refusePartsWithEditRules(place, as);
   return {
     ...(await draftsOf(view)),
     required: new Set(requiredInside(declared, place.field)),
+    at,
   };
 }
 

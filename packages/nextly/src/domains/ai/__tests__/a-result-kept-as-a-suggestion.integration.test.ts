@@ -24,6 +24,7 @@ import {
   defineFieldGroup,
   fieldGroup,
   group,
+  number,
   password,
   repeater,
   text,
@@ -44,6 +45,10 @@ import {
 type Doc = Record<string, unknown>;
 
 const POSTS = "ais_posts";
+/** Translated, and writes a change to a live entry in place. */
+const WORDS = "ais_words";
+/** Counts how often its update rule is asked. */
+const COUNTED = "ais_counted";
 const EDITOR = "ais-editor";
 /** May change the entries as the editor may, and isn't shown all of them. */
 const NARROW = "ais-narrow";
@@ -64,6 +69,7 @@ let answer: unknown;
 let asked: AIProviderRunRequest | undefined;
 let proposed: unknown;
 let keeps = true;
+let ruleAsked = 0;
 
 const provider: AIProvider = {
   permissions: DECLARED,
@@ -94,7 +100,7 @@ const task = (name: string, reads: string[]) => ({
   version: 1,
   title: name,
   description: name,
-  input: z.object({}),
+  input: z.looseObject({}),
   output: z.object({ value: z.unknown() }),
   role: "writer" as const,
   instructions: "Write it.",
@@ -208,12 +214,33 @@ describeEachDialect("an AI result kept as a suggestion", dialect => {
           } as never,
           fields: fields(),
         }),
+        defineCollection({
+          slug: WORDS,
+          localized: true,
+          status: true,
+          fields: [
+            text({ name: "title", localized: true }),
+            number({ name: "price" }),
+          ],
+        }),
+        defineCollection({
+          slug: COUNTED,
+          access: {
+            read: true,
+            update: () => {
+              ruleAsked += 1;
+              return true;
+            },
+          },
+          fields: [text({ name: "title" })],
+        }),
       ],
     });
     expect(t.adapter.dialect).toBe(dialect);
+    const all = [POSTS, WORDS, COUNTED];
     for (const id of [EDITOR, NARROW]) {
-      await userWhoMay(t, id, "read", [POSTS]);
-      await grantTo(t, id, "update", [POSTS]);
+      await userWhoMay(t, id, "read", all);
+      await grantTo(t, id, "update", all);
     }
     await userWhoMay(t, READER, "read", [POSTS]);
     await grantTo(t, EDITOR, "use", ["ai"]);
@@ -346,6 +373,31 @@ describeEachDialect("an AI result kept as a suggestion", dialect => {
       ).toEqual({ code: "INVALID_INPUT", paid: false });
     });
 
+    it("is refused for a field every language shows, in a live entry that keeps no drafts, before the provider is asked", async () => {
+      const entry = async (status: string) => {
+        const { item } = await t.nextly.create({
+          collection: WORDS,
+          data: { title: "Words", price: 1, status },
+          ...trusted,
+        });
+        return { collection: WORDS, id: String((item as Doc).id) };
+      };
+      const live = await entry("published");
+      answer = 2;
+      expect(await refused(() => run({ ...live, field: "price" }))).toEqual({
+        code: "INVALID_INPUT",
+        paid: false,
+      });
+      // Its text is one language's own, and an entry nobody sees can be changed.
+      expect(await run({ ...live, field: "title" })).toHaveProperty(
+        "suggestion"
+      );
+      const waiting = await entry("draft");
+      expect(await run({ ...waiting, field: "price" })).toHaveProperty(
+        "suggestion"
+      );
+    });
+
     it("is refused where it names no person, and where the provider keeps none", async () => {
       const id = await make();
       expect(
@@ -470,6 +522,50 @@ describeEachDialect("an AI result kept as a suggestion", dialect => {
       expect(await toldOpen()).toBe("nothing");
       await title("A");
       expect(await toldOpen()).toEqual({ current: "Now" });
+    });
+
+    it("from a run given an input is told only to the person it was made for, signed in themselves", async () => {
+      const id = await make({ summary: "Now" });
+      const readsWith = async (input: Doc) => {
+        answer = "From AI";
+        await run({ id, field: "summary" }, { input });
+        return asked?.suggestion?.reads ?? [];
+      };
+      const told = (reads: Reads) =>
+        toldOf(id, "summary", "It says: the secret", reads);
+      expect((await told(await readsWith({})))[NARROW]).toEqual({
+        current: "Now",
+      });
+      const given = await readsWith({ brief: "the secret" });
+      expect(await told(given)).toEqual({
+        ...NOBODY,
+        [EDITOR]: { current: "Now" },
+      });
+      expect(JSON.stringify(given)).not.toContain("the secret");
+    });
+
+    it("is judged by the same rules whether or not one waits, so an answer's work doesn't tell", async () => {
+      const { item } = await t.nextly.create({
+        collection: COUNTED,
+        data: { title: "Now" },
+        ...trusted,
+      });
+      const entry = { collection: COUNTED, id: String((item as Doc).id) };
+      const askedOf = async (suggestions: AISuggestionAsked[]) => {
+        ruleAsked = 0;
+        const told = await aiSuggestionsShownTo(
+          { user: { id: EDITOR } } as never,
+          entry,
+          suggestions
+        );
+        return { told: told.length, ruleAsked };
+      };
+      const one = await askedOf([
+        { field: "title", proposed: "x", reads: [], madeFor: EDITOR },
+      ]);
+      expect(one.told).toBe(1);
+      expect(one.ruleAsked).toBeGreaterThan(0);
+      expect(await askedOf([])).toEqual({ told: 0, ruleAsked: one.ruleAsked });
     });
 
     it("is told to nobody once a part of its field, or of one it was made from, is under a rule", async () => {

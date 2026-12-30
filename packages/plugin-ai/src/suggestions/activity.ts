@@ -10,6 +10,7 @@ export const SUGGESTION_KINDS = {
   made: "nextlyhq-plugin-ai.suggestion-made",
   accepted: "nextlyhq-plugin-ai.suggestion-accepted",
   dismissed: "nextlyhq-plugin-ai.suggestion-dismissed",
+  replaced: "nextlyhq-plugin-ai.suggestion-replaced",
 } as const;
 
 const FACTS = [
@@ -21,25 +22,38 @@ const FACTS = [
   "suggestionId",
 ];
 
-/** Each kind, with the metadata its rows may carry: names and ids, never what was proposed. */
+/**
+ * Each kind, with the metadata its rows may carry: names and ids, never what
+ * was proposed. A row is told to whoever may read its entry, as core's are.
+ */
 export const SUGGESTION_AUDIT_KINDS: PluginAuditKindDeclaration[] = [
   {
     kind: SUGGESTION_KINDS.made,
     type: "content",
     label: "AI suggestion made",
     metadataKeys: FACTS,
+    heldToEntry: true,
   },
   {
     kind: SUGGESTION_KINDS.accepted,
     type: "content",
     label: "AI suggestion accepted",
     metadataKeys: FACTS,
+    heldToEntry: true,
   },
   {
     kind: SUGGESTION_KINDS.dismissed,
     type: "content",
     label: "AI suggestion dismissed",
     metadataKeys: FACTS,
+    heldToEntry: true,
+  },
+  {
+    kind: SUGGESTION_KINDS.replaced,
+    type: "content",
+    label: "AI suggestion replaced",
+    metadataKeys: FACTS,
+    heldToEntry: true,
   },
 ];
 
@@ -61,7 +75,7 @@ export function madeByWords(
     : `${cut(made.agentName ?? made.agentId)}, using the site's AI`;
 }
 
-/** Writes one line about a suggestion, as the person it was made for or who decided on it. */
+/** Writes one line about a suggestion, as the person it was made for, who decided on it, or whose run replaced it. */
 export async function writeSuggestionLine(
   audit: PluginContext["audit"],
   kind: (typeof SUGGESTION_KINDS)[keyof typeof SUGGESTION_KINDS],
