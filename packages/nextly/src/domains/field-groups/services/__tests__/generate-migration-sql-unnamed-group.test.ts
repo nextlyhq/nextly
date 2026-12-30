@@ -2,9 +2,9 @@
  * The field-group CREATE generator reads its localized names off the fields a row holds, so a
  * translated field inside a group with no name is companion-owned like a top-level one.
  *
- * Classified at the top level alone, the child stayed on the comp_ table as a NOT NULL column
- * with no default, while writes routed its value exclusively to the companion — the table
- * rejected every component insert.
+ * Classified at the top level alone, the child keeps its NOT NULL column with no default on
+ * the comp_ table while writes route its value exclusively to the companion, and the table
+ * rejects every component insert.
  *
  * @module domains/field-groups/services/__tests__/generate-migration-sql-unnamed-group.test
  */

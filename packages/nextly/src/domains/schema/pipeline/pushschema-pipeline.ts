@@ -2825,6 +2825,22 @@ export class PushSchemaPipeline {
    * before the drop ran, and refuse it; each runs alone, and a failure is logged with the statement
    * to run by hand, leaving the apply's own error the one reported.
    */
+  private async restoreLiftedKeys(
+    db: unknown,
+    statements: readonly string[]
+  ): Promise<void> {
+    for (const statement of statements) {
+      try {
+        await this.deps.executor.executeStatements(db, [statement]);
+      } catch (err) {
+        consoleLogger.warn(
+          `[schema] A failed apply could not add back a foreign key it had lifted. If the key is ` +
+            `missing, add it back with: ${statement} (${err instanceof Error ? err.message : String(err)})`
+        );
+      }
+    }
+  }
+
   /**
    * Retires the records of the copies the apply's moves completed (`forgetCopiesMoved`), on the
    * adapter's store. Nothing where the push has no adapter (a bare handle), and a record that
@@ -2849,22 +2865,6 @@ export class PushSchemaPipeline {
       );
     } catch {
       // Left for the next start's reconcile, which forgets a record whose main column is gone.
-    }
-  }
-
-  private async restoreLiftedKeys(
-    db: unknown,
-    statements: readonly string[]
-  ): Promise<void> {
-    for (const statement of statements) {
-      try {
-        await this.deps.executor.executeStatements(db, [statement]);
-      } catch (err) {
-        consoleLogger.warn(
-          `[schema] A failed apply could not add back a foreign key it had lifted. If the key is ` +
-            `missing, add it back with: ${statement} (${err instanceof Error ? err.message : String(err)})`
-        );
-      }
     }
   }
 

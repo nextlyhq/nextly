@@ -91,9 +91,7 @@ export function toColumn(name: string): string {
  *
  * Read from the fields a row holds (`fieldsStoredOnRow`), not the top-level
  * list alone: a field inside a group with no name is stored on the row as the
- * document's own, so it needs its own translation column too. Without one it
- * was kept once on the main row, and a save in a second language overwrote
- * the first language's value.
+ * document's own, so it needs its own translation column too.
  */
 export function localizedFieldRefs(
   given: readonly CompanionFieldLike[]

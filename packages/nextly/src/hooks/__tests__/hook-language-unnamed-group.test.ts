@@ -2,9 +2,9 @@
  * A write of a translated field inside a group with no name moves no shared part, exactly as a
  * write of a top-level translated field moves none.
  *
- * Classified at the top level alone, the group's translated child was read as a shared field, so
- * a save of it ran the shared-part hooks — before-read/before-change over values that live per
- * language.
+ * Classified at the top level alone, the group's translated child counts as a shared field,
+ * and a save of it would run the shared-part hooks — before-read/before-change over values
+ * that live per language.
  *
  * @module hooks/__tests__/hook-language-unnamed-group.test
  */

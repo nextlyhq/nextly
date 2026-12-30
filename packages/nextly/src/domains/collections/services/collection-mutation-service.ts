@@ -16238,8 +16238,7 @@ export class CollectionMutationService extends BaseService {
       collectionName
     )) as { localized?: boolean; fields?: FieldDefinition[] };
     // The fields a row holds: a group with no name's required-and-unique translated child gates
-    // a publish exactly as a top-level one does. Classified at the top level alone, a publish of
-    // a non-default language without the child's value bypassed the rule.
+    // a publish exactly as a top-level one does, in the non-default languages too.
     return fieldsStoredOnRow(collection.fields ?? []).some(
       field =>
         field.required === true &&

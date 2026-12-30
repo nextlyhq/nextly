@@ -64,9 +64,8 @@ export function translatedFieldNames(
   fields: readonly (StructuredField & { name?: string })[],
   localized: boolean
 ): Set<string> {
-  // The fields a row holds: a group with no name's translated child keeps its translations, so
-  // the source text recorded for it is retained. Classified at the top level alone, migrate's
-  // post-cleanup deleted that source text for a field that still translates.
+  // The fields a row holds: a group with no name's translated child keeps its translations,
+  // and migrate's post-cleanup retains the source text recorded for it.
   return new Set(
     fieldsStoredOnRow(fields).flatMap(field =>
       field.name !== undefined &&

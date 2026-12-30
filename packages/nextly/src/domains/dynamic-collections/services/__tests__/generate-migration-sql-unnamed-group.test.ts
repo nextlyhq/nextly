@@ -2,8 +2,8 @@
  * The collection CREATE generator reads its localized names off the fields a row holds, so a
  * translated field inside a group with no name is companion-owned like a top-level one.
  *
- * Classified at the top level alone, the child stayed on the main table as a NOT NULL column
- * with no default, while every write routed its value to the companion — the table rejected
+ * Classified at the top level alone, the child keeps its NOT NULL column with no default on
+ * the main table while every write routes its value to the companion, and the table rejects
  * every insert.
  *
  * @module domains/dynamic-collections/services/__tests__/generate-migration-sql-unnamed-group.test
