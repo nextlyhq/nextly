@@ -7,10 +7,12 @@
  * @experimental
  */
 import { randomUUID } from "node:crypto";
-import { mkdir, rename, rm, stat, writeFile } from "node:fs/promises";
+import { mkdir, rm, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 
 import { nextlySettingsFolder } from "@nextlyhq/telemetry/settings-folder";
+
+import { replaceFile } from "../utils/replace-file";
 
 import { PRESET_VERSION } from "./preset";
 import { answerApplies } from "./resolve";
@@ -116,7 +118,7 @@ export async function savePreset(
     await writeFile(temporary, `${JSON.stringify(preset, null, 2)}\n`, {
       flag: "wx",
     });
-    await rename(temporary, file);
+    await replaceFile(temporary, file);
   } catch (error) {
     await rm(temporary, { force: true });
     throw error;

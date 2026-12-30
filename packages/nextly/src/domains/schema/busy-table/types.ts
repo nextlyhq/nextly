@@ -91,4 +91,6 @@ export interface BusyTableStop {
    * its UP, so the report's next step follows it. Absent, the change ran UP.
    */
   readonly direction?: "up" | "down";
+  /** What to do next where part of it stayed, for a change that is no migration file. */
+  readonly resume?: string;
 }

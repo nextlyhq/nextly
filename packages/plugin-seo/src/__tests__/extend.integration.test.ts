@@ -156,22 +156,17 @@ describe("seoPlugin extend (integration)", () => {
   it("does not add seo when the plugin is absent (proves the plugin adds it)", async () => {
     current = await createTestNextly({ collections: [pages()] });
 
-    // Without the plugin the collection has no `seo` column, so the same write
-    // that succeeds above is rejected here — proof the plugin is what adds it.
-    //
-    // What rejects it is the database refusing an unknown column, so the text
-    // naming `seo` is the driver's own. That text is withheld from the caller
-    // and reported to the operator instead, which is where this reads it from:
-    // asserting it on the public message would be asserting that raw driver
-    // output reaches a caller.
+    // Without the plugin the collection declares no `seo`, so the same write
+    // that succeeds above is refused here, naming it to the caller: proof the
+    // plugin is what adds it.
     await expect(
       current.nextly.create({
         collection: "pages",
         data: { slug: "home", title: "Home", seo: { metaTitle: "ignored" } },
       })
     ).rejects.toMatchObject({
-      code: "INTERNAL_ERROR",
-      logContext: { legacyMessage: expect.stringMatching(/seo/i) },
+      code: "VALIDATION_ERROR",
+      publicData: { errors: [{ path: "seo", code: "UNKNOWN_FIELD" }] },
     });
   });
 });

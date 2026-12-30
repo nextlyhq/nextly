@@ -16,6 +16,8 @@
 import type { RichTextNode, RichTextValue } from "@nextlyhq/blocks-engine";
 import type {
   AlignType,
+  Blockquote,
+  Code,
   Definition,
   Html,
   Image,
@@ -157,6 +159,13 @@ const PLACEHOLDER_START = /^<nextly-block\b/i;
 /** Where inline content stands. */
 type Line = "block" | "cell";
 
+/** A format's tag that is open, and the format it gives. */
+interface OpenFormat {
+  readonly name: string;
+  readonly bit: number;
+  readonly node: Html;
+}
+
 /** Inline nodes as stored ones, with the formats around them. */
 function readInline(
   nodes: readonly PhrasingContent[],
@@ -165,25 +174,39 @@ function readInline(
   line: Line = "block"
 ): RichTextNode[] {
   const out: RichTextNode[] = [];
-  const open: { name: string; bit: number; node: Html }[] = [];
+  const open: OpenFormat[] = [];
   for (let i = 0; i < nodes.length; i++) {
     const node = nodes[i];
     if (node === undefined) continue;
-    const bits = open.reduce((all, { bit }) => all | bit, format);
-    if (node.type === "html") {
-      const tag = /^<(\/?)([a-z]+)>$/.exec(node.value);
-      const bit = FORMAT_TAGS.get(tag?.[2] ?? "");
-      if (tag && bit !== undefined) {
-        if (!tag[1]) open.push({ name: tag[2] ?? "", bit, node });
-        else if (open.at(-1)?.name === tag[2]) open.pop();
-        else refuse(reading, node, "tag", `${node.value} closes nothing here.`);
-      } else if (node.value === "<figcaption>") {
-        i = readCaption(nodes, i, out, reading);
-      } else out.push(...readTag(node, reading, line));
-      continue;
+    if (node.type !== "html") {
+      const bits = open.reduce((all, { bit }) => all | bit, format);
+      append(out, readPhrasing(node, reading, bits, line), reading);
+    } else if (node.value === "<figcaption>") {
+      i = readCaption(node, { nodes, start: i + 1 }, out, reading);
+    } else if (!readFormatTag(node, open, reading)) {
+      out.push(...readTag(node, reading, line));
     }
-    append(out, readPhrasing(node, reading, bits, line), reading);
   }
+  refuseUnclosed(open, reading);
+  return out;
+}
+
+/** Opens or closes the format a tag stands for, or answers that it stands for none. */
+function readFormatTag(
+  node: Html,
+  open: OpenFormat[],
+  reading: Reading
+): boolean {
+  const [, slash, name = ""] = /^<(\/?)([a-z]+)>$/.exec(node.value) ?? [];
+  const bit = FORMAT_TAGS.get(name);
+  if (bit === undefined) return false;
+  if (!slash) open.push({ name, bit, node });
+  else if (open.at(-1)?.name === name) open.pop();
+  else refuse(reading, node, "tag", `${node.value} closes nothing here.`);
+  return true;
+}
+
+function refuseUnclosed(open: readonly OpenFormat[], reading: Reading): void {
   for (const { name, node } of open) {
     refuse(
       reading,
@@ -192,7 +215,6 @@ function readInline(
       `<${name}> has no </${name}> in the same piece of text. Close it before a line, a cell or another format ends.`
     );
   }
-  return out;
 }
 
 /** Adds nodes, joining a text to the one before it in the same format. */
@@ -203,13 +225,7 @@ function append(
 ): void {
   for (const node of nodes) {
     const last = out.at(-1);
-    if (
-      node.type === "text" &&
-      last?.type === "text" &&
-      last.format === node.format &&
-      !kept.has(node) &&
-      !kept.has(last)
-    ) {
+    if (last && isOneText(last, node) && !kept.has(node) && !kept.has(last)) {
       out[out.length - 1] = {
         ...last,
         text: (last.text ?? "") + (node.text ?? ""),
@@ -217,6 +233,17 @@ function append(
     } else out.push(node);
   }
 }
+
+/** Whether two nodes that follow each other are texts in the same format. */
+const isOneText = (last: RichTextNode, node: RichTextNode): boolean =>
+  node.type === "text" && last.type === "text" && last.format === node.format;
+
+/** The format each kind of marked text gives. */
+const MARKED = {
+  strong: TEXT_FORMAT.BOLD,
+  emphasis: TEXT_FORMAT.ITALIC,
+  delete: TEXT_FORMAT.STRIKETHROUGH,
+} as const;
 
 function readPhrasing(
   node: Exclude<PhrasingContent, Html>,
@@ -231,28 +258,29 @@ function readPhrasing(
     case "inlineCode":
       return textNodes(node.value, format | TEXT_FORMAT.CODE);
     case "strong":
-      return readInline(
-        node.children,
-        reading,
-        format | TEXT_FORMAT.BOLD,
-        line
-      );
     case "emphasis":
-      return readInline(
-        node.children,
-        reading,
-        format | TEXT_FORMAT.ITALIC,
-        line
-      );
     case "delete":
       return readInline(
         node.children,
         reading,
-        format | TEXT_FORMAT.STRIKETHROUGH,
+        format | MARKED[node.type],
         line
       );
     case "break":
       return [lineBreakNode()];
+    default:
+      return readAddressed(node, reading, format, line);
+  }
+}
+
+/** A link or an image, its address beside it or on a line of its own. */
+function readAddressed(
+  node: PhrasingContent,
+  reading: Reading,
+  format: number,
+  line: Line
+): RichTextNode[] {
+  switch (node.type) {
     case "link":
       return readLink(node, node.url, node.title, reading, format, line);
     case "image":
@@ -353,19 +381,19 @@ function readReference(
     : readLink(node, url, title, reading, format, line);
 }
 
-/**
- * Gives the image that `out` ends with the caption that starts at `start`,
- * and answers where the caption ends.
- */
-function readCaption(
-  nodes: readonly PhrasingContent[],
-  start: number,
-  out: RichTextNode[],
-  reading: Reading
-): number {
-  const tag = nodes[start];
-  const image = out.at(-1);
-  let end = start + 1;
+/** The inline nodes a caption is read from, and where it starts among them. */
+interface CaptionPlace {
+  readonly nodes: readonly PhrasingContent[];
+  readonly start: number;
+}
+
+/** The plain text at a place, the index it ends before, and whether a closing tag stands there. */
+function captionAt({ nodes, start }: CaptionPlace): {
+  caption: string;
+  end: number;
+  isClosed: boolean;
+} {
+  let end = start;
   let caption = "";
   let next = nodes[end];
   while (next?.type === "text") {
@@ -374,21 +402,36 @@ function readCaption(
     next = nodes[end];
   }
   const isClosed = next?.type === "html" && next.value === "</figcaption>";
-  if (tag && image?.type === "image" && reading.kept.has(image)) {
+  return { caption, end, isClosed };
+}
+
+/**
+ * Gives the image that `out` ends with the caption that `tag` opens, and
+ * answers the index of the last node it took.
+ */
+function readCaption(
+  tag: Html,
+  place: CaptionPlace,
+  out: RichTextNode[],
+  reading: Reading
+): number {
+  const { caption, end, isClosed } = captionAt(place);
+  const image = out.at(-1);
+  if (image?.type === "image" && reading.kept.has(image)) {
     refuse(
       reading,
       tag,
       "placeholder",
       "The image before this <figcaption> is kept as it is, and its caption can't be changed here. Take the <figcaption> out."
     );
-  } else if (tag && (!isClosed || image?.type !== "image" || image.caption)) {
+  } else if (!isClosed || image?.type !== "image" || image.caption) {
     refuse(
       reading,
       tag,
       "tag",
       "A <figcaption> goes straight after its image, holds plain text, and ends with </figcaption>."
     );
-  } else if (image) out[out.length - 1] = { ...image, caption };
+  } else out[out.length - 1] = { ...image, caption };
   return isClosed ? end : end - 1;
 }
 
@@ -574,36 +617,12 @@ function readBlock(
       return headingNode(source.depth, readInline(source.children, reading));
     case "thematicBreak":
       return ruleNode();
-    case "blockquote": {
-      const contents = readContents(source.children, reading, inside);
-      const [only, ...others] = contents;
-      if (!only) return quoteNode([]);
-      if (only.kind === "line" && others.length === 0) {
-        return quoteNode(only.nodes);
-      }
-      refuseTooDeep(source, reading, inside);
-      return blockQuoteNode(contents.map(toBlock));
-    }
+    case "blockquote":
+      return readQuote(source, reading, inside);
     case "list":
       return readList(source, reading, inside);
     case "code":
-      if (source.meta) {
-        refuse(
-          reading,
-          source,
-          "unsupported",
-          `A code block keeps its language and nothing after it. Take out "${quoted(source.meta)}".`
-        );
-      }
-      return codeNode(
-        source.value
-          .split("\n")
-          .flatMap((line, i) => [
-            ...(i > 0 ? [lineBreakNode()] : []),
-            ...textNodes(line, 0, "code-highlight"),
-          ]),
-        source.lang ?? undefined
-      );
+      return readCode(source, reading);
     case "table":
       return readTable(source, reading);
     case "definition":
@@ -617,6 +636,42 @@ function readBlock(
       );
       return undefined;
   }
+}
+
+/** A quote: one line of text by itself, or the blocks it holds. */
+function readQuote(
+  source: Blockquote,
+  reading: Reading,
+  inside: Position
+): RichTextNode {
+  const contents = readContents(source.children, reading, inside);
+  const [only, ...others] = contents;
+  if (!only) return quoteNode([]);
+  if (only.kind === "line" && others.length === 0) {
+    return quoteNode(only.nodes);
+  }
+  refuseTooDeep(source, reading, inside);
+  return blockQuoteNode(contents.map(toBlock));
+}
+
+function readCode(source: Code, reading: Reading): RichTextNode {
+  if (source.meta) {
+    refuse(
+      reading,
+      source,
+      "unsupported",
+      `A code block keeps its language and nothing after it. Take out "${quoted(source.meta)}".`
+    );
+  }
+  return codeNode(
+    source.value
+      .split("\n")
+      .flatMap((line, i) => [
+        ...(i > 0 ? [lineBreakNode()] : []),
+        ...textNodes(line, 0, "code-highlight"),
+      ]),
+    source.lang ?? undefined
+  );
 }
 
 // ============================================================
@@ -654,8 +709,7 @@ function readList(
     ...boxOf(item, reading),
   }));
   const isCheck = items.some(({ checked }) => checked !== undefined);
-  const listType = source.ordered ? "number" : isCheck ? "check" : "bullet";
-  const start = source.ordered ? (source.start ?? 1) : 1;
+  const { listType, start } = startOf(source, isCheck);
   const out: RichTextNode[] = [];
   let value = start;
   const add = (children: RichTextNode[], checked: boolean): void => {
@@ -663,26 +717,48 @@ function readList(
     out.push(listItemNode(children, { value, indent: position.lists, ...box }));
   };
   for (const { item, checked, children } of items) {
-    const contents = readContents(children, reading, {
-      ...position,
-      lists: position.lists + 1,
-    });
-    refuseJoinedLines(contents, reading);
-    // The editor keeps a nested list in an item of its own, after the item it
-    // belongs under.
-    let own = contents.length;
-    while (own > 0 && isList(contents[own - 1])) own -= 1;
-    const nested = contents.slice(own).map(toBlock);
+    const { own, nested } = readItem(children, reading, position);
     const isOnlyNested =
-      own === 0 && nested.length > 0 && checked === undefined;
+      own.length === 0 && nested.length > 0 && checked === undefined;
     refuseBox(item, { checked, isCheck, isOnlyNested }, source, reading);
     if (!isOnlyNested || out.length > 0) {
-      add(contents.slice(0, own).flatMap(itemNodes), checked === true);
+      add(own.flatMap(itemNodes), checked === true);
       value += 1;
     }
     for (const list of nested) add([list], false);
   }
   return listNode(listType, start, out);
+}
+
+/** What kind of list it is, and the number its first item has. */
+function startOf(
+  { ordered, start }: List,
+  isCheck: boolean
+): { listType: "number" | "check" | "bullet"; start: number } {
+  if (ordered) return { listType: "number", start: start ?? 1 };
+  return { listType: isCheck ? "check" : "bullet", start: 1 };
+}
+
+/**
+ * What an item holds itself, and the lists that end it: the editor keeps a
+ * nested list in an item of its own, after the item it belongs under.
+ */
+function readItem(
+  children: ListItem["children"],
+  reading: Reading,
+  position: Position
+): { own: readonly Content[]; nested: readonly RichTextNode[] } {
+  const contents = readContents(children, reading, {
+    ...position,
+    lists: position.lists + 1,
+  });
+  refuseJoinedLines(contents, reading);
+  let own = contents.length;
+  while (own > 0 && isList(contents[own - 1])) own -= 1;
+  return {
+    own: contents.slice(0, own),
+    nested: contents.slice(own).map(toBlock),
+  };
 }
 
 const isList = (content: Content | undefined): boolean =>
@@ -779,10 +855,7 @@ function readTable(source: Table, reading: Reading): RichTextNode | undefined {
   );
 }
 
-/**
- * A cell's paragraphs, which stand apart by two line breaks. Breaks with
- * nothing before or after them are only breaks.
- */
+/** A cell's paragraphs, each aligned as its column is. */
 function readCell(
   row: TableRow,
   column: number,
@@ -795,22 +868,35 @@ function readCell(
     0,
     "cell"
   );
-  const paragraphs: RichTextNode[][] = [[]];
+  return paragraphsOf(nodes).map(children =>
+    paragraphNode(children, align ?? "")
+  );
+}
+
+/**
+ * The paragraphs of a cell's content, which stand apart by two line breaks.
+ * Breaks with nothing before or after them are only breaks.
+ */
+function paragraphsOf(nodes: readonly RichTextNode[]): RichTextNode[][] {
+  const before: RichTextNode[][] = [];
+  let paragraph: RichTextNode[] = [];
   for (let i = 0; i < nodes.length; i++) {
     const node = nodes[i];
     if (node === undefined) continue;
-    const parts =
-      node.type === "linebreak" &&
-      nodes[i + 1]?.type === "linebreak" &&
-      i + 2 < nodes.length &&
-      paragraphs.at(-1)?.length !== 0;
-    if (parts) {
-      paragraphs.push([]);
+    if (paragraph.length > 0 && partsAt(nodes, i)) {
+      before.push(paragraph);
+      paragraph = [];
       i += 1;
-    } else paragraphs.at(-1)?.push(node);
+    } else paragraph.push(node);
   }
-  return paragraphs.map(children => paragraphNode(children, align ?? ""));
+  return [...before, paragraph];
 }
+
+/** Whether two line breaks stand at `i`, with something after them. */
+const partsAt = (nodes: readonly RichTextNode[], i: number): boolean =>
+  i + 2 < nodes.length &&
+  nodes[i]?.type === "linebreak" &&
+  nodes[i + 1]?.type === "linebreak";
 
 // ============================================================
 // Public API
@@ -831,6 +917,11 @@ export type MarkdownReading =
   | {
       readonly ok: true;
       readonly value: RichTextValue;
+      /** Where each of the document's children stands in the text. */
+      readonly places: readonly {
+        readonly start: number;
+        readonly end: number;
+      }[];
       /** The placeholders the text leaves out, whose blocks it would remove. */
       readonly missing: readonly StoredPlaceholder[];
     }
@@ -908,9 +999,7 @@ export async function readRichTextMarkdown(
     definitions,
     usedDefinitions: new Set(),
   };
-  const blocks = readContents(children, reading, { depth: 0, lists: 0 }).map(
-    toBlock
-  );
+  const contents = readContents(children, reading, { depth: 0, lists: 0 });
   refuseUnused(reading, repeated);
   if (reading.problems.length > 0) {
     const { problems } = reading;
@@ -925,9 +1014,13 @@ export async function readRichTextMarkdown(
         direction: null,
         format: "",
         indent: 0,
-        children: blocks,
+        children: contents.map(toBlock),
       },
     },
+    places: contents.map(({ source: { position } }) => ({
+      start: position?.start.offset ?? 0,
+      end: position?.end.offset ?? 0,
+    })),
     missing: stored.filter(block => !reading.placed.has(block.number)),
   };
 }

@@ -188,6 +188,7 @@ describe("a plugin the app lists", () => {
     const service = () => ({});
     const limit = { max: 1, windowSeconds: 60 } as never;
     const kind = { kind: "door.opened", metadata: [] } as never;
+    const apps = { name: "apps" } as never;
     const hook = () => {};
     const [plugin] = declaredPluginsWithParts(
       [
@@ -198,6 +199,7 @@ describe("a plugin the app lists", () => {
               schedules: [schedule],
               services: { desk: service },
               limits: { opens: limit },
+              connections: [apps],
               audit: { kinds: [kind] },
               auth: { hooks: { beforeLogin: hook } },
             },
@@ -212,6 +214,7 @@ describe("a plugin the app lists", () => {
       schedules: [schedule],
       services: { desk: service },
       limits: { knocks: limit, opens: limit },
+      connections: [apps],
       audit: { kinds: [kind] },
       auth: { hooks: { beforeLogin: hook } },
     });
@@ -573,6 +576,11 @@ describe("what may not stand in a part", () => {
       "capabilities.net",
     ],
     [
+      "lists its connections as no list",
+      part({ contributes: { connections: {} as never } }),
+      "contributes.connections` must be a list",
+    ],
+    [
       "takes another through a hook",
       part({
         contributes: { auth: { hooks: { determineUser: () => null } } },
@@ -711,6 +719,7 @@ describe("every reader of a plugin's definition", () => {
             readFileSync(path.join(root, file), "utf8")
           )
       )
+      .map(file => file.split(path.sep).join("/"))
       .sort();
     // `resolve.ts` hands `resolvePlugins` a settled list in both its callers;
     // the copies in `plugin-consent.ts` are those a settled list is handed to

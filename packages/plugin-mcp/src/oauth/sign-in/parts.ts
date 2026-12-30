@@ -19,6 +19,7 @@ import type {
   PluginRouteContext,
 } from "@nextlyhq/plugin-sdk";
 
+import { CONSENT_PAGE_ADDRESS } from "../../admin/contract";
 import { connectionRecorder } from "../../connections/recorder";
 import type { ClientDocumentFetcher } from "../document-fetch";
 
@@ -59,6 +60,8 @@ export const ENDED_BECAUSE = [
   "blocked",
   /** The person had more to the app than one may, and it was the longest unused. */
   "replaced",
+  /** Its person, or somebody who manages AI access, revoked it. */
+  "revoked",
   /** A code or refresh token of it came back a second time. */
   "token-reused",
   /**
@@ -104,7 +107,7 @@ export interface ConnectionRecorder {
    * What is marked first stands. Answers whether this call did it.
    */
   ended(
-    ctx: PluginRouteContext,
+    ctx: PluginContext,
     connectionId: string,
     because: EndedBecause
   ): Promise<boolean>;
@@ -192,6 +195,7 @@ const PART_NAMES: Readonly<Record<keyof SignInParts, true>> = {
 /** The parts this version of the plugin brings. */
 export const SHIPPED_SIGN_IN_PARTS: Partial<SignInParts> = {
   recorder: connectionRecorder,
+  consentPage: CONSENT_PAGE_ADDRESS,
 };
 
 /** `parts` when every one is there, or null: sign-in is then not served. */

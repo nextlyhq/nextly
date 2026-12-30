@@ -30,8 +30,9 @@
  * @module domains/auth/services/token-account-binding
  */
 import type { SupportedDialect } from "@nextlyhq/adapter-drizzle/types";
-import { and, eq, inArray, isNull, ne, or, type SQL } from "drizzle-orm";
+import { and, count, eq, inArray, isNull, ne, or, type SQL } from "drizzle-orm";
 
+import { isSameAccountEmail } from "../../../auth/credentials/account-email";
 import { toDbError } from "../../../database/errors";
 import { getDialectTables } from "../../../database/index";
 import { affectedRowCount } from "../../../shared/lib/affected-row-count";
@@ -141,6 +142,9 @@ function toAccount(row: Record<string, unknown>): BindingAccount {
  * holding it commits, so an account that has just moved to another address or
  * been deleted is not returned. SQLite runs one write transaction at a time,
  * so the read is already ordered against every other write.
+ *
+ * An account holds `email` where the two are one address
+ * ({@link isSameAccountEmail}), for a link asked for and for one redeemed.
  */
 export async function lockAccount(
   tx: TokenBindingDb,
@@ -164,7 +168,10 @@ export async function lockAccount(
     .where(and(...conditions))
     .limit(1);
   const [row] = dialect === "sqlite" ? await query : await query.for("update");
-  return row ? toAccount(row) : undefined;
+  const account = row ? toAccount(row) : undefined;
+  return account && isSameAccountEmail(account.email, where.email)
+    ? account
+    : undefined;
 }
 
 /**
@@ -290,6 +297,33 @@ export interface BindIssuedTokensResult {
   removed: number;
 }
 
+/** How many tokens `bindIssuedTokens` would bind or remove. */
+export async function countUnboundTokens(
+  db: unknown,
+  dialect: SupportedDialect
+): Promise<number> {
+  const tables = getDialectTables(dialect);
+  let unbound = 0;
+  for (const kind of ["password-reset", "email-verification"] as const) {
+    const table = tokenTable(tables, kind);
+    const [found] = await (db as CountCapable)
+      .select({ rows: count() })
+      .from(table)
+      .where(isNull(table.userId));
+    unbound += Number(found?.rows ?? 0);
+  }
+  return unbound;
+}
+
+/** The slice of a Drizzle handle the count uses. */
+interface CountCapable {
+  select(fields: unknown): {
+    from(table: unknown): {
+      where(condition: unknown): Promise<Array<{ rows: unknown }>>;
+    };
+  };
+}
+
 /** How many tokens one removal names, well inside every driver's limit. */
 const LOOKUP_BATCH = 500;
 
@@ -304,10 +338,13 @@ const LOOKUP_BATCH = 500;
  * current code issued is never touched. Each write is conditional on the token
  * still having no account, so a run racing another changes each token once.
  *
- * Statements run one at a time rather than in one transaction, as the
- * reconcile's other data steps do. An account deleted between the read and
- * the bind fails that bind on its foreign key, and its tokens are removed
- * instead.
+ * An account deleted between the read and the bind takes its tokens with it:
+ * they are removed. Each account's row is read again and held before its
+ * tokens are bound, so in a transaction (a development start runs this in one)
+ * no deletion comes between and the bind cannot fail for it: on PostgreSQL a
+ * failed statement would end the whole transaction. Where each statement is on
+ * its own (`nextly migrate`), one still can, and fails the bind on its foreign
+ * key, which is read as the same.
  */
 export async function bindIssuedTokens(
   db: unknown,
@@ -354,6 +391,10 @@ export async function bindIssuedTokens(
     );
 
     for (const [userId, ids] of bindTo) {
+      if (!(await holdsAccount(tx, tables, dialect, userId))) {
+        remove.push(...ids);
+        continue;
+      }
       try {
         result.bound += affectedRowCount(
           await tx
@@ -390,7 +431,27 @@ export async function bindIssuedTokens(
 }
 
 /**
- * The account holding each of `identifiers`, found as a redemption finds it:
+ * Whether the account `userId` is still there, holding its row until the
+ * transaction `tx` belongs to ends, as `lockAccount` does for an address.
+ */
+async function holdsAccount(
+  tx: TokenBindingDb,
+  tables: Pick<Tables, "users">,
+  dialect: SupportedDialect,
+  userId: string
+): Promise<boolean> {
+  const { users } = tables;
+  const query = tx
+    .select({ id: users.id })
+    .from(users)
+    .where(eq(users.id, userId))
+    .limit(1);
+  const rows = dialect === "sqlite" ? await query : await query.for("update");
+  return rows.length > 0;
+}
+
+/**
+ * The account holding each of `identifiers`, found as a redemption looks it up:
  * `email = ?`, under the database's own comparison of the column. On MySQL
  * that is the column's collation, case-insensitive by default and exact
  * under `utf8mb4_bin`; on PostgreSQL and SQLite it is exact. Addresses are

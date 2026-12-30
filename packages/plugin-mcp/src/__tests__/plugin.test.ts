@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 
 import { iconsTheAdminCannotDraw } from "@nextlyhq/plugin-sdk/testing/admin";
 
+import { CONSENT_PAGE } from "../admin/contract";
 import { BLOCKS_AUDIT, blockedAppsRoutes } from "../blocks/routes";
 import { APPS_AUDIT, appsByHandRoutes } from "../oauth/apps-by-hand";
 import { FORGET_SCHEDULE, forgetJob } from "../oauth/document-rows";
@@ -145,10 +146,30 @@ describe("the plugin is published and inert", () => {
     expect(on.init).toBeTypeOf("function");
     expect(on.schemaVersion).toBe(mcpSchemaPlugin.schemaVersion);
     expect(on.contributes?.schema).toBe(mcpSchema);
+    // The page a person allows an app on, which only an app's request opens.
+    expect(on.contributes?.admin).toEqual({
+      pages: [
+        {
+          ...CONSENT_PAGE,
+          section: "none",
+          frame: "solo",
+          forbidsFraming: true,
+        },
+      ],
+      clientConfig: { endpoint: "/mcp" },
+    });
     expect(on.contributes?.jobs?.map(job => job.slug)).toEqual([
       forgetJob(() => null).slug,
     ]);
     expect(on.contributes?.schedules).toEqual([FORGET_SCHEDULE]);
+    expect(on.contributes?.connections).toMatchObject([
+      {
+        name: "ai-apps",
+        title: "Connected by web address",
+        about: expect.stringContaining("MCP plugin"),
+        kinds: { app: { one: "AI app", many: "AI apps" } },
+      },
+    ]);
     expect(on.contributes?.limits).toEqual({
       ...CLIENT_DOCUMENT_LIMIT_RULES,
       ...TOKEN_LIMIT_RULES,

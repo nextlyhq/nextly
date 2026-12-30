@@ -36,6 +36,7 @@ import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import type { EditorState } from "../../store/editor-state";
 import { applyOps, type BuilderOp } from "../../ops";
 import { NoticeSinkProvider } from "../../shell/builder-notices";
+import { blockStyleTiles } from "./applied-style.fixture";
 import { FocalFrame } from "./focal-frame";
 import { InspectorPanel } from "../inspector-panel";
 import {
@@ -814,7 +815,7 @@ describe("the shared style target", () => {
       blockType: "acme/box",
       styles: { base: { [BASE_BREAKPOINT]: { opacity: 0.5 } } } as NodeStyles,
     };
-    const looks = () => screen.getByRole("radiogroup", { name: "Block style" });
+    const looks = blockStyleTiles;
 
     it("offers the block's own look and its type's looks, its own chosen", () => {
       mountTarget({ library: [card, outline] });
