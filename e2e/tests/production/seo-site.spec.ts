@@ -29,7 +29,8 @@ import {
  *   plugin's sitemap and `llms.txt`.
  * - An address made Gone answers 410 with the site's own page where
  *   `gonePage` names one, and with the plugin's plain page where none does.
- * - A page of a route with a variable part, drawn again after a save, answers.
+ * - A page of a route that waits for its address without saying so answers after
+ *   a save, with the new text only, on every instance.
  * - An address no route matches, answered by Next.js's `global-not-found`
  *   page, is logged as the plugin's guide shows.
  * - The verification codes saved in the SEO settings are meta tags in the home
@@ -43,6 +44,7 @@ import {
 // install's (`PORT + 1` on the default slot) and of the other specs' servers
 // (`PORT + 6` and `PORT + 7`).
 const SITE_PORT = PORT + 4;
+const OTHER_PORT = PORT + 8;
 
 /** The codes saved for each service, and one other service's tag. */
 const VERIFICATION = {
@@ -71,6 +73,8 @@ const OWN_RULE = "Disallow: /seo-site-search";
 const run = Date.now().toString(36);
 
 let site: SeoSite | undefined;
+/** When the site first answered: what a page read before this, the build read. */
+let startedAt = 0;
 let admin: APIRequestContext | undefined;
 
 /** The site, once `beforeAll` has started it. */
@@ -147,6 +151,32 @@ async function makeGone(from: string): Promise<void> {
   expect(response.status(), await response.text()).toBeLessThan(300);
 }
 
+/** Renames a post through the admin's route, as a person does; answers its new title. */
+async function renamePost(slug: string, to: string): Promise<string> {
+  if (admin === undefined) throw new Error("not signed in");
+  const entries = "/admin/api/collections/posts/entries";
+  const list = (await (await admin.get(entries)).json()) as {
+    items: Array<{ id: string; slug: string }>;
+  };
+  const post = list.items.find(item => item.slug === slug);
+  const response = await admin.patch(`${entries}/${post?.id ?? ""}`, {
+    headers: await changeHeaders(),
+    data: { title: to, _overwrite: true },
+  });
+  expect(response.status(), await response.text()).toBe(200);
+  return to;
+}
+
+/** Writes a post through the admin's route, so a page no build knew of has its first visit. */
+async function writePost(slug: string): Promise<void> {
+  if (admin === undefined) throw new Error("not signed in");
+  const response = await admin.post("/admin/api/collections/posts/entries", {
+    headers: await changeHeaders(),
+    data: { title: slug, slug },
+  });
+  expect(response.status(), await response.text()).toBeLessThan(300);
+}
+
 test.beforeAll(async () => {
   // A production build of the fixture, with its database readied first.
   test.setTimeout(12 * 60 * 1000);
@@ -156,6 +186,8 @@ test.beforeAll(async () => {
     verificationCodes: VERIFICATION,
     robotsRules: { text: `User-agent: *\n${OWN_RULE}\n` },
   });
+
+  startedAt = Date.now();
 
   // The admin's routes, signed in as the account the setup made.
   admin = await playwrightRequest.newContext({ baseURL: site.url });
@@ -218,26 +250,142 @@ test.describe("the SEO plugin on a production build of a site", () => {
     expect(answer.body).toContain("This page was retired on purpose");
   });
 
-  test("a page of a route with a variable part is drawn again after a save, and answers", async ({
-    request,
-  }) => {
-    // Kept from the build: the first answer below is that copy.
-    const kept = await visit(request, "/topics/guides");
-    expect(kept.status).toBe(200);
-    expect(kept.headers["x-nextjs-cache"]).toBe("HIT");
-    await makeGone(`/seo-site-retired-again-${run}`);
-    // The save expired it, so it is drawn again: twice, since a page that
-    // cannot be drawn answers the same error every time.
-    for (const visited of ["first", "second"]) {
-      const page = await visit(request, "/topics/guides");
-      expect(page.status, visited).toBe(200);
-      expect(page.body, visited).toContain("Writing a good title");
-      if (visited === "first") {
-        expect(page.headers["x-nextjs-cache"]).not.toBe("HIT");
+  test.describe("a route that waits for its address without saying so", () => {
+    /** The second instance, once a test has started it. */
+    let other: Awaited<ReturnType<SeoSite["another"]>> | undefined;
+    /** A page's text, with the markers React puts between its parts left out. */
+    const textOf = (body: string) => body.replace(/<!--.*?-->/g, "");
+
+    test("answers after a save, with the new text only, listed by the build or not", async ({
+      request,
+    }) => {
+      const before = await visit(request, "/notes/first-post");
+      expect(before.status).toBe(200);
+      expect(textOf(before.body)).toContain("<h1>first post</h1>");
+      expect(textOf(before.body)).toContain(
+        "Contents: first post, second post"
+      );
+
+      const title = await renamePost("first-post", `Renamed ${run}`);
+      // `second-post` is opened here for the first time, so all its page has
+      // is the shell, which held the titles as they were at the build.
+      for (const [path, heading] of [
+        ["/notes/first-post", title],
+        ["/notes/second-post", "second post"],
+      ] as const) {
+        for (const visited of ["first", "second"]) {
+          const page = await visit(request, path);
+          const text = textOf(page.body);
+          expect(page.status, `${path}, ${visited}`).toBe(200);
+          expect(text, `${path}, ${visited}`).toContain(`<h1>${heading}</h1>`);
+          expect(text, `${path}, ${visited}`).toContain(
+            `Contents: ${title}, second post`
+          );
+          expect(text, `${path}, ${visited}`).toContain(
+            `Older: ${title} and second post`
+          );
+          expect(text, `${path}, ${visited}`).not.toContain("first post");
+        }
       }
-    }
-    // Its neighbour, which nobody opened since the save, as well.
-    expect((await visit(request, "/topics/news")).status).toBe(200);
+    });
+
+    test("sends a move within the site the new text as well", async ({
+      request,
+    }) => {
+      const title = await renamePost("first-post", `Moved to ${run}`);
+      // What the browser asks for on a link's click: the page's data, not HTML.
+      // It is answered for the address itself, never from the route's shell.
+      const response = await request.get(`${started().url}/notes/second-post`, {
+        headers: { cookie: "", rsc: "1" },
+      });
+      expect(response.status()).toBe(200);
+      expect(response.headers()["content-type"]).toContain("text/x-component");
+      const data = await response.text();
+      expect(data).toContain(title);
+      expect(data).not.toContain(`Renamed ${run}`);
+    });
+
+    test("answers with the new text on another instance too", async ({
+      request,
+    }) => {
+      const { url: otherUrl } = (other = await started().another(OTHER_PORT));
+      const ask = async (path: string) => {
+        const response = await request.get(`${otherUrl}${path}`, {
+          headers: { cookie: "" },
+        });
+        return {
+          status: response.status(),
+          text: textOf(await response.text()),
+        };
+      };
+      expect((await ask("/notes/first-post")).status).toBe(200);
+      const title = await renamePost("first-post", `Shared ${run}`);
+      const statuses = new Set<number>();
+      await expect
+        .poll(
+          async () => {
+            const page = await ask("/notes/first-post");
+            statuses.add(page.status);
+            return page.text;
+          },
+          // An instance asks what others expired every five seconds.
+          { timeout: 20_000, intervals: [250] }
+        )
+        .toContain(`<h1>${title}</h1>`);
+      const unlisted = await ask("/notes/second-post");
+      expect(unlisted.status).toBe(200);
+      expect(unlisted.text).toContain(`Contents: ${title}, second post`);
+      // Not one of the visits in between was an error.
+      expect([...statuses]).toEqual([200]);
+    });
+
+    test("gives a page first opened after a tag is marked stale the new text", async ({
+      request,
+    }) => {
+      await writePost(`later-${run}`);
+      const marked = await request.post(`${started().url}/api/revalidate`, {
+        data: { word: run },
+      });
+      expect(marked.status()).toBe(200);
+      // Marked stale, the old word may be shown while the new one is read: a
+      // page that is kept says when it has been.
+      await expect
+        .poll(
+          async () => {
+            const page = await visit(request, "/notes/first-post");
+            expect(page.status).toBe(200);
+            return textOf(page.body);
+          },
+          { timeout: 20_000, intervals: [250] }
+        )
+        .toContain(`Word: ${run}`);
+      // The shell held the word as it was at the build.
+      const first = await visit(request, `/notes/later-${run}`);
+      expect(first.status).toBe(200);
+      expect(textOf(first.body)).toContain(`Word: ${run}`);
+      expect(textOf(first.body)).not.toContain("Word: unset");
+    });
+
+    test("gives a page first opened no read past its own time", async ({
+      request,
+    }) => {
+      // The shell holds the read as the build made it, good for a second.
+      const page = await visit(request, "/moments/first-opened");
+      expect(page.status).toBe(200);
+      const readAt = /Read at: (\d+)/.exec(textOf(page.body))?.[1];
+      expect(Number(readAt)).toBeGreaterThan(startedAt);
+    });
+
+    test("was never asked to be drawn as a shell", () => {
+      // Next.js names the route when it refuses to draw its empty shell.
+      const logs = [started().serverLog()];
+      if (other !== undefined) logs.push(other.log());
+      for (const log of logs) {
+        // Something was logged, so a log that could not be read is no pass.
+        expect(log).toContain("Next.js");
+        expect(log).not.toContain('Route "/notes/[slug]"');
+      }
+    });
   });
 
   test("an address no route matches is logged from the global-not-found page", async ({

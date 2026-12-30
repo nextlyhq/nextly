@@ -11,9 +11,6 @@ import { TOPICS } from "../../../lib/topics";
 export const generateStaticParams = seoStaticParams("/topics/[topic]", () =>
   Object.keys(TOPICS).map(topic => ({ topic }))
 );
-// The page waits for its address, so the route says it may. Without this a
-// page that a save made due to be drawn again answers 500.
-export const instant = false;
 
 type Props = { params: Promise<{ topic: string }> };
 
