@@ -7,12 +7,14 @@
  *   tools count as nothing, so finding out what a server offers never uses up
  *   what may be asked of it. Each call of a request that holds several counts.
  * - **Every request** counts as well, once and whatever becomes of it, for a
- *   person signed in without a key: core takes nothing from their REST budget
+ *   person signed in without a key and for an AI app: core takes nothing from
+ *   their REST budget
  *   here, and connecting, listing and refused calls would otherwise be without
  *   end. High enough that no agent at work meets it. An API key's own limit
  *   counts each of its requests already.
  * - **Who is counted** is whoever core authenticated: an API key by its own id,
- *   anyone else by the person. Never anything the client says of itself, such
+ *   an AI app by its connection, which stays the same as its tokens are
+ *   renewed, and anyone else by the person. Never anything the client says of itself, such
  *   as its name, or the address it calls from, since it could change either and
  *   begin again.
  * - **Where** is the site's selected limit store, through `ctx.limits`, so
@@ -67,7 +69,7 @@ type Rule = keyof typeof KINDS;
 
 const RULES = Object.keys(KINDS) as Rule[];
 
-/** The most requests of any kind a signed-in person may send in a minute. */
+/** The most requests of any kind a signed-in person, or an AI app, may send in a minute. */
 export const MOST_REQUESTS_A_MINUTE = 1200;
 
 /** The rule those are counted under. */
@@ -96,7 +98,7 @@ export const CHANGING_TOOLS: ReadonlySet<string> = new Set([
 /** What counting takes from the request's context: who is asking, and the limiter. */
 export type CountedCaller = Pick<
   PluginRouteContext,
-  "user" | "caller" | "limits"
+  "user" | "caller" | "agent" | "limits"
 >;
 
 /** The answer to the calls of a request there was no room for. */
@@ -130,7 +132,8 @@ function rulesOf(body: unknown): Rule[] {
 }
 
 /** Whom the calls are counted for (see the module comment). */
-function countedAs({ caller, user }: CountedCaller): string {
+function countedAs({ caller, user, agent }: CountedCaller): string {
+  if (agent !== undefined) return `connection:${agent.pass.connectionId}`;
   const keyId = caller?.apiKeyId;
   if (keyId !== undefined) return `key:${keyId}`;
   // Core authenticates before the endpoint is reached, so there is a person.
@@ -199,7 +202,7 @@ function tooManyAtOnce(): CallRefusal {
 }
 
 /**
- * Count one request of a signed-in person: null when it may go on, and
+ * Count one request of a signed-in person or an AI app: null when it may go on, and
  * otherwise the seconds to wait. Asked before anything else is read or counted,
  * and never given back.
  */

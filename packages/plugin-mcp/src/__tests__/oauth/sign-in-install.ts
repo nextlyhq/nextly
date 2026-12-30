@@ -210,13 +210,24 @@ export type KeptSite = Required<
  * Boot an install with every sign-in part, `parts` in place of the usual
  * ones, on a site configured at `address`, or with no address when null. On a
  * database of its own, or on `kept`: as it was left by a start whose owner
- * `ownerId` names, or empty.
+ * `ownerId` names, or empty. With {@link CONTENT}, or `content` in its place.
  */
 export async function bootSignIn(
   dialect: TestDialect,
   parts: Partial<SignInParts> = {},
   address: string | null = ISSUER,
-  { kept, ownerId: known }: { kept?: KeptSite; ownerId?: string } = {}
+  {
+    kept,
+    ownerId: known,
+    content = CONTENT,
+  }: {
+    kept?: KeptSite;
+    ownerId?: string;
+    content?: Pick<
+      CreateTestNextlyOptions,
+      "collections" | "singles" | "localization"
+    >;
+  } = {}
 ): Promise<SignInInstall> {
   vi.stubEnv("NEXT_PUBLIC_APP_URL", address ?? undefined);
   const recorder = new WatchedRecorder();
@@ -243,10 +254,6 @@ export async function bootSignIn(
       consentPage: CONSENT_PAGE,
       fetchDocument,
       storageHosts: () => ["media.example.org"],
-      doorTakesPasses: true,
-      holdToCeiling: async () => {
-        throw new Error("no door here takes a pass");
-      },
       ...parts,
     }
   );
@@ -254,7 +261,7 @@ export async function bootSignIn(
   const handle = await createTestNextly({
     dialect,
     ...kept,
-    ...CONTENT,
+    ...content,
     pluginConsent: { rawSql: [], aiAppPasses: [PLUGIN] },
     plugins: [
       {

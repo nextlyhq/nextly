@@ -6,7 +6,9 @@
  * Every call to `ctx.services.workflows` names the request's own user (`{ as: "user" }`) and the
  * key's scope where the request arrived on one, so the service judges the person or the key and
  * never the plugin: no call is made as the system, and none bypasses the access check. A request
- * with no user is refused before anything is asked.
+ * with no user is refused before anything is asked. For an AI app, each call is made as the
+ * person who allowed it, held to what they allowed, once its pass is found to stand
+ * ({@link asCaller}).
  *
  * ## What an answer may carry
  *
@@ -41,7 +43,7 @@ import {
  */
 export type ToolCaller = Pick<
   PluginRouteContext,
-  "user" | "authenticatedScope" | "logger"
+  "user" | "authenticatedScope" | "agent" | "logger"
 > & {
   services: Pick<PluginRouteContext["services"], "workflows">;
 };
@@ -111,30 +113,48 @@ function refused(logger: ToolCaller["logger"], error: unknown): CallToolResult {
   };
 }
 
+/** Who one call is made as: the user, and the scope that travels with them where there is one. */
+export type CallIdentity = Pick<ServiceOpts, "authenticatedScope"> & {
+  user: NonNullable<ServiceOpts["user"]>;
+};
+
 /**
- * Answers with what `work` returns for the request's caller, or with the refusal for whatever
- * it threw. A request with no user is refused before `work` runs: answering for nobody would
- * be answering with no access check at all.
+ * Does `work` as the request's caller. For an AI app that is the person behind its pass, which
+ * is asked again here, before every call and not once for a request; for any other caller, the
+ * user and key the request came with. The one place a tool learns whom it works for, so the test
+ * over every served tool holds each of them to it.
+ *
+ * @throws `AUTH_REQUIRED` for a request with no user, before `work` runs: answering for nobody
+ *   would be answering with no access check at all
+ */
+export async function asCaller<T>(
+  {
+    agent,
+    user,
+    authenticatedScope,
+  }: Pick<ToolCaller, keyof CallIdentity | "agent">,
+  work: (as: CallIdentity) => Promise<T>
+): Promise<T> {
+  if (agent !== undefined) return agent.asPerson(work);
+  if (!user) {
+    throw NextlyError.authRequired({
+      logContext: { reason: "mcp-tool-without-user" },
+    });
+  }
+  // A key is judged on its own grants, never its owner's: the scope travels with the user.
+  return work({ user, ...(authenticatedScope ? { authenticatedScope } : {}) });
+}
+
+/**
+ * Answers with what `work` returns for the request's caller ({@link asCaller}), or with the
+ * refusal for whatever it threw.
  */
 export async function forCaller(
   caller: ToolCaller,
   work: (opts: ServiceOpts) => Promise<CallToolResult>
 ): Promise<CallToolResult> {
   try {
-    const user = caller.user;
-    if (!user) {
-      throw NextlyError.authRequired({
-        logContext: { reason: "mcp-tool-without-user" },
-      });
-    }
-    return await work({
-      as: "user",
-      user,
-      // A key is judged on its own grants, never its owner's: the scope travels with the user.
-      ...(caller.authenticatedScope
-        ? { authenticatedScope: caller.authenticatedScope }
-        : {}),
-    });
+    return await asCaller(caller, as => work({ as: "user", ...as }));
   } catch (error) {
     return refused(caller.logger, error);
   }

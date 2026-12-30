@@ -153,6 +153,15 @@ today:
 - **A connection that is ended is over everywhere.** Blocking or removing an app marks
   its connections ended in `mcp__connections`, and every address of your site on the same
   database goes by that, a preview site included.
+- **An app works as the person who allowed it.** Each call may do the least of three things: what
+  that person may do now, what they allowed the app, and what your site's AI access allows now. The
+  person's role, the site's setting and the connection are read again for every call, also for the
+  calls of one request. An app reads, and works up to a draft: it never publishes, deletes or
+  approves, and it reaches no settings, users or media, whoever allowed it. What lies outside its
+  connection is answered as something that doesn't exist. What it changes is recorded as that
+  person's.
+- **A call that is running when its connection ends is finished and answered.** Every later call is
+  refused.
 - **Connections are kept.** A connection's row says who connected which app, what they allowed and
   why it ended. It goes when the person's account is deleted.
 - **Taking the plugin's line out ends no connection.** While `auth.aiAppPassPlugins` doesn't name
@@ -255,7 +264,7 @@ make 300 reads and 300 changes a minute; both numbers are built in.
 
 - **What counts:** each tool call. Connecting and listing the tools count as nothing.
 - **Who is counted:** an API key by its own id, or the signed-in person where a request came on no
-  key. What an agent calls itself, and the address it calls from, make no difference.
+  key. Once sign-in is served, an AI app by its connection. What an agent calls itself, and the address it calls from, make no difference.
 - **Requests of any kind** from a signed-in person, with no key, are held to 1,200 a minute, whatever
   they ask. Past it, a request answers `429` with `Retry-After`.
 - **An API key's own limit** ([`apiKeys.rateLimit`](/docs/configuration/nextly-config#apikeys), 1,000

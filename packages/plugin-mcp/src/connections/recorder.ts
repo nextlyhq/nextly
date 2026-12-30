@@ -6,8 +6,8 @@
  * whichever one it was made or ended at. Core ends a pass only for the address
  * that issued it, so a preview site on the same database could otherwise go on
  * serving an app the site has blocked. The token endpoint asks the record each
- * time an app renews (`oauth/sign-in/token.ts`), and the door is to ask it on
- * every call ({@link connectionRecorder}`.stands`). So a connection is marked
+ * time an app renews (`oauth/sign-in/token.ts`), and the endpoint asks it
+ * before every call ({@link connectionRecorder}`.stands`). So a connection is marked
  * ended first, in one statement for all it is about, and its passes are ended
  * after it.
  *
@@ -302,7 +302,7 @@ export const connectionRecorder: ConnectionRecorder = {
 };
 
 /** The row of a connection, ended or not; null for none. */
-function rowOf(ctx: PluginRouteContext, connectionId: string) {
+function rowOf(ctx: PluginContext, connectionId: string) {
   const table = ctx.db.table(connections);
   return ctx.db
     .select(connections)
