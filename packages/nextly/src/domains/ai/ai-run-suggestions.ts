@@ -77,7 +77,9 @@ export interface AISuggestionAsked {
  * field as it stands now, any waiting draft in place, or null for a suggestion they aren't to be
  * told of. They are shown one where they may change its field, and are shown the whole of that field
  * and of each field it was made from. Null says no more than that: the answer is the same for an
- * entry that isn't there, one they may not read, and a rule that leaves one part of it out.
+ * entry that isn't there, one they may not read, and a rule that leaves one part of it out. Nor does
+ * the time it takes say that something waits which they aren't told of: an entry they may read is
+ * read and one place in it judged, by every rule, whether or not anything was asked about it.
  *
  * `identity` is a route's caller, as `ctx.caller.identity()` resolved them.
  */
@@ -86,7 +88,6 @@ export async function aiSuggestionsShownTo(
   { collection, id }: { readonly collection: string; readonly id: string },
   asked: readonly AISuggestionAsked[]
 ): Promise<readonly ({ readonly current: unknown } | null)[]> {
-  if (asked.length === 0) return [];
   const { user, authenticatedScope } = identity;
   const shown = await readDocumentIn(
     { kind: "collection", slug: collection, id },
@@ -96,21 +97,33 @@ export async function aiSuggestionsShownTo(
   );
   if (shown === null) return asked.map(() => null);
   const stored = await storedEntry(collection, id);
+  // Every rule is asked, whatever another answers, so an answer's time doesn't tell them apart.
   const isShown = async ({ field, proposed, reads }: AISuggestionAsked) => {
-    for (const name of new Set([field, ...reads])) {
-      if (!shownWhole(shown, stored, name)) return false;
-      if (await fieldMayKeepPartsBack({ collection, field: name })) {
-        return false;
-      }
-    }
-    return mayChangeField(identity, { collection, id, field, value: proposed });
+    const from = [...new Set([field, ...reads])];
+    const [mayChange, ...keptBack] = await Promise.all([
+      mayChangeField(identity, { collection, id, field, value: proposed }),
+      ...from.map(name => fieldMayKeepPartsBack({ collection, field: name })),
+    ]);
+    return (
+      mayChange &&
+      !keptBack.includes(true) &&
+      from.every(name => shownWhole(shown, stored, name))
+    );
   };
-  return Promise.all(
-    asked.map(async each =>
+  const answers = await Promise.all(
+    (asked.length > 0 ? asked : [NOTHING_WAITS]).map(async each =>
       (await isShown(each)) ? { current: shown[each.field] ?? null } : null
     )
   );
+  return asked.length > 0 ? answers : [];
 }
+
+/** Judged where nothing was asked about, and never answered. */
+const NOTHING_WAITS: AISuggestionAsked = {
+  field: "id",
+  proposed: null,
+  reads: [],
+};
 
 /** The entry as a save would read it: every field as it is stored, any waiting draft in place, no read hook run. */
 function storedEntry(collection: string, id: string): Promise<Fields | null> {
