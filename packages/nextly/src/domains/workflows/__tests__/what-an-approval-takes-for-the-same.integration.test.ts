@@ -630,7 +630,9 @@ describeEachDialect("an approval compares by what is kept", dialect => {
       "holds for links kept in their own table: %s",
       async (_way, one, other) => {
         vi.stubEnv("NODE_ENV", "development");
-        onTestFinished(() => vi.unstubAllEnvs());
+        onTestFinished(() => {
+          vi.unstubAllEnvs();
+        });
         const slug = one === null ? "stories" : "articles";
         const topics = {
           name: "topics",

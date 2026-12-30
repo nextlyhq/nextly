@@ -438,6 +438,15 @@ describe("publishing chosen parts, rule by rule", () => {
         gate: OPEN_GATE,
         collection: "posts",
         caller: { kind: "trusted" },
+        save: () => {
+          asked.push("save");
+          return Promise.resolve({
+            success: true,
+            statusCode: 200,
+            message: "",
+            data: null,
+          });
+        },
         move: () => {
           asked.push("describe");
           return Promise.resolve({
