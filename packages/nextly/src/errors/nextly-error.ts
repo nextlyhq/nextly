@@ -791,7 +791,7 @@ export class NextlyError extends Error {
     return new NextlyError({
       code: "AGENT_CHANGES_NOT_COUNTED",
       publicMessage:
-        "This site can't count agents' changes right now, so nothing was changed. Try again shortly. People can keep working.",
+        "This site can't count agents' changes right now, so nothing was changed. Try again shortly. People can keep working in the admin.",
       logContext: { reason: "agent-change-limit-store-unavailable" },
     });
   }

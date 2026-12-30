@@ -151,6 +151,8 @@ async function doorAt(
     siteState?: SiteFacts;
     /** A read of the site that fails, as a broken database or start would. */
     failingRead?: keyof SiteFacts;
+    /** Whether the fixture's API key is marked as an agent's; it isn't unless said. */
+    keyForAgent?: boolean;
     /** Core operations listed after the fixture's own. */
     core?: readonly OperationDefinition[];
     /** The site's run record; one holding a single queued run unless said. */
@@ -228,7 +230,7 @@ async function doorAt(
     roles: [],
     keyHoldsSuperAdmin: false,
     apiKeyId: "k1",
-    forAgent: false,
+    forAgent: options.keyForAgent === true,
   };
   let started = 0;
   let siteStateReads = 0;
@@ -284,7 +286,9 @@ async function doorAt(
         Promise.resolve({
           credential:
             caller.kind === "api-key"
-              ? ("api-key" as const)
+              ? caller.key.forAgent
+                ? ("agent-key" as const)
+                : ("api-key" as const)
               : caller.credential.purpose === "agent-pass"
                 ? ("agent-pass" as const)
                 : ("cli-sign-in" as const),
@@ -1552,6 +1556,27 @@ describe("what an agent may change on a live site", () => {
     }
   });
 
+  it("holds a key marked as an agent's to it, apart from the pass beside it, and no other key", async () => {
+    const door = await doorAt("full", {
+      core: [sweep],
+      siteState: LIVE,
+      keyForAgent: true,
+    });
+    for (let i = 0; i < 4; i += 1) {
+      expect((await ask(door, body(25), GOOD_KEY)).status).toBe(200);
+    }
+    const refused = await ask(door, body(1), GOOD_KEY);
+    expect(refused.status).toBe(429);
+    expect((await errorOf(refused)).code).toBe("AGENT_CHANGE_LIMIT_REACHED");
+    // The same person's pass has a budget of its own.
+    expect((await ask(door, body(1))).status).toBe(200);
+
+    const ordinary = await at();
+    for (let i = 0; i < 5; i += 1) {
+      expect((await ask(ordinary, body(25), GOOD_KEY)).status).toBe(200);
+    }
+  });
+
   it("holds an agent to it where the site's environment can't be read", async () => {
     const door = await doorAt("full", {
       core: [sweep],
@@ -1580,7 +1605,7 @@ describe("what an agent may change on a live site", () => {
     expect(await errorOf(refused)).toMatchObject({
       code: "AGENT_CHANGES_NOT_COUNTED",
       message:
-        "This site can't count agents' changes right now, so nothing was changed. Try again shortly. People can keep working.",
+        "This site can't count agents' changes right now, so nothing was changed. Try again shortly. People can keep working in the admin.",
     });
     expect(ran).not.toHaveBeenCalled();
     expect(door.rows.at(-1)).toMatchObject({

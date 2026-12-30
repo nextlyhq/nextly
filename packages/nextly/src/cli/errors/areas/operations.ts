@@ -76,7 +76,7 @@ export const OPERATION_CODES = defineCodes({
         code: "AGENT_CHANGES_NOT_COUNTED",
         describe: error => ({
           what: error.publicMessage,
-          why: "How much agents change on a live site is limited, and a change nobody can count isn't made. The limit store is the site's own (`rateLimit.store`), and it didn't answer. People aren't limited this way, so they can keep working.",
+          why: "How much agents change on a live site is limited, and a change nobody can count isn't made. The limit store is the site's own (`rateLimit.store`), and it didn't answer. People aren't limited this way, so they can keep working in the admin.",
           next: "Run it again in a minute or two. If it goes on, whoever runs the site should check the limit store and the database.",
         }),
       },

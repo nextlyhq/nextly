@@ -153,4 +153,26 @@ describe("the number", () => {
     // The limiter's surroundings are all it is given.
     expect(createAgentChangeLimit).toHaveLength(1);
   });
+
+  it("stays 100 whatever rules come with the limiter's surroundings", async () => {
+    const generous = new Map([
+      [
+        "changes",
+        { type: "window", windows: [{ max: 10_000, perMs: MINUTE }] } as const,
+      ],
+    ]);
+    // Typed apart, so what the limit does not name is not refused as extra.
+    const surroundings = {
+      store: createMemoryLimitStore(),
+      secret: "install secret",
+      singleInstance: true,
+      transactions: { transactionOpenInFlow: () => false },
+      clientAddress: () => null,
+      clientOf: (address: string) => address,
+      rules: generous,
+    };
+    const changes = createAgentChangeLimit(surroundings);
+    expect(await changes.take(agent, 100)).toEqual({ status: "admitted" });
+    expect(await changes.take(agent, 1)).toMatchObject({ status: "refused" });
+  });
 });

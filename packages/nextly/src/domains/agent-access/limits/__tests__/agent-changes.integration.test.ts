@@ -1,18 +1,21 @@
 /**
  * What agents may change, counted in the database limit store by two instances
  * of a site on one database, on every dialect: together they admit no more than
- * one would, however the changes are spread over them.
+ * one would, however the changes are spread over them, and none while the store
+ * is away.
  */
 import { randomUUID } from "node:crypto";
 
-import { afterAll, beforeAll, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, expect, it } from "vitest";
 
 import { createAdapter } from "../../../../database/factory";
+import { setNextlyLogger } from "../../../../observability/logger";
 import { describeEachDialect } from "../../../../plugins/__tests__/helpers/dialect-matrix";
 import {
   createTestNextly,
   type TestNextly,
 } from "../../../../plugins/test-nextly";
+import { LIMIT_STORE_TABLE } from "../../../../schemas/limit-store";
 import {
   createDatabaseLimitStore,
   type DatabaseLimitStore,
@@ -23,6 +26,10 @@ import {
 } from "../agent-changes";
 
 type TestAdapter = Awaited<ReturnType<typeof createAdapter>>;
+
+afterEach(() => {
+  setNextlyLogger(undefined);
+});
 
 describeEachDialect(
   "what agents may change, on the database store",
@@ -100,6 +107,35 @@ describeEachDialect(
           await instanceOn(adapter).take({ credentialId: agent }, 7)
         ).toMatchObject({ status: "refused", left: 2 });
       }
+    }, 120_000);
+
+    it("admits no change while the store is taken away, and goes on counting from what it held once it is back", async () => {
+      setNextlyLogger({
+        error: () => undefined,
+        warn: () => undefined,
+        info: () => undefined,
+        debug: () => undefined,
+      });
+      const agent = { credentialId: randomUUID() };
+      const changes = instanceOn(current.adapter);
+      expect(await changes.take(agent, 99)).toEqual({ status: "admitted" });
+      const rename = (from: string, to: string) =>
+        current.adapter.executeQuery(
+          dialect === "mysql"
+            ? `RENAME TABLE ${from} TO ${to}`
+            : `ALTER TABLE ${from} RENAME TO ${to}`
+        );
+      const away = `${LIMIT_STORE_TABLE}_away`;
+
+      await rename(LIMIT_STORE_TABLE, away);
+      try {
+        expect(await changes.take(agent, 1)).toEqual({ status: "unavailable" });
+      } finally {
+        await rename(away, LIMIT_STORE_TABLE);
+      }
+
+      expect(await changes.take(agent, 1)).toEqual({ status: "admitted" });
+      expect(await changes.take(agent, 1)).toMatchObject({ status: "refused" });
     }, 120_000);
   }
 );

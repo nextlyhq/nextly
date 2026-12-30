@@ -29,4 +29,4 @@
 "@nextlyhq/module-specifiers": patch
 ---
 
-On a live site, one agent may change at most 100 items in any 10 minutes through the site's command door. Each item a run changes counts, and a run that waits for a person's approval counts when it is asked for. Past the limit a run is refused before anything is changed, saying how many are left and when to try again (`AGENT_CHANGE_LIMIT_REACHED`). While the site can't count, agents' changes are refused (`AGENT_CHANGES_NOT_COUNTED`) and people keep working. A person's own sign-in, an ordinary API key, and staging sites aren't held to it.
+On a live site, one agent may change at most 100 items in any 10 minutes through the site's command door. Each item a run changes counts, and a run that waits for a person's approval counts when it is asked for. Past the limit a run is refused before anything is changed, saying how many are left and when to try again (`AGENT_CHANGE_LIMIT_REACHED`). While the site can't count, agents' changes are refused (`AGENT_CHANGES_NOT_COUNTED`) and people keep working in the admin. A person's own sign-in, an ordinary API key, and staging sites aren't held to it.

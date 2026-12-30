@@ -978,6 +978,7 @@ for (const dialect of getConfiguredTestDialects()) {
       expect((await sweeps(25)).status).toBe(200);
       expect((await sweeps(25)).status).toBe(200);
       const requestsBefore = await requestCount();
+      const rowsBefore = await runRows();
       const refused = await send(item(launch, { items: 6, mark: "x" }), pass);
       expect(refused.status).toBe(429);
       expect(errorOf(refused)).toMatchObject({
@@ -986,8 +987,19 @@ for (const dialect of getConfiguredTestDialects()) {
       });
       // Refused before it was held: its person is asked nothing.
       expect(await requestCount()).toBe(requestsBefore);
+      // The refusal is in the Activity log, under the operation asked for.
+      const refusals = (await rowsSince(rowsBefore)).map(factsOf);
+      expect(refusals).toHaveLength(1);
+      expect(refusals[0]).toMatchObject({
+        operation: launch.id,
+        outcome: "refused",
+        reason: "AGENT_CHANGE_LIMIT_REACHED",
+      });
       expect((await sweeps(5)).status).toBe(200);
       expect((await sweeps(1)).status).toBe(429);
+      // Its person's own sign-in goes on.
+      const own = item(sweep, { items: 25, mark: "own" });
+      expect((await send(own, tokens.counted)).status).toBe(200);
 
       // A person's yes runs it, though its agent has nothing left.
       await approve(id);
