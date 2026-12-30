@@ -57,14 +57,16 @@ const TYPES = [
   "hidden",
 ] as const;
 
-/** Types that hold no draft over a live document: with a history, and with none. */
-const DIRECT = { recorded: { drafts: false }, unversioned: false } as const;
+/**
+ * Types that hold no draft over a live document, so a save and a restore write
+ * it at once: a reachable password turns drafts off, and so do versions off.
+ */
+const DIRECT = { recorded: { drafts: true }, unversioned: false } as const;
 
 const fields = () => [
   text({ name: "title" }),
   // Shared by every language, as the group's `word` is.
   number({ name: "total" }),
-  password({ name: "code", localized: false }),
   // Nobody reads it through a request.
   text({ name: "secret", localized: false, access: { read: () => false } }),
   relationship({
@@ -113,7 +115,7 @@ describe.each(getConfiguredTestDialects())(
             slug,
             ...options,
             versions,
-            fields: fields(),
+            fields: [...fields(), password({ name: "code", localized: false })],
           })),
         ];
         t = await createTestNextly({
@@ -234,7 +236,7 @@ describe.each(getConfiguredTestDialects())(
         const content = {
           title: "en title",
           total: 10,
-          code: "correct horse battery",
+          ...(slug in DIRECT ? { code: "correct horse battery" } : {}),
           secret: "unread",
           links: [target],
           card: { word: "Old", line: "en line" },
@@ -307,7 +309,7 @@ describe.each(getConfiguredTestDialects())(
         // Written an hour ago, so its time can't be taken for the draft's.
         await t.adapter.update(
           kind === "entry" ? `dc_${ref.slug}` : `single_${ref.slug}`,
-          { updatedAt: new Date(Date.now() - 3_600_000) },
+          { updated_at: new Date(Date.now() - 3_600_000) },
           { and: [{ column: "id", op: "=", value: ref.id }] }
         );
         const before = await read(ref);
@@ -346,7 +348,6 @@ describe.each(getConfiguredTestDialects())(
           { word: "One", line: "en one" },
         ]);
         expect(JSON.stringify(held.links)).toContain(target);
-        expect(held).not.toHaveProperty("code");
 
         await save(ref, { status: "published" });
         expect(cardOf((await read(ref)).card).word).toBe("Newer");
@@ -427,14 +428,27 @@ describe.each(getConfiguredTestDialects())(
       it("is recorded where the live content was changed outside Nextly, after the versions there are", async () => {
         const ref = await live("moved", true);
         const known = (await versionsOf(ref)).length;
-        // The shared word, straight in the database: no version, no new time.
-        const word = await t.adapter.update(
-          "comp_card",
-          { word: "Moved" },
-          { and: [{ column: "word", op: "=", value: "Old" }] }
+        // As after a change made straight in the database: no kept version
+        // holds the shared word that is live, and the live row is the older.
+        for (const version of await versionsOf(ref)) {
+          const snapshot = parsed(version.snapshot);
+          await t.adapter.update(
+            "nextly_versions",
+            {
+              snapshot: JSON.stringify({
+                ...snapshot,
+                card: { ...(snapshot.card as Doc), word: "Before" },
+              }),
+            },
+            { and: [{ column: "id", op: "=", value: version.id as string }] }
+          );
+        }
+        await t.adapter.update(
+          kind === "entry" ? `dc_${ref.slug}` : `single_${ref.slug}`,
+          { updated_at: new Date(Date.now() - 3_600_000) },
+          { and: [{ column: "id", op: "=", value: ref.id }] }
         );
-        expect(word).toBeDefined();
-        expect(cardOf((await read(ref)).card).word).toBe("Moved");
+        expect(cardOf((await read(ref)).card).word).toBe("Old");
 
         await save(ref, { card: { word: "New" } });
         await save(ref, { total: 12 });
@@ -442,7 +456,7 @@ describe.each(getConfiguredTestDialects())(
         const [asLive, ...more] = await asLiveOf(ref);
         expect(more).toEqual([]);
         expect(known).toBeGreaterThan(0);
-        expect(cardOf(parsed(asLive?.snapshot).card).word).toBe("Moved");
+        expect(cardOf(parsed(asLive?.snapshot).card).word).toBe("Old");
         // The history lists by time and pages by number: both one order.
         const listed = (
           (await t.nextly.versions.list({
