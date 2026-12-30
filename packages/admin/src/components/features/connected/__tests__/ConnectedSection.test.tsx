@@ -65,6 +65,8 @@ vi.mock("@admin/components/ui/toaster", () => ({
   toast: { success: toastSuccess, error: toastError },
 }));
 
+import { apiKeyKeys } from "@admin/hooks/queries/useApiKeys";
+
 import { CONFIRM_ANSWERS_AFTER_MS } from "../../ai-access/useAnswersAfterAMoment";
 import * as CONNECTED_WORDS from "../connected-words";
 import { ConnectedSection } from "../ConnectedSection";
@@ -187,10 +189,8 @@ afterEach(() => {
   zone.current = "UTC";
 });
 
-const show = (accessOff = false) =>
-  render(<ConnectedSection accessOff={accessOff} />, {
-    queryClient: createTestQueryClient(),
-  });
+const show = (accessOff = false, queryClient = createTestQueryClient()) =>
+  render(<ConnectedSection accessOff={accessOff} />, { queryClient });
 /** The moment the page is read at; the timers stay real. */
 const at = (now: string) =>
   vi.useFakeTimers({ toFake: ["Date"], now: new Date(now) });
@@ -641,6 +641,28 @@ describe("revoking all", () => {
     expect(
       within(asked).getByRole("button", { name: CONNECTED_WORDS.revokeAll })
     ).toBeDisabled();
+  });
+});
+
+describe("the API keys' own page", () => {
+  it.each([
+    ["one was", "Revoke Menu sync", CONNECTED_WORDS.revoke],
+    ["all were", CONNECTED_WORDS.revokeAll, CONNECTED_WORDS.revokeAll],
+  ])("reads its keys again once %s revoked here", async (_, ask, answer) => {
+    end.mockResolvedValue("Revoked.");
+    endAll.mockResolvedValue("Revoked: 4.");
+    const queryClient = createTestQueryClient();
+    // Kept while no page shows it, as after a visit to that page.
+    queryClient.setQueryDefaults(apiKeyKeys.all(), { gcTime: Infinity });
+    queryClient.setQueryData(apiKeyKeys.lists(), { items: [] });
+    show(false, queryClient);
+    const outdated = () =>
+      queryClient.getQueryState(apiKeyKeys.lists())?.isInvalidated;
+    const asks = await button(ask);
+    expect(outdated()).toBe(false);
+    fireEvent.click(asks);
+    await confirm(answer);
+    await waitFor(() => expect(outdated()).toBe(true));
   });
 });
 

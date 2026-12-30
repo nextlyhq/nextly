@@ -19,6 +19,7 @@ import {
   type UseQueryResult,
 } from "@tanstack/react-query";
 
+import { apiKeyKeys } from "@admin/hooks/queries/useApiKeys";
 import { useAuthSession } from "@admin/hooks/queries/useAuthSession";
 import { isApiError } from "@admin/lib/api/parseApiError";
 import type { ListResponse } from "@admin/lib/api/response-types";
@@ -128,7 +129,8 @@ export function useConnectionsEnding(
  * An end, after which the list is read again whether it was made or refused:
  * what the page shows may be what was wrong. One that was made is first taken
  * out of what the page holds (`forget`), so it is not shown as standing where
- * the list can't be read again.
+ * the list can't be read again. The API keys are read again too: an agent's key
+ * stands on their own page as well.
  */
 function useEnd<Ask>(
   mutationFn: (ask: Ask) => Promise<string>,
@@ -138,8 +140,10 @@ function useEnd<Ask>(
   return useMutation<string, Error, Ask>({
     mutationFn,
     onSuccess: (_message, ask) => forget(queryClient, ask),
-    onSettled: () =>
-      queryClient.invalidateQueries({ queryKey: connectedKeys.all() }),
+    onSettled: () => {
+      void queryClient.invalidateQueries({ queryKey: apiKeyKeys.all() });
+      return queryClient.invalidateQueries({ queryKey: connectedKeys.all() });
+    },
   });
 }
 
