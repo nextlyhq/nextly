@@ -177,6 +177,14 @@ const IN_BACKGROUND =
 /** What a job's card says at its top, for the state it is in. */
 export function jobSaid(job: JobDetail, words: AIBulkWords): JobSaid {
   const doing = `${words.doing} for ${things(words, job.entries)}`;
+  const unfinished = `Stopped: ${small(words.made)} isn’t finished`;
+  if (isStalled(job)) {
+    return {
+      look: "attention",
+      title: unfinished,
+      note: "What ran it stopped part-way. What’s done is kept. Resume it to go on.",
+    };
+  }
   switch (job.state) {
     case "paused": {
       const [why, next] = firstSentence(job.pause?.text ?? "Resume it to go on.");
@@ -185,7 +193,7 @@ export function jobSaid(job: JobDetail, words: AIBulkWords): JobSaid {
     case "failed":
       return {
         look: "attention",
-        title: `Stopped: ${small(words.made)} isn’t finished`,
+        title: unfinished,
         note: job.error === null ? null : withoutCode(job.error),
       };
     case "cancelled":
@@ -201,8 +209,13 @@ export function jobSaid(job: JobDetail, words: AIBulkWords): JobSaid {
         title:
           job.done === 0
             ? `No ${small(words.made)} could be made`
-            : `${words.made} is ready for review`,
-        note: null,
+            : job.waitingForReview === 0
+              ? `${words.made} is done`
+              : `${words.made} is ready for review`,
+        note:
+          job.done > 0 && job.waitingForReview === 0
+            ? "Nothing of it waits for review any more."
+            : null,
       };
     default:
       if (job.stopping) {
@@ -216,7 +229,9 @@ export function jobSaid(job: JobDetail, words: AIBulkWords): JobSaid {
         ? {
             look: "going",
             title: `Waiting: ${small(doing)}`,
-            note: "Another job of this kind is first. This one starts once that one is finished or cancelled.",
+            note: job.behindPaused
+              ? "The job in front of it is paused. This one starts once that one is resumed and finished, or cancelled."
+              : "Another job of this kind is first. This one starts once that one is finished or cancelled.",
           }
         : {
             look: "going",
@@ -233,27 +248,36 @@ export interface Figure {
   readonly says: string;
 }
 
-/** What it cost, as estimated: said to be unknown where a model has no price. */
+/**
+ * What it cost, as estimated: said to be unknown where a model has no price,
+ * and to leave that out where only some of it is.
+ */
 function cost(
   { costMicroUsd, unpriced }: JobDetail,
   so: "so far" | "in all"
 ): Figure {
-  return unpriced && costMicroUsd === 0
-    ? { value: "Cost", says: "not known: the model has no price" }
-    : { value: usd(costMicroUsd), says: `${so} (estimated)` };
+  if (unpriced && costMicroUsd === 0) {
+    return { value: "Cost", says: "not known: the model has no price" };
+  }
+  return {
+    value: usd(costMicroUsd),
+    says: unpriced
+      ? `${so} (estimated), without what had no price`
+      : `${so} (estimated)`,
+  };
 }
 
 /** The figures on a job's card, for the state it is in. */
 export function jobFigures(job: JobDetail): Figure[] {
   const failed = { value: count(job.failed), says: "failed" };
   if (job.state === "done") {
+    // Somebody else's results aren't said to be the reader's to review: they
+    // may not be shown them.
+    const review = job.startedByYou ? "your review" : "review";
     return [
       {
         value: count(job.waitingForReview),
-        says:
-          job.waitingForReview === 1
-            ? "waits for your review"
-            : "wait for your review",
+        says: `${job.waitingForReview === 1 ? "waits" : "wait"} for ${review}`,
       },
       failed,
       cost(job, "in all"),
@@ -276,21 +300,70 @@ export function noRunnerWords({ maySteer }: Pick<JobDetail, "maySteer">): string
 
 /** What a cancel does, before it is made: what is kept, and what isn't done. */
 export function cancelWords(
-  { done, left }: Pick<JobDetail, "done" | "left">,
+  {
+    done,
+    left,
+    state,
+    waitingForReview,
+  }: Pick<JobDetail, "done" | "left" | "state" | "waitingForReview">,
   words: AIBulkWords
 ): string {
-  const kept =
-    done === 0
-      ? "Nothing is finished yet."
-      : done === 1
-        ? "The 1 finished result is kept and waits for review."
-        : `The ${count(done)} finished results are kept and wait for review.`;
-  return `${kept} The ${things(words, left)} left ${left === 1 ? "isn’t" : "aren’t"} done.`;
+  const rest = `The ${things(words, left)} left ${left === 1 ? "isn’t" : "aren’t"} done`;
+  return [
+    keptWords(done, waitingForReview),
+    // A cancel lets the entry under way end.
+    `${rest}${state === "running" ? `, but for one that may be under way` : ""}.`,
+  ].join(" ");
+}
+
+/** What a cancel keeps, and how much of that waits for review still. */
+function keptWords(done: number, waiting: number): string {
+  if (done === 0) return "Nothing is finished yet.";
+  const [results, are, wait] =
+    done === 1
+      ? ["1 finished result", "is", "waits"]
+      : [`${count(done)} finished results`, "are", "wait"];
+  if (waiting === done) return `The ${results} ${are} kept and ${wait} for review.`;
+  const still =
+    waiting === 0
+      ? "none waits for review any more"
+      : `${count(waiting)} still ${waiting === 1 ? "waits" : "wait"} for review`;
+  return `The ${results} ${are} kept; ${still}.`;
+}
+
+/** What the rest of a job comes to at its new price, or null where it asks about none. */
+export function newPriceWords({
+  newPrice,
+}: Pick<JobDetail, "newPrice">): string | null {
+  if (newPrice === null) return null;
+  return newPrice.leftMicroUsd === null
+    ? "Nobody can say what the rest will cost."
+    : `The rest comes to about ${usd(newPrice.leftMicroUsd)} at the new price.`;
+}
+
+/** What the entries that failed for one reason cost. */
+export function failureCost({
+  costMicroUsd,
+  unpriced,
+}: JobDetail["failures"][number]): string {
+  if (unpriced > 0) {
+    return costMicroUsd === 0
+      ? "cost not known"
+      : `${usd(costMicroUsd)}, and more at a cost not known`;
+  }
+  return costMicroUsd === 0 ? "not charged" : usd(costMicroUsd);
 }
 
 /** Whether a job is still to move by itself. */
 export function isLive({ state }: Pick<JobDetail, "state">): boolean {
   return state === "queued" || state === "running";
+}
+
+/** Whether what ran a job stopped part-way, so that it moves no more by itself. */
+export function isStalled(
+  job: Pick<JobDetail, "state" | "runnerStopped">
+): boolean {
+  return isLive(job) && job.runnerStopped;
 }
 
 /** Whether a job paused on a budget, which whoever manages the settings can raise. */

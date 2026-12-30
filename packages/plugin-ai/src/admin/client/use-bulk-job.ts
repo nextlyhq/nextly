@@ -25,12 +25,12 @@ export const LOOK_AGAIN_MS = 4_000;
 /** A write to a job's route, answering the job as it then is. */
 async function write(
   path: string,
-  signal?: AbortSignal
+  { body = {}, signal }: { body?: object; signal?: AbortSignal } = {}
 ): Promise<JobDetail | undefined> {
   const answer = await writePluginRoute<{ item: JobDetail }>({
     plugin: AI_PACKAGE,
     path,
-    body: {},
+    body,
     ...(signal === undefined ? {} : { signal }),
   });
   return answer?.item;
@@ -43,7 +43,7 @@ function look(
   signal: AbortSignal
 ): Promise<JobDetail | undefined> {
   return last !== null && last.maySteer && isLive(last) && !last.stopping
-    ? write(BULK_ROUTES.advance(id), signal)
+    ? write(BULK_ROUTES.advance(id), { signal })
     : readPluginRoute<JobDetail>({
         plugin: AI_PACKAGE,
         path: BULK_ROUTES.job(id),
@@ -56,7 +56,10 @@ export interface WatchedJob {
   readonly job: JobDetail | null;
   /** Why the last look failed; the job as last seen stays. */
   readonly unread: string | null;
-  /** Cancels or resumes it: null when that was taken, else why not. */
+  /**
+   * Cancels or resumes it: null when that was taken, else why not. A resume of
+   * a job that asks about a new price agrees to the one shown.
+   */
   readonly steer: (verb: "cancel" | "resume") => Promise<string | null>;
   readonly lookAgain: () => void;
 }
@@ -99,10 +102,15 @@ export function useBulkJob(id: string): WatchedJob {
     };
   }, [id, from]);
 
+  const newPrice = job?.newPrice ?? null;
   const steer = useCallback(
     async (verb: "cancel" | "resume") => {
       try {
-        const last = (await write(BULK_ROUTES[verb](id))) ?? null;
+        const body =
+          verb === "resume" && newPrice !== null
+            ? { entryMicroUsd: newPrice.entryMicroUsd }
+            : {};
+        const last = (await write(BULK_ROUTES[verb](id), { body })) ?? null;
         // What was being looked at meanwhile is dropped: it is older.
         setFrom({ last });
         if (last !== null) setJob(last);
@@ -111,7 +119,7 @@ export function useBulkJob(id: string): WatchedJob {
         return refusalOf(error);
       }
     },
-    [id]
+    [id, newPrice]
   );
   const lookAgain = useCallback(() => setFrom({ last: null }), []);
   return { job, unread, steer, lookAgain };

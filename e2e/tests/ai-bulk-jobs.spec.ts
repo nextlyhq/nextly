@@ -33,7 +33,9 @@ const RUNNING: Job = {
   stopping: false,
   waitsForTurn: false,
   pause: null,
+  newPrice: null,
   error: null,
+  runnerStopped: false,
   noRunner: null,
   startedBy: "u1",
   startedAt: "2026-11-12T10:00:00.000Z",
@@ -49,6 +51,7 @@ const RUNNING: Job = {
       why: "The answer couldn't be used: it didn't match the expected shape",
       entries: 2,
       costMicroUsd: 4_000,
+      unpriced: 0,
     },
   ],
   costMicroUsd: 410_000,
@@ -56,6 +59,8 @@ const RUNNING: Job = {
   unpriced: false,
   maySteer: true,
   managesSettings: true,
+  startedByYou: true,
+  behindPaused: false,
 };
 const PAUSED: Job = {
   ...RUNNING,
@@ -76,7 +81,22 @@ const DONE: Job = {
 };
 const STATES: Readonly<Record<string, Job>> = {
   running: RUNNING,
-  waiting: { ...RUNNING, state: "queued", waitsForTurn: true },
+  // As a pass leaves one that found a paused job in front of it.
+  waiting: { ...RUNNING, waitsForTurn: true, behindPaused: true },
+  "whose runner stopped": { ...RUNNING, runnerStopped: true },
+  "asking about a new price": {
+    ...RUNNING,
+    state: "paused",
+    pause: {
+      code: "price_changed",
+      text: "The price changed. An entry is estimated at $0.0061 now, and was at $0.0042. Resume to go on at the new price.",
+    },
+    newPrice: {
+      entryMicroUsd: 6_100,
+      wasMicroUsd: 4_200,
+      leftMicroUsd: 561_200,
+    },
+  },
   "without a runner": {
     ...RUNNING,
     noRunner: "https://nextlyhq.com/docs/background-jobs",

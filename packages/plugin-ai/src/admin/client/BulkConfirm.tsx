@@ -147,7 +147,8 @@ function Estimate({
       ) : null}
       <p className="text-sm text-muted-foreground">
         It runs in the background in small batches. If a budget runs out, it
-        pauses. Cancel keeps what’s finished.
+        pauses. Cancel keeps what’s finished. A result takes the place of a
+        suggestion already waiting for the same field, whoever it was made for.
       </p>
     </>
   );

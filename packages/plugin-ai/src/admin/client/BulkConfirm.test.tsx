@@ -87,6 +87,9 @@ describe("the question before a job over many entries", () => {
     expect(await valueOf("Your budget")).toBe("none set");
     expect(await valueOf("Alt text budget")).toBe("none set");
     expect(screen.queryByText(/This is more than/)).toBeNull();
+    expect(dialog.textContent).toContain(
+      "takes the place of a suggestion already waiting for the same field, whoever it was made for"
+    );
     expect(sentTo("/bulk/jobs")).toHaveLength(0);
   });
 

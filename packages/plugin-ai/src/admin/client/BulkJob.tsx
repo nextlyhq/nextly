@@ -19,7 +19,14 @@ import {
   navigateTo,
   Progress,
 } from "@nextlyhq/plugin-sdk/admin";
-import { useId, useRef, useState, type JSX, type ReactNode } from "react";
+import {
+  useEffect,
+  useId,
+  useRef,
+  useState,
+  type JSX,
+  type ReactNode,
+} from "react";
 
 import {
   BULK_ROUTES,
@@ -31,9 +38,12 @@ import {
 
 import {
   cancelWords,
+  failureCost,
   isLive,
+  isStalled,
   jobFigures,
   jobSaid,
+  newPriceWords,
   noRunnerWords,
   pausedOnBudget,
   type AIBulkWords,
@@ -43,7 +53,7 @@ import { Announcer, Disclosure, Refusal, WarningLine } from "./parts";
 import { useAIRead } from "./reads";
 import { useBulkJob } from "./use-bulk-job";
 import { useSave, type SaveAnswer } from "./use-save";
-import { count, usd } from "./words";
+import { count } from "./words";
 
 const CARD: Readonly<Record<JobLook, string>> = {
   going: "border-border bg-card",
@@ -115,7 +125,7 @@ function Failures({ job }: { job: JobDetail }): JSX.Element | null {
               {each.why} · {count(each.entries)}
             </span>
             <span className="ml-auto tabular-nums text-muted-foreground">
-              {each.costMicroUsd === 0 ? "not charged" : usd(each.costMicroUsd)}
+              {failureCost(each)}
             </span>
           </li>
         ))}
@@ -201,8 +211,14 @@ function Actions({
   resume: { saving: boolean; run: () => void };
   onAskCancel: () => void;
 }): JSX.Element {
-  const stands = job.state === "paused" || job.state === "failed";
+  const stalled = isStalled(job);
+  const stands = stalled || job.state === "paused" || job.state === "failed";
   const over = !isLive(job) && !stands;
+  const goOn = job.newPrice === null ? "Resume" : "Resume at the new price";
+  const cancellable =
+    job.maySteer &&
+    (stalled || !job.stopping) &&
+    (isLive(job) || job.state === "paused");
   const raise = job.managesSettings && pausedOnBudget(job);
   return (
     <div className="flex flex-wrap gap-2">
@@ -213,7 +229,7 @@ function Actions({
           aria-disabled={resume.saving || undefined}
           onClick={resume.run}
         >
-          {resume.saving ? "Resuming…" : "Resume"}
+          {resume.saving ? "Resuming…" : goOn}
         </Button>
       ) : null}
       {raise ? (
@@ -226,7 +242,7 @@ function Actions({
           Raise budget
         </Button>
       ) : null}
-      {job.maySteer && !job.stopping && (isLive(job) || job.state === "paused") ? (
+      {cancellable ? (
         <Button type="button" variant="outline" size="sm" onClick={onAskCancel}>
           Cancel
         </Button>
@@ -262,6 +278,7 @@ export function JobCard({
   const toTitle = () => heading.current?.focus();
   const resume = useSave(toTitle);
   const said = jobSaid(job, words);
+  const newPrice = newPriceWords(job);
   const processed = job.done + job.failed;
   return (
     <section
@@ -295,6 +312,7 @@ export function JobCard({
       {said.note === null ? null : (
         <p className="min-w-0 break-words text-sm">{said.note}</p>
       )}
+      {newPrice === null ? null : <p className="text-sm">{newPrice}</p>}
       {job.noRunner === null || !isLive(job) ? null : (
         <WarningLine>
           {noRunnerWords(job)}{" "}
@@ -339,9 +357,22 @@ export function JobCard({
 /** One job by its id, watched while it moves. */
 function WatchedJobCard({
   id,
+  onMoved,
   ...card
-}: { id: string } & Omit<JobCardProps, "job" | "onSteer">): JSX.Element {
+}: {
+  id: string;
+  /** Told when the job is first seen, and when it comes to another state or its turn. */
+  onMoved: () => void;
+} & Omit<JobCardProps, "job" | "onSteer">): JSX.Element {
   const { job, unread, steer, lookAgain } = useBulkJob(id);
+  const told = useRef(onMoved);
+  useEffect(() => {
+    told.current = onMoved;
+  });
+  const stands = job === null ? null : `${job.state}:${job.waitsForTurn}`;
+  useEffect(() => {
+    if (stands !== null) told.current();
+  }, [stands]);
   return (
     <div className="grid gap-2">
       {job === null && unread === null ? (
@@ -383,20 +414,47 @@ function keepDismissed(task: JobTask, id: string): void {
   }
 }
 
-/** The job a task's panel shows: the one under way, else the newest. */
-function currentJob(jobs: readonly JobView[]): JobView | undefined {
-  return (
-    jobs.find(job => job.state === "running") ??
-    jobs.find(job => isLive(job) || job.state === "paused") ??
-    jobs[0]
-  );
+/** Whether a job is still to come to its end: it moves, or waits for somebody. */
+const isOpen = (job: JobView): boolean =>
+  isLive(job) || job.state === "paused";
+
+/**
+ * The job of `jobs` that the others wait for: of those not over, the first
+ * started that doesn't wait, a paused one too, else the first that waits. With
+ * none left it is the newest. Where nothing runs the site's background work,
+ * this is the one to move along: a job behind it can't.
+ */
+function jobAhead(jobs: readonly JobView[]): JobView | undefined {
+  const first = (some: readonly JobView[]) =>
+    [...some].sort((a, b) => (a.startedAt < b.startedAt ? -1 : 1))[0];
+  const open = jobs.filter(isOpen);
+  return first(open.filter(job => !job.waitsForTurn)) ?? first(open) ?? jobs[0];
+}
+
+/**
+ * The jobs a panel draws, by id: the one ahead, and the one just started here
+ * where that waits behind it.
+ */
+function jobsDrawn(
+  jobs: readonly JobView[],
+  started: string | null
+): readonly string[] {
+  const ahead = jobAhead(jobs);
+  if (started === null || started === ahead?.id) {
+    return ahead === undefined ? [] : [ahead.id];
+  }
+  const own = jobs.find(job => job.id === started);
+  if (own !== undefined && !isOpen(own)) {
+    return ahead === undefined ? [] : [ahead.id];
+  }
+  return ahead !== undefined && isOpen(ahead) ? [ahead.id, started] : [started];
 }
 
 /** @experimental What {@link AIBulkJobPanel} is given. */
 export interface AIBulkJobPanelProps {
   readonly task: JobTask;
   readonly words: AIBulkWords;
-  /** The job just started here, which `AIBulkConfirm` told of; else the task's own is found. */
+  /** The job just started here, which `AIBulkConfirm` told of: drawn too while it waits behind another. */
   readonly jobId?: string | null;
   /** Opens the feature's own review of what was made. */
   readonly onReview?: () => void;
@@ -404,8 +462,9 @@ export interface AIBulkJobPanelProps {
 
 /**
  * @experimental A task's job over many entries, for the screen of the feature
- * that starts it: the one under way, or the newest until it is put away.
- * Nothing is drawn where the reader is shown none.
+ * that starts it: the one under way or paused, or the newest until it is put
+ * away, and below it one just started here that waits behind it. Nothing is
+ * drawn where the reader is shown none.
  */
 export function AIBulkJobPanel({
   task,
@@ -416,26 +475,33 @@ export function AIBulkJobPanel({
   const asked = new URLSearchParams({ owner: task.owner, name: task.name });
   const jobs = useAIRead<{ items: JobView[] }>(
     `${BULK_ROUTES.jobs}?${asked.toString()}`,
-    { fresh: true, enabled: jobId === null }
+    { fresh: true }
   );
   const [dismissed, setDismissed] = useState(() => dismissedJob(task));
-  const id = jobId ?? currentJob(jobs.data?.items ?? [])?.id ?? null;
-  if (id === null) {
+  const drawn = jobsDrawn(jobs.data?.items ?? [], jobId).filter(
+    id => id !== dismissed
+  );
+  if (drawn.length === 0) {
     return jobs.error === null ? null : (
       <Refusal>This feature’s AI job couldn’t be read.</Refusal>
     );
   }
-  if (id === dismissed) return null;
   return (
-    <WatchedJobCard
-      key={id}
-      id={id}
-      words={words}
-      onReview={onReview}
-      onDismiss={() => {
-        keepDismissed(task, id);
-        setDismissed(id);
-      }}
-    />
+    <div className="grid gap-4">
+      {drawn.map(id => (
+        <WatchedJobCard
+          key={id}
+          id={id}
+          words={words}
+          // Which job is ahead changes as one ends or takes its turn.
+          onMoved={jobs.refetch}
+          onReview={onReview}
+          onDismiss={() => {
+            keepDismissed(task, id);
+            setDismissed(id);
+          }}
+        />
+      ))}
+    </div>
   );
 }

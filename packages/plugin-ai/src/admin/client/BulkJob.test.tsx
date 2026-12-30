@@ -86,9 +86,60 @@ describe("a job's card", () => {
   });
 
   it("says when it waits for another job", () => {
-    card({ state: "queued", waitsForTurn: true, failed: 0, failures: [] });
+    // As a pass leaves one that found another in front of it.
+    card({ state: "running", waitsForTurn: true });
     expect(title()).toBe("Waiting: writing alt text for 214 images");
     expect(screen.getByText(/Another job of this kind is first/)).toBeTruthy();
+  });
+
+  it("says that the job in front is paused, as both stand until somebody resumes it", () => {
+    card({ state: "running", waitsForTurn: true, behindPaused: true });
+    expect(screen.getByText(/The job in front of it is paused/)).toBeTruthy();
+  });
+
+  it("says that what ran it stopped, and offers to resume it", () => {
+    const props = card({ state: "running", runnerStopped: true });
+    expect(title()).toBe("Stopped: alt text isn’t finished");
+    expect(screen.queryByText(/You can leave this page/)).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Resume" }));
+    expect(props.onSteer).toHaveBeenCalledWith("resume");
+    expect(buttons()).toContain("Cancel");
+  });
+
+  it("asks about a new price, says what the rest comes to, and resumes only by a button that names it", () => {
+    card({
+      state: "paused",
+      pause: {
+        code: "price_changed",
+        text: "The price changed. An entry is estimated at $0.0061 now, and was at $0.0042. Resume to go on at the new price.",
+      },
+      newPrice: {
+        entryMicroUsd: 6_100,
+        wasMicroUsd: 4_200,
+        leftMicroUsd: 561_200,
+      },
+    });
+    expect(title()).toBe("Paused: The price changed");
+    expect(screen.getByText(/at \$0\.0061 now, and was at \$0\.0042/)).toBeTruthy();
+    expect(
+      screen.getByText("The rest comes to about $0.56 at the new price.")
+    ).toBeTruthy();
+    expect(buttons()).toContain("Resume at the new price");
+    expect(buttons()).not.toContain("Resume");
+  });
+
+  it("doesn't put a figure on a rest whose cost nobody knows", () => {
+    card({
+      state: "paused",
+      pause: {
+        code: "price_changed",
+        text: "The price changed: the model has none any more. Resume to go on at a cost nobody knows, or give it a price in the AI settings first.",
+      },
+      newPrice: { entryMicroUsd: null, wasMicroUsd: 4_200, leftMicroUsd: null },
+    });
+    expect(
+      screen.getByText("Nobody can say what the rest will cost.")
+    ).toBeTruthy();
   });
 
   it("offers no second cancel while it stops", () => {
@@ -155,7 +206,7 @@ describe("a job's card", () => {
     fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
     const dialog = screen.getByRole("dialog", { name: "Cancel this job?" });
     expect(dialog.textContent).toContain(
-      "The 120 finished results are kept and wait for review. The 92 images left aren’t done."
+      "The 120 finished results are kept and wait for review. The 92 images left aren’t done, but for one that may be under way."
     );
     expect(props.onSteer).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole("button", { name: "Keep going" }));
@@ -195,6 +246,49 @@ describe("a job's card", () => {
     expect(props.onReview).toHaveBeenCalledTimes(1);
     fireEvent.click(screen.getByRole("button", { name: "Dismiss" }));
     expect(props.onDismiss).toHaveBeenCalledTimes(1);
+  });
+
+  it("doesn't call it ready for review once all of it was decided on", () => {
+    card(doneJob({ waitingForReview: 0 }));
+    expect(title()).toBe("Alt text is done");
+    expect(
+      screen.getByText("Nothing of it waits for review any more.")
+    ).toBeTruthy();
+  });
+
+  it("doesn't call somebody else's results the reader's to review", () => {
+    card(doneJob({ startedByYou: false }));
+    expect(figures()[0]).toBe("210 wait for review");
+  });
+
+  it("doesn't say an answer whose price nobody knows cost nothing", () => {
+    const [none, some] = doneJob().failures;
+    card(
+      doneJob({
+        failures: [
+          { ...none, entries: 1, unpriced: 1 } as never,
+          { ...some, unpriced: 1 } as never,
+        ],
+        unpriced: true,
+      })
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Why 4 failed" }));
+    const text = screen
+      .getAllByRole("listitem")
+      .map(each => each.textContent)
+      .join("|");
+    expect(text).toContain("cost not known");
+    expect(text).toContain("$0.0020, and more at a cost not known");
+    expect(text).not.toContain("not charged");
+    expect(text).toContain("$0.71 in all (estimated), without what had no price");
+  });
+
+  it("says before a cancel how much of what is done waits for review still", () => {
+    card({ state: "paused", pause: BUDGET_PAUSE, waitingForReview: 1 });
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(screen.getByRole("dialog").textContent).toContain(
+      "The 120 finished results are kept; 1 still waits for review. The 92 images left aren’t done."
+    );
   });
 
   it("doesn't call a job that made nothing ready for review", () => {
@@ -253,6 +347,7 @@ describe("a job's card", () => {
     for (const each of [
       job(),
       job({ state: "paused", pause: BUDGET_PAUSE }),
+      job({ runnerStopped: true }),
       doneJob(),
     ]) {
       const { container, unmount } = renderIn(
@@ -356,14 +451,96 @@ describe("a task's panel", () => {
     expect(screen.getByRole("alert").textContent).toContain("can't be reached");
   });
 
-  it("shows the job under way before a newer one that waits, and stays away once dismissed", async () => {
-    read.mockResolvedValue(doneJob());
-    const { unmount } = panel([
-      job({ id: "newer", state: "queued" }),
-      job({ id: "job-1" }),
-    ]);
+  /** Answers each job by its id, from what a case holds of it now. */
+  const answerEach = (held: Record<string, JobDetail>) => {
+    const idIn = (path: string) => path.split("/")[3] ?? "";
+    read.mockImplementation((({ path }: { path: string }) =>
+      Promise.resolve(held[idIn(path)])) as never);
+    write.mockImplementation((({ path }: { path: string }) =>
+      Promise.resolve({ item: held[idIn(path)] })) as never);
+  };
+  const EARLIER = "2026-11-12T09:00:00.000Z";
+  /** A newer job as a pass leaves it behind another: running, and waiting. */
+  const waiting = (over: Partial<JobDetail> = {}) =>
+    job({ id: "newer", state: "running", waitsForTurn: true, ...over });
+
+  it("moves along the job in front, not a newer one that waits behind it", async () => {
+    const front = job({ startedAt: EARLIER });
+    answerEach({ "job-1": front, newer: waiting() });
+    panel([waiting(), front]);
     await wait();
-    expect(read.mock.calls[0]?.[0].path).toBe("/bulk/jobs/job-1");
+    await wait(LOOK_AGAIN_MS);
+    expect(written()).toEqual(["/bulk/jobs/job-1/advance"]);
+    expect(screen.getAllByRole("heading", { level: 2 })).toHaveLength(1);
+  });
+
+  it("draws the job just started here below the one it waits for, and keeps that one in reach though it is paused", async () => {
+    const front = job({
+      startedAt: EARLIER,
+      state: "paused",
+      pause: BUDGET_PAUSE,
+    });
+    const own = waiting({ behindPaused: true });
+    answerEach({ "job-1": front, newer: own });
+    panel([own, front], "newer");
+    await wait();
+    expect(
+      screen
+        .getAllByRole("heading", { level: 2 })
+        .map(each => each.textContent)
+    ).toEqual([
+      "Paused: November 2026's site budget is used up",
+      "Waiting: writing alt text for 214 images",
+    ]);
+    expect(screen.getByRole("button", { name: "Resume" })).toBeTruthy();
+    expect(screen.getByText(/The job in front of it is paused/)).toBeTruthy();
+  });
+
+  it("reads the task's jobs again as one is first seen and as it ends, to find the next in front", async () => {
+    read.mockResolvedValue(job());
+    write.mockResolvedValue({ item: doneJob() });
+    panel([job()]);
+    const refetch = vi.mocked(usePluginRoute).mock.results[0]?.value
+      .refetch as ReturnType<typeof vi.fn>;
+    await wait();
+    expect(refetch).toHaveBeenCalledTimes(1);
+    await wait(LOOK_AGAIN_MS);
+    expect(title()).toBe("Alt text is ready for review");
+    expect(refetch).toHaveBeenCalledTimes(2);
+    await wait(5 * LOOK_AGAIN_MS);
+    expect(refetch).toHaveBeenCalledTimes(2);
+  });
+
+  it("resumes a job that asks about a new price at the price it showed", async () => {
+    const newPrice = {
+      entryMicroUsd: 6_100,
+      wasMicroUsd: 4_200,
+      leftMicroUsd: 561_200,
+    };
+    read.mockResolvedValue(
+      job({
+        state: "paused",
+        pause: { code: "price_changed", text: "The price changed. Look." },
+        newPrice,
+      })
+    );
+    write.mockResolvedValue({ item: job() });
+    panel([job()]);
+    await wait();
+    fireEvent.click(
+      screen.getByRole("button", { name: "Resume at the new price" })
+    );
+    await wait();
+    expect(write.mock.calls[0]?.[0]).toMatchObject({
+      path: "/bulk/jobs/job-1/resume",
+      body: { entryMicroUsd: 6_100 },
+    });
+  });
+
+  it("stays away once dismissed", async () => {
+    read.mockResolvedValue(doneJob());
+    const { unmount } = panel([doneJob()]);
+    await wait();
     fireEvent.click(screen.getByRole("button", { name: "Dismiss" }));
     expect(screen.queryByRole("heading")).toBeNull();
     unmount();
