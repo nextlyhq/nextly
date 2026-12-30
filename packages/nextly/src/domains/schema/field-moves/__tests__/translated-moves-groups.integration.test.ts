@@ -749,8 +749,9 @@ describe.each(getConfiguredTestDialects())(
         await project.write("one", "en", { meta: { subtitle: "Short" } });
         await project.write("one", "es", { meta: { subtitle: "Corto" } });
         await plant(project, "one", "meta", { subtitle: long }, "es");
-        if (dialect !== "mysql") {
-          // Its column holds text of any length.
+        if (dialect !== "mysql" || road === "the Schema Builder") {
+          // Its column holds text of any length: on MySQL only a code-first text column is bounded
+          // (255 characters), where the Schema Builder's is unbounded.
           await project.moved(after, [OUT_OF_META]);
           expect((await project.read("one", "es")).subtitle).toBe(long);
           return;

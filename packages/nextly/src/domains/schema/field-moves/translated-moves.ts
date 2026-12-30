@@ -157,7 +157,7 @@ export function translatedMoveStatements(
       ? outOfGroup(s, move, move.to, source, target)
       : { stops: [], copies: [], arrivals: [] };
   return {
-    stops: outOf.stops,
+    stops: [...outOf.stops, ...leftoverStop(s, move)],
     copies: [
       ...into.copies,
       ...outOf.copies,
@@ -268,6 +268,31 @@ function outOfGroup(
 }
 
 /**
+ * The stop of a move out of a group, where the config names no default language, over an entry
+ * whose group's own value still holds text for the field: nothing says whose that text is.
+ * Among the stops, before the file changes anything, which on MySQL commits each schema statement
+ * as it runs.
+ */
+function leftoverStop(
+  s: Spelling,
+  move: { from: StoragePlace; to: StoragePlace }
+): string[] {
+  if (move.from.kind !== "json" || move.to.kind !== "column") return [];
+  if (s.tables.defaultLocale !== undefined) return [];
+  const { json, q, t, tables } = s;
+  const from = move.from;
+  const leftover = json.holds(`${t}.${q(from.column)}`, from.keys);
+  return stopWhereAnyRow(
+    tables.dialect,
+    {
+      guard: `nextly_leftover_${from.column}_${from.keys.join("_")}`,
+      reason: `no_default_language_for_${from.keys.join("_")}`,
+    },
+    `SELECT 1 FROM ${t} WHERE ${leftover}`
+  );
+}
+
+/**
  * A value left in the source group's structure on the row, which a read takes after every
  * language: between two groups it moves to the same key of the destination's structure; out of a
  * group it goes to the default language's row where that one is blank, the row added for an entry
@@ -293,16 +318,8 @@ function leftoverCarried(
   const to = move.to;
   const defaultRow = (locale: string) =>
     `${l}.${q("_locale")} = '${locale.replace(/'/g, "''")}'`;
-  if (tables.defaultLocale === undefined) {
-    return stopWhereAnyRow(
-      tables.dialect,
-      {
-        guard: `nextly_leftover_${from.column}_${from.keys.join("_")}`,
-        reason: `no_default_language_for_${from.keys.join("_")}`,
-      },
-      `SELECT 1 FROM ${t} WHERE ${leftover}`
-    );
-  }
+  // With no default language, the run stopped already where such text is there (`leftoverStop`).
+  if (tables.defaultLocale === undefined) return [];
   const locale = tables.defaultLocale;
   const literal = `'${locale.replace(/'/g, "''")}'`;
   // Read as the field's own column takes it, as its copy from the group reads each language's.
