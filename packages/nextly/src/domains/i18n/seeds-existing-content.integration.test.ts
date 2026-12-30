@@ -10,16 +10,13 @@
  * Drives `ensureCompanionTable` rather than the CLI sequence: the orchestration is already covered
  * on SQLite, and what was unproven is the seed reaching a real server.
  */
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, expect, it } from "vitest";
 
 import { defineCollection } from "../../collections/config/define-collection";
 import { number, repeater, text } from "../../collections/fields";
 import { parsedValue } from "../../shared/lib/json-column-value";
-import {
-  createTestNextly,
-  getConfiguredTestDialects,
-  type TestNextly,
-} from "../../plugins/test-nextly";
+import { describeEachDialect } from "../../plugins/__tests__/helpers/dialect-matrix";
+import { createTestNextly, type TestNextly } from "../../plugins/test-nextly";
 
 import { introspectLiveSnapshot } from "../schema/pipeline/diff/introspect-live";
 import { buildLocalizationDownStatements } from "./migration/generate-down";
@@ -42,8 +39,8 @@ afterEach(async () => {
   current = undefined;
 });
 
-describe.each(getConfiguredTestDialects())(
-  "seeding existing content into a companion on %s (integration)",
+describeEachDialect(
+  "seeding existing content into a companion (integration)",
   dialect => {
     const q = (id: string) => (dialect === "mysql" ? `\`${id}\`` : `"${id}"`);
 
@@ -55,7 +52,7 @@ describe.each(getConfiguredTestDialects())(
       fields: (ReturnType<typeof text> | ReturnType<typeof repeater>)[]
     ): Promise<TestNextly> {
       current = await createTestNextly({
-        dialect,
+        ...(dialect === "sqlite" ? {} : { dialect }),
         collections: [defineCollection({ slug: "seedsrc", fields })],
         localization: { locales: ["en", "de"], defaultLocale: "en" },
       });
