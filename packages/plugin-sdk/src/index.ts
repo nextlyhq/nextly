@@ -1546,9 +1546,9 @@ export type { FieldPartsCheck } from "nextly";
  *   now, or null for one they aren't to be told of. They are shown one where
  *   they may change its field, and are shown the whole of that field and of
  *   every field it was made from, by today's rules; and where one of those has
- *   changed since, only as the person it was made for. Null is the one answer for every reason, an entry that
- *   isn't there included, so a route passes it on as "not found" and never
- *   counts it.
+ *   changed since, only as the person it was made for. Null is the one answer
+ *   for every reason, an entry that isn't there included, so a route passes it
+ *   on as "not found" and never counts it.
  */
 export { aiSuggestionsShownTo } from "nextly";
 export type { AISuggestionAsked } from "nextly";
