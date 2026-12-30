@@ -18,7 +18,10 @@ import type { SupportedDialect } from "@nextlyhq/adapter-drizzle/types";
 
 import { NextlyError } from "../../../errors/nextly-error";
 import { MEDIA_USAGE_TABLE } from "../../../schemas/media-usage/table-name";
+import { TRANSLATION_PROVENANCE_FIELD_PATH_LENGTH } from "../../../schemas/translation-provenance/table-name";
+import { TRANSLATION_SOURCES_TABLE } from "../../../schemas/translation-sources/table-name";
 import { VERSIONS_TABLE } from "../../../schemas/versions/types";
+import { unitProvenancePath } from "../../i18n/pipeline/unit-address";
 import type { VersionsWhereCondition } from "../../versions/db-api";
 import { WORKING_DRAFT_SHAPE } from "../../versions/versions-repository";
 import { quoteIdent } from "../pipeline/sql-templates/identifier-quoting";
@@ -1026,8 +1029,45 @@ export function mediaUsePathStatement(
 }
 
 /** Text written as an SQL string literal: refused where it would need more than plain characters. */
+/**
+ * The statements moving the source text kept for a moved field's translations (the text each was
+ * made from, `nextly_translation_sources`) along with the field: each row of `subject` kept at
+ * `from` is kept at `to` instead, as the media library's record of uses is moved
+ * (`mediaUsePathStatement`). Text another field left at `to` goes first: it is that field's
+ * content, and would stand in the moved rows' place. Where the new path would not fit the column,
+ * the text goes, as a rename of a field takes it (`renameFieldSources`). Left at the old path, the
+ * run's sweep of text no field translates would delete it.
+ */
+export function sourceTextPathStatements(
+  dialect: SupportedDialect,
+  subject: { kind: "collection" | "single"; slug: string },
+  from: readonly string[],
+  to: readonly string[]
+): string[] {
+  const q = (name: string) => quoteIdent(name, dialect);
+  const literal = (text: string) => `'${safeLiteral(text)}'`;
+  // A field's path as its translations' records spell it (`unitProvenancePath`): a text inside a
+  // group is `meta#.subtitle`, which the sweep of removed fields reads as the group's.
+  const spelled = (path: readonly string[]) =>
+    unitProvenancePath(path.map(name => ({ field: safeKey(name) })));
+  const oldPath = spelled(from);
+  const newPath = spelled(to);
+  const table = q(TRANSLATION_SOURCES_TABLE);
+  const of = `${q("scope_kind")} = ${literal(subject.kind)} AND ${q("scope_slug")} = ${literal(subject.slug)}`;
+  const at = (path: string) =>
+    `${of} AND ${q("field_path")} = ${literal(path)}`;
+  if (newPath.length > TRANSLATION_PROVENANCE_FIELD_PATH_LENGTH) {
+    return [`DELETE FROM ${table} WHERE ${at(oldPath)};`];
+  }
+  return [
+    `DELETE FROM ${table} WHERE ${at(newPath)};`,
+    `UPDATE ${table} SET ${q("field_path")} = ${literal(newPath)} WHERE ${at(oldPath)};`,
+  ];
+}
+
 function safeLiteral(text: string): string {
-  if (!/^[A-Za-z0-9_.$-]+$/.test(text)) {
+  // A record's path holds `#` between a field and the way down to a text inside it.
+  if (!/^[A-Za-z0-9_.$#-]+$/.test(text)) {
     throw new NextlyError({
       code: "VALIDATION_ERROR",
       publicMessage: "A moved field's entity cannot be named in its migration.",

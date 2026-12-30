@@ -22,6 +22,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { perLanguageStorageSuite } from "../../../../__tests__/storage-layout";
 import { getConfiguredTestDialects } from "../../../../plugins/test-nextly";
+import { TRANSLATION_SOURCES_TABLE } from "../../../../schemas/translation-sources/table-name";
 import { TRANSLATION_SUGGESTIONS_TABLE } from "../../../../schemas/translation-suggestions";
 import { unitKey, type UnitAddress } from "../../../i18n/pipeline/unit-address";
 
@@ -41,6 +42,7 @@ import {
   number,
   openProject,
   overviewOf,
+  parsed,
   Project,
   query,
   quoted,
@@ -276,6 +278,54 @@ describe.each(getConfiguredTestDialects())(
           expect(
             valueAt(await second.read("one", "es"), ["meta", "subtitle"])
           ).toBe("Hola");
+        }
+      );
+
+      // The source text a translation was made from is kept by its field's path, as the media
+      // library's record of uses is, and goes with the field each way: still named by its field,
+      // where the sweep of text no field translates would delete it at the old path. Broken, it
+      // stays at the old path and is gone after the run, or another field's text moves with it.
+      it(
+        "moves the source text a translation was made from with the field, both ways",
+        { timeout: TIMEOUT },
+        async () => {
+          const project = await Project.create(road, dialect, COLLECTION, ROW);
+          await project.write("one", "en", { subtitle: "Hello", note: "n" });
+          const entryId = await idOf(project.t, project.subject, "one");
+          for (const [fieldPath, content] of [
+            ["subtitle", "Hello"],
+            ["note", "n"],
+          ]) {
+            await project.t.adapter.insert(TRANSLATION_SOURCES_TABLE, {
+              id: randomUUID(),
+              scopeKind: "collection",
+              scopeSlug: project.subject.slug,
+              entryId,
+              sourceLocale: "en",
+              fieldPath,
+              fingerprint: `f-${fieldPath}`,
+              content,
+              recordedAt: new Date(),
+            });
+          }
+          const kept = async (): Promise<string[]> => {
+            const q = quoted(project.dialect);
+            const rows = await query<{ path: string; content: string }>(
+              project.t,
+              `SELECT ${q("field_path")} AS path, ${q("content")} AS content FROM ${q(TRANSLATION_SOURCES_TABLE)} WHERE ${q("scope_slug")} = '${project.subject.slug}'`
+            );
+            // Kept as JSON text, read back as the value it holds.
+            return rows
+              .map(row => `${row.path}=${String(parsed(row.content))}`)
+              .sort();
+          };
+
+          await project.moved(GROUPED, [INTO_META]);
+          // A text inside a group is kept under the group, the way down after its separator.
+          expect(await kept()).toEqual(["meta#.subtitle=Hello", "note=n"]);
+
+          await project.moved(ROW, [OUT_OF_META]);
+          expect(await kept()).toEqual(["note=n", "subtitle=Hello"]);
         }
       );
 

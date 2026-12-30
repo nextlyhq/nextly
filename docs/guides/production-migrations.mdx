@@ -367,7 +367,9 @@ anything where such text is there, naming the field.
 Pending translation suggestions and the marks that say a translation is out of date are kept by the
 field's path, and a move does not carry them: a suggestion for the moved field is not offered again,
 and a translation marked out of date loses the mark. No text is lost. `migrate:create` and the
-Schema Builder's review say how many of each a move leaves, for which field, before it is made.
+Schema Builder's review say how many of each a move leaves, for which field, before it is made. The
+source text each translation was made from moves with the field, both ways, as the media library's
+record of where an item is used does, for a collection or a Single.
 
 On PostgreSQL and SQLite a migration that stops or fails changes nothing. On MySQL, which commits
 each schema statement as it runs, every stop of a move runs before the file changes anything, and

@@ -49,6 +49,7 @@ import { fieldsThatLeft } from "./move-candidates";
 import {
   emptiedContainers,
   mediaUsePathStatement,
+  sourceTextPathStatements,
   missingValuesStop,
   moveDataStatements,
   repeatedValuesStop,
@@ -836,11 +837,11 @@ export function planEntityMoves(given: {
   refuseSameNames(moves);
   refuseUnpairedNames({ ...args, moves }, args.renames ?? []);
   // The moves of text kept for each language, placed together once every move is checked.
-  const perLanguage: PlannedMove[] = [];
+  const perLanguage: { move: PlannedMove; request: FieldMoveRequest }[] = [];
   for (const request of moves) {
     const move = checkedMove(request, args, columns, system, moves);
     if (move.languages === "per-language") {
-      perLanguage.push(move);
+      perLanguage.push({ move, request });
       continue;
     }
     // A field moving between places on one level (a group with no name) keeps its column, and
@@ -877,12 +878,12 @@ export function planEntityMoves(given: {
  */
 function placePerLanguage(
   result: EntityMoves,
-  perLanguage: readonly PlannedMove[],
+  perLanguage: readonly { move: PlannedMove; request: FieldMoveRequest }[],
   args: Parameters<typeof planEntityMoves>[0]
 ): void {
   if (perLanguage.length === 0 || args.translations === undefined) return;
   const placedHere = placeTranslatedMoves(
-    perLanguage,
+    perLanguage.map(({ move }) => move),
     { before: args.before, after: args.after },
     {
       ...args.translations,
@@ -894,12 +895,38 @@ function placePerLanguage(
   for (const way of ["up", "down"] as const) {
     result[way].stops.push(...placedHere[way].stops);
     result[way].first.push(...placedHere[way].first);
+    result[way].first.push(
+      ...perLanguage.flatMap(({ request }) =>
+        recordsMovedWith(
+          args,
+          way === "up" ? request : { from: request.to, to: request.from }
+        )
+      )
+    );
   }
   result.translationColumns = {
     added: placedHere.added,
     dropped: placedHere.dropped,
-    sources: [...new Set(perLanguage.map(move => move.from.column))],
+    sources: [...new Set(perLanguage.map(({ move }) => move.from.column))],
   };
+}
+
+/**
+ * The records a field's path names that move with it once its text has: the media library's
+ * record of its uses, and the source text its translations were made from, both kept by the path
+ * under a collection or Single. A field group's are kept under each entity that uses it, so none
+ * are moved with it, as for a move of a value kept once.
+ */
+function recordsMovedWith(
+  args: Pick<Parameters<typeof planEntityMoves>[0], "dialect" | "mediaUses">,
+  move: FieldMoveRequest
+): string[] {
+  const subject = args.mediaUses;
+  if (subject === undefined) return [];
+  return [
+    mediaUsePathStatement(args.dialect, subject, move.from, move.to),
+    ...sourceTextPathStatements(args.dialect, subject, move.from, move.to),
+  ];
 }
 
 /**

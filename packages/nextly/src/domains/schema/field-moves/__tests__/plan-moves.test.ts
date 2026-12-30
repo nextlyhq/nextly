@@ -470,6 +470,60 @@ describe("planEntityMoves", () => {
     const translations = { slug: "posts", defaultLocale: "en", status: false };
     const locales = '"dc_posts_locales"';
 
+    // The records a field's path names go with it, each way: the media library's uses and the
+    // source text its translations were made from. Broken, they stay at the old path, where the
+    // source text is swept as a removed field's; or a field group's, kept under each entity using
+    // it, move by a path that is not theirs.
+    it("moves the media uses and the source text kept by the field's path, both ways", () => {
+      const fields = {
+        before: [text("subtitle"), group("meta", [text("tag")])],
+        after: [group("meta", [text("tag"), text("subtitle")])],
+        moves: [{ from: ["subtitle"], to: ["meta", "subtitle"] }],
+      };
+      const planned = planEntityMoves({
+        ...base,
+        ...fields,
+        localized: true,
+        translations,
+        mediaUses: { kind: "collection", slug: "posts" },
+      });
+      const naming = (statements: string[], table: string, path: string) =>
+        statements.filter(
+          s =>
+            s.startsWith(`UPDATE "${table}" SET "field_path" = `) &&
+            s.includes(`'${path}'`)
+        ).length;
+      expect(
+        naming(planned.up.first, "nextly_media_usage", "meta.subtitle")
+      ).toBe(1);
+      expect(
+        planned.up.first.filter(s =>
+          s.startsWith(
+            `UPDATE "nextly_translation_sources" SET "field_path" = 'meta#.subtitle' WHERE "scope_kind" = 'collection' AND "scope_slug" = 'posts' AND "field_path" = 'subtitle'`
+          )
+        )
+      ).toHaveLength(1);
+      expect(
+        planned.down.first.filter(s =>
+          s.startsWith(
+            `UPDATE "nextly_translation_sources" SET "field_path" = 'subtitle' WHERE "scope_kind" = 'collection' AND "scope_slug" = 'posts' AND "field_path" = 'meta#.subtitle'`
+          )
+        )
+      ).toHaveLength(1);
+      // A field group's are kept under each entity that uses it.
+      const fieldGroup = planEntityMoves({
+        ...base,
+        ...fields,
+        localized: true,
+        translations,
+      });
+      expect(
+        fieldGroup.up.first.filter(s =>
+          s.includes("nextly_translation_sources")
+        )
+      ).toEqual([]);
+    });
+
     // The group already keeps text in each language, so its translations column is there: the
     // file copies each language's text into it, then drops the column the field left. Broken, the
     // text moves on the entity's own table, where it never was.

@@ -12,6 +12,7 @@ import type { DrizzleAdapter } from "@nextlyhq/adapter-drizzle";
 
 import type { FieldDefinition } from "../../../schemas/dynamic-collections";
 import { TRANSLATION_SUGGESTIONS_TABLE } from "../../../schemas/translation-suggestions/table-name";
+import { unitProvenancePath } from "../../i18n/pipeline/unit-address";
 import { outOfDateCountOf } from "../../i18n/provenance/field-status";
 
 import { checkMove, samePath, type FieldMoveRequest } from "./check-move";
@@ -164,7 +165,8 @@ export async function leftBehindNotices(
       await outOfDateCountOf(adapter.getDrizzle(), adapter.dialect, {
         scopeKind: place.scopeKind,
         scopeSlug: place.scopeSlug,
-        fieldPath: place.path.join("."),
+        // As the records spell it: a text inside a group is `meta#.subtitle`.
+        fieldPath: unitProvenancePath(place.path.map(field => ({ field }))),
       })
     );
   }
