@@ -4,9 +4,12 @@
  *
  * Each is a view of one of the content operations, never an operation of its own: it has that
  * operation's ID and code, and puts the collection or Single into its input, so a run of it is a
- * run of `content.list`, judged and answered as one. The operation list holds none of them. They
- * are made where the project's schema is known, for the command line and the command listing, so
- * every other door keeps one operation for each kind of work however many collections a site has.
+ * run of `content.list`, judged and answered as one. One that saves takes a flag besides for each
+ * plain field of its collection or Single (`valueFlags`), whose value goes into the same input.
+ *
+ * The operation list holds none of them. They are made where the project's schema is known, for the
+ * command line and the command listing, so every other door keeps one operation for each kind of
+ * work however many collections a site has.
  *
  * A collection whose name is one of the command line's own words (`jobs`), or leads a plugin's
  * commands, is reached under `content` alone; every one is reached there.
@@ -16,6 +19,8 @@
  */
 import { z } from "zod";
 
+import type { ValueFlag } from "../../../cli/render/input-flags";
+import { isVirtualField } from "../../../collections/fields/virtual";
 import {
   sensitiveFieldPaths,
   type SensitiveFieldSource,
@@ -42,6 +47,8 @@ export interface ContentEntity {
 export type ContentView = OperationDefinition & {
   /** What the command puts into the input: the collection or Single it is of. */
   readonly preset: Readonly<Record<string, string>>;
+  /** The fields its command takes as flags of their own, the same on every write of one entity. */
+  readonly valueFlags?: readonly ValueFlag[];
   /** The help line of the group its command is under. */
   readonly groupSummary: string;
 };
@@ -70,25 +77,94 @@ function contentVerb(operation: OperationDefinition): string | undefined {
   return noun === "content" && rest.length === 0 ? verb : undefined;
 }
 
+/** A declared field, as far as naming it and making its flag needs it. */
+interface ShownField {
+  readonly name: string;
+  readonly type?: unknown;
+  readonly hasMany?: unknown;
+  readonly relationTo?: unknown;
+  readonly virtual?: unknown;
+  readonly options?: unknown;
+}
+
 /**
- * The names of `entity`'s fields that anyone who reads it is shown, for the option's help. Which
- * are hidden is the reads' own rule, asked of the fields as they are declared: a group without a
- * name hides what is in it, which its fields alone no longer tell.
+ * `entity`'s fields that anyone who reads it is shown, for the command's help. Which are hidden is
+ * the reads' own rule, asked of the fields as they are declared: a group without a name hides what
+ * is in it, which its fields alone no longer tell.
  */
-function shownFields(entity: ContentEntity): string[] {
+function shownFields(entity: ContentEntity): ShownField[] {
   const hidden = new Set(
     sensitiveFieldPaths(entity.fields as readonly SensitiveFieldSource[])
   );
   return addressableFields(entity.fields).flatMap(each => {
-    const field = each as { name?: unknown; access?: { read?: unknown } };
+    const { name, access, ...field } = each as Partial<ShownField> & {
+      access?: { read?: unknown };
+    };
     // One that a rule may withhold is not named here either.
-    return typeof field.name === "string" &&
-      !hidden.has(field.name) &&
-      field.access?.read === undefined
-      ? [field.name]
+    return typeof name === "string" &&
+      !hidden.has(name) &&
+      access?.read === undefined
+      ? [{ ...field, name }]
       : [];
   });
 }
+
+/** What a flag for one value of a field of each type carries. Any other type is given as JSON. */
+const FLAG_KINDS: ReadonlyMap<unknown, ValueFlag["kind"]> = new Map<
+  unknown,
+  ValueFlag["kind"]
+>([
+  ["text", "string"],
+  ["textarea", "string"],
+  ["email", "string"],
+  ["code", "string"],
+  ["icon", "string"],
+  ["date", "string"],
+  ["select", "string"],
+  ["radio", "string"],
+  // The ID of what it links to.
+  ["relationship", "string"],
+  ["upload", "string"],
+  ["number", "number"],
+  ["checkbox", "boolean"],
+  ["richText", "file"],
+]);
+
+/**
+ * The flags for `entity`'s own fields: one for each that holds one plain value, and a file for a
+ * rich text. None for a list, for what holds fields of its own, or for a field that isn't named in
+ * help; `--data` gives those.
+ *
+ * `taken` is every input of the commands that save content, so a flag means one field on each of
+ * them: a field called `rev` has none on `create`, since `--rev` is the revision on `update`.
+ */
+function valueFlagsOf(
+  entity: ContentEntity,
+  taken: ReadonlySet<string>
+): ValueFlag[] {
+  return shownFields(entity).flatMap(field => {
+    const kind = FLAG_KINDS.get(field.type);
+    const isOne =
+      field.hasMany !== true &&
+      !Array.isArray(field.relationTo) &&
+      !isVirtualField(field);
+    return kind === undefined || !isOne || taken.has(field.name)
+      ? []
+      : [{ field: field.name, kind }];
+  });
+}
+
+/** The inputs of every operation of `operations` that saves content. */
+const inputsOfSaves = (
+  operations: readonly OperationDefinition[]
+): ReadonlySet<string> =>
+  new Set(
+    operations.flatMap(({ content, input }) =>
+      content === "write" && input instanceof z.ZodObject
+        ? Object.keys(input.shape)
+        : []
+    )
+  );
 
 /**
  * The input of `operation` as `entity`'s command takes it: without the collection or Single, which
@@ -113,7 +189,7 @@ function viewInput(
     }
     shape[name] = field;
   }
-  const names = shownFields(entity);
+  const names = shownFields(entity).map(({ name }) => name);
   // What a read returns; a write's `fields` are the values it saves.
   if (
     operation.content === "read" &&
@@ -158,12 +234,17 @@ function viewSummary(
   return `${operation.summary}: ${slug}`;
 }
 
+/** Whether `operation` is given the values of an entry's fields, by name. */
+const takesValues = ({ input }: OperationDefinition): boolean =>
+  input instanceof z.ZodObject && "fields" in input.shape;
+
 /** `operation` as the command `words` of `entity`. */
 function viewOf(
   operation: OperationDefinition,
   verb: string,
   entity: ContentEntity,
-  words: readonly string[]
+  words: readonly string[],
+  taken: ReadonlySet<string>
 ): ContentView {
   const { kind, slug } = entity;
   const summary = viewSummary(operation, verb, entity);
@@ -191,6 +272,10 @@ function viewOf(
     // An agent calls the operation, with the collection in its input.
     toolName: operation.toolName ?? derivedToolName(operation.command),
     preset: { [kind]: slug },
+    // Where its input has the values it saves, a plain one is a flag too.
+    ...(operation.content === "write" && takesValues(operation)
+      ? { valueFlags: valueFlagsOf(entity, taken) }
+      : {}),
     groupSummary: `Work with the ${kind === "single" ? "Single" : "collection"} ${slug} (experimental)`,
   };
 }
@@ -207,6 +292,7 @@ export function contentViews(
   operations: readonly OperationDefinition[],
   isTaken: (noun: string) => boolean
 ): ContentView[] {
+  const taken = inputsOfSaves(operations);
   return entities.flatMap(entity => {
     const forms = [
       ...(isTaken(entity.slug) ? [] : [[entity.slug]]),
@@ -217,7 +303,7 @@ export function contentViews(
       if (verb === undefined || !VERBS[entity.kind].has(verb)) return [];
       if (DRAFT_VERBS.has(verb) && !entity.drafts) return [];
       return forms.map(form =>
-        viewOf(operation, verb, entity, [...form, verb])
+        viewOf(operation, verb, entity, [...form, verb], taken)
       );
     });
   });
