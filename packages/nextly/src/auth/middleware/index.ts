@@ -705,6 +705,10 @@ async function authorizeBy(
     // permission: the read's error goes to the route's error handling, as it
     // always has, rather than being answered as a refusal.
     if (answer.answer === "failed") throw answer.error;
+    // A refusal the caller is told the reason for (a departed plugin's entity,
+    // to a caller holding the permission) is answered in its own code, status
+    // and words, through the route's error handling as a typed error is.
+    if (answer.answer === "explained") throw answer.error;
     if (answer.answer === "missing") {
       return entryAnsweredAsMissing(action, resource);
     }

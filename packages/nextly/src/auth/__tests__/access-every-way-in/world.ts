@@ -626,14 +626,16 @@ async function permissionIds(t: TestNextly, keep: (slug: string) => boolean) {
 /**
  * Every permission `user-with` and `custom-role` hold: all but users'. They
  * read email templates, so the `sample` door's answer is the target's read.
+ * A departed plugin's targets among them, so a role holding their read is
+ * refused by the departure alone.
  */
 function heldByStaff(slug: string): boolean {
   return (
-    /^(create|read|update|delete|publish|unpublish)-(x?c|s)_/.test(slug) ||
+    /^(create|read|update|delete|publish|unpublish)-(x?c|oc|o?s)_/.test(slug) ||
     /^(create|read|update|delete)-(roles|email-providers)$/.test(slug) ||
     slug === "read-email-deliveries" ||
     slug === "read-email-templates" ||
-    /^read-(x_)?refs$/.test(slug) ||
+    /^read-(x_|o_)?refs$/.test(slug) ||
     slug === "read-media"
   );
 }
@@ -641,11 +643,11 @@ function heldByStaff(slug: string): boolean {
 /** What `user-partial` holds: read, update and publish, and nothing else. */
 function heldByPartial(slug: string): boolean {
   return (
-    /^(read|update|publish)-(x?c|s)_/.test(slug) ||
+    /^(read|update|publish)-(x?c|oc|o?s)_/.test(slug) ||
     /^(read|update)-(roles|email-providers)$/.test(slug) ||
     slug === "read-email-deliveries" ||
     slug === "read-email-templates" ||
-    /^read-(x_)?refs$/.test(slug) ||
+    /^read-(x_|o_)?refs$/.test(slug) ||
     slug === "read-media"
   );
 }
@@ -845,7 +847,7 @@ async function seedUsers(t: TestNextly) {
   const chiefRole = await makeRole(
     t,
     "chief",
-    await permissionIds(t, slug => /^read-(x_)?refs$/.test(slug)),
+    await permissionIds(t, slug => /^read-(x_|o_)?refs$/.test(slug)),
     [superAdminRole]
   );
   // `user-without` holds nothing on any target the table judges, but may read
@@ -855,7 +857,7 @@ async function seedUsers(t: TestNextly) {
   const refsReaderRole = await makeRole(
     t,
     "refs-reader",
-    await permissionIds(t, slug => /^read-(x_)?refs$/.test(slug))
+    await permissionIds(t, slug => /^read-(x_|o_)?refs$/.test(slug))
   );
 
   const users: Record<string, SeededUser> = {
