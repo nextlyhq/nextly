@@ -242,14 +242,17 @@ test.describe("a past version in the editor", () => {
     await gotoAdmin(page, `/collections/history-notes/${item.id}?history=1`);
     const field = page.getByRole("textbox", { name: "Title", exact: true });
     await expect(field).toHaveValue(title, { timeout: 30_000 });
-    // In full below the top row, on as many lines as it takes: nothing of it
-    // scrolled out of the box, to the side or below.
+    // In full below the top row, on as many lines as it takes: no line of it
+    // scrolled out of the box, to the side or below. The letters themselves
+    // reach a pixel or two past their line, so half a line is what counts.
     expect(
-      await field.evaluate(
-        element =>
+      await field.evaluate(element => {
+        const line = Number.parseFloat(getComputedStyle(element).lineHeight);
+        return (
           element.scrollWidth <= element.clientWidth + 1 &&
-          element.scrollHeight <= element.clientHeight + 1
-      )
+          element.scrollHeight - element.clientHeight < line / 2
+        );
+      })
     ).toBe(true);
     // The trail's last item may be cut on screen; what it holds is whole.
     await expect(
