@@ -10,9 +10,14 @@ import { describe, expect, it } from "vitest";
 
 import { goneTexts, LONG_TEXT } from "../gone-texts";
 
-import { richTextOf } from "./content-site";
-
-const [one, two] = [richTextOf("One", "a"), richTextOf("Two", "b")];
+/** A stored rich text that says `text`. */
+const says = (text: string) => ({
+  root: {
+    type: "root",
+    children: [{ type: "paragraph", children: [{ type: "text", text }] }],
+  },
+});
+const [one, two] = [says("One"), says("Two")];
 const long = "a".repeat(LONG_TEXT);
 
 const placesOf = (
