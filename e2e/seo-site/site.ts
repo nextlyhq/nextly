@@ -63,6 +63,11 @@ export interface SeoSite {
    * unsets a variable.
    */
   restart: (env: Record<string, string | undefined>) => Promise<void>;
+  /**
+   * Starts a second server of the same build and database on `port`, as another
+   * instance of a deployment; stopped with the site.
+   */
+  another: (port: number) => Promise<{ url: string; log: () => string }>;
   /** Stops the server, then removes the run's copy, unless `SEO_SITE_KEEP_RUN=1`. */
   stop: () => Promise<void>;
 }
@@ -187,6 +192,7 @@ export async function startSeoSite(
     throw error;
   }
 
+  const others: ChildProcess[] = [];
   let starts = 1;
   let serverEnv = env;
   let server = await startServer(port, serverEnv, log("start-1")).catch(
@@ -214,7 +220,22 @@ export async function startSeoSite(
         log(`start-${String(starts)}`)
       );
     },
+    another: async otherPort => {
+      const file = log(`another-${String(otherPort)}`);
+      others.push(
+        await startServer(
+          otherPort,
+          { ...serverEnv, PORT: String(otherPort) },
+          file
+        )
+      );
+      return {
+        url: `http://localhost:${String(otherPort)}`,
+        log: () => readFileSync(file, "utf8"),
+      };
+    },
     stop: async () => {
+      for (const other of others) await stop(other);
       await stop(server);
       removeRun();
     },

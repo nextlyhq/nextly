@@ -1,0 +1,30 @@
+---
+title: Perplexity
+description: Connect Perplexity to your live Nextly site as a custom connector, with an API key.
+---
+
+## Before you start
+
+- [Make a key](/docs/plugins/mcp/connection-keys) for Perplexity.
+- Your site must be on the public internet, on https.
+- In an organization, an administrator must have turned on **Allow members to add custom connectors**.
+
+## Add your site
+
+1. Open **Plugins** in the sidebar. Select **Add custom**, then **Add MCP connector**, then **Remote**.
+2. Enter a name, such as `My site`, and your site's address, such as `https://cms.example.com/admin/api/mcp`.
+3. Open **Advanced**. Set **Authentication** to **API Key** and paste the key, without `Bearer`. Leave **Transport** at **Streamable HTTP**.
+4. Tick the box about the risks, and select **Add as plugin**.
+5. If the plugin's page shows **Connect**, select it.
+
+An administrator can add your site for the whole organization, under **Organization settings > Connectors**. Everybody then uses the same key, so make it read-only.
+
+## Check it
+
+> Use My site to list what you may read.
+
+Perplexity answers with your collections and Singles.
+
+## If it doesn't connect
+
+An error tag on the connector means that Perplexity couldn't reach your site or that the key was refused. [Ask your site yourself](/docs/plugins/mcp/connection-keys#check-that-it-works) with the same key, and look up the answer in [Troubleshooting](/docs/plugins/mcp/troubleshooting).

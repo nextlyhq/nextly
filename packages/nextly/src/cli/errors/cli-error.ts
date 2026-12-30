@@ -14,6 +14,7 @@
  */
 
 import { NextlyError } from "../../errors/nextly-error";
+import type { PublicData } from "../../errors/public-data";
 
 import type { CliErrorCode } from "./registry";
 
@@ -25,6 +26,8 @@ export interface CliErrorParts {
   why: string;
   /** The command or action that fixes it. */
   next: string;
+  /** What a script or an agent acts on, as the error it reads carries it. */
+  data?: PublicData;
   /** Internal detail for `--verbose`, never shown without it. */
   context?: Record<string, unknown>;
 }
@@ -39,6 +42,7 @@ export class CliError extends NextlyError {
     super({
       code,
       publicMessage: parts.what,
+      publicData: parts.data,
       logContext: parts.context,
       cause,
     });

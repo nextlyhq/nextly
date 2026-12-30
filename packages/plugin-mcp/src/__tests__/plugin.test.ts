@@ -203,7 +203,6 @@ describe("the plugin is published and inert", () => {
       },
     ]);
     expect(on.contributes?.limits).toEqual({
-      ...CALL_LIMIT_RULES,
       ...CLIENT_DOCUMENT_LIMIT_RULES,
       ...TOKEN_LIMIT_RULES,
     });

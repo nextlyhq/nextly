@@ -1,17 +1,18 @@
 /**
  * How many calls the site's endpoint takes from one credential: 300 reads and
- * 300 changes a minute, counted apart, built in. And how many requests of any
- * kind from one signed-in person: 1,200 a minute.
+ * 300 changes a minute, counted apart, built in. And how many requests from one
+ * signed-in person, whatever they ask: 1,200 `POST`s a minute.
  *
  * - **What counts** is a tool call. Discovery, the opening request and listing
  *   tools count as nothing, so finding out what a server offers never uses up
  *   what may be asked of it. Each call of a request that holds several counts.
- * - **Every request** counts as well, once and whatever becomes of it, for a
- *   person signed in without a key and for an AI app: core takes nothing from
- *   their REST budget
- *   here, and connecting, listing and refused calls would otherwise be without
- *   end. High enough that no agent at work meets it. An API key's own limit
- *   counts each of its requests already.
+ * - **Every `POST`** counts as well, once and whatever becomes of it, one
+ *   addressed somewhere else included, for a person signed in without a key and
+ *   for an AI app: core takes nothing from their REST budget for it, and
+ *   connecting, listing and refused calls would otherwise be without end. High
+ *   enough that no agent at work meets it. An API key's own limit counts each of
+ *   its requests already. A `GET` or `DELETE`, which the endpoint answers with
+ *   `405`, stays under the site's REST limit.
  * - **Who is counted** is whoever core authenticated: an API key by its own id,
  *   an AI app by its connection, which stays the same as its tokens are
  *   renewed, and anyone else by the person. Never anything the client says of itself, such
@@ -27,9 +28,10 @@
  * refused call is then never begun; and the answer's headers, which carry
  * `Retry-After`, are sent by that layer before a tool has run.
  *
- * A request is served whole or refused whole: its reads and its changes are
- * taken in one step, all of them or none, so a refused request costs its
- * caller nothing and any request costs the store one write.
+ * A request's calls are let in together or not at all: its reads and its
+ * changes are taken in one step, all of them or none, so a refused request
+ * costs its caller nothing and any request costs the store one write. Once let
+ * in, each call runs, and may fail, on its own.
  *
  * Only the endpoint counts. `nextly mcp`, the server a coding tool starts on a
  * person's own computer, is reached by nobody else.
@@ -69,7 +71,10 @@ type Rule = keyof typeof KINDS;
 
 const RULES = Object.keys(KINDS) as Rule[];
 
-/** The most requests of any kind a signed-in person, or an AI app, may send in a minute. */
+/**
+ * The most `POST`s a signed-in person, or an AI app, may send in a minute,
+ * whatever they ask.
+ */
 export const MOST_REQUESTS_A_MINUTE = 1200;
 
 /** The rule those are counted under. */

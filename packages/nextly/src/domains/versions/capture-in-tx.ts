@@ -49,6 +49,8 @@ export interface CaptureInTxArgs {
    * entry the run wrote over records. Absent on every other capture.
    */
   importRunId?: string | null;
+  /** When the content was written, where that was before now. */
+  createdAt?: Date;
   /** Retention cap for this document, from the resolved versions config. */
   maxPerDoc?: number | false;
   /**
@@ -191,6 +193,7 @@ export async function captureInTx(
     snapshot,
     createdBy: args.createdBy ?? null,
     importRunId: args.importRunId ?? null,
+    ...(args.createdAt ? { createdAt: args.createdAt } : {}),
     locale: args.locale ?? null,
     sourceVersionNo: args.sourceVersionNo ?? null,
     fieldSources: fieldSources ?? null,

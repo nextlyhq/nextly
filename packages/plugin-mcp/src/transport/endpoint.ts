@@ -277,15 +277,18 @@ export function mcpEndpointRoutes(options: EndpointOptions): PluginRoute[] {
     request: Request,
     ctx: PluginRouteContext
   ): Promise<Response> => {
-    // Before anything parses the body. A refused request must not reach the
-    // protocol at all, or the check is an audit trail rather than a gate.
-    const refused = refuseUnlessAddressedHere(request, options.allowedHosts);
-    if (refused) return refused;
-
-    // Then the request itself, once and for good, before its body is read. Only
-    // a POST is counted here: the others are under the site's REST limit.
+    // The request itself first, once and whatever becomes of it: one the guard
+    // below refuses is counted too, since core counts a session's POST nowhere
+    // here. It reads nothing of the request but its method. Only a POST is
+    // counted: the others are under the site's REST limit.
     const wait = request.method === "POST" ? await waitOfRequests(ctx) : null;
     if (wait !== null) return tooManyRequests(wait);
+
+    // Then its address, before anything parses the body. A refused request must
+    // not reach the protocol at all, or the check is an audit trail rather than
+    // a gate.
+    const refused = refuseUnlessAddressedHere(request, options.allowedHosts);
+    if (refused) return refused;
 
     // The body bound is the library's to apply, since it reads the body; it is
     // stated here so a larger request is refused at a size this door chose.

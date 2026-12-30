@@ -18,9 +18,12 @@ import {
 
 const DAY = 24 * 60 * 60 * 1000;
 
-/** Windows as recorded, with `activity` days for the activity log. */
+/**
+ * Windows as recorded, with `activity` days for the activity log: agents'
+ * reads go with it where it is shorter than their own 30.
+ */
 function windows(activity: number) {
-  return { activity, auth: 180, agentReads: 30 };
+  return { activity, auth: 180, agentReads: Math.min(30, activity) };
 }
 
 /**
