@@ -24,7 +24,8 @@ folding it in would test the playground's arrangement instead.
   which the sitemap lists.
 - `app/`: the home page and `/about`, built in code; `/topics/[topic]`, whose
   pages come from `generateStaticParams` wrapped in `seoStaticParams`, the
-  `empty` topic answering not found; `/gone`, the site's page for a Gone
+  `empty` topic answering not found, and which says it waits for its address
+  (`instant = false`); `/gone`, the site's page for a Gone
   answer; `/pages-sitemap.xml`, a sitemap made once during the build from the
   plugin's `listedPages` service; `global-not-found.tsx`, logging as the
   plugin's guide shows; and Nextly's API handler.

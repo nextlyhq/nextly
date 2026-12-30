@@ -151,6 +151,10 @@ import nextlyConfig from "../../../../nextly.config";
 import { getNextly } from "nextly";
 import { notFound } from "next/navigation";
 
+// Under Cache Components a page waits for its address, so the route says it may:
+// https://nextlyhq.com/docs/guides/routing-and-seo#let-a-route-wait-for-its-address
+export const instant = false;
+
 export default async function PostPage({
   params,
 }: {

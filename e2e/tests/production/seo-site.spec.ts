@@ -29,6 +29,7 @@ import {
  *   plugin's sitemap and `llms.txt`.
  * - An address made Gone answers 410 with the site's own page where
  *   `gonePage` names one, and with the plugin's plain page where none does.
+ * - A page of a route with a variable part, drawn again after a save, answers.
  * - An address no route matches, answered by Next.js's `global-not-found`
  *   page, is logged as the plugin's guide shows.
  * - The verification codes saved in the SEO settings are meta tags in the home
@@ -215,6 +216,28 @@ test.describe("the SEO plugin on a production build of a site", () => {
     expect(answer.status).toBe(410);
     expect(answer.headers.location).toBeUndefined();
     expect(answer.body).toContain("This page was retired on purpose");
+  });
+
+  test("a page of a route with a variable part is drawn again after a save, and answers", async ({
+    request,
+  }) => {
+    // Kept from the build: the first answer below is that copy.
+    const kept = await visit(request, "/topics/guides");
+    expect(kept.status).toBe(200);
+    expect(kept.headers["x-nextjs-cache"]).toBe("HIT");
+    await makeGone(`/seo-site-retired-again-${run}`);
+    // The save expired it, so it is drawn again: twice, since a page that
+    // cannot be drawn answers the same error every time.
+    for (const visited of ["first", "second"]) {
+      const page = await visit(request, "/topics/guides");
+      expect(page.status, visited).toBe(200);
+      expect(page.body, visited).toContain("Writing a good title");
+      if (visited === "first") {
+        expect(page.headers["x-nextjs-cache"]).not.toBe("HIT");
+      }
+    }
+    // Its neighbour, which nobody opened since the save, as well.
+    expect((await visit(request, "/topics/news")).status).toBe(200);
   });
 
   test("an address no route matches is logged from the global-not-found page", async ({

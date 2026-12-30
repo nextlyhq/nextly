@@ -2536,6 +2536,10 @@ import { notFoundLogged } from "@nextlyhq/plugin-seo/next";
 
 declare function getPost(slug: string): Promise<{ title: string } | null>;
 
+// Under Cache Components a page waits for its address, so the route says it may:
+// https://nextlyhq.com/docs/guides/routing-and-seo#let-a-route-wait-for-its-address
+export const instant = false;
+
 export default async function Post({
   params,
 }: {
@@ -3013,6 +3017,10 @@ export async function generateMetadata({
   const { name } = await params;
   return seoMetadata(`/integrations/${name}`);
 }
+
+// Under Cache Components a page waits for its address, so the route says it may:
+// https://nextlyhq.com/docs/guides/routing-and-seo#let-a-route-wait-for-its-address
+export const instant = false;
 
 export default function IntegrationPage() {
   return <h1>Integration</h1>;

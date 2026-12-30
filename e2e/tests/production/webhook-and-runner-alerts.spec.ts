@@ -178,11 +178,17 @@ test.afterAll(async () => {
 });
 
 test("the webhook disabled alert offers Enable, and clears itself once the endpoint is enabled", async () => {
-  const alerts = await openAlerts(admin);
-  const row = alerts
+  const row = admin
+    .getByRole("tabpanel", { name: /Alerts/ })
     .getByTestId("inbox-open-alert")
     .filter({ hasText: `Webhook disabled: ${NAME}` });
-  await expect(row).toBeVisible({ timeout: 60_000 });
+  // The endpoint was written behind the server's back, so the alert comes with
+  // the server's own check, made at most every half minute, and an open Inbox
+  // asks once a minute. Opened again, it asks at once.
+  await expect(async () => {
+    await openAlerts(admin);
+    await expect(row).toBeVisible({ timeout: 5_000 });
+  }).toPass({ timeout: 60_000 });
   await expect(row).toContainText("last error 503 Service Unavailable");
   await expect(row).toContainText(
     "Can't be dismissed. Clears itself when the endpoint is enabled or deleted."
