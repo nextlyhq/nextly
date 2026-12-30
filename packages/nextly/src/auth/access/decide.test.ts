@@ -479,11 +479,7 @@ describe("what a rule is handed", () => {
     });
     const ctx = await contextFor(editor, "delete", "pages");
     expect(ctx.operation).toBe("delete");
-    expect(ctx.target).toEqual({
-      kind: "collection",
-      departedPlugin: null,
-      slug: "pages",
-    });
+    expect(ctx.target).toEqual({ kind: "collection", slug: "pages" });
     expect(ctx.collection).toBe("pages");
   });
 

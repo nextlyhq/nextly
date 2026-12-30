@@ -81,7 +81,7 @@ const setOf = (setup: Setup): TargetSet =>
 
 /** What a set's slugs start with, so no slug names a target of two sets. */
 const prefixOf = (setup: Setup) =>
-  ({ service: "", public: "p", closed: "x", departed: "d" })[setOf(setup)];
+  ({ service: "", public: "p", closed: "x", departed: "o" })[setOf(setup)];
 
 /** The sets with Singles: a Single cannot be closed, so `closed` has none. */
 const SINGLE_SETS: readonly TargetSet[] = TARGET_SETS.filter(
@@ -912,11 +912,7 @@ function publicPermissions(setup: TargetSet): Set<Slug> {
   const held = new Set<Slug>([`read-${refsOf(setup)}`]);
   // `closed` holds collections alone; its related rows are theirs.
   const targets: readonly Target[] =
-    setup === "closed"
-      ? ["collection", "related", "media"]
-      : setup === "departed"
-        ? ["collection", "single", "related"]
-        : TARGETS;
+    setup === "closed" ? ["collection", "related", "media"] : TARGETS;
   for (const target of targets) {
     for (const rule of RULES) {
       for (const action of PERMISSION_ACTIONS) {
@@ -947,7 +943,12 @@ async function grantPublic(t: TestNextly): Promise<void> {
   const roleId = String(role.id);
   const holding = async () =>
     await t.nextly.roles.getPermissions({ id: roleId });
-  const wanted = publicPermissions("public");
+  // What boot seeding does not grant: `public`'s targets' permissions, and the
+  // read of a departed plugin's targets, which its site published.
+  const wanted = new Set([
+    ...publicPermissions("public"),
+    ...publicPermissions("departed"),
+  ]);
   const ids = await permissionIds(t, slug => wanted.has(slug));
   if (ids.length !== wanted.size) {
     throw new Error(

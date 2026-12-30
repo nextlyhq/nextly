@@ -43,7 +43,7 @@ import {
 } from "./decide";
 import { targetAsDeclared } from "./declared-rules";
 import { deviate } from "./deviations";
-import { withDepartedPlugin } from "./removed-with-plugin";
+import { withDepartedPluginOfSlug } from "./removed-with-plugin";
 import {
   JUDGED_OTHERWISE,
   rememberRuleOutcome,
@@ -325,17 +325,6 @@ export async function singleGateVerdict(
 }
 
 /**
- * The registered target, as the access-control service resolves it; one with
- * no rules where nothing is registered, as without the service.
- */
-function registeredTarget(
-  kind: "collection" | "single",
-  q: GateQuestion
-): AccessTarget {
-  return q.rules?.getRegisteredTarget(q.slug) ?? { kind, slug: q.slug };
-}
-
-/**
  * The actor a gate question names, as the gate judges it: a plugin's person,
  * a visitor, a key's scope, or a signed-in user by the roles their lookup
  * finds.
@@ -389,9 +378,13 @@ async function gateVerdict(
   kind: "collection" | "single",
   q: GateQuestion
 ): Promise<GateVerdict> {
-  const target = await withDepartedPlugin(registeredTarget(kind, q), {
-    executor: q.executor,
-  });
+  // A slug nothing registers may name either kind: the route gate asks the
+  // collection gate of a Single's slug too.
+  const target = await withDepartedPluginOfSlug(
+    q.slug,
+    q.rules?.getRegisteredTarget(q.slug),
+    { executor: q.executor, kind }
+  );
   const departed = await departedVerdict(kind, q, target);
   if (departed) return departed;
   // A plugin's person is judged by the rule alone, and a target that declares

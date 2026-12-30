@@ -316,7 +316,8 @@ export const WRITING_DOORS: readonly Door[] = [
  * their own whose plugin left the configuration, their data kept: the
  * registry names a plugin as their source, and the configuration no longer
  * declares them. Every caller reads them, at every door that reads entries,
- * lists collections, or asks whether the caller may act; every caller but
+ * lists collections, or asks whether the caller may act (a plugin route names
+ * only what the configuration declares, so `route` is not asked); every caller but
  * super-admin authority writes them too. The Public role holds their read,
  * so a visitor is refused by the departure alone. Only super-admin authority
  * is allowed (`oneAnswer`): no rule of the plugin remains to say what a grant
@@ -606,7 +607,6 @@ const REACH_BY_SETUP: Record<Setup, Partial<Record<Door, Reach>>> = {
     rest: REACH.rest,
     direct: REACH.direct,
     website: REACH.website,
-    route: REACH.route,
     can: REACH.can,
     service: REACH.service,
     entity: REACH.entity,
@@ -1039,12 +1039,14 @@ export function publicHolds(
   if (setup === "public")
     return PUBLIC_HOLDS[target]?.includes(action) ?? false;
   if (action !== "read") return false;
-  // A departed plugin's targets are read by the public as its site published
-  // them, so a visitor is refused by the departure alone.
-  if (setup === "departed") {
-    return (
-      target === "collection" || target === "single" || target === "related"
-    );
+  // A departed plugin's collection, Single and related rows are read by the
+  // public as its site published them, so a visitor is refused by the
+  // departure alone. Its other targets hold what boot seeding grants.
+  if (
+    setup === "departed" &&
+    (target === "collection" || target === "single" || target === "related")
+  ) {
+    return true;
   }
   if (target === "media") return true;
   return (
@@ -1221,6 +1223,10 @@ export function verdictOf(answer: Answer): Verdict | "error" {
   if (answer === "S") return "refuse";
   if (answer === "404") return "refuse";
   if (answer === "=absent") return "refuse";
+  // A departed plugin's entity refuses with 409 ENTITY_REMOVED_FROM_CODE, the
+  // only 409 a door gives in this table; the refusals file records its code,
+  // so another 409 would show there.
+  if (answer === "409") return "refuse";
   return "error";
 }
 

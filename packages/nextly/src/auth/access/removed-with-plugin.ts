@@ -39,22 +39,24 @@ export async function withDepartedPlugin(
  * The target a way in judges for `slug` where it may not know the kind: the
  * registered target, looked up as {@link withDepartedPlugin} looks it up, or,
  * where nothing is registered under the slug, a collection or a Single whose
- * plugin left the configuration, collections first as the access-control
- * service resolves a slug. A departed plugin registers no rules, so a way in
+ * plugin left the configuration: the kind asked first (`kind`, a collection
+ * where unsaid), then the other, which keeps the kind asked where neither
+ * departed. A departed plugin registers no rules, so a way in
  * that took every unregistered slug for a collection would pass a departed
  * plugin's Single.
  */
 export async function withDepartedPluginOfSlug(
   slug: string,
   registered: AccessTarget | undefined,
-  options: { executor?: unknown } = {}
+  options: { executor?: unknown; kind?: "collection" | "single" } = {}
 ): Promise<JudgedTarget> {
-  if (registered !== undefined) return withDepartedPlugin(registered, options);
-  const collection = await withDepartedPlugin(
-    { kind: "collection", slug },
-    options
+  const { kind = "collection", ...read } = options;
+  if (registered !== undefined) return withDepartedPlugin(registered, read);
+  const asked = await withDepartedPlugin({ kind, slug }, read);
+  if (asked.departedPlugin !== null) return asked;
+  const other = await withDepartedPlugin(
+    { kind: kind === "collection" ? "single" : "collection", slug },
+    read
   );
-  if (collection.departedPlugin !== null) return collection;
-  const single = await withDepartedPlugin({ kind: "single", slug }, options);
-  return single.departedPlugin !== null ? single : collection;
+  return other.departedPlugin !== null ? other : asked;
 }
