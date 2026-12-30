@@ -94,9 +94,9 @@ function skeletonFieldsFor(definition: DashboardWidget): number | undefined {
 
 /**
  * Whether a card loads as a checklist of steps: core's setup card, whose body is one. Its
- * declaration says only that it loads as a list (the shapes a declaration may state), and five
- * list rows are taller than the four steps it usually draws, so the frame draws its own loading
- * shape for it, as tall as its checklist.
+ * declaration says only that it loads as a list (the shapes a declaration may state), whose rows
+ * are not as tall as its steps, so the frame draws its own loading shape for it, as tall as its
+ * checklist.
  */
 function loadsAsChecklist(definition: DashboardWidget): boolean {
   return definition.id === SETUP_WIDGET_ID;

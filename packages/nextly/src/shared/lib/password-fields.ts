@@ -15,8 +15,18 @@
  */
 
 import { hashPassword } from "../../auth/password";
+import { keepWhatAllKept } from "../../domains/field-groups/field-group-instances";
 import { extractFieldGroupReferences } from "../../domains/field-groups/storage/field-group-field-type";
-import { readFieldGroupType } from "../../domains/field-groups/storage/field-group-type-key";
+import {
+  isFieldGroupTypeKey,
+  readFieldGroupType,
+} from "../../domains/field-groups/storage/field-group-type-key";
+import {
+  isTextByInstance,
+  recordsIn,
+  withTextsRead,
+} from "../../domains/i18n/held-text";
+import { UNPLACED } from "../../domains/i18n/shared-structure";
 import { hiddenColumnNames } from "../../domains/schema/extension/active-schema";
 import { NextlyError } from "../../errors";
 import { systemColumnNames } from "../../lib/system-columns";
@@ -24,6 +34,7 @@ import { addressableFields } from "../addressable-fields";
 
 import { toCamelCase, toSnakeCase } from "./case-conversion";
 import { parsedValue } from "./json-column-value";
+import { isPlainObject } from "./plain-copy";
 import { pairRowsById, rowId, storedIndexOf } from "./row-pairing";
 import { sameApartFromIds, type InstanceFieldsOf } from "./same-apart-from-ids";
 
@@ -113,6 +124,14 @@ export interface FieldGroupReach {
    * the walk descends into each language's value in turn.
    */
   keyedByLanguage?: (field: NamedField) => boolean;
+  /**
+   * Every registered field group's password fields (`passwordFieldsIn`), which a snapshot's text is
+   * judged by where whose it is isn't known: what a language's waiting change keeps beside a row
+   * (`UNPLACED`), kept back whole where this is absent, and a text by instance id of a field group
+   * `fieldsOf` doesn't know. `"keep"` leaves all such text as it is, for a walk that changes what
+   * is stored: whether a value there is a password isn't certain.
+   */
+  everyPassword?: readonly NamedField[] | "keep";
 }
 
 /**
@@ -278,12 +297,52 @@ function walkFieldGroupValue(
   walk: PasswordWalk
 ): void {
   rewriteValue(holder, name, value => {
+    const { direct, everyPassword } = walk.reach;
+    const texts =
+      direct === true && everyPassword !== "keep" && textsByInstance(value);
+    if (texts) {
+      return Object.fromEntries(
+        texts.filter(([, text]) => keepsInstance(text, references, walk, true))
+      );
+    }
     const isList = Array.isArray(value);
     const rows = isList ? (value as unknown[]) : [value];
     const kept = rows.filter(row => keepsInstance(row, references, walk));
     if (isList) return kept;
     return kept.length === 0 ? WITHHELD : kept[0];
   });
+}
+
+/** The entries of a language's held text kept by instance id; none for any other value. */
+function textsByInstance(value: unknown): [string, unknown][] | undefined {
+  return isPlainObject(value) && isTextByInstance(value)
+    ? Object.entries(value)
+    : undefined;
+}
+
+/** Walks `text`, whose field group isn't known, by `everyPassword` at any depth, in JSON text too. */
+function walkByEveryPassword(
+  text: Record<string, unknown>,
+  everyPassword: readonly NamedField[],
+  level: PasswordWalk["level"]
+): void {
+  const read = withTextsRead(text) as Record<string, unknown>;
+  for (const held of recordsIn(read)) level(held, everyPassword);
+  keepWhatAllKept(text, [read]);
+}
+
+/** {@link walkPasswordLevels} through what a snapshot's `instance` keeps that is laid on nothing. */
+function walkUnplaced(
+  instance: Record<string, unknown>,
+  { reach: { direct, everyPassword }, level }: PasswordWalk
+): void {
+  if (direct !== true || everyPassword === "keep") return;
+  const text = instance[UNPLACED];
+  if (everyPassword !== undefined && isPlainObject(text)) {
+    walkByEveryPassword(text, everyPassword, level);
+  } else {
+    delete instance[UNPLACED];
+  }
 }
 
 /** What {@link rewriteValue} is told to leave out of the holder. */
@@ -320,19 +379,27 @@ export function rewriteValue(
 /**
  * Walk one instance a field-group field holds, and say whether it stays:
  * anything that is not an instance stays as it is, and one whose fields are
- * not known stays only where `onUnknown` does not withhold it.
+ * not known stays only where `onUnknown` does not withhold it. `held` says it is a language's held
+ * text, judged by every password there is where its field group is not known.
  */
 function keepsInstance(
   row: unknown,
   references: { single?: string; many?: string[] },
-  walk: PasswordWalk
+  walk: PasswordWalk,
+  held = false
 ): boolean {
   if (row === null || typeof row !== "object" || Array.isArray(row)) {
     return true;
   }
   const instance = row as Record<string, unknown>;
+  walkUnplaced(instance, walk);
   const fields = instanceFields(instance, references, walk);
   if (fields === undefined) {
+    const { everyPassword } = walk.reach;
+    if (held && everyPassword !== undefined && everyPassword !== "keep") {
+      walkByEveryPassword(instance, everyPassword, walk.level);
+      return true;
+    }
     return !walk.onUnknown(references.single ?? readFieldGroupType(instance));
   }
   walkPasswordLevels(instance, fields, walk, false);
@@ -383,6 +450,14 @@ export function instanceFields<F extends NamedField = NamedField>(
     union.push(...found);
   }
   return union;
+}
+
+/** The password fields among `fields`, at any depth. */
+export function passwordFieldsIn(fields: readonly NamedField[]): NamedField[] {
+  return fields.flatMap(field => [
+    ...(field.type === "password" ? [field] : []),
+    ...passwordFieldsIn(field.fields ?? []),
+  ]);
 }
 
 /** The password fields declared directly among `fields`, by name. */
@@ -505,10 +580,12 @@ export function stripSnapshotPasswords(
   snapshot: unknown,
   fields: readonly NamedField[],
   fieldsOf: (slug: string) => readonly NamedField[] | undefined,
-  onUnknown: (slug: string) => void
+  onUnknown: (slug: string) => void,
+  /** See {@link FieldGroupReach.everyPassword}. */
+  everyPassword?: FieldGroupReach["everyPassword"]
 ): void {
   walkPasswordLevels(snapshot, fields, {
-    reach: { fieldsOf, direct: true },
+    reach: { fieldsOf, direct: true, everyPassword },
     onUnknown: slug => {
       onUnknown(slug ?? "");
       return false;
@@ -1017,26 +1094,48 @@ export function hasPasswordField(fields: NamedField[]): boolean {
   );
 }
 
+/** The fields of `fields` that the first name of a query key addresses. */
+export function fieldsQueriedBy<F extends NamedField>(
+  fields: readonly F[],
+  key: string
+): F[] {
+  // Compared as columns, which is how a name in any spelling finds its value.
+  const column = toSnakeCase(key.split(".")[0] ?? key);
+  return (addressableFields(fields) as unknown as F[]).filter(
+    ({ name }) => Boolean(name) && toSnakeCase(name!) === column
+  );
+}
+
 /**
- * Whether the top-level field a query key names is a password, or a container
- * holding one at any depth, in any spelling the key may arrive in.
+ * Whether a query key ends on a password or passes over a field holding one, at
+ * any depth and through the field groups `fieldsOf` knows, in any spelling the
+ * key may arrive in. A field group it doesn't know counts as holding one.
  *
  * Wider than {@link isPasswordFieldName} on purpose: a filter on a group or
- * repeater matches against its stored JSON, so `contains` on the container
- * probes the hash of the password inside it without naming it. Matched
- * against the fields a query can address, so a password inside an unnamed
- * container, which is a column of the table, is found by its own name.
+ * repeater is judged by everything it holds. A key into a field group with rows
+ * of its own (`seo.title`) is judged by that field group's fields, so one naming
+ * a field beside its password stays usable, and so does one asking which kind it
+ * is. Matched against the fields a query can address, so a password inside an
+ * unnamed container, which is a column of the table, is found by its own name.
  */
-export function queriesPassword(fields: NamedField[], key: string): boolean {
-  const head = key.split(".")[0] ?? key;
-  const wanted = new Set([head, toCamelCase(head), toSnakeCase(head)]);
-  return (addressableFields(fields) as unknown as NamedField[]).some(
-    field =>
-      Boolean(field.name) &&
-      wanted.has(field.name!) &&
-      (field.type === "password" ||
-        (Boolean(field.fields) && hasPasswordField(field.fields!)))
-  );
+export function queriesPassword(
+  fields: readonly NamedField[],
+  key: string,
+  fieldsOf: FieldGroupReach["fieldsOf"]
+): boolean {
+  const inside = key.split(".").slice(1).join(".");
+  return fieldsQueriedBy(fields, key).some(field => {
+    const { single, many } = extractFieldGroupReferences(field);
+    const slugs = single !== undefined ? [single] : (many ?? []);
+    if (inside === "" || field.fields || slugs.length === 0) {
+      return reachesPasswordField([field], { fieldsOf, direct: true });
+    }
+    if (isFieldGroupTypeKey(inside)) return false;
+    return slugs.some(slug => {
+      const own = fieldsOf(slug);
+      return own === undefined || queriesPassword(own, inside, fieldsOf);
+    });
+  });
 }
 
 /**

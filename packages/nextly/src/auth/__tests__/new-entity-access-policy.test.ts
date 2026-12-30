@@ -23,16 +23,18 @@ import {
 } from "../new-entity-access-policy";
 import { presetsGrantingReadOf } from "../role-presets";
 
+import { grantsNamed } from "./helpers/grants-named";
+
 const session = (): NewEntityAccessCaller => ({
   userId: "user-1",
   isApiKey: false,
-  permissions: [],
+  grants: [],
 });
 
-const key = (permissions: string[]): NewEntityAccessCaller => ({
+const key = (slugs: string[]): NewEntityAccessCaller => ({
   userId: "owner-1",
   isApiKey: true,
-  permissions,
+  grants: grantsNamed(slugs),
 });
 
 beforeEach(() => {
@@ -110,6 +112,17 @@ describe("a session caller", () => {
 });
 
 describe("an API key", () => {
+  it("is refused when it holds another permission", async () => {
+    expect(
+      await wouldReadOwnNewCollection({
+        ...key([]),
+        grants: [
+          { slug: "read-example", action: "export", resource: "reports" },
+        ],
+      })
+    ).toBe(false);
+  });
+
   it("is admitted on a read grant naming a collection it could create", async () => {
     expect(
       await wouldReadOwnNewCollection(key(["manage-settings", "read-reports"]))

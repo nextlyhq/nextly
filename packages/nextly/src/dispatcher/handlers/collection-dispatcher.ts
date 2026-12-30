@@ -39,6 +39,7 @@ import {
 } from "../../api/response-shapes";
 import { nextlyValidationFromZod } from "../../api/zod-to-nextly-error";
 import { container } from "../../di/container";
+import { COLLECTION_DELETE_LIMIT } from "../../domains/collections/collection-delete-limit";
 import type {
   ConfirmedEntries,
   ReviewedEntries,
@@ -378,7 +379,9 @@ function partsLifecycle(
 
 /**
  * The `together` query parameter of a collection delete: slugs separated by
- * commas, each spelled as a slug is. Absent or empty means none.
+ * commas, each spelled as a slug is. Absent or empty means none. At most
+ * {@link COLLECTION_DELETE_LIMIT} of them, the number the admin's collections
+ * list stops a selection at.
  */
 const TogetherParam = z
   .string()
@@ -396,7 +399,7 @@ const TogetherParam = z
           .string()
           .regex(SLUG_PATTERN, "Each collection must be named by its slug.")
       )
-      .max(500)
+      .max(COLLECTION_DELETE_LIMIT)
   );
 
 /**
@@ -431,7 +434,7 @@ const ConfirmedEntriesParam = z
           count: z.number().int().nonnegative(),
         })
       )
-      .max(500)
+      .max(COLLECTION_DELETE_LIMIT)
   );
 
 /** The dialog's confirmations as the change's `confirmedBeside`, where it sent any. */

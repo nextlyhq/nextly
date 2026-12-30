@@ -407,6 +407,7 @@ describe("a person's account", () => {
           audience: null,
           clientId: null,
           scope: null,
+          ceiling: null,
         },
         agentName: null,
         machine: null,

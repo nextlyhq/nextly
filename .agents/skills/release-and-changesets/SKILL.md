@@ -69,6 +69,11 @@ file by hand under `.changeset/` following an existing one.
   after publishes; a publish alone does not move it. Only move it once a
   release is verified complete: promoting a partial train points a bare
   `npm install` at a version whose siblings never shipped.
+- **Bundled packages: an advisory means a patch release.** nextly's build puts
+  some of its `devDependencies` into its own files (the Markdown parser's nine,
+  in `src/shared/lib/rich-text-from-markdown-parser.ts`, and what they bring).
+  An alert may call them "development", but their code ships and a site can't
+  update it: raise the version, then release.
 - If the Version PR looks wrong, fix the inputs (changeset files on main);
   never edit the Version PR's generated diff by hand.
 

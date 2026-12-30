@@ -29,6 +29,8 @@
  *   resolves, which reads the ledger's last day of applied changes to tell
  *   them of a deploy's migration, and compares nothing with the
  *   configuration;
+ * - on MySQL, the server's own settings the transaction level depends on,
+ *   read once when the adapter opens its pool, which name no table;
  * - on PostgreSQL, the check that the configured schema is the one holding the
  *   installation, which asks which schemas hold the migration history table,
  *   so a moved `db.postgres.schema` is refused before a table is created;
@@ -338,6 +340,14 @@ const CATALOG =
 /** A catalog read that asks only whether tables exist, or which there are. */
 const EXISTENCE =
   /information_schema\.tables\b|^\s*SELECT\s+(COUNT\(\*\)|name\b)[\s\S]*\bFROM\s+sqlite_(master|schema)\b/i;
+/**
+ * MySQL's read of the server settings the transaction level depends on, sent
+ * once when the adapter opens its pool. Only this form, by the names of the
+ * variables: any other `SHOW` (`SHOW COLUMNS`, `SHOW CREATE TABLE`) still
+ * counts as a catalog read.
+ */
+const SERVER_SETTINGS =
+  /^\s*SHOW\s+SESSION\s+VARIABLES\s+WHERE\s+Variable_name\s+IN\s*\([^()]*\)\s*$/i;
 /** A statement that reads or writes the migration ledger. */
 const LEDGER = /nextly_schema_events/i;
 /**
@@ -367,7 +377,11 @@ function readsRetiredAccessRules(
 
 /** Why a statement nothing labelled breaks the rule, or undefined. */
 function unlabelledBreach(text: string, sent: string): string | undefined {
-  if (CATALOG.test(text) && !EXISTENCE.test(text)) {
+  if (
+    CATALOG.test(text) &&
+    !EXISTENCE.test(text) &&
+    !SERVER_SETTINGS.test(text)
+  ) {
     return `an unlabelled catalog read: ${sent}`;
   }
   if (LEDGER.test(text) && !CATALOG.test(text)) {
@@ -504,6 +518,11 @@ describe.each(getConfiguredTestDialects())(
         const calls = await recordStart(entry, "production");
 
         expect(calls.map(breach).filter(Boolean)).toEqual([]);
+        // The server's settings are asked once for the pool, not by each
+        // connection it opens.
+        expect(
+          calls.filter(call => SERVER_SETTINGS.test(call.text)).length
+        ).toBeLessThanOrEqual(1);
         // Each kept reader is seen, so no exception holds by absence.
         const kept = new Set(
           calls.map(call => (call.context as Asker | undefined)?.kept)

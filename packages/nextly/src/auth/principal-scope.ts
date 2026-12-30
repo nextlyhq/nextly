@@ -23,8 +23,12 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 
 import type { Principal } from "../plugins/principals/types";
+import { sharedAcrossCopies } from "../shared/lib/shared-across-copies";
 
-const principalScope = new AsyncLocalStorage<Principal | null>();
+const principalScope = sharedAcrossCopies(
+  "nextly.principalScope",
+  () => new AsyncLocalStorage<Principal | null>()
+);
 
 /**
  * Run `operation` made as `principal`, or, given `null`, as no person.

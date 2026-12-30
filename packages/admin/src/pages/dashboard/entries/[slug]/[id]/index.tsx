@@ -94,6 +94,7 @@ import { labelInSentence } from "@admin/lib/collection-label";
 import type { ShownCopy } from "@admin/lib/document-version";
 import { navigateTo } from "@admin/lib/navigation";
 import { useContentTrail } from "@admin/lib/navigation/content-trail";
+import { openedOutcomeOf } from "@admin/lib/navigation/opened-document";
 import {
   getComponent,
   type CustomEditViewProps,
@@ -385,13 +386,6 @@ export default function EditEntryPage({
       ? { targetType: "collection", targetSlug: slug, entryId: id }
       : null
   );
-  // Recorded as the person's most recent item once the entry is on screen,
-  // so Recent and ⌘K bring them back to it.
-  useRecordOpen(
-    entry && id && slug
-      ? { targetType: "entry", targetSlug: slug, entryId: id }
-      : null
-  );
   // Schedule…, on the Publish split: on its own at a time, with a release or
   // in a new one. A release of its own is named after the entry as it is
   // SAVED, the version the release ships, so a title typed and not yet saved
@@ -459,10 +453,20 @@ export default function EditEntryPage({
   // The tab names the entry as the page heading does, once both the entry and
   // the collection that says which field titles it have arrived. Above the
   // loading and error returns below, because it is a hook.
-  useDocumentTitle(
+  const shownTitle =
     entry && collection && id
       ? getEntryTitle(entry, collection.admin?.useAsTitle)
-      : undefined
+      : undefined;
+  useDocumentTitle(shownTitle);
+  // Recorded as the person's most recent item once the entry is on screen,
+  // so Recent and ⌘K bring them back to it. Recent keeps its row from the
+  // first draw, and is told here when there is no entry to show in it.
+  useRecordOpen(
+    id && slug ? { targetType: "entry", targetSlug: slug, entryId: id } : null,
+    openedOutcomeOf({
+      loading: isLoading,
+      title: error ? undefined : shownTitle,
+    })
   );
 
   // Resolved here, above this component's loading and error returns, for the

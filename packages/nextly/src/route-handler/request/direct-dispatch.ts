@@ -4,7 +4,12 @@
  * document locks, AI, notices, translations and the schema.
  */
 
-import { getAIAccess, updateAIAccess } from "../../api/ai-access";
+import {
+  getAIAccess,
+  getWhoMayConnect,
+  updateAIAccess,
+  updateWhoMayConnect,
+} from "../../api/ai-access";
 import { getAIStatus } from "../../api/ai-status";
 import {
   listApiKeys,
@@ -14,6 +19,13 @@ import {
   revokeApiKey,
   getApiKeyAbilities,
 } from "../../api/api-keys";
+import {
+  endAllConnections,
+  endConnection,
+  getConnectionsEnding,
+  listConnections,
+  listConnectionSources,
+} from "../../api/connected";
 import {
   getDashboardStats,
   getDashboardContent,
@@ -250,18 +262,35 @@ export async function handleUsageDataRequest(
 
 /**
  * Delegate an AI access request to its handler, which manages its own auth
- * and body (`/api/ai-access`, @experimental): GET reads the setting and
- * PATCH changes it.
+ * and body (`/api/ai-access` and `/api/ai-access/who-may-connect`,
+ * @experimental): GET reads the setting and PATCH changes it. What is
+ * connected to the site, under `/api/ai-access/connected`, takes one verb on
+ * each of its paths.
  */
 export async function handleAIAccessRequest(
   req: Request,
-  httpMethod: string
+  httpMethod: string,
+  method: string,
+  routeParams: Record<string, string> = {}
 ): Promise<Response> {
+  const { source = "", connectionId = "" } = routeParams;
+  const connected: Record<string, [string, () => Promise<Response>]> = {
+    listConnectionSources: ["GET", () => listConnectionSources(req)],
+    listConnections: ["GET", () => listConnections(req, source)],
+    getConnectionsEnding: ["GET", () => getConnectionsEnding(req)],
+    endConnection: ["DELETE", () => endConnection(req, source, connectionId)],
+    endAllConnections: ["POST", () => endAllConnections(req)],
+  };
+  if (Object.hasOwn(connected, method)) {
+    const [verb, handle] = connected[method];
+    return httpMethod === verb ? handle() : methodNotAllowed(req, [verb]);
+  }
+  const who = method === "getWhoMayConnect" || method === "updateWhoMayConnect";
   switch (httpMethod) {
     case "GET":
-      return getAIAccess(req);
+      return who ? getWhoMayConnect(req) : getAIAccess(req);
     case "PATCH":
-      return updateAIAccess(req);
+      return who ? updateWhoMayConnect(req) : updateAIAccess(req);
     default:
       return methodNotAllowed(req, ["GET", "PATCH"]);
   }

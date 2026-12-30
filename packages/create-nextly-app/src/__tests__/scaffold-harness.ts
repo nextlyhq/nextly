@@ -60,16 +60,21 @@ export type Manager = keyof typeof FAKE_VERSIONS;
 
 const FAKE_PM = `
 import { spawnSync } from "node:child_process";
-import { appendFileSync, mkdirSync, symlinkSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, symlinkSync, writeFileSync } from "node:fs";
 import path from "node:path";
 const [manager, ...args] = process.argv.slice(2);
 appendFileSync(process.env.FAKE_PM_LOG, JSON.stringify({ manager, args, cwd: process.cwd() }) + "\\n");
 const versions = ${JSON.stringify(FAKE_VERSIONS)};
 const lockfiles = ${JSON.stringify(LOCKFILES)};
-// The project's own nextly, as each runner spells it: npx, bunx and yarn put
-// it first, pnpm after exec. Run for real where a test names the CLI to run.
+// The project's own nextly, as each runner spells it: yarn puts it first,
+// npx after --no, pnpm after exec and bun after run. Run for real where a
+// test names the CLI to run.
 const nextlyAt =
-  args[0] === "nextly" ? 1 : args[0] === "exec" && args[1] === "nextly" ? 2 : -1;
+  args[0] === "nextly"
+    ? 1
+    : ["exec", "--no", "run"].includes(args[0]) && args[1] === "nextly"
+      ? 2
+      : -1;
 // Files a test has the project's nextly commands leave behind, as opening
 // a SQLite database does.
 if (nextlyAt > 0 && process.env.FAKE_NEXTLY_WRITES) {
@@ -98,6 +103,10 @@ if (args[0] === "--version" || args[0] === "-v") {
   // The packages a test links in place of an install, by name.
   for (const [name, target] of Object.entries(JSON.parse(process.env.FAKE_PM_LINKS ?? "{}"))) {
     const link = path.join(process.cwd(), "node_modules", name);
+    // Linked once: an app adding Nextly gets several installs (Nextly's
+    // packages, then its tooling as dev dependencies), and linking again over
+    // the first link would fail the second.
+    if (existsSync(link)) continue;
     mkdirSync(path.dirname(link), { recursive: true });
     symlinkSync(target, link, "junction");
   }

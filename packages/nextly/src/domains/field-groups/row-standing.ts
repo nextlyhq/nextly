@@ -4,7 +4,10 @@
  * rules' judgement asks it, so does a publish's check of the document a promotion writes, and so
  * does the combining of a change kept by part, which leaves a new row's unsent text unset.
  */
-import type { SharedStructureShape } from "../i18n/shared-structure";
+import {
+  holdsInstances,
+  type SharedStructureShape,
+} from "../i18n/shared-structure";
 
 import type { FieldGroupInstanceVisit } from "./field-group-instances";
 import { instanceHeld, namesNoInstance } from "./one-instance";
@@ -150,14 +153,19 @@ export function recordStoredKey(
 export function newRowsOf(
   name: string,
   live: unknown,
-  shape: Pick<SharedStructureShape, "kind" | "byType">
+  shape: Pick<
+    SharedStructureShape,
+    "kind" | "byType" | "fieldGroup" | "inPlace"
+  >
 ): (row: Record<string, unknown>) => boolean {
   const alone = shape.kind === "group";
   const reachedAt = (instance: Record<string, unknown>): Reached => {
     // Of one field group, any instance is its one. A field offering field groups names each
     // instance's, even where it offers one only, and matches it by id: its shape alone cannot
     // tell the two apart, the kind an instance names does.
-    const type = readFieldGroupType(instance);
+    const type = holdsInstances(shape)
+      ? readFieldGroupType(instance)
+      : undefined;
     const single = alone && shape.byType === undefined && type === undefined;
     return {
       instance,

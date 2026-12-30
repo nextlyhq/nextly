@@ -58,7 +58,7 @@ import {
   type WhereFilter,
   type UserContext,
 } from "./collections/index";
-import type { TrustBound } from "./collections/trust-grant";
+import type { HookExemptRead, TrustBound } from "./collections/trust-grant";
 import type { FieldGroupDataService } from "./field-groups/field-group-data-service";
 import type { FieldGroupRegistryService } from "./field-groups/field-group-registry-service";
 import { consoleLogger } from "./shared";
@@ -925,6 +925,14 @@ export class CollectionsHandler {
     translations?: "all";
     /** The translation queue's own condition; see the query service. */
     translationQueueFilter?: TranslationQueueWorkFilter;
+    /**
+     * Report the rows the query returned before the read's hooks (`rowsRead`)
+     * whatever the read's condition, for a caller that pages from where the
+     * last row read stands, as the translation queue does over a kind read
+     * without its condition. A read given `translationQueueFilter` reports
+     * them already.
+     */
+    preHookRows?: boolean;
     /** Arbitrary data passed to hooks via context */
     context?: Record<string, unknown>;
     /** The HTTP request behind this operation, when one produced it. */
@@ -1073,6 +1081,8 @@ export class CollectionsHandler {
     details?: boolean;
     /** See `CollectionEntryService.getEntry`. @internal */
     otherLanguagesAskedAlone?: boolean;
+    /** A grant waiving the collection's read hooks; see `CollectionEntryService.getEntry`. */
+    hookExemptRead?: HookExemptRead;
   }) {
     return this.entryService.getEntry(params);
   }

@@ -7,6 +7,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { apiKeyScopeFrom } from "../../../auth/authenticated-scope";
+import { runWithCallerScope } from "../../../auth/caller-scope";
 import type { AuthContext } from "../../../auth/middleware";
 import { NextlyError } from "../../../errors/nextly-error";
 import type { NextlyContext } from "../context";
@@ -45,6 +46,7 @@ vi.mock("../../../domains/ai/ai-wiring", () => ({
 }));
 
 import { createAINamespace } from "../ai";
+import { grantsNamed } from "../../../auth/__tests__/helpers/grants-named";
 
 function namespaceOn(defaultConfig: Record<string, unknown>) {
   return createAINamespace({ defaultConfig } as unknown as NextlyContext);
@@ -54,6 +56,7 @@ function namespaceOn(defaultConfig: Record<string, unknown>) {
 const KEY_SCOPE = {
   actorType: "apiKey" as const,
   permissions: ["read-posts"],
+  grants: grantsNamed(["read-posts"]),
   roles: [],
 };
 
@@ -63,7 +66,7 @@ const KEY_SCOPE = {
  * from.
  */
 const KEY_9_SCOPE = apiKeyScopeFrom({
-  permissions: ["read-posts"],
+  grants: grantsNamed(["read-posts"]),
   roles: [],
   keyHoldsSuperAdmin: false,
   apiKeyId: "key-9",
@@ -108,6 +111,7 @@ describe("who a nextly.ai call is judged as", () => {
       userId: "owner",
       authMethod: "api-key",
       permissions: ["read-posts"],
+      grants: grantsNamed(["read-posts"]),
     });
   });
 
@@ -153,6 +157,7 @@ describe("who a nextly.ai call is judged as", () => {
     expect(caller).toMatchObject({
       authMethod: "api-key",
       permissions: ["read-posts"],
+      grants: grantsNamed(["read-posts"]),
       claims: { tenant: "acme" },
     });
   });
@@ -290,6 +295,7 @@ describe("a nextly.ai run made for an API key", () => {
         authMethod: "api-key",
         apiKeyId: "key-9",
         permissions: ["read-posts"],
+        grants: grantsNamed(["read-posts"]),
       });
       expect(seen.asked).toEqual([
         ["confirmCaller", keyed],
@@ -354,6 +360,39 @@ describe("a nextly.ai run made for an API key", () => {
     await ai.run({ ...run, apiKeyId: "key-9" });
     expect(seen.asked.map(([name]) => name)).toEqual(["confirmCaller", "run"]);
   });
+
+  it.each(CALLS)(
+    "%s: is the request's key's, known by its own id, for a call naming the key's owner",
+    async (method, extra) => {
+      const ai = namespaceOn({});
+      const requestsKey = apiKeyScopeFrom({
+        grants: grantsNamed(["read-posts"]),
+        roles: [],
+        apiKeyId: "key-9",
+        userId: "owner",
+      });
+      const inRequest = (id: string) =>
+        runWithCallerScope(requestsKey, () =>
+          (ai[method] as (args: object) => Promise<unknown>)({
+            ...extra,
+            user: { id },
+          })
+        );
+      await inRequest("owner");
+      const keyed = expect.objectContaining({
+        userId: "owner",
+        authMethod: "api-key",
+        apiKeyId: "key-9",
+      });
+      expect(seen.asked).toEqual([
+        ["confirmCaller", keyed],
+        [method, keyed],
+      ]);
+      seen.asked.length = 0;
+      expect((await refused(inRequest("u1"))).code).toBe("FORBIDDEN");
+      expect(seen.asked).toEqual([]);
+    }
+  );
 
   it("asks nothing of a session's run, and needs no key id", async () => {
     const ai = namespaceOn({});

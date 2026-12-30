@@ -253,6 +253,16 @@ export function displayCalendarDay(
   return year && month && day ? `${year}-${month}-${day}` : null;
 }
 
+/**
+ * The day before a "YYYY-MM-DD" day, by the calendar alone: a day is not
+ * always 24 hours, where the clocks change.
+ */
+export function calendarDayBefore(day: string): string {
+  const noon = new Date(`${day}T12:00:00Z`);
+  noon.setUTCDate(noon.getUTCDate() - 1);
+  return noon.toISOString().slice(0, 10);
+}
+
 export function formatGlobalDateTime(
   value: string | number | Date | null | undefined,
   options: GlobalFormatDateOptions = {},

@@ -16,7 +16,7 @@ import type {
 
 import {
   PUBLIC_READ_NOTICE_META_KEY,
-  permissionIdsBySlug,
+  permissionIdsByKey,
   recordPublicReadNotice,
   seedPublicReadGrants,
   withdrawUndeclaredPluginGrants,
@@ -143,8 +143,8 @@ function site(
       ],
       permissionIds: async () =>
         new Map([
-          ["read-media", "p-media"],
-          ["read-posts", "p-posts"],
+          ["read media", "p-media"],
+          ["read posts", "p-posts"],
         ]),
       publicHolds: async () => new Set<string>(),
       declared: () => ({ grants: [], refused: [] }),
@@ -336,8 +336,8 @@ describe("withdrawUndeclaredPluginGrants", () => {
       ],
       permissionIds: async () =>
         new Map([
-          ["create-tickets", "p-tickets"],
-          ["read-tickets", "p-tickets"],
+          ["create tickets", "p-tickets"],
+          ["read tickets", "p-tickets"],
         ]),
       declared: () => ({ grants: declaring, refused: [] }),
       withdraw: async (
@@ -497,7 +497,7 @@ describe("the once-only notice of the reads visitors lost", () => {
             access: { read: untypedRule(() => ({ title: { equals: "x" } })) },
           },
         ],
-        publicHolds: async () => new Set(["read-kept"]),
+        publicHolds: async () => new Set(["read kept"]),
         logger: {
           ...quiet,
           warn: (message: unknown) => warned.push(String(message)),
@@ -675,13 +675,13 @@ describe("the once-only notice of the reads visitors lost", () => {
   });
 });
 
-describe("permissionIdsBySlug", () => {
+describe("permissionIdsByKey", () => {
   it("reads every page of permissions", async () => {
     const pages = [
       [{ id: "p-1", action: "read", resource: "posts" }],
       [{ id: "p-2", action: "read", resource: "pages" }],
     ];
-    const ids = await permissionIdsBySlug({
+    const ids = await permissionIdsByKey({
       listPermissions: async ({ page }) => ({
         data: pages[page - 1],
         meta: { totalPages: pages.length },
@@ -690,8 +690,8 @@ describe("permissionIdsBySlug", () => {
 
     expect(ids).toEqual(
       new Map([
-        ["read-posts", "p-1"],
-        ["read-pages", "p-2"],
+        ["read posts", "p-1"],
+        ["read pages", "p-2"],
       ])
     );
   });

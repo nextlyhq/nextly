@@ -4,13 +4,14 @@
  * What separates a locking read from a plain one is what a second
  * transaction sees while the first is open: on PostgreSQL and MySQL a write
  * to a row read `update` waits for the reader's transaction to end, and on
- * MySQL a locking read sees a row committed after the transaction's first
- * read, which a plain read there does not. SQLite runs one writer at a time,
- * so there the read must only answer as a plain read does.
+ * MySQL at REPEATABLE READ a locking read sees a row committed after the
+ * transaction's first read, which a plain read there does not. SQLite runs one
+ * writer at a time, so there the read must only answer as a plain read does.
  */
 import { eq } from "drizzle-orm";
-import { afterEach, expect, it } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
 
+import { keptSnapshot } from "../../../__tests__/helpers/kept-snapshot";
 import { col, defineTable } from "../../../domains/schema/extension/dsl";
 import { describeEachDialect } from "../../__tests__/helpers/dialect-matrix";
 import { definePlugin, type PluginContext } from "../../plugin-context";
@@ -131,9 +132,18 @@ describeEachDialect("a locking read in ctx.db.select", dialect => {
   });
 
   it("sees a row committed after the transaction's first read", async () => {
-    // A plain read on MySQL would answer from the snapshot the first read
-    // took, and miss the row.
+    // On MySQL at REPEATABLE READ, which a site or its server may keep, a
+    // plain read answers from the snapshot the first read took, and misses the
+    // row. The transaction is given that level where the adapter opens it,
+    // since a plugin names none of its own.
     const ctx = await boot(dialect);
+    const { adapter } = current!;
+    const open = adapter.transaction.bind(adapter);
+    const opened = vi
+      .spyOn(adapter, "transaction")
+      .mockImplementation((work, options) =>
+        open(work, { ...options, ...keptSnapshot(dialect) })
+      );
     await ctx.db.insert(counters, { name: "first", hits: 0 });
 
     const firstRead = gate();
@@ -152,6 +162,8 @@ describeEachDialect("a locking read in ctx.db.select", dialect => {
     committed.open();
     const seen = await reading;
 
+    // The plugin's transaction went through it, so it ran at that level.
+    expect(opened).toHaveBeenCalled();
     expect(seen.locked).toBe(2);
     // What the lock is for: on MySQL a plain read misses the row.
     if (dialect === "mysql") expect(seen.plain).toBe(1);

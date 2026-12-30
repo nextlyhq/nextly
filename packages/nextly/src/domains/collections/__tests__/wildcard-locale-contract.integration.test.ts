@@ -691,7 +691,7 @@ describe.each(getConfiguredTestDialects())(
       // The refusal must stay satisfiable. A draft left behind by a language no
       // longer configured cannot be published or discarded — reads and writes
       // reject that locale — so blocking on it would refuse every wildcard
-      // takedown for good, leaving a document live with no route out.
+      // publish for good.
       const t = await boot(dialect);
       const created = await handlerOf(t).createEntry(
         { collectionName: DRAFTS_SLUG, overrideAccess: true },
@@ -728,7 +728,7 @@ describe.each(getConfiguredTestDialects())(
           overrideAccess: true,
           locale: "*",
         },
-        { status: "draft", _overwrite: true }
+        { status: "published", _overwrite: true }
       );
 
       // It runs. A configured language holding work still blocks — that case is
