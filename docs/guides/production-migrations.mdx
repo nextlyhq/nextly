@@ -611,7 +611,7 @@ export default defineConfig({
 - **A failed migration** is logged with its reason and the app continues (it does not crash the
   process); resolve with `nextly migrate`. A lock still held after waiting, or a table kept busy,
   refuses the start instead: the app would otherwise serve a schema it cannot account for.
-- Tune lock takeover with `db.migrateLockTtlSeconds` (default **900s**).
+- Tune lock takeover with `db.migrateLockTtlSeconds` (default **120s**).
 
 > **Serverless caveat.** Running migrations on boot adds work to cold starts. On
 > platforms with many short-lived instances (e.g. Vercel), prefer the CI patterns
