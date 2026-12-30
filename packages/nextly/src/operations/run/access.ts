@@ -48,6 +48,7 @@
 import {
   actingPersonNotPermitted,
   localOwnerNotSuperAdmin,
+  onlySomeEntriesPermitted,
 } from "../../cli/errors/areas/local-owner";
 import {
   backgroundRunNotFound,
@@ -271,8 +272,16 @@ async function entityAccess(
       return asPerson(op, caller);
     case "not-found":
       return refused(entityNotFound(op.command, named.slug, answer.found));
+    case "some-entries":
+      return refused(
+        onlySomeEntriesPermitted(
+          caller.person.name,
+          op.command.join(" "),
+          named.permission
+        )
+      );
     default:
-      // Lacking the permission, and any answer that is none of the three.
+      // Lacking the permission, and any answer that is none of these.
       return refused(
         actingPersonNotPermitted(caller.person.name, op.command.join(" "), [
           named.permission,

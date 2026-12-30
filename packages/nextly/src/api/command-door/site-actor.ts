@@ -195,12 +195,23 @@ export function personHolds(
  */
 function mayPerformAs(
   acting: Pick<Acting, "userId" | "roles" | "scope">
-): (action: EntityPermissionAction, slug: string) => Promise<boolean> {
-  return (action, slug) =>
-    callerMayPerform(acting.scope, action, slug, {
-      id: acting.userId,
-      ...(acting.roles === undefined ? {} : { roles: acting.roles }),
-    });
+): (
+  action: EntityPermissionAction,
+  slug: string,
+  /** `anyEntry`: whether they may on any entry at all, for the words of a refusal alone. */
+  asked?: { readonly anyEntry: true }
+) => Promise<boolean> {
+  return (action, slug, asked) =>
+    callerMayPerform(
+      acting.scope,
+      action,
+      slug,
+      {
+        id: acting.userId,
+        ...(acting.roles === undefined ? {} : { roles: acting.roles }),
+      },
+      asked
+    );
 }
 
 /**
@@ -237,7 +248,10 @@ function runCallerOf(
     // looked up, so neither the answer nor its time tells which names exist.
     mayOnEntity: async (action, { kind, slug }) => {
       if (!(await mayPerform(action, slug))) {
-        return { kind: "lacks-permission" };
+        // Told only to somebody who holds the permission, of a rule that narrows it.
+        return (await mayPerform(action, slug, { anyEntry: true }))
+          ? { kind: "some-entries" }
+          : { kind: "lacks-permission" };
       }
       // A started site holds every collection and Single it serves in its database.
       const found = (await findSlugOwner(adapter, slug))?.resourceType ?? null;

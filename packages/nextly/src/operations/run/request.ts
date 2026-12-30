@@ -31,6 +31,9 @@ export type EntityKind = "collection" | "single";
  * Whether a person may take an action on a collection or Single:
  * - `may`: they hold the permission, and the site has it.
  * - `lacks-permission`: they don't. Never says whether the site has it.
+ * - `some-entries`: they hold the permission for a write, and the collection's own rule narrows it
+ *   to the entries a filter matches, such as their own. A run is let through or refused before it
+ *   knows an entry, so this refuses it, in words of its own.
  * - `not-found`: they hold the permission, and the site has nothing of that
  *   name (`found: null`), or has one of the other kind.
  *
@@ -39,6 +42,7 @@ export type EntityKind = "collection" | "single";
 export type EntityAnswer =
   | { readonly kind: "may" }
   | { readonly kind: "lacks-permission" }
+  | { readonly kind: "some-entries" }
   | { readonly kind: "not-found"; readonly found: EntityKind | null };
 
 /**

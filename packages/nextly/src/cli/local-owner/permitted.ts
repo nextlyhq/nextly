@@ -212,6 +212,31 @@ export function unmetNeeds(
   });
 }
 
+/**
+ * Whether `person` may take `action`, a write, on some entries of `collection`, which its own rule
+ * names by a filter: for the words of a refusal alone. It allows nothing, since a write under a
+ * filter names no entry here.
+ */
+export function mayOnSomeEntries(
+  adapter: DrizzleAdapter,
+  person: Pick<ResolvedPerson, "userId">,
+  action: AccessOperation,
+  collection: string,
+  config: RuleContextConfig
+): Promise<boolean> {
+  return withAccessContext(adapter, config, () =>
+    mayAct(
+      adapter,
+      person,
+      action,
+      { kind: "collection", slug: collection },
+      entityRulesOf(config),
+      undefined,
+      true
+    )
+  );
+}
+
 /** Whether `person` holds any one of `grants`, each asked as stored, with the super-admin bypass. */
 async function holdsAnyOf(
   adapter: DrizzleAdapter,
