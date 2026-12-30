@@ -570,8 +570,8 @@ function givenValues(
     const value = typed(command, attribute);
     if (value === undefined) continue;
     values[field] =
-      kind === "file"
-        ? textOfFile(command, `${flagFor(field)}-file`, String(value))
+      kind === "file" && typeof value === "string"
+        ? textOfFile(command, `${flagFor(field)}-file`, value)
         : value;
   }
   return values;
