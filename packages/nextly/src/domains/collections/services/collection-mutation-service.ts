@@ -4119,6 +4119,7 @@ export class CollectionMutationService extends BaseService {
         translated: translatedAsStored(companion?.localizedFields, fields)
           .names,
         document: live,
+        dialect: this.dialect,
         componentFields: service
           ? await resolveComponentFieldMap(schema, slug =>
               service.getComponentFields(slug, executor)

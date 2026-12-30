@@ -11,7 +11,10 @@
  * @module domains/singles/services/live-shared-single
  */
 
-import type { TransactionContext } from "@nextlyhq/adapter-drizzle/types";
+import type {
+  SupportedDialect,
+  TransactionContext,
+} from "@nextlyhq/adapter-drizzle/types";
 
 import { isFieldGroupField } from "../../../collections/fields/guards";
 import type { FieldConfig } from "../../../collections/fields/types";
@@ -145,6 +148,8 @@ export async function liveSharedSingle(
   deps: {
     fieldGroupDataService?: FieldGroupDataService;
     deserialize: (row: Record<string, unknown>) => Record<string, unknown>;
+    /** The database's, which decides how an earlier save left a list of values in it. */
+    dialect: SupportedDialect;
   },
   args: {
     singleMeta: DynamicSingleRecord;
@@ -192,6 +197,7 @@ export async function liveSharedSingle(
       translated: args.translated,
       document: live,
       componentFields,
+      dialect: deps.dialect,
       isComponentLocalized: slug =>
         service
           ? service.isComponentLocalized(slug, executor)
@@ -233,6 +239,7 @@ export async function sharedComparison(args: {
   translated: ReadonlySet<string>;
   document: Record<string, unknown>;
   componentFields: ReadonlyMap<string, FieldConfig[]>;
+  dialect: SupportedDialect;
   isComponentLocalized: (slug: string) => Promise<boolean>;
   unordered?: readonly string[];
 }): Promise<SharedComparison> {
@@ -287,7 +294,7 @@ export async function sharedComparison(args: {
     // The same decimal written another way is the same shared value, and so is a checkbox kept
     // as 1 or 0 where another copy keeps it as true or false.
     views: withCheckboxesByValue(
-      withDecimalsByValue(views, fields, args.componentFields),
+      withDecimalsByValue(views, fields, args.componentFields, args.dialect),
       fields
     ),
     byHand,
