@@ -40,6 +40,7 @@ import {
   resolveSingleDocumentId,
   singleDocumentEditable,
 } from "../../singles/services/single-document-access";
+import { appLocalization } from "../configured-locales";
 import {
   AUTHORIZATION_CONCURRENCY,
   inBoundedBatches,
@@ -131,6 +132,8 @@ export interface DocumentReadOptions {
    * still runs.
    */
   hooksWaived?: boolean;
+  /** For a Single with no document yet, the one its first save starts from: its defaults. */
+  orItsDefaults?: boolean;
 }
 
 /**
@@ -184,11 +187,17 @@ export async function readDocumentIn(
         );
       }
       // Asked of the stored row first: a Single's read gives it a document.
-      if ((await resolveSingleDocumentId(document.slug)) === null) return null;
+      if (
+        options.orItsDefaults !== true &&
+        (await resolveSingleDocumentId(document.slug)) === null
+      ) {
+        return null;
+      }
       return documentOf(
         await getService("singleEntryService").get(document.slug, {
           ...asked,
           createIfMissing: false,
+          ...(options.orItsDefaults === true ? { whenAbsent: "default" } : {}),
         })
       );
     }
@@ -221,7 +230,7 @@ export async function storedForWriteRules(
 export function storedInEachLanguage(
   document: TranslatedDocument
 ): StoredFieldGroupsInLanguages {
-  const { locales } = getService("config").localization ?? {};
+  const { locales } = appLocalization() ?? {};
   return {
     locales: locales?.map(({ code }) => code) ?? [],
     read: async locale =>

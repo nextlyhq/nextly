@@ -46,22 +46,15 @@ interface Named {
   readonly needs: string | undefined;
 }
 
-/** What is saved and validated by itself: the entry, or one item of a field group. */
+/** What is saved and validated by itself: the entry, or an item of a field group with a table of its own. */
 export interface Entity {
   readonly kind: "collection" | "single" | "fieldGroup";
   readonly slug: string;
   /** Where it stands in what was given. */
   readonly at: Steps;
   readonly fields: readonly unknown[];
-  /** The levels of it that the save makes, by their paths in it: nothing is stored there yet. */
-  readonly made: Map<string, Level>;
-  /**
-   * Whether it is stored among another's values, in a group or a list there, and so is saved with
-   * that one; an item of a field group in a field of its own is saved by itself.
-   */
-  readonly inline: boolean;
-  /** Whether it is an item saved by itself, or is held by one: a draft's leave to wait isn't its. */
-  readonly inOwnRow: boolean;
+  /** The levels of it that were given, by their paths in it. */
+  readonly levels: Map<string, Level>;
   /** The field that holds an item, as it is stored; none for the entry. */
   readonly heldBy?: ValidatableField;
 }
@@ -101,6 +94,8 @@ export interface EntryChanged {
   readonly seen: Item;
   /** As it is stored, for the rules that ask about it. */
   readonly stored: Item;
+  /** The live one, where the change waits beside it. */
+  readonly live?: Item;
 }
 
 export interface Judging {
@@ -119,6 +114,8 @@ export interface Judging {
   readonly locale: string | undefined;
   /** Whether the save keeps the entry a draft, whose required fields wait for publishing. */
   readonly keepsDraft: boolean;
+  /** Whether the change waits beside the entry that is live. */
+  readonly waits: boolean;
   /** Whether a required field with a value for each language must have one in the language saved. */
   readonly requiresTexts: boolean;
   /** The rows whose removal was asked for, by ID, and those of them that were found. */
@@ -127,6 +124,8 @@ export interface Judging {
   /** What the writer named, by its path. */
   readonly named: Map<string, Named>;
   readonly taken: TakenAway[];
+  /** The paths of rows that can't be used, each told of where it was given. */
+  readonly unusable: Set<string>;
   /** Each entity that was given, one that holds others after them. */
   readonly entities: JudgedEntity[];
   readonly problems: InputProblem[];

@@ -1276,9 +1276,9 @@ describe.each(getConfiguredTestDialects())(
           const { problems } = await checked({ ...target, data });
           expect(problems).toHaveLength(count * 4);
           // The entry's own read asks for the texts of each item of a zone by itself, and whether
-          // rights that are kept still hold is asked again after a time.
+          // rights and definitions that are kept still hold is asked again after a time.
           return recorder.statements.filter(
-            each => !/chk_card_locales|nextly_rbac_epoch/.test(each)
+            each => !/chk_card_locales|nextly_rbac_epoch|nextly_meta/.test(each)
           ).length;
         } finally {
           recorder.uninstall();
@@ -1286,6 +1286,46 @@ describe.each(getConfiguredTestDialects())(
       };
       const one = await asked(1);
       expect(await asked(30)).toBe(one);
+    });
+
+    it("asks the database for less than the save of the same change does", async () => {
+      const target = {
+        collection: PLAIN,
+        id: await made(PLAIN, { title: "T", ...everything() }),
+      };
+      const change = (seen: Item, title: string): Item => ({
+        title,
+        seo: { shown: title, nested: { shown: title } },
+        parts: rowsIn(seen, "parts").map(({ id }) => ({ id, shown: title })),
+        card: { shown: title, tag },
+        zone: rowsIn(seen, "zone").map(({ id, _componentType: kind }) =>
+          kind === CARD ? { id, shown: title } : { id, line: title }
+        ),
+      });
+      const asked = async (act: () => Promise<unknown>) => {
+        const recorder = await recordStatements(adapterOf(t), dialect);
+        try {
+          await act();
+          return recorder.statements.length;
+        } finally {
+          recorder.uninstall();
+        }
+      };
+      let counts = { check: 0, save: 0 };
+      // The first round fills what is kept between runs.
+      for (const title of ["one", "two"]) {
+        const data = change(await read(ed(), target), title);
+        const { data: whole, problems } = await checked({ ...target, data });
+        expect(problems).toEqual([]);
+        counts = {
+          check: await asked(() => checked({ ...target, data })),
+          save: await asked(() =>
+            ed().update({ ...target, data: { ...whole, _overwrite: true } })
+          ),
+        };
+      }
+      expect(counts.check).toBeGreaterThan(0);
+      expect(counts.check).toBeLessThan(counts.save);
     });
 
     it("checks a new entry too, which waits for its required fields until it is published", async () => {

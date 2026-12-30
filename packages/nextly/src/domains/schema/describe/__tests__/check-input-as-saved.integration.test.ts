@@ -7,9 +7,9 @@
  * - what a rule asks about the entry around a group is there when the group is cleared;
  * - a value the site fills in for a new entry is held to its field too;
  * - a link is looked up in the language that is changed;
- * - no read hook's words are completed into what is to be saved;
- * - and a few hundred made-up changes, their rules made up too, are each checked and then saved:
- *   the two agree on every value that was given.
+ * - no read hook's words are completed into what is to be saved.
+ *
+ * A few hundred made-up changes are held to the save in `check-input-made-up`.
  *
  * What separates a correct check from a plausible broken one: a rule asked with less than the save
  * asks it with answers otherwise, for one shape of field and not for another.
@@ -34,7 +34,6 @@ import {
 } from "../../../../config";
 import { Nextly } from "../../../../direct-api/nextly";
 import type { CheckFieldsArgs } from "../../../../direct-api/namespaces/fields";
-import { NextlyError } from "../../../../errors/nextly-error";
 import {
   createTestNextly,
   getConfiguredTestDialects,
@@ -60,10 +59,6 @@ const HOME = "cas-home";
 const WORDED = "cas-worded";
 const CARD = "cas-card";
 const OTHER = "cas-other";
-const MIXED = "cas-mixed";
-/** The same, whose published entries keep a change as a draft that waits. */
-const HELD = "cas-held";
-const PART = "cas-part";
 
 /** The ID a rule lets through, set by the row that asks. */
 let allowed = "";
@@ -81,61 +76,6 @@ const card = () => [
   }),
 ];
 
-/** How a field's rule answers in the case at hand. */
-type Answer = "yes" | "no" | "byId" | "bySibling" | "byStored";
-/** The rules of the made-up fields, drawn anew for each case. */
-const drawn = new Map<string, Answer>();
-const drawnRule =
-  (field: string, operation: string) =>
-  ({ user, id, data }: Asker): boolean => {
-    if (user?.id === "ada") return true;
-    switch (drawn.get(`${field}.${operation}`)) {
-      case "no":
-        return false;
-      case "byId":
-        return id !== undefined && id.charCodeAt(0) % 2 === 0;
-      case "bySibling":
-        return data?.a === "yes";
-      case "byStored":
-        return data?.c === "stored c";
-      default:
-        return true;
-    }
-  };
-/** Of the person alone: a field whose read rule asks about the entry is told of to nobody. */
-const drawnRead =
-  (field: string) =>
-  ({ user }: Asker): boolean =>
-    user?.id === "ada" || drawn.get(`${field}.read`) !== "no";
-const NAMES = ["a", "b", "c", "d"] as const;
-const OPERATIONS = ["read", "create", "update"] as const;
-const PLACES = ["top", "box", "lines", "part"] as const;
-/**
- * Four fields whose rules are drawn: a plain one, one with a bound, which an item of a field group
- * requires, and two with a default, the first of which rules ask about.
- */
-const drawnFields = (place: (typeof PLACES)[number], isTranslated = false) =>
-  NAMES.map(name => {
-    const field = `${place}.${name}`;
-    return text({
-      name,
-      ...(name === "b" ? { maxLength: 5, required: place === "part" } : {}),
-      ...(name === "c" ? { defaultValue: "stored c" } : {}),
-      ...(name === "d"
-        ? {
-            maxLength: 8,
-            defaultValue: (data: Item) => `d${String(data.a ?? "")}`,
-          }
-        : {}),
-      ...(isTranslated && name === "a" ? { localized: true } : {}),
-      access: {
-        read: drawnRead(field),
-        create: drawnRule(field, "create"),
-        update: drawnRule(field, "update"),
-      },
-    } as never);
-  });
-
 describe.each(getConfiguredTestDialects())(
   "a check and the save it speaks for (%s)",
   dialect => {
@@ -148,7 +88,6 @@ describe.each(getConfiguredTestDialects())(
         fieldGroups: [
           defineFieldGroup({ slug: CARD, fields: card() }),
           defineFieldGroup({ slug: OTHER, fields: [text({ name: "note" })] }),
-          defineFieldGroup({ slug: PART, fields: drawnFields("part", true) }),
         ],
         collections: [
           defineCollection({
@@ -198,6 +137,14 @@ describe.each(getConfiguredTestDialects())(
                 name: "box",
                 fields: [text({ name: "note" }), text({ name: "more" })],
               }),
+              repeater({
+                name: "lines",
+                fields: [
+                  text({ name: "a" }),
+                  text({ name: "b", maxLength: 5 }),
+                  text({ name: "c", access: { update: adas } }),
+                ],
+              }),
               relationship({ name: "worded", relationTo: WORDED }),
               fieldGroup({ name: "alone", component: CARD } as never),
               fieldGroup({
@@ -217,34 +164,6 @@ describe.each(getConfiguredTestDialects())(
               }),
             ],
           }),
-          ...[MIXED, HELD].map(slug =>
-            defineCollection({
-              slug,
-              dbName: slug.replace("-", "_"),
-              ...(slug === HELD
-                ? { status: true, versions: { drafts: true } }
-                : {}),
-              localized: true,
-              fields: [
-                text({ name: "title" }),
-                ...drawnFields("top", true),
-                group({ name: "box", fields: drawnFields("box") }),
-                repeater({ name: "lines", fields: drawnFields("lines") }),
-                fieldGroup({ name: "alone", component: PART } as never),
-                fieldGroup({
-                  name: "list",
-                  component: PART,
-                  repeatable: true,
-                } as never),
-                group({
-                  name: "holder",
-                  fields: [
-                    fieldGroup({ name: "held", component: PART } as never),
-                  ],
-                }),
-              ],
-            })
-          ),
         ],
         singles: [
           defineSingle({
@@ -259,7 +178,7 @@ describe.each(getConfiguredTestDialects())(
       await account(t, "ada", "Ada", minute(1));
       await makeSuperAdmin(t, "ada");
       await account(t, "ed", "Ed", minute(2));
-      const may: [string, string][] = [PAGES, MIXED, HELD].flatMap(
+      const may: [string, string][] = [PAGES].flatMap(
         (slug): [string, string][] => [
           ["read", slug],
           ["create", slug],
@@ -510,17 +429,15 @@ describe.each(getConfiguredTestDialects())(
     });
 
     it("answers for thousands of rows, taken away, refused and new", async () => {
-      drawn.clear();
-      drawn.set("lines.c.update", "no");
       const count = 3000;
       const lines = Array.from({ length: count }, () => ({
         a: "a",
         c: "stored c",
       }));
-      const id = await made(MIXED, { title: "T", lines });
-      const rows = (await stored(MIXED, id)).lines as Item[];
+      const id = await made(PAGES, { title: "T", lines });
+      const rows = (await stored(PAGES, id)).lines as Item[];
       const { problems } = await checked({
-        collection: MIXED,
+        collection: PAGES,
         id,
         data: {
           lines: [
@@ -541,280 +458,5 @@ describe.each(getConfiguredTestDialects())(
         TOO_LONG: 1000,
       });
     }, 30_000);
-
-    it("agrees with the save on made-up changes, by made-up rules", async () => {
-      const dice = random(5);
-      const { below, one } = dice;
-      const found: unknown[] = [];
-      const counts = { passed: 0, refused: 0, failed: 0, made: 0, removed: 0 };
-      const all = (name: string): Item =>
-        Object.fromEntries(NAMES.map(each => [each, `${name} ${each}`]));
-      const start = (): Item => ({
-        title: "T",
-        ...all("stored"),
-        b: "b",
-        d: "d",
-        box: { ...all("stored"), b: "b", d: "d" },
-        lines: [0, 1, 2].map(() => ({ ...all("stored"), b: "b", d: "d" })),
-        alone: { ...all("stored"), b: "b", d: "d" },
-        list: [0, 1, 2].map(() => ({ ...all("stored"), b: "b", d: "d" })),
-        holder: { held: { ...all("stored"), b: "b", d: "d" } },
-      });
-      for (let i = 0; i < CASES; i += 1) {
-        drawn.clear();
-        for (const place of PLACES) {
-          for (const name of NAMES) {
-            for (const operation of OPERATIONS) {
-              // Most reads are allowed: what she isn't shown she can't name.
-              const answer: Answer =
-                operation === "read"
-                  ? one<Answer>([...Array<Answer>(9).fill("yes"), "no"])
-                  : one<Answer>([
-                      ...Array<Answer>(12).fill("yes"),
-                      "no",
-                      "byId",
-                      "bySibling",
-                      "byStored",
-                    ]);
-              drawn.set(`${place}.${name}.${operation}`, answer);
-            }
-          }
-        }
-        const locale = one(["en", "de"]);
-        const isNew = below(4) === 0;
-        const collection = one([MIXED, HELD]);
-        const isLive = collection === HELD && below(3) > 0;
-        const id = isNew
-          ? undefined
-          : await made(
-              collection,
-              { ...start(), ...(isLive ? { status: "published" } : {}) },
-              locale
-            );
-        if (id !== undefined && isLive && below(2) === 0) {
-          // A change of somebody who may do all of it waits already.
-          await t.nextly.update({
-            collection,
-            id,
-            locale,
-            data: { title: "waits", _overwrite: true },
-          });
-        }
-        const before =
-          id === undefined ? {} : await stored(collection, id, locale);
-        const asked = {
-          collection,
-          locale,
-          ...(id === undefined ? {} : { id }),
-          ...madeUp(before, dice),
-        };
-        const { data, problems } = await checked(asked);
-        const errorOf = async (): Promise<
-          { id: string } | { error: unknown }
-        > => {
-          try {
-            // A copy: the save fills in what it is handed.
-            const sent = structuredClone(data);
-            const { item } =
-              id === undefined
-                ? await ed().create({ collection, locale, data: sent })
-                : await ed().update({
-                    collection,
-                    id,
-                    locale,
-                    data: { ...sent, _overwrite: true },
-                  });
-            return { id: String((item as { id: unknown }).id) };
-          } catch (error) {
-            if (!NextlyError.is(error)) throw error;
-            return { error: error.publicData ?? error.code };
-          }
-        };
-        const saved = await errorOf();
-        const after =
-          "id" in saved
-            ? await stored(collection, saved.id, locale)
-            : undefined;
-        const differs = disagreement({
-          asked,
-          data,
-          problems,
-          before,
-          after,
-          refusal: "error" in saved ? saved.error : undefined,
-        });
-        if (differs.length > 0) {
-          found.push({
-            differs,
-            asked,
-            problems,
-            saved,
-            rules: Object.fromEntries(
-              [...drawn].filter(([, answer]) => answer !== "yes")
-            ),
-            before,
-            after,
-          });
-        }
-        if (isNew) counts.made += 1;
-        if (asked.removeRows.length > 0) counts.removed += 1;
-        if (after === undefined) counts.failed += 1;
-        else if (problems.length > 0) counts.refused += 1;
-        else counts.passed += 1;
-      }
-      expect(found.slice(0, 2)).toEqual([]);
-      // Every kind of answer is among them.
-      for (const count of Object.values(counts)) {
-        expect(count).toBeGreaterThan(CASES / 20);
-      }
-    }, 120_000);
   }
 );
-
-const CASES = 300;
-
-/** Numbers that look random and are the same on every run. */
-function random(seed: number) {
-  let state = seed;
-  const below = (end: number): number => {
-    state = (Math.imul(state, 1103515245) + 12345) >>> 0;
-    return Math.floor((state / 2 ** 32) * end);
-  };
-  const one = <T>(choices: readonly T[]): T =>
-    choices[below(choices.length)] as T;
-  return { below, one };
-}
-
-/** A change of what `before` holds, or a new entry where that is nothing. */
-function madeUp(
-  before: Item,
-  { below, one }: ReturnType<typeof random>
-): { data: Item; removeRows: string[] } {
-  const removeRows: string[] = [];
-  const values = (): Item =>
-    Object.fromEntries(
-      NAMES.filter(() => below(2) === 0).map(name => [
-        name,
-        one(["yes", "yes", "new", "new", "new", null, "too long"]),
-      ])
-    );
-  /** An item, or one as a form nobody filled in gives it. */
-  const itemOrBlank = (): Item =>
-    below(3) === 0 ? { a: one(["", null]), b: "" } : values();
-  const rows = (held: unknown): Item[] => {
-    const kept = ((held ?? []) as Item[]).flatMap((row): Item[] => {
-      if (below(6) > 0) return [{ id: row.id, ...values() }];
-      removeRows.push(String(row.id));
-      return [];
-    });
-    if (below(3) === 0) kept.splice(below(kept.length + 1), 0, values());
-    return kept;
-  };
-  const parts: Record<string, () => unknown> = {
-    a: () => one(["yes", "new"]),
-    b: () => one(["new", "new", "new", "too long"]),
-    c: () => "new",
-    d: () => one(["new", null]),
-    box: values,
-    lines: () => rows(before.lines),
-    alone: itemOrBlank,
-    list: () => rows(before.list),
-    holder: () => ({ held: itemOrBlank() }),
-  };
-  const names = Object.keys(parts).filter(() => below(3) === 0);
-  const data = Object.fromEntries(
-    (names.length > 0 ? names : ["box"]).map(name => [name, parts[name]?.()])
-  );
-  return { data, removeRows };
-}
-
-/** Each value in `given` with no value in it, by its path. */
-function leavesOf(given: unknown, path = ""): [string, unknown][] {
-  if (typeof given !== "object" || given === null) return [[path, given]];
-  return Object.entries(given).flatMap(([name, value]) =>
-    leavesOf(
-      value,
-      Array.isArray(given)
-        ? `${path}[${name}]`
-        : path === ""
-          ? name
-          : `${path}.${name}`
-    )
-  );
-}
-
-const SITES = /(^|\.)(id|_componentType|_order|created_at|updated_at)$/;
-
-/** Where a check and what the save then did don't agree. */
-function disagreement({
-  asked,
-  data,
-  problems,
-  before,
-  after,
-  refusal,
-}: {
-  asked: { data: Item; removeRows: string[] };
-  data: Item;
-  problems: readonly { path: string; code: string }[];
-  before: Item;
-  after: Item | undefined;
-  /** What the save said, where it was refused. */
-  refusal: unknown;
-}): string[] {
-  const codeAt = new Map(problems.map(({ path, code }) => [path, code]));
-  const ofValues = problems.filter(({ code }) =>
-    ["TOO_LONG", "REQUIRED"].includes(code)
-  );
-  if (after === undefined) {
-    if (problems.length === 0) return ["refused by the save alone"];
-    // Each thing the save names is told, or is in a field she can't see, which has no name.
-    const { errors = [] } = (refusal ?? {}) as {
-      errors?: { path: string; code: string }[];
-    };
-    const unseen = problems.some(({ path }) => !/[a-d]$/.test(path));
-    return errors.flatMap(({ path, code }) =>
-      problems.some(
-        each => each.code === code && (each.path === path || unseen)
-      ) || problems.some(each => each.path.endsWith(path))
-        ? []
-        : [`not told of ${path} ${code}`]
-    );
-  }
-  if (ofValues.length > 0) return ["a value the save took is told of"];
-  const now = new Map(leavesOf(after));
-  const kept = new Map(leavesOf(data));
-  const differs: string[] = [];
-  const isRowKept = problems.some(
-    ({ code }) => code === "ROW_NOT_YOURS_TO_REMOVE"
-  );
-  const ids = JSON.stringify(after);
-  for (const row of asked.removeRows) {
-    const isTold = problems.some(({ code, path }) => {
-      const list = (before[path] ?? []) as Item[];
-      return (
-        code === "ROW_NOT_YOURS_TO_REMOVE" &&
-        Array.isArray(list) &&
-        list.some(({ id }) => id === row)
-      );
-    });
-    if (ids.includes(row) && !isTold) differs.push(`kept row ${row}`);
-  }
-  // A row that is put back moves the ones after it.
-  if (isRowKept) return differs;
-  for (const [path] of leavesOf(asked.data)) {
-    if (SITES.test(path) || codeAt.get(path) === "UNKNOWN_FIELD") continue;
-    // An empty text is no value, however it is kept.
-    const valueIn = (all: ReadonlyMap<string, unknown>) =>
-      all.get(path) === "" ? null : (all.get(path) ?? null);
-    const isStored = valueIn(now) === valueIn(kept);
-    const isRefused = codeAt.has(path);
-    if (!isStored && !isRefused) differs.push(`dropped ${path}`);
-    // Refused, though the save wrote it: unless it is what was there.
-    const was = valueIn(new Map(leavesOf(before)));
-    if (isStored && isRefused && was !== valueIn(kept)) {
-      differs.push(`stored ${path}`);
-    }
-  }
-  return differs;
-}

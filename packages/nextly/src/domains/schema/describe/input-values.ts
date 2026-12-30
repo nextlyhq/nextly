@@ -4,7 +4,9 @@
  *
  * @module domains/schema/describe/input-values
  */
+import type { FieldConfig } from "../../../collections/fields/types";
 import { registeredAdapter } from "../../../di/registered-adapter";
+import { getService } from "../../../di/service-access";
 import {
   NOT_AN_ENTRY_WRITE,
   refusedOnlyForRequired,
@@ -12,6 +14,7 @@ import {
   validateEntryData,
   type ValidatableField,
 } from "../../../shared/lib/entry-validation";
+import { containedComponentResolver } from "../../versions/tag-component-types";
 
 import {
   fieldsOf,
@@ -28,80 +31,122 @@ import {
   type Item,
   type Steps,
 } from "./input-places";
-import { takenFrom } from "./input-rules";
+import { RowsById, takenFrom, type AskedOfRules } from "./input-rules";
 
 type Issue = Awaited<ReturnType<typeof validateEntryData>>[number];
 
-/**
- * Tells of every value that can't be saved; nothing of what is at a path in `refused`. `made` is
- * what the save makes of each new entity.
- */
+/** Some input once the rules are asked: what the values of each entity in it are judged by. */
+export interface InputLeft extends AskedOfRules {
+  readonly data: Item;
+  /** What the save makes of each new entity. */
+  readonly made: ReadonlyMap<Entity, Item>;
+}
+
+/** Tells of every value that can't be saved; nothing of what is at a path the rules refuse. */
 export async function askTheFields(
-  data: Item,
-  refused: ReadonlySet<string>,
-  made: ReadonlyMap<Entity, Item>,
+  input: InputLeft,
   judging: Judging
 ): Promise<void> {
-  const fields = await fieldsOf(judging.top, judging);
-  const texts = new Set(
-    fields.flatMap(({ field, translated }) => (translated ? [field.name] : []))
-  );
+  const inGroups = resolvers();
+  const rows = new RowsById();
+  const told = [input.refused, judging.unusable];
   for (const each of judging.entities) {
-    const { entity, isNew, judged } = each;
-    const own = entity.kind === "fieldGroup";
-    // An item with a table of its own is a row there.
-    const isRow = own && !entity.inline;
-    const isBlank = isLeftBlank(each, data, refused, judging);
-    // A draft's required fields wait for publishing, those of an item saved by itself never do. A
-    // field's own `validate` is run by the save alone, once.
-    const issues = await validateEntryData(
-      made.get(entity) ?? judged,
-      entity.fields as ValidatableField[],
-      {
-        mode: isNew ? "create" : "update",
-        draft: !entity.inOwnRow && judging.keepsDraft,
-        localizedFieldNames: own ? new Set() : texts,
-        enforceLocalizedRequired: judging.requiresTexts,
-        write: NOT_AN_ENTRY_WRITE,
-        fieldGroupRow: isRow,
-        dialect: registeredAdapter()?.dialect,
-        untouchedInstance: isBlank && !isRow,
-      }
+    const issues = await issuesOf(
+      each,
+      asSaved(each, input, rows),
+      await inGroups(each.entity),
+      judging
     );
-    // The save makes no row of it then.
-    if (isBlank && isRow && refusedOnlyForRequired(issues)) continue;
+    // The save makes no row of one with nothing in it.
+    if (
+      refusedOnlyForRequired(issues) &&
+      isLeftBlank(each, input.refused, judging)
+    ) {
+      continue;
+    }
     for (const issue of issues) {
-      if (!isRefused(entity, issue.path, refused)) {
-        await tellIssue(entity, issue, judging);
-      }
+      if (told.some(places => isIn(each.entity, issue.path, places))) continue;
+      await tellIssue(each.entity, issue, judging);
     }
   }
 }
 
-/**
- * Whether `each` is an item that a field needing none holds with nothing in it, which the save takes
- * for no item. One that is there already is one, unless it is held among another's values: that is
- * asked as the save stores it, without what is refused and with what stays there unseen.
- */
-function isLeftBlank(
+/** What the save's own validation says of `values`, those of one entity. */
+function issuesOf(
+  { entity, isNew }: JudgedEntity,
+  values: Item,
+  componentFields: Awaited<ReturnType<typeof containedComponentResolver>>,
+  { top, keepsDraft, requiresTexts }: Judging
+): Promise<Issue[]> {
+  // An item with a table of its own is a row there, which waits for no publishing.
+  const isRow = entity.kind === "fieldGroup";
+  // A field's own `validate` is run by the save alone, once.
+  return validateEntryData(values, entity.fields as ValidatableField[], {
+    mode: isNew ? "create" : "update",
+    draft: !isRow && keepsDraft,
+    localizedFieldNames: new Set(isRow ? [] : top.translates.texts),
+    enforceLocalizedRequired: requiresTexts,
+    write: NOT_AN_ENTRY_WRITE,
+    componentFields,
+    fieldGroupRow: isRow,
+    dialect: registeredAdapter()?.dialect,
+  });
+}
+
+/** The save's own answer to which fields the field groups held in others' values have. */
+function resolvers() {
+  const read = new Map<string, Promise<FieldConfig[] | null>>();
+  const known = new Map<
+    string,
+    ReturnType<typeof containedComponentResolver>
+  >();
+  const fieldsOfGroup = (slug: string): Promise<FieldConfig[] | null> => {
+    const fields =
+      read.get(slug) ??
+      getService("fieldGroupDataService").getComponentFields(slug);
+    read.set(slug, fields);
+    return fields;
+  };
+  return ({ kind, slug, fields }: Entity) => {
+    const isRow = kind === "fieldGroup";
+    const key = isRow ? slug : "";
+    const resolver =
+      known.get(key) ??
+      containedComponentResolver(fields as FieldConfig[], fieldsOfGroup, isRow);
+    known.set(key, resolver);
+    return resolver;
+  };
+}
+
+/** The values the save judges: a new one's as it makes them, any other's as the rules leave them. */
+function asSaved(
   { entity, judged, isNew }: JudgedEntity,
-  data: Item,
+  { data, left, made }: InputLeft,
+  rows: RowsById
+): Item {
+  if (isNew) return made.get(entity) ?? judged;
+  if (left === undefined) return judged;
+  if (entity.kind !== "fieldGroup") return left;
+  const kept = takenFrom(left, { at: entity.at }, data, rows);
+  return isItem(kept) ? kept : judged;
+}
+
+/**
+ * Whether a new item of a field that needs none has nothing in it. One in a change that waits is
+ * asked once the rules have taken from it what the writer may not give, any other as it is given.
+ */
+const isLeftBlank = (
+  { entity, judged, isNew }: JudgedEntity,
   refused: ReadonlySet<string>,
-  { entry }: Judging
-): boolean {
-  const { heldBy, inline, at } = entity;
-  if (heldBy === undefined || judged.id !== undefined) return false;
-  if (!isNew && !inline) return false;
-  const stored =
-    isNew || entry === undefined
-      ? undefined
-      : takenFrom(entry.stored, { at }, data);
-  return untouchedOptionalInstance(
-    heldBy,
-    inline ? withKept(withoutRefused(judged, at, refused), stored) : judged,
+  { waits }: Judging
+): boolean =>
+  isNew &&
+  entity.heldBy !== undefined &&
+  untouchedOptionalInstance(
+    entity.heldBy,
+    waits ? withoutRefused(judged, entity.at, refused) : judged,
     entity.fields as ValidatableField[]
   );
-}
 
 /** `given`, which stands at `at`, without what is at a path in `refused`. */
 function withoutRefused(
@@ -115,7 +160,7 @@ function withoutRefused(
       withoutRefused(row, [...at, index], refused)
     );
   }
-  if (!isItem(given)) return given;
+  if (!isItem(given) || given instanceof Date) return given;
   return Object.fromEntries(
     Object.entries(given)
       .filter(([name]) => !refused.has(pathOf([...at, name])))
@@ -126,29 +171,18 @@ function withoutRefused(
   );
 }
 
-/** `given` with what `stored` has beside it, at every depth. */
-function withKept(given: unknown, stored: unknown): unknown {
-  const held: unknown = Array.isArray(stored) ? stored[0] : stored;
-  if (!isItem(given) || !isItem(held)) return given;
-  const kept: Item = { ...held };
-  for (const [name, value] of Object.entries(given)) {
-    kept[name] = withKept(value, held[name]);
-  }
-  return kept;
-}
-
 const pathIn = ({ at }: Entity, path: string): string =>
   path === "" ? pathOf(at) : pathOf([...at, path]);
 
-/** Whether `path` is that of a field that is refused, or in one. */
-function isRefused(
+/** Whether `path` is one of `places`, or in one. */
+function isIn(
   entity: Entity,
   path: string,
-  refused: ReadonlySet<string>
+  places: ReadonlySet<string>
 ): boolean {
-  if (refused.size === 0) return false;
+  if (places.size === 0) return false;
   for (const place of placesAround(pathIn(entity, path))) {
-    if (refused.has(place)) return true;
+    if (places.has(place)) return true;
   }
   return false;
 }
@@ -167,9 +201,9 @@ async function tellIssue(
 }
 
 /**
- * Tells of what the save fills in itself, or finds missing, where it makes what holds it: the
- * entry, a row, an item. Anything else nobody named came from the entry. A field the writer isn't
- * told of is told as the save tells it, without its name.
+ * Tells of what nobody named in something that was given: a value the save fills in, one that is
+ * stored there, or none where one is needed. A field the writer isn't told of is told as the save
+ * tells it, without its name.
  */
 async function tellOfTheRest(
   entity: Entity,
@@ -179,12 +213,11 @@ async function tellOfTheRest(
   const missing = code === "REQUIRED";
   // The site makes the address of an entry from its title.
   if (missing && entity.kind !== "fieldGroup" && path === "slug") return;
-  const made = madeAt(entity, path);
-  if (made === undefined) return;
-  const { holder, level, name } = made;
-  const each = (await fieldsOf(level, judging)).find(
-    ({ field }) => field.name === name
-  );
+  const at = levelAt(entity, path);
+  if (at === undefined) return;
+  const { holder, level, name } = at;
+  const told = await fieldsOf(level, judging);
+  const each = told.find(({ field }) => field.name === name);
   if (each === undefined) {
     problem(
       judging,
@@ -192,14 +225,14 @@ async function tellOfTheRest(
       code,
       missing
         ? "This needs a value in a field that you can't see, so it can't be saved from here."
-        : "The site fills in a value here that can't be used, in a field that you can't see, so it can't be saved from here."
+        : "This holds a value that can't be used, in a field that you can't see, so it can't be saved from here."
     );
     return;
   }
   const { needs } = await knownField(each, judging);
   const otherwise = missing
     ? "This field needs a value."
-    : "The value the site fills in here can't be used. Give one.";
+    : "The value that is here can't be used. Give one.";
   problem(
     judging,
     pathIn(entity, holder === "" ? name : `${holder}.${name}`),
@@ -209,10 +242,10 @@ async function tellOfTheRest(
   );
 }
 
-/** The innermost level the save makes that holds `path`, and the field of it that does. */
-function madeAt({ made }: Entity, path: string) {
+/** The innermost level that was given that holds `path`, and the field of it that does. */
+function levelAt({ levels }: Entity, path: string) {
   for (const holder of placesAround(path)) {
-    const level = holder === path ? undefined : made.get(holder);
+    const level = holder === path ? undefined : levels.get(holder);
     if (level === undefined) continue;
     const inner = holder === "" ? path : path.slice(holder.length + 1);
     return { holder, level, name: inner.split(/[.[]/, 1)[0] ?? "" };

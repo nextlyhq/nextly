@@ -200,16 +200,17 @@ async function judgedItem(
     );
     return undefined;
   }
-  const named = place.steps.filter(step => typeof step === "string");
-  const inline = place.entity.inline || named.length > 1;
+  // One in a group or a list is a value of that, saved and validated with what holds it.
+  const names = place.steps.filter(step => typeof step === "string");
+  if (names.length > 1) {
+    return judgedLevel(level, given, seen, place, judging, true);
+  }
   const entity: Entity = {
     kind: "fieldGroup",
     slug,
     at: stepsTo(place),
     fields: level.fields,
-    made: new Map(),
-    inline,
-    inOwnRow: place.entity.inOwnRow || !inline,
+    levels: new Map(),
     heldBy: items.fieldGroup,
   };
   return judgedEntity(entity, level, given, seen, judging);
@@ -224,7 +225,8 @@ export async function judgedEntity(
   judging: Judging
 ): Promise<Item> {
   const place = { entity, steps: [] };
-  const judged = await judgedLevel(level, given, seen, place, judging);
+  const isItem = entity.kind === "fieldGroup";
+  const judged = await judgedLevel(level, given, seen, place, judging, isItem);
   judging.entities.push({ entity, judged, isNew: seen === undefined });
   return judged;
 }
@@ -262,17 +264,11 @@ async function judgedRows(
   const rows: unknown[] = [];
   for (const [at, row] of ((given ?? []) as unknown[]).entries()) {
     const where = beneath(place, at);
-    rows.push(
-      isKnownRow(row, byId, kept, where, judging)
-        ? await judgedItem(
-            row,
-            byId.get(rowId(row) ?? ""),
-            where,
-            judging,
-            items
-          )
-        : row
-    );
+    const judged = isKnownRow(row, byId, kept, where, judging)
+      ? await judgedItem(row, byId.get(rowId(row) ?? ""), where, judging, items)
+      : row;
+    if (judged === undefined) judging.unusable.add(absolute(where));
+    rows.push(judged);
   }
   settleRows(byId, kept, place, judging);
   return rows;
@@ -341,12 +337,14 @@ async function judgedLevel(
   given: Item,
   seen: Item | undefined,
   place: Place,
-  judging: Judging
+  judging: Judging,
+  /** Whether it is all of an item of a field group. */
+  isWholeItem = false
 ): Promise<Item> {
   const fields = await fieldsOf(level, judging);
   // An entry's own fields are saved one by one; what is inside one of them is saved whole.
   const judged: Item = isEntry(place) ? {} : { ...seen };
-  if (seen === undefined) place.entity.made.set(pathOf(place.steps), level);
+  place.entity.levels.set(pathOf(place.steps), level);
   for (const [name, value] of Object.entries(given)) {
     const each = fields.find(({ field }) => field.name === name);
     const where = beneath(place, name);
@@ -354,23 +352,21 @@ async function judgedLevel(
       const held = seen?.[name];
       const result = await judgedValue(each, value, held, where, judging);
       if (result !== undefined) judged[name] = result;
-    } else if (!isEntry(place) && ROW_KEYS.has(name)) {
+    } else if (isWholeItem && name === "_componentType") {
       // Only an item of a field group says which one it is.
-      if (name === "_componentType" && isWholeItem(place)) judged[name] = value;
-      else if (value !== seen?.[name]) {
-        const message = "The site keeps it. Leave it out.";
-        problem(judging, absolute(where), "FIELD_NOT_SET_HERE", message);
-      }
-    } else tellUnknown(name, fields, place, judging);
+      judged[name] = value;
+    } else if (isEntry(place) || !ROW_KEYS.has(name)) {
+      tellUnknown(name, fields, place, judging);
+    } else if (value !== seen?.[name]) {
+      const message = "The site keeps it. Leave it out.";
+      problem(judging, absolute(where), "FIELD_NOT_SET_HERE", message);
+    }
   }
   return judged;
 }
 
 const isEntry = ({ entity, steps }: Place): boolean =>
   entity.kind !== "fieldGroup" && steps.length === 0;
-
-const isWholeItem = ({ entity, steps }: Place): boolean =>
-  entity.kind === "fieldGroup" && steps.length === 0;
 
 /** Tells of a name that is no field the writer is told of. */
 function tellUnknown(

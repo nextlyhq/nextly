@@ -4,6 +4,7 @@
  *
  * @module domains/schema/describe/input-made
  */
+import type { FieldConfig } from "../../../collections/fields/types";
 import { detachData } from "../../../shared/lib/detach";
 import type { ValidatableField } from "../../../shared/lib/entry-validation";
 import { applyFieldDefaults } from "../../../shared/lib/field-defaults";
@@ -12,6 +13,7 @@ import {
   fieldWritesRefused,
   getFieldFunctions,
 } from "../../../shared/lib/field-level-registry";
+import { applyInlineCreateRules } from "../../i18n/pipeline/component-field-access";
 
 import {
   inWriteLanguage,
@@ -53,7 +55,7 @@ async function madeOf(
   { entity, judged }: JudgedEntity,
   judging: Judging
 ): Promise<{ data: Item; refused: readonly Steps[] }> {
-  const { kind, slug, inline } = entity;
+  const { kind, slug } = entity;
   const rules = {
     ...writerOf(judging),
     kind,
@@ -65,12 +67,19 @@ async function madeOf(
   const fields = entity.fields as ValidatableField[];
   const functions = getFieldFunctions(kind, slug);
   const data = detachData(judged);
+  // What is held in a group or a list is made with this, by its own rules.
+  const inlineRules = () =>
+    applyInlineCreateRules(
+      data,
+      entity.fields as readonly FieldConfig[],
+      writerOf(judging)
+    );
   if (kind === "fieldGroup") {
     const given = await refusedIn(data);
     applyFieldDefaults(data, fields, functions);
-    // One held among another's values is stored as it was given: its defaults are only judged.
-    const filled = inline ? [] : await refusedIn(data);
-    return { data, refused: [...given, ...filled] };
+    const refused = [...given, ...(await refusedIn(data))];
+    await inlineRules();
+    return { data, refused };
   }
   // A default reads what is given only as far as the writer may give it, by rules that read the
   // defaults too.
@@ -79,5 +88,7 @@ async function madeOf(
   applyFieldDefaults(readable, fields, functions);
   await applyFieldWriteAccess({ ...rules, data: readable });
   applyFieldDefaults(data, fields, functions, readable);
-  return { data, refused: await refusedIn(data) };
+  const refused = await refusedIn(data);
+  await inlineRules();
+  return { data, refused };
 }

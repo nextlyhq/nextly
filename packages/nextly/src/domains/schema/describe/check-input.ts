@@ -23,6 +23,7 @@ import { runWithCallerScope } from "../../../auth/caller-scope";
 import { getService } from "../../../di/service-access";
 import { NextlyError } from "../../../errors/nextly-error";
 import { getCachedNextly } from "../../../init";
+import { isPublicState } from "../../../lib/content-states";
 import type { SourceEntity } from "../../../runtime/routing/declared-fields";
 import { isMissOrDenied } from "../../../runtime/routing/miss-or-denied";
 import {
@@ -31,12 +32,16 @@ import {
   type FieldsCaller,
 } from "../../../runtime/routing/visitor-fields";
 import { registeredContentSnapshot } from "../../../services/lib/registered-content-slugs";
+import { appLocalization } from "../../i18n/configured-locales";
 import {
   documentIdOf,
   readDocumentIn,
   type TranslatedDocument,
 } from "../../i18n/pipeline/document-access";
-import { isValidLocale } from "../../i18n/resolve-locale";
+import {
+  isValidLocale,
+  resolveRequestedLocale,
+} from "../../i18n/resolve-locale";
 import { singleEditable } from "../../singles/services/single-document-access";
 
 import { openedSource } from "./describe-source";
@@ -90,56 +95,47 @@ const actingAs = <T>(
 ): Promise<T> =>
   runWithCallerScope(caller?.authenticatedScope, operation, caller?.user.id);
 
+const isLive = ({ status }: Record<string, unknown>): boolean =>
+  typeof status === "string" && isPublicState(status);
+
 /**
  * The entry a change is made to: as the caller reads it, and as it is stored. The words the next
  * save builds on, its waiting draft among them, and no other language's, which would be saved as if
  * they were this one's. No read hook runs: what one makes of a value is not what is stored, and
  * would be saved in its place.
  */
-async function entryOf({
-  source: { kind, slug },
-  caller,
-  id,
-  locale,
-}: InputToCheck): Promise<EntryChanged | undefined> {
+async function entryOf(
+  { source: { kind, slug }, caller, id, locale }: InputToCheck,
+  /** Whether a change of a live one waits beside it. */
+  keepsDrafts: boolean
+): Promise<EntryChanged | undefined> {
   const document: TranslatedDocument =
     kind === "single" ? { kind, slug } : { kind, slug, id: id ?? "" };
   const storedId = await documentIdOf(document);
-  if (storedId === null) return unsavedSingle(slug, caller);
-  const asStored = { hooksWaived: true, draft: true };
+  // A Single nobody has saved is changed from its defaults, as its first save changes it.
+  const asStored = { hooksWaived: true, draft: true, orItsDefaults: true };
   const seen = await readDocumentIn(document, { ...caller }, locale, asStored);
   if (seen === null) return undefined;
   const trusted = { overrideAccess: true };
-  const stored = await readDocumentIn(document, trusted, locale, asStored);
+  const stored =
+    (await readDocumentIn(document, trusted, locale, asStored)) ?? seen;
+  const live =
+    keepsDrafts && isLive(stored)
+      ? // Read anew only where a change waits already.
+        stored._isWorkingDraft === true
+        ? await readDocumentIn(document, trusted, locale, { hooksWaived: true })
+        : stored
+      : null;
   return {
     // The one it is stored under, however it was named.
-    id: typeof seen.id === "string" ? seen.id : storedId,
+    id:
+      storedId !== null && typeof seen.id === "string"
+        ? seen.id
+        : (storedId ?? undefined),
     seen: asJson(seen),
-    stored: stored ?? seen,
+    stored,
+    ...(live === null ? {} : { live }),
   };
-}
-
-/** A Single nobody has opened, for a caller who may read it: it is made by its first save. */
-async function unsavedSingle(
-  slug: string,
-  caller: FieldsCaller | undefined
-): Promise<EntryChanged | undefined> {
-  const nextly = await getCachedNextly();
-  try {
-    await actingAs(caller, () =>
-      nextly.findSingle({
-        slug,
-        createIfMissing: false,
-        status: "all",
-        user: caller?.user,
-        overrideAccess: false,
-      })
-    );
-  } catch (error) {
-    if (isMissOrDenied(error)) return undefined;
-    throw error;
-  }
-  return { id: undefined, seen: {}, stored: {} };
 }
 
 /** Those of `links` that lead to nothing the caller may read, in the language of the change. */
@@ -229,7 +225,7 @@ async function mayBeSaved({
 
 /** Refuses a language the site doesn't have, which a read would take for the site's own. */
 function assertLanguage(locale: string | undefined): void {
-  const languages = getService("config").localization;
+  const languages = appLocalization();
   if (locale === undefined || languages === undefined) return;
   if (isValidLocale(languages, locale)) return;
   throw NextlyError.invalidInput({
@@ -247,11 +243,11 @@ export async function checkInput(input: InputToCheck): Promise<CheckedInput> {
   );
   if (opened === undefined) return { kind: "no-such-source" };
   const changes = source.kind === "single" || input.id !== undefined;
-  const entry = changes ? await entryOf(input) : undefined;
+  const entry = changes ? await entryOf(input, opened.keepsDrafts) : undefined;
   if (changes && entry === undefined) return { kind: "no-such-entry" };
   if (!(await mayBeSaved(input))) return { kind: "not-allowed" };
   const { slug } = source;
-  const { defaultLocale } = getService("config").localization ?? {};
+  const languages = appLocalization();
   // A Single's save holds what it is given to `required` whether it is live or not.
   const keepsDraft =
     source.kind === "collection" &&
@@ -269,7 +265,9 @@ export async function checkInput(input: InputToCheck): Promise<CheckedInput> {
       locale,
       removeRows: input.removeRows ?? [],
       keepsDraft,
-      inOwnLanguage: locale === undefined || locale === defaultLocale,
+      inOwnLanguage:
+        languages === undefined ||
+        resolveRequestedLocale(languages, locale) === languages.defaultLocale,
       ...(entry === undefined ? {} : { entry }),
     })
   );
