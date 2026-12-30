@@ -587,6 +587,7 @@ import {
 import { languagesHoldingWorkingDrafts } from "../../versions/held-working-drafts";
 import { sharedConflictAnswered } from "../../versions/left-over-refusal";
 import { leftOverText } from "../../versions/left-over-text";
+import { captureLiveVersion } from "../../versions/live-version";
 import { recordOverwriteIfAsked } from "../../versions/overwrite-record";
 import {
   combinedDraft,
@@ -19147,6 +19148,8 @@ export class CollectionMutationService extends BaseService {
       main: Record<string, unknown>;
       ref: VersionRef;
       locale: string | null;
+      /** Records the live entry as a version, where none kept holds it. */
+      recordLive: () => Promise<number | null>;
     }
   ): Promise<void> {
     if (
@@ -19171,6 +19174,70 @@ export class CollectionMutationService extends BaseService {
       shared,
       live,
       views,
+      recordLive: args.recordLive,
+    });
+  }
+
+  /**
+   * The live entry recorded as a version (`captureLiveVersion`), whole and in
+   * the language of the change about to begin over it, and that version's
+   * number. For an entry no kept version holds: a version is what a change
+   * records it began from. Read as committed now (`current`), as the save is.
+   */
+  private async recordLiveEntry(
+    tx: TransactionContext,
+    current: TransactionContext,
+    ctx: WorkingDraftWriteContext
+  ): Promise<number | null> {
+    const { collectionName, entryId } = ctx.params;
+    const row = await current.selectOne<Record<string, unknown>>(
+      ctx.tableName,
+      { where: this.whereEq("id", entryId) }
+    );
+    if (!row) return null;
+    const localizedUpdate = await this.splitLocalizedWriteData(
+      collectionName,
+      {},
+      ctx.draftLocale ?? undefined,
+      false,
+      tx.getDrizzle()
+    );
+    const stored = await this.storedDocumentOnTx(current, {
+      row,
+      collectionName,
+      entryId,
+      tableName: ctx.tableName,
+      fields: ctx.fields,
+      manyToManyFields: manyToManyFieldsOf(ctx.fields),
+      localizedUpdate,
+      locale: ctx.draftLocale ?? undefined,
+    });
+    // A language with no row of its own yet is a draft, whatever the entry's
+    // main row says.
+    const untranslated =
+      localizedUpdate?.hasStatus === true &&
+      localizedUpdate.writeLocale !== this.localization?.defaultLocale &&
+      stored.committedLocaleStatus === null;
+    const parentRow = untranslated
+      ? { ...stored.parentRow, status: "draft" }
+      : stored.parentRow;
+    return captureLiveVersion(tx, this.versionCapture, {
+      ref: {
+        scopeKind: "collection",
+        scopeSlug: collectionName,
+        entryId,
+      },
+      locale: ctx.draftLocale,
+      contentStatus: parentRow.status,
+      parts: await this.snapshotPartsFor(
+        {
+          parentRow,
+          components: stored.components,
+          manyToMany: stored.manyToMany,
+        },
+        ctx.fields,
+        tx
+      ),
     });
   }
 
@@ -19638,6 +19705,7 @@ export class CollectionMutationService extends BaseService {
       main: ctx.liveParentRow,
       ref: draftRef,
       locale: draftLocale,
+      recordLive: () => this.recordLiveEntry(tx, current, ctx),
     });
     // The draft, and the save as a version of its own, in this transaction.
     // A save that changes nothing against what it replaces records no version.
