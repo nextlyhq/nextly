@@ -668,6 +668,38 @@ describe.each(getConfiguredTestDialects())(
           "fields.body",
         ],
         [
+          "a text given as empty Markdown",
+          { body: left },
+          () => ({ fields: { body: "" } }),
+          "fields.body",
+        ],
+        [
+          "a text whose parts are edited until none of it is left",
+          { body: left },
+          () => ({
+            richText: {
+              body: { edits: [{ find: "What somebody left.", replace: "New." }] },
+            },
+          }),
+          'richText["body"]',
+        ],
+        [
+          "a text whose parts are edited away",
+          { body: left },
+          () => ({
+            richText: {
+              body: { edits: [{ find: "What somebody left.", replace: "" }] },
+            },
+          }),
+          'richText["body"]',
+        ],
+        [
+          "a long text in a value of JSON",
+          { raw: { said: long } },
+          () => ({ fields: { raw: { other: "Short." } } }),
+          "fields.raw",
+        ],
+        [
           "a text given as it is stored",
           { body: left },
           () => ({ fields: { body: plain("New.") } }),
@@ -733,6 +765,26 @@ describe.each(getConfiguredTestDialects())(
           await update(WAITING, id, { fields: { notes: "Other.", body: left } })
         )
       ).toMatchObject({ changed: ["notes"], forGood: [] });
+      expect(
+        saved(
+          await update(WAITING, id, {
+            fields: { body: null, seo: { intro: left } },
+          })
+        )
+      ).toMatchObject({ changed: ["body", "seo"], forGood: [] });
+      expect(await stored(WAITING, id)).toContain("somebody left");
+      // Most of it is left, so it is a change of it, whichever way it is given.
+      const intro = plain("What somebody left here.");
+      for (const change of [
+        { fields: { seo: { intro } } },
+        {
+          richText: {
+            "seo.intro": { edits: [{ find: " here", replace: " there" }] },
+          },
+        },
+      ]) {
+        expect(saved(await update(WAITING, id, change)).forGood).toEqual([]);
+      }
       const kept = await waitingWith({ body: plain("Live.") }, { body: left });
       expect(
         saved(await update(TEXTS, kept, { fields: { body: null } }))
@@ -740,21 +792,71 @@ describe.each(getConfiguredTestDialects())(
       expect(JSON.stringify(await versionsOf(kept))).toContain("somebody left");
     });
 
-    it("asks before a text is cleared where no version is kept at all", async () => {
+    it("asks before nothing is left of a text where no version is kept at all, and not before another takes its place", async () => {
       const id = await made(LOOSE, {
         title: "T",
         body: plain("The only copy."),
         status: "draft",
       });
-      for (const body of [null, plain("Else.")]) {
-        expect(
-          refusedFor(await update(LOOSE, id, { fields: { body } }))
-        ).toMatchObject({
+      const nothing = [
+        [{ fields: { body: null } }, "fields.body"],
+        [{ fields: { body: "" } }, "fields.body"],
+        [{ fields: { body: plain("") } }, "fields.body"],
+        [
+          {
+            richText: {
+              body: { edits: [{ find: "The only copy.", replace: "" }] },
+            },
+          },
+          'richText["body"]',
+        ],
+      ] as const;
+      for (const [change, place] of nothing) {
+        expect(refusedFor(await update(LOOSE, id, change))).toMatchObject({
           exitCode: 2,
-          errors: [{ path: "fields.body", code: "TEXT_NOT_KEPT" }],
+          errors: [{ path: place, code: "TEXT_NOT_KEPT" }],
         });
       }
       expect(await stored(LOOSE, id)).toContain("The only copy.");
+
+      // An ordinary new text, as Markdown and as it is stored.
+      for (const body of ["Other words.", plain("And others.")]) {
+        expect(
+          saved(await update(LOOSE, id, { fields: { body } }))
+        ).toMatchObject({ changed: ["body"], forGood: [] });
+      }
+      // One that is stored loses its look as one in Markdown does.
+      await byAda(LOOSE, id, { body: partlyRed("Some ", "red", " words.") });
+      expect(
+        refusedFor(
+          await update(LOOSE, id, { fields: { body: plain("Some red words.") } })
+        )
+      ).toMatchObject({
+        exitCode: 2,
+        errors: [{ path: "fields.body", code: "TEXT_NOT_KEPT" }],
+      });
+    });
+
+    it("lets a published entry's first change wait beside it, whatever the versions keep", async () => {
+      const id = await made(BRIEF, {
+        title: "T",
+        body: partlyRed("Live and ", "red", "."),
+        status: "published",
+      });
+      for (const change of [
+        { fields: { body: "Else." } },
+        // The next one is over the draft that waits then, whose text is of no version that stays.
+        { richText: { body: { edits: [{ find: "Else", replace: "Else, too" }] } } },
+      ]) {
+        expect(saved(await update(BRIEF, id, change)).forGood).toEqual([]);
+      }
+      const live = await site.t.nextly.findByID({
+        collection: BRIEF,
+        id,
+        status: "published",
+        overrideAccess: true,
+      });
+      expect(JSON.stringify(live)).toContain(RED);
     });
 
     it("writes over a text for good at a terminal alone, whatever the rules allow", async () => {

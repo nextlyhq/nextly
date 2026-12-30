@@ -29,6 +29,7 @@ import {
   NEW_DOCUMENT_VERSION,
   storedVersionOf,
 } from "../../../domains/versions/stale-version";
+import { shownByDueRelease } from "../../../domains/versions/stays-draft";
 import { NextlyError } from "../../../errors/nextly-error";
 import type {
   StaleVersionPublicData,
@@ -50,7 +51,13 @@ import type {
 import { refusal } from "../../run/refusal";
 
 import { declaredNames, type DeclaredNames } from "./field-names";
-import { goneTexts } from "./gone-texts";
+import {
+  goneTexts,
+  losesLooks,
+  saysAnything,
+  shareLeft,
+  type GoneText,
+} from "./gone-texts";
 import type {
   ContentItem,
   CreateInput,
@@ -305,6 +312,37 @@ function assertStaysDraft(
   );
 }
 
+/**
+ * Refuses a change of an entry that a release shows visitors already: its time has come, and it
+ * hasn't run yet. The save refuses it too, so a dry run says so. A change that waits beside a live
+ * entry is held all the same.
+ */
+async function assertNotShown(
+  { kind, slug }: DeclaredNames["source"],
+  keepsDrafts: boolean,
+  before: ContentItem | undefined
+): Promise<void> {
+  const { id, status } = before ?? {};
+  if (typeof id !== "string") return;
+  const isLive = typeof status === "string" && isPublicState(status);
+  if (isLive && keepsDrafts) return;
+  const isShown = await shownByDueRelease(getService("adapter"), {
+    scopeKind: kind,
+    scopeSlug: slug,
+    entryId: id,
+  });
+  if (!isShown) return;
+  throw refusal(
+    NextlyError.conflict({
+      reason: "state",
+      message:
+        "A release whose time has come shows this entry to visitors already, so they would see the change at once. Make it in the admin, or once the release has run.",
+      data: { draftRefusal: "would-go-live" },
+      logContext: { reason: "save-would-go-live" },
+    })
+  );
+}
+
 /** A text that would be written over for good, with the start of what it says now. */
 interface TextForGood extends InputProblem {
   readonly saysNow: string;
@@ -350,40 +388,6 @@ const asksForGood = (input: Input): boolean =>
 
 type Kept = ReturnType<typeof keptTexts>;
 
-/**
- * The texts that are given whole as Markdown over one that stands nowhere else: any in a draft
- * somebody left waiting, and one that loses formatting in any other entry. Parts to change and
- * blocks to take out name what goes themselves.
- */
-async function rewrittenForGood(
-  texts: readonly ChangedText[],
-  kept: Kept
-): Promise<TextForGood[]> {
-  const found: TextForGood[] = [];
-  for (const text of texts) {
-    const { isWhole, isChanged, before, change } = text;
-    if (!isWhole || !isChanged || !before) continue;
-    if (!kept.waits && change.lost.length === 0) continue;
-    if (await kept.has(before)) continue;
-    const lost = lostFormatting([text]).map(lostLine);
-    found.push({
-      path: text.place,
-      code: "TEXT_NOT_KEPT",
-      message: [
-        kept.waits
-          ? "A draft somebody left waiting would be written over here, and its text couldn't be had back."
-          : "No version of this entry keeps this text, so what it loses couldn't be had back.",
-        ...(lost.length === 0
-          ? []
-          : [`Formatting that would go: ${lost.join("; ")}.`]),
-      ].join(" "),
-      needs: FOR_GOOD_NEEDS.richText,
-      saysNow: startOf(before),
-    });
-  }
-  return found;
-}
-
 /** The start of what a text says, for a person to know it by. */
 const startOf = (text: unknown): string =>
   shownText(
@@ -391,67 +395,95 @@ const startOf = (text: unknown): string =>
     OLD_TEXT_SHOWN
   ) ?? "nothing that can be shown as text";
 
+/** How much of the words of a draft left waiting a change must leave, to be a change of it. */
+const LEFT_OF_IT = 0.5;
+
+/** Why a text that a change leaves so would be gone, or undefined where enough of it is left. */
+function whyGone(
+  { text, now, isNamed }: GoneText,
+  /** The looks the change says it loses; undefined where nothing says so. */
+  lost: readonly string[] | undefined,
+  waits: boolean
+): string | undefined {
+  if (!saysAnything(text)) return undefined;
+  if (!isNamed) {
+    return "What this takes away holds a text that couldn't be had back.";
+  }
+  const looks =
+    lost === undefined || lost.length === 0
+      ? ""
+      : ` Formatting that would go: ${lost.join("; ")}.`;
+  if (waits && shareLeft(text, now) < LEFT_OF_IT) {
+    return `A draft somebody left waiting would be written over here, and its text couldn't be had back.${looks}`;
+  }
+  if (!saysAnything(now)) {
+    return `Nothing of this text would be left, and it couldn't be had back.${looks}`;
+  }
+  const losesAny = lost === undefined ? losesLooks(text, now) : lost.length > 0;
+  return losesAny
+    ? `No version of this entry keeps this text, so what it loses couldn't be had back.${looks}`
+    : undefined;
+}
+
 /**
- * The texts the change takes away some other way, and that stand nowhere else: cleared, given as
- * they are stored, or gone with what they were in (`goneTexts`). A long plain text counts in a draft
- * somebody left waiting, where it is somebody's unfinished writing. Which text went with a row or a
- * group isn't shown, for it may be one the person can't read.
+ * Every text of `entry` that the change takes for good, each once: what is stored compared with what
+ * is to be saved, however the change was given (`goneTexts`). One is, where it stands nowhere else and
+ *
+ * - nothing of it is left, or it goes with a row or a group;
+ * - it loses formatting, or a block such as an image that the change doesn't name;
+ * - it is in a draft somebody left waiting, and less than half of its words are left.
+ *
+ * Any other new text over an old one is what a change is for, versions or not. Which text went with a
+ * row or a group isn't shown, for it may be one the person can't read.
  */
-async function takenAwayForGood(
-  { data, texts }: Pick<Looked["checked"], "data" | "texts">,
+async function writtenOverForGood(
+  { data, texts, isChanged }: Looked["checked"],
   removeRows: readonly string[],
-  kept: Kept
+  fields: DeclaredNames["fields"],
+  entry: EntryOfTexts | undefined
 ): Promise<TextForGood[]> {
-  const found: TextForGood[] = [];
-  // Those the check read itself are judged by what their change says of them.
-  const judged = texts.map(({ before }) => canonicalJson(before));
+  if (entry === undefined || !isChanged) return [];
+  const kept: Kept = keptTexts(entry);
   const after = canonicalJson(data) ?? "";
+  const found: TextForGood[] = [];
   const stored = await kept.stored();
-  for (const { path, text, isNamed } of goneTexts(stored, data, removeRows)) {
-    const said = canonicalJson(text) ?? "";
-    const at = judged.indexOf(said);
-    if (at !== -1) {
-      judged.splice(at, 1);
-      continue;
-    }
-    const isPlain = typeof text === "string";
-    if (isPlain && !kept.waits) continue;
-    if (!isPlain && convertRichTextToMarkdown(text) === "") continue;
-    if (!isNamed && found.some(each => each.path === path)) continue;
+  for (const gone of goneTexts(stored, data, fields, removeRows)) {
+    const given = givenAs(texts, gone);
+    const path = given?.place ?? gone.path;
+    if (found.some(each => each.path === path)) continue;
+    const lost = given && lostFormatting([given]).map(lostLine);
+    const message = whyGone(gone, lost, kept.waits);
+    if (message === undefined) continue;
     // One that is only moved is in what is saved.
-    if (after.includes(said) || (await kept.has(text))) continue;
+    const said = canonicalJson(gone.text) ?? "";
+    if (after.includes(said) || (await kept.has(gone.text))) continue;
+    const isPlain = typeof gone.text === "string";
     found.push({
       path,
       code: "TEXT_NOT_KEPT",
-      message: isNamed
-        ? kept.waits
-          ? "A draft somebody left waiting would be written over here, and its text couldn't be had back."
-          : "No version of this entry keeps this text, so it couldn't be had back."
-        : "What this takes away holds a text that couldn't be had back.",
+      message,
       needs:
         FOR_GOOD_NEEDS[
-          !isNamed ? "container" : isPlain ? "plain" : "richText"
+          !gone.isNamed ? "container" : isPlain ? "plain" : "richText"
         ],
-      saysNow: isNamed
-        ? startOf(text)
+      saysNow: gone.isNamed
+        ? startOf(gone.text)
         : "a text that isn't shown here; look at it in the admin first",
     });
   }
   return found;
 }
 
-/** Every text of `entry` that the change writes over or takes away for good, each once. */
-async function writtenOverForGood(
-  checked: Looked["checked"],
-  removeRows: readonly string[],
-  entry: EntryOfTexts | undefined
-): Promise<TextForGood[]> {
-  if (entry === undefined || !checked.isChanged) return [];
-  const kept = keptTexts(entry);
-  return [
-    ...(await rewrittenForGood(checked.texts, kept)),
-    ...(await takenAwayForGood(checked, removeRows, kept)),
-  ];
+/** The change the check read of the text `gone`, as Markdown or in parts; none for any other. */
+function givenAs(
+  texts: readonly ChangedText[],
+  { path, text, isNamed }: GoneText
+): ChangedText | undefined {
+  if (!isNamed || typeof text === "string") return undefined;
+  const said = canonicalJson(text);
+  const alike = texts.filter(({ before }) => canonicalJson(before) === said);
+  // One item that may be of several field groups is given by another path than it is kept under.
+  return alike.find(({ field }) => field === path) ?? alike[0];
 }
 
 /**
@@ -564,6 +596,7 @@ async function look(context: OperationContext, input: Input): Promise<Looked> {
   const described = await nextly.fields.describe(source);
   if (described.kind !== "described") throw noSuchContent(named);
   assertStaysDraft(described.source, before);
+  await assertNotShown(names.source, described.source.keepsDrafts, before);
   const { richText, removeRows } = input as UpdateInput;
   const checked = await nextly.fields.check({
     ...source,
@@ -605,7 +638,13 @@ async function look(context: OperationContext, input: Input): Promise<Looked> {
     forGood: await writtenOverForGood(
       checked,
       removeRows ?? [],
-      before && { source: names.source, before, locale: input.locale }
+      names.fields,
+      before && {
+        source: names.source,
+        before,
+        locale: input.locale,
+        keepsDrafts: described.source.keepsDrafts,
+      }
     ),
     goesLiveAt:
       before && (await plannedToGoLive(names.source, idOf(before), input.locale)),

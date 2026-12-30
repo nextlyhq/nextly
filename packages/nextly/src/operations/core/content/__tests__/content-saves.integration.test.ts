@@ -42,6 +42,7 @@ import {
   BLANK,
   contentSite,
   EAGER,
+  FRESH,
   LETTERS,
   made,
   MANY,
@@ -438,6 +439,41 @@ describe.each(getConfiguredTestDialects())("saving content (%s)", dialect => {
     );
   });
 
+  it("doesn't give an agent the revision of a Single that somebody opened in between", async () => {
+    const tells = async (single: string, reader: Reader) => {
+      const approval: ApprovalDecider = {
+        decide: async () => {
+          await site.t.nextly.updateSingle({
+            slug: single,
+            data: { headline: "Between", _rev: "new" },
+          });
+          return { kind: "run" };
+        },
+      };
+      const outcome = await site.run(
+        reader,
+        "content.update",
+        { single, rev: "new", fields: { headline: "Mine" } },
+        { approval }
+      );
+      expect(endOf(outcome)).toMatchObject({
+        status: "refused",
+        exitCode: 2,
+        code: "STALE_VERSION",
+      });
+      const now = await draftOf(ed, { single });
+      expect(now.headline).toBe("Between");
+      return (outcome.error as NextlyError).publicData;
+    };
+    // Nothing is there for the look to find, so the save alone refuses it.
+    const [one, two] = FRESH;
+    expect(await tells(one, await site.agentPass("ed"))).not.toHaveProperty(
+      "currentVersion"
+    );
+    // The control: a person is given it.
+    expect(await tells(two, ed)).toHaveProperty("currentVersion");
+  });
+
   it("says of a revision of another language that it is one, not that the entry changed", async () => {
     const { _rev: german } = await draftOf(ed, { ...target, locale: "de" });
     expect(german).toMatch(/\.de:/);
@@ -703,7 +739,15 @@ describe.each(getConfiguredTestDialects())("saving content (%s)", dialect => {
     const at = new Date(Date.now() + 86_400_000);
     at.setUTCMilliseconds(0);
     /** Plans the entry `entryId` to go live in `locale`, or whole. */
-    const plan = async (entryId: string, locale: string | null, when: Date) => {
+    const plan = async (
+      entryId: string,
+      locale: string | null,
+      when: Date,
+      [scopeKind, scopeSlug]: ["collection" | "single", string] = [
+        "collection",
+        PAPERS,
+      ]
+    ) => {
       const { id: releaseId } = await releases.createRelease({
         title: "Not for her to know",
         createdBy,
@@ -711,8 +755,8 @@ describe.each(getConfiguredTestDialects())("saving content (%s)", dialect => {
       await releases.addMember(
         {
           releaseId,
-          scopeKind: "collection",
-          scopeSlug: PAPERS,
+          scopeKind,
+          scopeSlug,
           entryId,
           locale,
           action: "publish",
@@ -746,10 +790,44 @@ describe.each(getConfiguredTestDialects())("saving content (%s)", dialect => {
       const result = savedBy(await change(id, reader));
       expect(result.goesLiveAt).toBe(at.toISOString());
       expect(savedLines(result)[0]).toBe(
-        `Saved ${id} as a draft. A release planned for ${time} publishes it: visitors see it from then on, unless somebody changes that.`
+        `Saved ${id} as a draft. A release planned for ${time} publishes it: visitors see it once that has run, unless somebody changes that.`
       );
       expect(JSON.stringify([dry, result])).not.toContain("Not for her");
     }
+
+    // A Single's draft goes live with one as well.
+    await site.t.nextly.updateSingle({
+      slug: BANNER,
+      data: { headline: "Now", status: "published", _overwrite: true },
+    });
+    const banner = await draftOf(ed, { single: BANNER });
+    await plan(String(banner.id), null, at, ["single", BANNER]);
+    const single = await site.run(ed, "content.update", {
+      single: BANNER,
+      rev: banner._rev,
+      fields: { headline: "Later" },
+    });
+    expect(savedBy(single).goesLiveAt).toBe(at.toISOString());
+
+    // One whose time has come shows a draft to visitors, before it has run: no draft is saved over
+    // it, and a dry run promises none.
+    const due = await made(site, POSTS, { title: "Shown", status: "draft" });
+    const post = { collection: POSTS, id: due };
+    const { _rev: rev } = await draftOf(ed, post);
+    const input = { ...post, rev, fields: { title: "x" } };
+    expect(
+      (await site.run(ed, "content.update", input, { dryRun: true })).status
+    ).toBe("planned");
+    await plan(due, null, new Date("2020-01-01T00:00:00.000Z"), [
+      "collection",
+      POSTS,
+    ]);
+    for (const dryRun of [true, false]) {
+      const end = endOf(await site.run(ed, "content.update", input, { dryRun }));
+      expect(end).toMatchObject({ status: "refused", exitCode: 2 });
+      expect(end.says).toContain("shows this entry to visitors already");
+    }
+    expect((await stored(POSTS, due)).title).toBe("Shown");
   });
 
   it("makes the first document of a Single once, however many ask at once", async () => {

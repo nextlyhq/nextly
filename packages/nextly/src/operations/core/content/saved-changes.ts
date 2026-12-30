@@ -172,7 +172,7 @@ export const whenSeen = ({
 }: Pick<SavedOutput, "goesLiveAt">): string =>
   goesLiveAt === undefined
     ? "Visitors don't see it until a person publishes it."
-    : `A release planned for ${goesLiveAt.slice(0, 10)} ${goesLiveAt.slice(11, 16)} UTC publishes it: visitors see it from then on, unless somebody changes that.`;
+    : `A release planned for ${goesLiveAt.slice(0, 10)} ${goesLiveAt.slice(11, 16)} UTC publishes it: visitors see it once that has run, unless somebody changes that.`;
 
 /** What a person reads of a save that is done. */
 export function savedLines(result: SavedOutput): string[] {

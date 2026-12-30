@@ -16,6 +16,7 @@ import {
   defineCollection,
   defineSingle,
   group,
+  json,
   number,
   password,
   relationship,
@@ -84,6 +85,8 @@ export const SETTINGS = "cr-settings";
 export const BANNER = "cr-banner";
 /** The same, which nobody has opened. */
 export const BLANK = "cr-blank";
+/** Two more nobody has opened. */
+export const FRESH = ["cr-fresh-one", "cr-fresh-two"] as const;
 /** As the news, with a field needed before publishing and a hidden one in a group. */
 export const PAPERS = "cr-papers";
 /** Texts at every depth, one of them kept from the editor; a change waits as a draft. */
@@ -380,6 +383,7 @@ const collections = [
     fields: [
       text({ name: "title" }),
       textarea({ name: "notes" }),
+      json({ name: "raw" }),
       richText({ name: "body" }),
       group({
         name: "seo",
@@ -449,6 +453,14 @@ const singles = [
     versions: { drafts: true },
     fields: [text({ name: "headline" })],
   }),
+  ...FRESH.map(slug =>
+    defineSingle({
+      slug,
+      status: true,
+      versions: { drafts: true },
+      fields: [text({ name: "headline" })],
+    })
+  ),
   defineSingle({ slug: UNOPENED, fields: [text({ name: "siteName" })] }),
 ];
 
@@ -574,6 +586,10 @@ export async function contentSite(dialect: TestDialect): Promise<ContentSite> {
       ["read", BLANK],
       ["update", BLANK],
       ["update", UNOPENED],
+      ...FRESH.flatMap((slug): [string, string][] => [
+        ["read", slug],
+        ["update", slug],
+      ]),
     ])
   );
   await account(t, "vi", NAMES.vi, minute(3));

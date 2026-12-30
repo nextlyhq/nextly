@@ -23,7 +23,7 @@ const EMPTIED_BY = {
 } as const;
 
 /** The fields `item` has of `fields`: through what only lays fields out, and of its own kind. */
-function* fieldsIn(
+export function* fieldsIn(
   fields: readonly SensitiveFieldSource[],
   item: Item
 ): Generator<SensitiveFieldSource & { name: string }> {
