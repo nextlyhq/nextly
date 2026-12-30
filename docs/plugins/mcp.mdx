@@ -63,7 +63,8 @@ Only a signed-in person can use them. An API key is refused, whatever it holds, 
 add the app it signs in with. Each app gets a client ID like `nextly-app-` followed by 22 letters
 and digits, a name of up to 80 characters and from 1 to 10 return addresses. Every return address
 must be https, or http to this computer (`127.0.0.1`, `[::1]` or `localhost`, which match on any
-port). App links such as `cursor://` aren't accepted yet. One app holds a name, in any letter
+port). App links such as `cursor://` aren't accepted yet, and an address on your own site is
+refused, since no app may return there. One app holds a name, in any letter
 case: adding the same name and return addresses again gives back the app already added, so a
 request sent twice never makes two apps, and the same name with other addresses is refused until
 that app is removed. Adding and removing an app are both recorded in the audit log.
@@ -125,27 +126,43 @@ today:
   and its domain reads as your own, `example.com`. If people can put files on another name of your
   domain, an app published there can look like yours: keep that in mind before you let apps sign
   in. No app can return to a page on your own site, whatever its details say. An app added by hand
-  can be removed at any time. Blocking an app comes with sign-in.
-- **A change to an app's details isn't announced.** The site reads an app's published details
+  can be removed at any time. Blocking an app comes with sign-in, and is by client ID: the same app
+  under another client ID is another app to your site.
+- **An app's details are what it publishes.** The site reads them
   again once its copy expires, 5 minutes to 24 hours after it was read (an hour unless the app
-  says otherwise), and uses the new details from then on. Nobody is told they changed. An app
+  says otherwise), and uses the new details from then on. Someone who connects the app again is
+  told that its details changed since they last did; nobody else is. Return addresses the site
+  can't use, such as app links, are left out. An app that lists none it can use, or that can't
+  connect without a secret of its own, is refused. An app
   added by hand doesn't change: to give it other return addresses, remove it and add it again.
 - **Apps nobody uses are forgotten.** The row in `mcp__apps` of an app that publishes its own
   details goes 30 days after the site last read them, or sooner once 1,000 others have been met
-  after it. One that someone's connection may still need stays, so the table can hold more than
+  after it. If the site was refused the last time it asked for them, the 30 days count from when
+  it first met the app. One that someone's connection may still need stays, so the table can hold more than
   that. A forgotten app is read again when someone connects it. This runs each night as a
   [background job](/docs/jobs), and after a sign-in reads an app's details, so it needs no
   scheduler. The row of an app added by hand stays, also once it is removed, so its client ID is
   never given out again.
-- **Connections are kept.** A connection's row says who connected which app and what they allowed,
-  also after it ended. It goes when the person's account is deleted.
+- **Each consent is a connection of its own.** The same app on two computers has two, and a new
+  one ends none of the others. Nothing an app sends says which computer or which version of it is
+  asking, so a connection is known by when it was made, when its app last renewed its access, and
+  whether it returned to the person's own computer or to a website. An app in use renews every 15
+  minutes. A connection ends by itself 30 days after its last renewal, and 90 days after the
+  consent at the latest. One person can have 10 connections to one app: when an eleventh is picked
+  up, the one longest unused ends, and the audit log says so.
+- **A connection that is ended is over everywhere.** Blocking or removing an app marks
+  its connections ended in `mcp__connections`, and every address of your site on the same
+  database goes by that, a preview site included.
+- **Connections are kept.** A connection's row says who connected which app, what they allowed and
+  why it ended. It goes when the person's account is deleted.
 - **Names lose their joiners.** The zero-width joiner and non-joiner are taken out of an app's
   name, except inside an emoji, so Persian and Sinhala words that use them can show differently
   from how they were typed.
 
 ## The tools
 
-Five tools. Four read, and exactly one writes: `submit_for_review`.
+Five tools. Four read, and exactly one writes: `submit_for_review`. These are the endpoint's tools;
+the ones a coding tool gets through `nextly mcp` are described [there](/docs/cli/mcp#the-tools).
 
 Every answer carries a constant sentence as its text and the data as `structuredContent`. Text
 people wrote, such as a comment, a title or a stage's label, is never put into the sentence: it

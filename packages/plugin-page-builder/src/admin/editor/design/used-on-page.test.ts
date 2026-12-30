@@ -14,7 +14,7 @@ import {
 } from "@nextlyhq/blocks-engine";
 import { describe, expect, it } from "vitest";
 
-import { usedOnPage } from "./used-on-page";
+import { sharedStylesOnPage, usedOnPage } from "./used-on-page";
 
 const coloured = (id: string, colour: unknown): BlockNode => ({
   id,
@@ -276,5 +276,47 @@ describe("the variables the open page uses", () => {
         ),
       ].sort()
     ).toEqual(["color.accent"]);
+  });
+});
+
+describe("the shared styles the open page draws with", () => {
+  const look = (id: string, over: Partial<NamedClass> = {}): NamedClass => ({
+    id,
+    slug: id,
+    orderIndex: 0,
+    blockType: "core/text",
+    styles: { base: { base: { color: { $token: "color.accent" } } } },
+    ...over,
+  });
+  const library = [
+    look("lead", { starred: true }),
+    look("quiet", { orderIndex: 1 }),
+  ];
+  const stylesOf = (page: BlockDocument): string[] =>
+    [
+      ...sharedStylesOnPage(
+        [{ document: page, components: new Map() }],
+        DEFAULT_LIMITS,
+        library
+      ),
+    ].sort();
+
+  it("reads a block type's ★ look on its blocks wearing none of the type's looks", () => {
+    expect(stylesOf(document([coloured("p1", "#111111")]))).toEqual(["lead"]);
+  });
+
+  it("reads the look a block wears instead of the ★ look", () => {
+    const wearing = { ...coloured("p1", "#111111"), classes: ["quiet"] };
+    expect(stylesOf(document([wearing]))).toEqual(["quiet"]);
+  });
+
+  it("reads no ★ look for a type the page does not draw", () => {
+    const image: BlockNode = {
+      id: "i1",
+      type: "core/image",
+      version: 1,
+      props: {},
+    };
+    expect(stylesOf(document([image]))).toEqual([]);
   });
 });

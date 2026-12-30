@@ -2859,13 +2859,23 @@ export abstract class DrizzleAdapter {
         const selecting = options?.distinct
           ? db.selectDistinct.bind(db)
           : db.select.bind(db);
-        let query = projection
-          ? selecting(projection).from(tableObj)
-          : selecting().from(tableObj);
+        // Where the dialect sorts the rows' keys apart from the rows, the table
+        // is filtered, ordered and paged under the keys' name, and its rows are
+        // joined to them.
+        const apart = this.sortedApart(tableObj, projection, options);
+        const from = apart?.keys ?? tableObj;
+        let query =
+          apart === undefined
+            ? projection
+              ? selecting(projection).from(tableObj)
+              : selecting().from(tableObj)
+            : selecting(projection ?? getColumns(tableObj as never))
+                .from(apart.keys)
+                .leftJoin(tableObj, apart.on);
 
         if (options?.where) {
           const whereCondition = buildDrizzleWhere(
-            tableObj as never,
+            from as never,
             options.where,
             this.dialect
           );
@@ -2879,7 +2889,7 @@ export abstract class DrizzleAdapter {
         // callers whose table handle cannot answer it.
         if (options?.orderBy?.length) {
           const orderClauses = buildDrizzleOrderBy(
-            getColumns(tableObj as never),
+            getColumns(from as never),
             options.orderBy
           );
           if (orderClauses.length) {
@@ -2938,6 +2948,21 @@ export abstract class DrizzleAdapter {
     // A table the resolver does not hold: refused with the adapters' own code,
     // so core answers it as an entity this instance has not registered.
     throw tableNotRegisteredError(table);
+  }
+
+  /**
+   * How a read of `tableObj` with `options` sorts its rows' keys apart from the
+   * rows, or undefined for a read of the table alone, which is every read
+   * unless a dialect answers otherwise: `keys` is the table under a second
+   * name, which is filtered, ordered and paged, and `on` joins its rows to
+   * them. `projection` is what the read selects, where it names columns.
+   */
+  protected sortedApart(
+    _tableObj: unknown,
+    _projection: Record<string, unknown> | undefined,
+    _options: SelectOptions | undefined
+  ): { readonly keys: unknown; readonly on: SQL } | undefined {
+    return undefined;
   }
 
   /**

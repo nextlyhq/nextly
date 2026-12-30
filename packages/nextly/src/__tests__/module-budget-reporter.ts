@@ -51,7 +51,10 @@
  *   and chains, each loading more. Raise the pin in the same pull request to
  *   the measured value plus the same margin, and say so in its description.
  * Otherwise the pins only go down, and a run lighter than a pin by more than
- * its margin fails until the pin is lowered.
+ * twice its margin fails until the pin is lowered to the measured value plus
+ * the margin. Twice, because a pin starts a margin above what was measured: at
+ * once the margin, a suite one module lighter than that measurement would fail
+ * for having improved.
  */
 
 import { existsSync, readFileSync, statSync, writeFileSync } from "node:fs";
@@ -307,11 +310,10 @@ export const JUDGED_PROJECT = "nextly (isolated)";
  * REST route, three that run the whole command line, whose program gained 22
  * modules, and the production guard of the dev server, which has crossed the
  * line before.
- * Each
- * pin is the higher measurement plus its margin, at
- * most the lower measurement plus it, so it holds on both. A run that
- * measures below a pin by more than its margin fails, naming the pin to set;
- * the list is refreshed with them. The pins are edited by hand so that a
+ * Each pin is the higher measurement plus its margin, at most the lower
+ * measurement plus it, so it holds on both. A run that measures below a pin by
+ * more than twice its margin fails, naming the pin to set; the list is
+ * refreshed with them. The pins are edited by hand so that a
  * change to one is a line a reviewer reads; only the list has a command.
  */
 export const BUDGET = { heavyFiles: 235, tailMeanModules: 1_892 };
@@ -369,13 +371,13 @@ export function judge(measured: Measured, budget = BUDGET) {
   const pins = { ...budget };
   for (const key of ["heavyFiles", "tailMeanModules"] as const) {
     if (measured[key] > budget[key]) over.push(key);
-    else if (measured[key] + MARGIN[key] < budget[key]) {
+    else if (measured[key] + 2 * MARGIN[key] < budget[key]) {
       lower.push(key);
       pins[key] = measured[key] + MARGIN[key];
     }
   }
   // `pins` is the budget as it should now read: each pin the suite has moved
-  // below by more than its margin, lowered to the measurement plus the margin.
+  // below by more than twice its margin, lowered to the measurement plus one.
   return { over, lower, pins };
 }
 
@@ -819,9 +821,9 @@ export default class ModuleBudgetReporter implements Reporter {
       fail(exceededMessage(root, over, measured, change, heavy));
     } else if (lower.length > 0) {
       // A ratchet that only asks leaves the headroom for a later regression
-      // to spend unseen, so a suite lighter than a pin by more than its margin
-      // fails until the pin comes down. The counts are the same on every run,
-      // so this cannot flake.
+      // to spend unseen, so a suite lighter than a pin by more than twice its
+      // margin fails until the pin comes down. The counts are the same on
+      // every run, so this cannot flake.
       fail(
         `module budget: ${JUDGED_PROJECT} is lighter than its pins (${lower.join(", ")}), ` +
           "and the pins only go down. In src/__tests__/module-budget-reporter.ts set\n" +

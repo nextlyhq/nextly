@@ -407,7 +407,7 @@ describeEachDialect("AI-app passes", dialect => {
       at(10 * MINUTE - 1000);
       expect((await passes.issue(early.grantCode, EXCHANGE)).ok).toBe(true);
       at(10 * MINUTE);
-      expect(await passes.issue(late.grantCode, EXCHANGE)).toEqual({
+      expect(await passes.issue(late.grantCode, EXCHANGE)).toMatchObject({
         ok: false,
         reason: "expired",
       });
@@ -422,7 +422,7 @@ describeEachDialect("AI-app passes", dialect => {
       const again = await passes.rotate(renewed.refreshToken, RENEWAL);
       if (!again.ok) throw new Error(`renewal refused: ${again.reason}`);
       at(29 * DAY + 30 * DAY - 1000 + 30 * DAY);
-      expect(await passes.rotate(again.refreshToken, RENEWAL)).toEqual({
+      expect(await passes.rotate(again.refreshToken, RENEWAL)).toMatchObject({
         ok: false,
         reason: "expired",
       });
@@ -444,7 +444,7 @@ describeEachDialect("AI-app passes", dialect => {
         START.getTime() + 90 * DAY
       );
       at(90 * DAY);
-      expect(await passes.rotate(last.refreshToken, RENEWAL)).toEqual({
+      expect(await passes.rotate(last.refreshToken, RENEWAL)).toMatchObject({
         ok: false,
         reason: "expired",
       });
@@ -461,6 +461,16 @@ describeEachDialect("AI-app passes", dialect => {
       expect(await passes.rotate(issued.refreshToken, RENEWAL)).toEqual({
         ok: false,
         reason: "reused",
+        over: {
+          connectionId: "replayed-connection",
+          userId: PERSON.id,
+          clientId: CLIENT.clientId,
+          endedNow: true,
+        },
+      });
+      expect(await passes.rotate(issued.refreshToken, RENEWAL)).toMatchObject({
+        reason: "reused",
+        over: { endedNow: false },
       });
       expect(await passes.check(renewed.accessToken, IN_AUDIENCE)).toEqual({
         ok: false,
@@ -492,7 +502,7 @@ describeEachDialect("AI-app passes", dialect => {
       const issued = await passes.issue(consent.grantCode, EXCHANGE);
       if (!issued.ok) throw new Error(`exchange refused: ${issued.reason}`);
 
-      expect(await passes.issue(consent.grantCode, EXCHANGE)).toEqual({
+      expect(await passes.issue(consent.grantCode, EXCHANGE)).toMatchObject({
         ok: false,
         reason: "reused",
       });
@@ -587,7 +597,7 @@ describeEachDialect("AI-app passes", dialect => {
         ok: false,
         reason: "account",
       });
-      expect(await passes.rotate(issued.refreshToken, RENEWAL)).toEqual({
+      expect(await passes.rotate(issued.refreshToken, RENEWAL)).toMatchObject({
         ok: false,
         reason: "account",
       });
@@ -603,7 +613,7 @@ describeEachDialect("AI-app passes", dialect => {
         ok: false,
         reason: "account",
       });
-      expect(await passes.rotate(issued.refreshToken, RENEWAL)).toEqual({
+      expect(await passes.rotate(issued.refreshToken, RENEWAL)).toMatchObject({
         ok: false,
         reason: "account",
       });
@@ -852,7 +862,7 @@ describeEachDialect("AI-app passes", dialect => {
           ...EXCHANGE,
           codeVerifier: "attacker-verifier-".repeat(3).slice(0, 43),
         })
-      ).toEqual({ ok: false, reason: "invalid" });
+      ).toMatchObject({ ok: false, reason: "invalid" });
       const row = await storedRow(consent.credentialId);
       expect(row?.revokedReason).toBe("binding-mismatch");
       expect(row?.revokedAt).not.toBeNull();
@@ -880,7 +890,7 @@ describeEachDialect("AI-app passes", dialect => {
         await passes.rotate(issued.refreshToken, {
           clientId: "https://evil.example/client.json",
         })
-      ).toEqual({ ok: false, reason: "invalid" });
+      ).toMatchObject({ ok: false, reason: "invalid" });
       expect((await storedRow(issued.credentialId))?.revokedReason).toBe(
         "binding-mismatch"
       );

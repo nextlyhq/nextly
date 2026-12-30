@@ -37,12 +37,15 @@ import {
   type PluginRoute,
 } from "@nextlyhq/plugin-sdk";
 
+import { CONSENT_PAGE, type McpClientConfig } from "./admin/contract";
 import { BLOCKS_AUDIT, blockedAppsRoutes } from "./blocks/routes";
+import { connectedAppsSource } from "./connections/source";
 import { APPS_AUDIT, appsByHandRoutes } from "./oauth/apps-by-hand";
 import { FORGET_SCHEDULE, forgetJob } from "./oauth/document-rows";
 import { CLIENT_DOCUMENT_LIMIT_RULES } from "./oauth/registry";
 import { signInAddress, type SignInAddress } from "./oauth/sign-in/address";
 import { SIGN_IN_AUDIT } from "./oauth/sign-in/audit";
+import { returnsToSite } from "./oauth/sign-in/client-check";
 import {
   completeSignInParts,
   SHIPPED_SIGN_IN_PARTS,
@@ -50,7 +53,8 @@ import {
 } from "./oauth/sign-in/parts";
 import { signInRoutes } from "./oauth/sign-in/routes";
 import {
-  endConnectionsOf,
+  clientCheckDeps,
+  endConnections,
   passesOf,
   type SignInServing,
 } from "./oauth/sign-in/serving";
@@ -204,7 +208,8 @@ interface AiApps {
 /**
  * What AI apps signing in need of a site: the tables, their migrations and the
  * version they reach, the routes of apps added by hand, blocked apps and
- * sign-in, what those record and reserve, the job that forgets apps nobody
+ * sign-in, what those record and reserve, the page a person allows an app on,
+ * the connections core lists and revokes, the job that forgets apps nobody
  * uses, and the passes asked of core. One group, so a site has all of it or
  * none.
  *
@@ -241,14 +246,31 @@ function aiAppsOf(
     },
     routes: [
       // Apps added by hand, under the endpoint's own address.
-      ...appsByHandRoutes(path, (ctx, clientId) =>
-        endConnectionsOf(ctx, serving, clientId)
-      ),
+      ...appsByHandRoutes(path, {
+        endConnections: (ctx, clientId) =>
+          endConnections(ctx, serving, { clientId }),
+        // A site with no address of its own signs nobody in.
+        isOnSite: (ctx, uri) =>
+          address !== null && returnsToSite(uri, clientCheckDeps(ctx, serving)),
+      }),
       ...signInRoutes(path, serving),
       ...blockedAppsRoutes(path, serving),
     ],
     contributes: {
       schema: mcpSchema,
+      connections: [connectedAppsSource(serving)],
+      // The page a person allows an app on, reached from an app's request alone.
+      admin: {
+        pages: [
+          {
+            ...CONSENT_PAGE,
+            section: "none",
+            frame: "solo",
+            forbidsFraming: true,
+          },
+        ],
+        clientConfig: { endpoint: path } satisfies McpClientConfig,
+      },
       // Only sign-in meets apps that publish their own details.
       jobs: [forgetJob(() => started)],
       schedules: [FORGET_SCHEDULE],

@@ -21,12 +21,15 @@ import type {
   RememberedContentItem,
   RememberedMenu,
 } from "@admin/lib/device-memory/device-memory";
+import { resolveRoute } from "@admin/lib/routing";
 import { cn } from "@admin/lib/utils";
 
 import { ContentFold } from "./ContentFold";
 import { groupFoldKey, useContentFolds } from "./lib/content-folds";
 import { isContentSection, type ContentSection } from "./lib/content-rail";
+import { recentRoom, targetOnRoute, waitingRows } from "./lib/recent-rows";
 import { RailEntry } from "./RailColumn";
+import { RecentRows } from "./RecentItems";
 import { getFilteredMenuItems } from "./sidebar-types";
 import { PaletteSearchBox } from "./SidebarSearch";
 
@@ -170,6 +173,13 @@ export function RememberedContentBody({
     <div className="space-y-4 px-4 py-6" data-testid="remembered-content">
       {/* The panel's box, drawn where the panel draws it and not usable yet. */}
       <PaletteSearchBox disabled />
+      {/* Recent's room, which names nothing: titles are never remembered. */}
+      <RecentRows
+        rows={waitingRows(
+          recentRoom(targetOnRoute(resolveRoute(pathname, "")) !== null)
+        )}
+        isActive={() => false}
+      />
       <nav aria-label="Content" className="space-y-4">
         {menu.parts.collections && menu.collections.length > 0 ? (
           <ContentFold

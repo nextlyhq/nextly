@@ -161,8 +161,16 @@ test("from the keyboard, saves the level Space is pressed on and none passed on 
   await page.keyboard.press("ArrowDown");
   await expect(level(page, "Drafts")).toBeFocused();
   await expect(level(page, "Off")).toBeChecked();
+  // Every owner is emailed about a change, and by now the suite has made many:
+  // the answer can wait behind the emails of the change before it.
+  const answered = page.waitForResponse(
+    response =>
+      response.request().method() === "PATCH" && response.url().endsWith(ROUTE),
+    { timeout: 30_000 }
+  );
   await page.keyboard.press("Space");
 
+  expect((await answered).ok()).toBe(true);
   await expect(page.getByText("AI access set to Drafts")).toBeVisible();
   await expect(level(page, "Drafts")).toBeChecked();
   await expect(level(page, "Drafts")).toBeFocused();
@@ -233,7 +241,9 @@ for (const role of ["editor", "admin"] as const) {
       page.getByRole("heading", { level: 1, name: "AI access" })
     ).toBeVisible();
     await expect(page.getByText(READ_ONLY)).toBeVisible();
-    await expect(page.locator("main").getByText("Drafts")).toBeVisible();
+    await expect(
+      page.locator("main").getByText("Drafts", { exact: true })
+    ).toBeVisible();
     await expect(page.getByRole("radio")).toHaveCount(0);
     await expectFitsAndPassesAxe(page);
 

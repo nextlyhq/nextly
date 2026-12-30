@@ -17,6 +17,7 @@ import { apps } from "../../schema/tables";
 import { bearer, keyGranting } from "../helpers";
 
 import {
+  addedByHand,
   allow,
   anotherPerson,
   APP_DOCUMENT,
@@ -63,7 +64,7 @@ describe.each(getConfiguredTestDialects())(
      */
     function coreAnswers(
       install: SignInInstall,
-      call: "issue" | "rotate",
+      call: "beginConsent" | "issue" | "rotate",
       reason: string
     ): () => void {
       const refused = async () => ({ ok: false, reason });
@@ -366,38 +367,83 @@ describe.each(getConfiguredTestDialects())(
         expect((await look(install, handle, second)).status).toBe(200);
       });
 
-      it("from anyone, while the site can't say who may connect an app", async () => {
-        const install = await bootSignIn(dialect, {
-          mayConnect: async () => {
-            throw new Error("the setting can't be read");
-          },
-        });
-        const handle = await begin(install);
-        expect(codeOf(await look(install, handle))).toBe(
-          "MCP_SIGN_IN_NOT_ALLOWED"
-        );
-        expect(install.fetchDocument).not.toHaveBeenCalled();
-      });
+      it.each(["mayConnect", "aiAccess"] as const)(
+        "from anyone, while the site can't read %s: they are told to try again, and no reason nobody gave",
+        async setting => {
+          let readable = true;
+          const read = async () => {
+            if (!readable) throw new Error("the setting can't be read");
+          };
+          const install = await bootSignIn(
+            dialect,
+            setting === "mayConnect"
+              ? { mayConnect: async () => (await read(), true) }
+              : {
+                  aiAccess: async () => {
+                    await read();
+                    return { level: "drafts", paused: false };
+                  },
+                }
+          );
+          const handle = await begin(install);
+          readable = false;
+          for (const answer of [
+            await look(install, handle),
+            await decide(install, { request: handle, decision: "deny" }),
+          ]) {
+            expect(answer.status).toBe(503);
+            expect(codeOf(answer)).toBe("MCP_SIGN_IN_TRY_AGAIN");
+          }
+          expect(install.fetchDocument).not.toHaveBeenCalled();
+          readable = true;
+          expect((await look(install, handle)).status).toBe(200);
+        }
+      );
+
+      it.each(["ai-access-off", "person-not-allowed"])(
+        "core holds back as %s, where neither setting says so: told to try again, and the record goes",
+        async reason => {
+          const install = await bootSignIn(dialect);
+          const coreAgain = coreAnswers(install, "beginConsent", reason);
+          const answer = await allow(install, await begin(install));
+          expect(answer.status).toBe(503);
+          expect(codeOf(answer)).toBe("MCP_SIGN_IN_TRY_AGAIN");
+          expect(install.recorder.connections.size).toBe(0);
+          coreAgain();
+        }
+      );
 
       // The site's own settings, changed once sign-in has asked its part.
-      it.each<[string, (install: SignInInstall) => Promise<void>, object]>([
+      it.each<
+        [
+          string,
+          (install: SignInInstall, personId: string) => Promise<void>,
+          object,
+        ]
+      >([
         [
           "who may connect apps is changed",
-          install => siteLetsConnect(install, () => ({ who: "super-admins" })),
+          async (install, personId) => {
+            install.site.mayNotConnect.add(personId);
+            await siteLetsConnect(install, () => ({ who: "super-admins" }));
+          },
           { code: "MCP_SIGN_IN_NOT_ALLOWED" },
         ],
         [
           "AI access is turned off",
-          install => siteOpens(install, "drafts", "off"),
+          async install => {
+            install.site.aiAccess = { level: "off", paused: false };
+            await siteOpens(install, "drafts", "off");
+          },
           { code: "MCP_SIGN_IN_CLOSED", data: { reason: "off" } },
         ],
       ])(
         "core refuses once %s meanwhile, whose record goes too",
         async (_what, change, error) => {
           const install = await bootSignIn(dialect);
-          const { credential } = await anotherPerson(install);
+          const { id, credential } = await anotherPerson(install);
           const waiting = await begin(install, {}, credential);
-          await change(install);
+          whilePassIsMade(install, () => change(install, id));
           const answer = await allow(install, waiting, READ_POSTS, credential);
           expect(answer.status).toBe(403);
           expect(answer.json.error).toMatchObject(error);
@@ -419,37 +465,32 @@ describe.each(getConfiguredTestDialects())(
         await expectTakenBack(install, made.code());
       });
 
-      it("while the same person connects the app again: the later one stands", async () => {
+      it("whose pass core can't end again: its record is gone, so the pass is worth nothing", async () => {
         const install = await bootSignIn(dialect);
-        const later = await begin(install);
-        let laterCode = "";
-        const made = whilePassIsMade(install, async () => {
-          laterCode = appAnswer(await allow(install, later)).code ?? "";
-        });
-        const answer = await allow(install, await begin(install));
-        expect(codeOf(answer)).toBe("MCP_SIGN_IN_EXPIRED");
-        await expectTakenBack(install, made.code());
-        expect(install.recorder.connections.size).toBe(1);
-        expect((await redeem(install, laterCode)).ok).toBe(true);
-      });
-
-      it("whose earlier connection can't be ended: the new one is taken back", async () => {
-        const install = await bootSignIn(dialect);
-        expect(
-          appAnswer(await allow(install, await begin(install))).code
-        ).toBeTruthy();
-        let failed = false;
-        const made = whilePassIsMade(install, async () => undefined, {
-          end: async input => {
-            if (failed) return install.passes.end(input);
-            failed = true;
-            throw new Error("the database went away");
+        const table = install.ctx.db.table(apps);
+        const made = whilePassIsMade(
+          install,
+          async () => {
+            await install.ctx.db
+              .update(apps, { removedAt: new Date() })
+              .where(eq(table.clientKey, clientKeyOf(CLIENT_ID)));
           },
-        });
+          {
+            end: async () => {
+              throw new Error("the database went away");
+            },
+          }
+        );
         const answer = await allow(install, await begin(install));
-        expect(answer.status).toBe(500);
-        expect(failed).toBe(true);
-        await expectTakenBack(install, made.code());
+        expect(codeOf(answer)).toBe("MCP_SIGN_IN_APP_UNKNOWN");
+        expect(install.recorder.discarded).toHaveLength(1);
+        await install.ctx.db
+          .update(apps, { removedAt: null })
+          .where(eq(table.clientKey, clientKeyOf(CLIENT_ID)));
+        expect(await exchange(install, made.code())).toMatchObject({
+          status: 400,
+          json: { error: "invalid_grant" },
+        });
       });
 
       it("above the level offered, and the page is told what is", async () => {
@@ -596,10 +637,9 @@ describe.each(getConfiguredTestDialects())(
       it.each([
         ["is on a private address", { outcome: "refused", reason: "address" }],
         ["redirects", { outcome: "refused", reason: "redirect" }],
-        ["is too large", { outcome: "too-large" }],
         ["doesn't answer", { outcome: "timed-out" }],
       ] as const)(
-        "whose document %s, without saying which",
+        "whose details can't be read because it %s, without saying which",
         async (_what, fetched) => {
           const install = await bootSignIn(dialect);
           install.fetchDocument.mockImplementation(async () => fetched);
@@ -609,6 +649,32 @@ describe.each(getConfiguredTestDialects())(
             message:
               "The app's details couldn't be checked. Try again in a few minutes.",
           });
+        }
+      );
+
+      it.each([
+        ["is too large", { outcome: "too-large" }],
+        [
+          "names no return address this site can use",
+          {
+            outcome: "answered",
+            status: 200,
+            contentType: "application/json",
+            cacheControl: null,
+            body: JSON.stringify({
+              ...APP_DOCUMENT,
+              redirect_uris: ["cursor://callback"],
+            }),
+          },
+        ],
+      ] as const)(
+        "whose document %s, and isn't told to try again",
+        async (_what, fetched) => {
+          const install = await bootSignIn(dialect);
+          install.fetchDocument.mockImplementation(async () => fetched);
+          const answer = await look(install, await begin(install));
+          expect(answer.status).toBe(400);
+          expect(codeOf(answer)).toBe("MCP_SIGN_IN_APP_UNUSABLE");
         }
       );
 
@@ -632,16 +698,20 @@ describe.each(getConfiguredTestDialects())(
 
         // As core answers it while agents are paused.
         install.site.aiAccess = { level: "off", paused: true };
+        // Nobody signs in only to be told so; whoever is signed in is told on
+        // the consent page.
         const page = await call(install, "GET", "/oauth/authorize", {
-          credential: install.owner,
           search: authorizeParams(),
         });
         expect(page.status).toBe(403);
         expect(page.headers.get("location")).toBeNull();
+        expect(codeOf(await look(install, await begin(install)))).toBe(
+          "MCP_SIGN_IN_CLOSED"
+        );
         const shown = await look(install, waiting);
         expect(shown.json.error).toMatchObject({
           code: "MCP_SIGN_IN_CLOSED",
-          data: { reason: "paused" },
+          data: { reason: "paused", mayChange: true },
         });
         for (const answer of [
           await exchange(install, code),
@@ -681,7 +751,6 @@ describe.each(getConfiguredTestDialects())(
           expect((await attempt()).status).toBe(200);
         };
         await refusedThenTaken("rotate", () => refresh(install, refreshToken));
-        // A new code replaces that connection, so it comes second.
         const code = await codeFor(install);
         await refusedThenTaken("issue", () => exchange(install, code));
       }
@@ -749,6 +818,27 @@ describe.each(getConfiguredTestDialects())(
             appId: expect.any(String),
             appName: "Chat Helper",
             appNameSha256: expect.any(String),
+          },
+        ]);
+      });
+
+      it("presented again and again is recorded once, as the app it was given to, and who presented it", async () => {
+        const install = await bootSignIn(dialect);
+        const code = await codeFor(install);
+        await exchange(install, code);
+        const other = await addedByHand(install);
+        const as = { client_id: other.clientId };
+        for (let again = 0; again < 3; again += 1) {
+          expect((await exchange(install, code, as)).status).toBe(400);
+        }
+        expect(
+          await auditRows(install, "nextlyhq-plugin-mcp.ai-app.code-replayed")
+        ).toEqual([
+          {
+            appId: expect.any(String),
+            appName: "Chat Helper",
+            appNameSha256: expect.any(String),
+            presentedAs: other.clientId,
           },
         ]);
       });
@@ -829,6 +919,7 @@ describe.each(getConfiguredTestDialects())(
         for (const changes of [
           { client_id: "https://unseen.example.net/client.json" },
           { client_secret: "not-one-of-ours" },
+          { client_assertion: "a.signed.token" },
         ]) {
           expect(await refresh(install, refreshToken, changes)).toMatchObject({
             status: 401,
@@ -843,8 +934,53 @@ describe.each(getConfiguredTestDialects())(
         expect(basic.status).toBe(401);
         // Told the scheme it used, as RFC 6749 §5.2 asks.
         expect(basic.headers.get("www-authenticate")).toMatch(/^Basic /);
-        // Neither reached the token, which still works.
-        expect((await refresh(install, refreshToken)).status).toBe(200);
+        // None reached the token, which still works; and a secret sent
+        // without a value is none.
+        expect(
+          (
+            await refresh(install, refreshToken, {
+              client_secret: "",
+              client_assertion: "",
+            })
+          ).status
+        ).toBe(200);
+      });
+
+      it("that proves itself another way, which is refused and said in the log, and never the proof", async () => {
+        const install = await bootSignIn(dialect);
+        const { refreshToken } = await connected(install);
+        const warned = vi.spyOn(install.ctx.logger, "warn");
+        const assertion = {
+          client_assertion: "a.signed.token",
+          client_assertion_type:
+            "urn:ietf:params:oauth:client-assertion-type:jwt-bearer",
+        };
+        expect(await refresh(install, refreshToken, assertion)).toMatchObject({
+          status: 401,
+          json: { error: "invalid_client" },
+        });
+        const lines = warned.mock.calls.filter(
+          ([, facts]) =>
+            (facts as { reason?: string } | undefined)?.reason ===
+            "mcp-sign-in-client-assertion"
+        );
+        expect(lines).toHaveLength(1);
+        expect(lines[0]?.[1]).toMatchObject({
+          clientId: CLIENT_ID,
+          app: APP_DOCUMENT.client_name,
+          method: "jwt-bearer",
+        });
+        expect(JSON.stringify(lines)).not.toContain(assertion.client_assertion);
+        // An app the site doesn't know writes no line.
+        await refresh(install, refreshToken, {
+          ...assertion,
+          client_id: "https://unseen.example.net/client.json",
+        });
+        expect(
+          warned.mock.calls.some(([, facts]) =>
+            JSON.stringify(facts ?? null).includes("unseen.example.net")
+          )
+        ).toBe(false);
       });
 
       it("for a grant there is none of", async () => {
@@ -967,8 +1103,34 @@ describe.each(getConfiguredTestDialects())(
         ).toBe(200);
       });
 
+      it("with a token that is over are told so, however many failures came before", async () => {
+        const install = await bootSignIn(dialect);
+        const { refreshToken } = await connected(install);
+        const second = await anotherPerson(install);
+        const { refreshToken: other } = await connected(
+          install,
+          READ_POSTS,
+          second.credential
+        );
+        // Used once more, so the first token is one core replaced.
+        await refresh(install, refreshToken);
+        tellAddresses(install);
+        const failures = await junk(install, 31, "192.0.2.1");
+        expect(failures[30]?.json.error).toBe("too_many_requests");
+        for (const spent of [refreshToken, refreshToken]) {
+          expect(await refresh(install, spent, {}, "192.0.2.1")).toMatchObject({
+            status: 400,
+            json: { error: "invalid_grant" },
+          });
+        }
+        expect((await refresh(install, other, {}, "192.0.2.1")).status).toBe(
+          200
+        );
+      });
+
       it("failing as many clients from one address are told to wait too", async () => {
         const install = await bootSignIn(dialect);
+        await connected(install);
         tellAddresses(install);
         const answers: string[] = [];
         for (let client = 0; client < 61; client += 1) {
@@ -977,10 +1139,11 @@ describe.each(getConfiguredTestDialects())(
           });
           answers.push(String(answer?.json.error));
         }
-        expect(new Set(answers.slice(0, 60))).toEqual(
-          new Set(["invalid_client"])
-        );
-        expect(answers[60]).toBe("too_many_requests");
+        // A client this site doesn't know is always told that.
+        expect(new Set(answers)).toEqual(new Set(["invalid_client"]));
+        // One it knows, with a code nobody was given, is told to wait.
+        const [known] = await junk(install, 1, "192.0.2.1");
+        expect(known?.json.error).toBe("too_many_requests");
       });
 
       it("that work count for nothing", async () => {

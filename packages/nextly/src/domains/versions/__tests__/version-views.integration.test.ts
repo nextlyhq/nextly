@@ -30,8 +30,8 @@ import { HistoryDividers } from "../history-dividers";
 import { VISIT_GAP_MS, readLastLookedAt } from "../version-views";
 import { VersionsRepository } from "../versions-repository";
 
-import { untilSomeoneWaitsOnALock } from "./helpers/lock-wait";
 import { grantsNamed } from "../../../auth/__tests__/helpers/grants-named";
+import { untilSomeoneWaitsOnALock } from "../../../plugins/lock-wait";
 
 let current: TestNextly | undefined;
 
@@ -252,7 +252,7 @@ async function raceAgainst(
   await lockTaken;
   const marking = refusal(mark());
   try {
-    await untilSomeoneWaitsOnALock(current!.adapter, dialect);
+    await untilSomeoneWaitsOnALock(current!);
   } finally {
     release();
   }

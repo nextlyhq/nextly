@@ -18,16 +18,32 @@
 import type { DrizzleAdapter } from "@nextlyhq/adapter-drizzle";
 import type {
   SelectOptions,
+  TransactionContext,
   WhereClause,
   WhereCondition,
 } from "@nextlyhq/adapter-drizzle/types";
-import { getColumns, sql } from "drizzle-orm";
+import {
+  aliasedTable,
+  and,
+  desc,
+  eq,
+  exists,
+  getColumns,
+  gt,
+  inArray,
+  isNull,
+  ne,
+  or,
+  sql,
+  type SQLWrapper,
+} from "drizzle-orm";
 
 import { getDialectTables } from "../../database/index";
 import { liveColumnNames } from "../../domains/schema/pipeline/diff/introspect-live";
 import { NextlyError } from "../../errors/nextly-error";
 import { CLI_CREDENTIALS_TABLE } from "../../schemas/cli-credentials/table-name";
 import { userRoleAssignmentsInForce } from "../../services/lib/role-assignments";
+import { serializeOnSqlite } from "../../shared/lib/run-adapter-transaction";
 import {
   readSessionStanding,
   type SessionStanding,
@@ -143,6 +159,28 @@ export interface CliCredentialRotation {
   idleEndsAt: number;
 }
 
+/** Which standing credentials a read asks for; each condition narrows it. */
+export interface StandingFilter {
+  /** One person's credentials, or everybody's with null. */
+  person: string | null;
+  /** Only credentials for this door. */
+  door: CliCredentialDoor;
+  /** The moment they stand at, in milliseconds since the epoch. */
+  now: number;
+  /** Only credentials with one of these ids. */
+  ids?: readonly string[];
+  /** Only credentials of this purpose. */
+  purpose?: CliCredentialPurpose;
+  /** Only credentials of one of these families, by the sign-in's id. */
+  families?: readonly string[];
+}
+
+/** One credential {@link CliCredentialStore.end} ended, and whose it was. */
+export type EndedCredential = Pick<
+  CliCredentialRow,
+  "id" | "userId" | "familyId" | "purpose"
+>;
+
 /** The reads and writes the credential service makes. */
 export interface CliCredentialStore {
   insert(row: CliCredentialRow): Promise<void>;
@@ -153,22 +191,16 @@ export interface CliCredentialStore {
   /** A person's credentials not revoked yet, in no particular order. */
   findUnrevokedFor(userId: string): Promise<CliCredentialRow[]>;
   /**
-   * One page of a person's credentials that still stand at `now`, newest
-   * first, with how many stand in all: not revoked, made at their session
-   * epoch, and before both their end and their idle end. Filtered, ordered
-   * and paged in the database, so a person's list costs the same however
-   * many ended rows they have.
+   * One page of the credentials that stand, newest first, with how many
+   * stand in all: not revoked, before both their end and their idle end, of
+   * an active person at the session epoch they were made at, and, for an
+   * agent pass, made from a sign-in that stands itself. Judged, ordered and
+   * paged in the database, so the rows and the total are one answer and a
+   * page costs the same however many ended rows there are.
    */
-  findStandingFor(
-    userId: string,
-    query: {
-      sessionEpoch: number;
-      now: number;
-      limit: number;
-      offset: number;
-      /** Only credentials for this door. */
-      door: CliCredentialDoor;
-    }
+  findStanding(
+    filter: StandingFilter,
+    page: { limit: number; offset: number }
   ): Promise<{ rows: CliCredentialRow[]; total: number }>;
   /**
    * Whether the person is active and at which session epoch, read from
@@ -194,7 +226,7 @@ export interface CliCredentialStore {
    * connection (with `audienceIn`, only a pass consented for one of those
    * audiences, and with `issuedBy`, only a pass that plugin issued or one that
    * names no issuer, both decided in the same write), or everything a person
-   * holds.
+   * holds. Answers how many this call ended.
    */
   revoke(
     match:
@@ -208,7 +240,25 @@ export interface CliCredentialStore {
       | { userId: string },
     at: number,
     reason: CliCredentialRevokeReason
-  ): Promise<void>;
+  ): Promise<number>;
+  /**
+   * End these credentials, and with a sign-in every credential of its
+   * family, answering exactly the ones this call ended: of two calls ending
+   * one credential at once, one answers it. `record` runs in the same
+   * transaction with what it ended, so the ends and their record commit
+   * together or not at all; it is not called when nothing was ended.
+   */
+  end(
+    ids: readonly string[],
+    ending: {
+      at: number;
+      reason: CliCredentialRevokeReason;
+      record?: (
+        ended: readonly EndedCredential[],
+        tx: TransactionContext
+      ) => Promise<void>;
+    }
+  ): Promise<EndedCredential[]>;
 }
 
 const COLUMNS = [
@@ -691,6 +741,45 @@ interface RoleSelect {
   };
 }
 
+/** The narrow view of the Drizzle handle the standing reads go through. */
+interface StandingSelect {
+  select(columns: Record<string, unknown>): {
+    from(table: unknown): {
+      innerJoin(
+        table: unknown,
+        on: unknown
+      ): {
+        where(condition: unknown): PromiseLike<Array<{ total: unknown }>> & {
+          orderBy(...order: unknown[]): {
+            limit(limit: number): {
+              offset(offset: number): PromiseLike<RawRow[]>;
+            };
+          };
+        };
+      };
+      where(condition: unknown): SQLWrapper;
+    };
+  };
+}
+
+/** The table's columns, as a condition on one of its rows names them. */
+type CredentialColumns = ReturnType<typeof declaredTable>["table"];
+
+/** A credential's own row stands at `now`: not revoked, and before both ends. */
+function ownRowStands(row: CredentialColumns, now: number) {
+  return and(
+    isNull(row.revokedAt),
+    gt(row.endsAt, now),
+    or(isNull(row.idleEndsAt), gt(row.idleEndsAt, now))
+  );
+}
+
+/**
+ * How often an end that lost to another write at the same moment is run
+ * again, after the adapter's wait.
+ */
+const LOST_RACE_RETRIES = 3;
+
 /** The store over a site's database. */
 export function cliCredentialStore(
   adapter: DrizzleAdapter,
@@ -803,41 +892,76 @@ export function cliCredentialStore(
       });
     },
 
-    async findStandingFor(userId, { sessionEpoch, now, limit, offset, door }) {
-      const where = {
-        and: [
-          { column: "userId", op: "=" as const, value: userId },
-          { column: "door", op: "=" as const, value: door },
-          { column: "revokedAt", op: "IS NULL" as const },
-          { column: "sessionEpoch", op: "=" as const, value: sessionEpoch },
-          { column: "endsAt", op: ">" as const, value: now },
-          {
-            or: [
-              { column: "idleEndsAt", op: "IS NULL" as const },
-              { column: "idleEndsAt", op: ">" as const, value: now },
-            ],
-          },
-        ],
-      };
-      // The columns first, so a table missing one these filters name is
+    async findStanding(
+      { person, door, now: at, ids, purpose, families },
+      { limit, offset }
+    ) {
+      // None asked for: an empty IN list is not valid SQL on every dialect.
+      if (ids?.length === 0 || families?.length === 0) {
+        return { rows: [], total: 0 };
+      }
+      // The columns first, so a table missing one these conditions name is
       // refused before either statement runs, never by the count's error.
       const live = await liveColumns();
-      const [rows, total] = await Promise.all([
-        selectRows(
-          {
-            where,
-            orderBy: [
-              { column: "createdAt", direction: "desc" },
-              { column: "id", direction: "desc" },
-            ],
-            limit,
-            offset,
-          },
-          live
-        ),
-        adapter.count(CLI_CREDENTIALS_TABLE, { where }),
-      ]);
-      return { rows, total };
+      const { table, columns } = declaredTable(adapter);
+      const { users } = getDialectTables(adapter.getCapabilities().dialect);
+      const db = adapter.getDrizzle<StandingSelect>();
+      const signIn = aliasedTable(table, "pass_sign_in");
+      const signInStands = db
+        .select({ one: sql`1` })
+        .from(signIn)
+        .where(
+          and(
+            eq(signIn.id, table.familyId),
+            eq(signIn.sessionEpoch, table.sessionEpoch),
+            ownRowStands(signIn, at)
+          )
+        );
+      const stands = and(
+        ownRowStands(table, at),
+        eq(table.door, door),
+        or(ne(table.purpose, "agent-pass"), exists(signInStands)),
+        person === null ? undefined : eq(table.userId, person),
+        ids === undefined ? undefined : inArray(table.id, [...ids]),
+        purpose === undefined ? undefined : eq(table.purpose, purpose),
+        families === undefined
+          ? undefined
+          : inArray(table.familyId, [...families])
+      );
+      // The account as the sessions judge it: active, and at the epoch the
+      // credential was made at, where none stored reads as zero.
+      const ownersAccount = and(
+        eq(users.id, table.userId),
+        eq(users.isActive, true),
+        eq(sql`coalesce(${users.sessionEpoch}, 0)`, table.sessionEpoch)
+      );
+      const named = Object.fromEntries(
+        COLUMNS.filter(column => live.has(column)).map(column => [
+          column,
+          columns[column],
+        ])
+      );
+      // Behind another request's open transaction on SQLite's one connection,
+      // so an end still being made there is never read as made.
+      return serializeOnSqlite(adapter, async () => {
+        const raw = await db
+          .select(named)
+          .from(table)
+          .innerJoin(users, ownersAccount)
+          .where(stands)
+          .orderBy(desc(table.createdAt), desc(table.id))
+          .limit(limit)
+          .offset(offset);
+        const [counted] = await db
+          .select({ total: sql`count(*)` })
+          .from(table)
+          .innerJoin(users, ownersAccount)
+          .where(stands);
+        return {
+          rows: raw.flatMap(row => rowFrom(row, live) ?? []),
+          total: time(counted?.total) ?? 0,
+        };
+      });
     },
 
     async standingOf(userId) {
@@ -889,7 +1013,7 @@ export function cliCredentialStore(
     async revoke(match, at, reason) {
       // No audience matches nothing: answered here, since an empty IN list
       // is not valid SQL on every dialect.
-      if ("connectionId" in match && match.audienceIn?.length === 0) return;
+      if ("connectionId" in match && match.audienceIn?.length === 0) return 0;
       const matching = revokeMatching(match);
       const filtered = matching.map(condition => condition.column);
       // Read as the table is now, not as kept: a server running when
@@ -901,13 +1025,76 @@ export function cliCredentialStore(
         condition => live.has(condition.column) || condition.orNull !== true
       );
       // Any other, such as the connection's, no row there can meet.
-      if (named.some(condition => !live.has(condition.column))) return;
-      await adapter.updateCount(
+      if (named.some(condition => !live.has(condition.column))) return 0;
+      return adapter.updateCount(
         CLI_CREDENTIALS_TABLE,
         { revokedAt: at, revokedReason: reason },
         {
           and: [...named.map(whereOf), { column: "revokedAt", op: "IS NULL" }],
         }
+      );
+    },
+
+    async end(ids, { at, reason, record }) {
+      if (ids.length === 0) return [];
+      await liveColumns();
+      const notEnded = { column: "revokedAt", op: "IS NULL" as const };
+      const named = [...ids];
+      // Which rows these are is read first, by their own ids and their
+      // families', so the lock below names primary keys alone and never
+      // holds a row this end is not about.
+      const matching = await adapter.select<{ id: string }>(
+        CLI_CREDENTIALS_TABLE,
+        {
+          columns: ["id"],
+          where: {
+            and: [
+              notEnded,
+              {
+                or: [
+                  { column: "id", op: "IN", value: named },
+                  { column: "familyId", op: "IN", value: named },
+                ],
+              },
+            ],
+          },
+        }
+      );
+      if (matching.length === 0) return [];
+      const where = {
+        and: [
+          {
+            column: "id",
+            op: "IN" as const,
+            value: matching.map(row => row.id),
+          },
+          notEnded,
+        ],
+      };
+      return adapter.transaction(
+        async tx => {
+          // Locked in one order, so two ends of the same rows wait for each
+          // other rather than deadlock, and the second finds none left. A
+          // renewal that waits here then finds its row revoked, and loses.
+          const ended = await tx.select<EndedCredential>(
+            CLI_CREDENTIALS_TABLE,
+            {
+              columns: ["id", "userId", "familyId", "purpose"],
+              where,
+              orderBy: [{ column: "id", direction: "asc" }],
+              forUpdate: true,
+            }
+          );
+          if (ended.length === 0) return [];
+          await tx.update(
+            CLI_CREDENTIALS_TABLE,
+            { revokedAt: at, revokedReason: reason },
+            where
+          );
+          await record?.(ended, tx);
+          return ended;
+        },
+        { retryCount: LOST_RACE_RETRIES }
       );
     },
   };

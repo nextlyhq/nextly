@@ -59,17 +59,34 @@ export function memoryCliCredentialStore(): MemoryCliCredentialStore {
         .filter(row => row.userId === userId && row.revokedAt === null)
         .map(row => ({ ...row }));
     },
-    async findStandingFor(userId, { sessionEpoch, now, limit, offset, door }) {
+    async findStanding(
+      { person, door, now, ids, purpose, families },
+      { limit, offset }
+    ) {
+      const account = (userId: string) =>
+        accounts.has(userId)
+          ? accounts.get(userId)
+          : { isActive: true, sessionEpoch: 0 };
+      const stands = (row: CliCredentialRow) =>
+        row.revokedAt === null &&
+        row.endsAt > now &&
+        (row.idleEndsAt === null || row.idleEndsAt > now) &&
+        account(row.userId)?.isActive === true &&
+        account(row.userId)?.sessionEpoch === row.sessionEpoch;
       const standing = [...rows.values()]
-        .filter(
-          row =>
-            row.userId === userId &&
+        .filter(row => {
+          const signIn = rows.get(row.familyId);
+          return (
+            stands(row) &&
             row.door === door &&
-            row.revokedAt === null &&
-            row.sessionEpoch === sessionEpoch &&
-            row.endsAt > now &&
-            (row.idleEndsAt === null || row.idleEndsAt > now)
-        )
+            (row.purpose !== "agent-pass" ||
+              (signIn !== undefined && stands(signIn))) &&
+            (person === null || row.userId === person) &&
+            (ids === undefined || ids.includes(row.id)) &&
+            (purpose === undefined || row.purpose === purpose) &&
+            (families === undefined || families.includes(row.familyId))
+          );
+        })
         .sort((a, b) => b.createdAt - a.createdAt || (a.id < b.id ? 1 : -1));
       return {
         rows: standing.slice(offset, offset + limit).map(row => ({ ...row })),
@@ -92,6 +109,7 @@ export function memoryCliCredentialStore(): MemoryCliCredentialStore {
       return true;
     },
     async revoke(match, at, reason) {
+      let ended = 0;
       for (const row of rows.values()) {
         const matches =
           "id" in match
@@ -110,8 +128,27 @@ export function memoryCliCredentialStore(): MemoryCliCredentialStore {
         if (matches && row.revokedAt === null) {
           row.revokedAt = at;
           row.revokedReason = reason;
+          ended += 1;
         }
       }
+      return ended;
+    },
+    async end(ids, { at, reason }) {
+      const ended = [...rows.values()].filter(
+        row =>
+          row.revokedAt === null &&
+          (ids.includes(row.id) || ids.includes(row.familyId))
+      );
+      for (const row of ended) {
+        row.revokedAt = at;
+        row.revokedReason = reason;
+      }
+      return ended.map(({ id, userId, familyId, purpose }) => ({
+        id,
+        userId,
+        familyId,
+        purpose,
+      }));
     },
   };
 }

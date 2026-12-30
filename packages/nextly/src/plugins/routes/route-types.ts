@@ -123,7 +123,7 @@ export interface PluginRouteCaller {
    * `action`/`resource` are the two halves of a permission slug (`create` +
    * `posts`), composed here rather than by the caller so the convention lives
    * in one place. Answers `false` rather than throwing when access cannot be
-   * established.
+   * established, unless it is asked with `{ orThrow: true }`.
    *
    * A UX and routing aid, not the enforcement point: the write itself is still
    * authorized independently, and a route that only asks this has authorized
@@ -156,6 +156,12 @@ export interface PluginRouteCaller {
  */
 export interface PluginRouteCanOptions {
   readonly anyEntry?: boolean;
+  /**
+   * @experimental `true` throws where the caller's roles or permissions cannot
+   * be read, rather than answering no. For telling a person what they may do,
+   * where a no would be a claim about their role that nobody has checked.
+   */
+  readonly orThrow?: boolean;
 }
 
 /**

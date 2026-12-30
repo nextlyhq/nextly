@@ -42,7 +42,7 @@ import { grantTo } from "../../__tests__/fixtures/permission-holders";
 import { resetSessionStandingForTests } from "../../auth/session/session-standing";
 import type { CollectionConfig } from "../../collections/config/define-collection";
 import { storedValueHash } from "../../domains/collections/services/stored-field-read";
-import { untilSomeoneWaitsOnALock } from "../../domains/versions/__tests__/helpers/lock-wait";
+import { untilSomeoneWaitsOnALock } from "../lock-wait";
 import { NextlyError } from "../../errors";
 import type { PluginStoredValue } from "../contributions";
 import { definePlugin } from "../plugin-context";
@@ -290,9 +290,7 @@ async function competingProgress(
   competing: Promise<unknown>
 ): Promise<"settled" | "waiting"> {
   const waiting = (
-    dialect === "sqlite"
-      ? seam.authorAsked
-      : untilSomeoneWaitsOnALock(t.adapter, dialect)
+    dialect === "sqlite" ? seam.authorAsked : untilSomeoneWaitsOnALock(t)
   ).then(() => "waiting" as const);
   let timer: ReturnType<typeof setTimeout> | undefined;
   const timeout = new Promise<never>((_resolve, reject) => {

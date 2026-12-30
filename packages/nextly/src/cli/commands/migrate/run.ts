@@ -79,6 +79,7 @@ import { upgradeSiteOf } from "../upgrade-steps/localisation-site";
 import { migrateCore } from "./core";
 import { commandLineConsent } from "./deletions";
 import type { MigrateCommandOptions, ResolvedMigrateOptions } from "./options";
+import { reportPartsOff } from "./parts-off";
 import {
   migrateExitCode,
   migrationsAhead,
@@ -727,6 +728,11 @@ export async function runMigrate(
             ? "No migration files to apply."
             : "Nothing to migrate. Database is up to date."
           : `${formatCount(ran, "migration")} applied.`
+      );
+      await reportPartsOff(
+        configResult.config.plugins ?? [],
+        () => new SchemaEventsRepository(db, dialect).listFileApplies(),
+        logger
       );
     } catch (err) {
       await upgrade.finish({ error: err });

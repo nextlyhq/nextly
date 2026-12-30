@@ -4,12 +4,11 @@
  * Views, lists across all the reader's content (`ContentViews`: Recently
  * edited, Drafts, Scheduled for a reader of releases, and Waiting for my
  * review where reviews can wait for the reader); the person's Recent items
- * (`RecentItems`), hidden when they have none; Pinned (`PinnedItems`), the
- * collections and Singles the person pinned, in pin order, a pinned item not
- * drawn again in its group; then the Content menu's headings as the server
- * arranges them for the reader (`ContentCollections`).
- * Each
- * of the site's groups holds its collections and Singles together; the types
+ * (`RecentItems`), hidden when they have none and are opening none; Pinned
+ * (`PinnedItems`), the collections and Singles the person pinned, in pin
+ * order, a pinned item not drawn again in its group; then the Content menu's
+ * headings as the server arranges them for the reader (`ContentCollections`).
+ * Each of the site's groups holds its collections and Singles together; the types
  * that name none sit under Collections and then Singles; a plugin placed in
  * the menu has a folded group of its own.
  *
@@ -24,6 +23,7 @@ import { type JSX, type MouseEvent, useCallback } from "react";
 import { usePluginMatchCounts } from "@admin/components/features/dashboard/PluginMenuItems";
 import { SectionErrorFallback } from "@admin/components/shared/error-fallbacks/SectionErrorFallback";
 import { useContentMenuGroups } from "@admin/hooks/queries/useContentMenu";
+import { useDashboardPins } from "@admin/hooks/queries/useDashboardPins";
 import {
   useKeepLastListOf,
   useMyPreferences,
@@ -38,9 +38,10 @@ import {
 import { ContentCollections } from "./ContentCollections";
 import { ContentViews } from "./ContentViews";
 import { useContentFolds } from "./lib/content-folds";
+import { useOpenedRecent } from "./lib/recent-rows";
 import { PinnedItems, pinnedKey, usePinnedItems } from "./PinnedItems";
 import { PanelGhostRows } from "./RailColumn";
-import { RECENT_IN_PANEL, RecentItems } from "./RecentItems";
+import { RecentItems } from "./RecentItems";
 import { PaletteSearchBox } from "./SidebarSearch";
 
 /**
@@ -79,21 +80,39 @@ interface ContentPanelProps {
  * go: a row arriving after the headings pushed every one of them down. The
  * Views' numbers are no part of it: they fill in as they arrive. The person's
  * folds are read beside them too, so a folded heading is drawn folded the
- * first time, never open and then closed. `arranging` holds while any of the
- * answers is on its way; a preferences read that failed draws the folds this
- * device last had.
+ * first time, never open and then closed; and so are their pins, which lead
+ * the headings and leave them a row shorter. `arranging` holds while any of
+ * the answers is on its way; a preferences read that failed draws the folds
+ * this device last had, and a pins read that failed draws no Pinned.
  */
 function usePanelArrangement() {
   const groups = useContentMenuGroups();
   const waitingScope = useWaitingScope();
   const preferences = useMyPreferences();
+  const pins = useDashboardPins();
   return {
     groups,
     arranging:
       (groups.isPending && !groups.isError) ||
       waitingScope.isPending === true ||
-      (preferences.isPending && !preferences.isError),
+      (preferences.isPending && !preferences.isError) ||
+      (pins.isPending && !pins.isError),
     leadsWithReviews: waitingScope.data?.reviews === true,
+  };
+}
+
+/**
+ * What the panel's Recent draws. The person's items are waited for with the
+ * headings (`arriving`), its room held meanwhile, so the list does not move
+ * down when they arrive; a read that failed lists none. The document being opened has its row from
+ * the first draw, before it is recorded, for the same reason.
+ */
+function usePanelRecent() {
+  const recent = useRecentItems();
+  return {
+    items: recent.data ?? [],
+    opened: useOpenedRecent(),
+    arriving: recent.isPending && !recent.isError,
   };
 }
 
@@ -127,10 +146,8 @@ export function ContentPanel({
   const { groups, arranging, leadsWithReviews } = usePanelArrangement();
   const folds = useContentFolds();
   const keepLastList = useKeepLastList();
-  // The person's recent items, waited for with the headings so the list
-  // does not move down when they arrive; a read that failed hides Recent.
-  const recent = useRecentItems();
-  const waiting = arranging || (recent.isPending && !recent.isError);
+  const { arriving, ...recent } = usePanelRecent();
+  const waiting = arranging || arriving;
 
   // How many plugin menu items each heading lists, beside its types.
   const pluginTotals = usePluginMatchCounts("");
@@ -162,12 +179,7 @@ export function ContentPanel({
 
       {/* Outside the Content nav: opening a recent item is not choosing the
           list Content opens next. */}
-      {waiting ? null : (
-        <RecentItems
-          items={(recent.data ?? []).slice(0, RECENT_IN_PANEL)}
-          isActive={isActive}
-        />
-      )}
+      <RecentItems {...recent} waiting={waiting} isActive={isActive} />
 
       <nav
         aria-label="Content"
@@ -176,7 +188,7 @@ export function ContentPanel({
       >
         {waiting ? (
           // Neutral rows where the headings will be, while the arrangement,
-          // the review scope or the recent items are on their way.
+          // the review scope, the pins or the recent items are on their way.
           <PanelGhostRows />
         ) : (
           <>

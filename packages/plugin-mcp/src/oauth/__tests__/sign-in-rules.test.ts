@@ -37,7 +37,7 @@ import {
   SHIPPED_SIGN_IN_PARTS,
   type SignInParts,
 } from "../sign-in/parts";
-import { keptRequest } from "../sign-in/request-handle";
+import { keptRequest } from "../sign-in/kept-request";
 import { signInRoutes } from "../sign-in/routes";
 import { levelAsked, scopeOfLevel } from "../sign-in/scopes";
 
@@ -51,13 +51,13 @@ const CHALLENGE = "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM";
 const everyPart: SignInParts = {
   recorder: {
     record: async () => undefined,
-    othersOf: async () => ({ earlier: [], later: false }),
-    pickedUp: async () => undefined,
-    ended: async () => undefined,
+    stands: async () => true,
+    renewed: async () => "first",
+    ended: async () => true,
+    endAll: async () => [],
+    endBeyondMost: async () => [],
     lastShown: async () => null,
     discard: async () => undefined,
-    connectionsOf: async () => [],
-    connectionsUnder: async () => [],
   },
   aiAccess: async () => ({ level: "drafts", paused: false }),
   mayConnect: async () => true,
@@ -81,6 +81,27 @@ describe("the addresses of sign-in", () => {
     for (const route of routes) {
       expect(route.rateLimit, route.path).toBeUndefined();
     }
+  });
+});
+
+describe("the page a person allows an app on", () => {
+  it("comes with sign-in alone, drawn by itself where nobody may frame it, and is told where the endpoint is", () => {
+    const admin = (parts: Partial<SignInParts>) =>
+      buildMcpPlugin({ enabled: true, path: "/agents" }, parts).contributes
+        ?.admin;
+    expect(admin(everyPart)).toEqual({
+      pages: [
+        {
+          path: "connect",
+          component: "@nextlyhq/plugin-mcp/admin#ConsentPage",
+          section: "none",
+          frame: "solo",
+          forbidsFraming: true,
+        },
+      ],
+      clientConfig: { endpoint: "/agents" },
+    });
+    expect(admin(SHIPPED_SIGN_IN_PARTS)).toBeUndefined();
   });
 });
 
@@ -226,12 +247,9 @@ describe("an authorize request", () => {
       { redirect_uri: "cursor://callback" },
       "redirect-uri-app-link",
     ],
-    ["a state with a quote", { state: 'a"b' }, "state"],
-    [
-      "a state too long to carry",
-      { state: "a".repeat(SIGN_IN_REQUEST_BUDGET.state + 1) },
-      "state",
-    ],
+    ["a state outside plain ASCII", { state: "é" }, "state"],
+    ["a state with a line break", { state: "a\nb" }, "state"],
+    ["a state too long to keep", { state: "a".repeat(1_000) }, "state"],
   ])("with %s is for the person, not the app", (_what, changes, reason) => {
     expect(read(changes)).toMatchObject({ ok: false, reason });
   });
@@ -294,6 +312,36 @@ describe("an authorize request", () => {
     expect(read({}, ["code_challenge", CHALLENGE])).toMatchObject({
       request: { asked: { ok: false, error: "invalid_request" } },
     });
+  });
+
+  it.each(['a b "c" \\d', "s".repeat(600)])(
+    "gives back a state such as %j unchanged",
+    state => {
+      expect(read({ state })).toMatchObject({ ok: true, request: { state } });
+    }
+  );
+
+  it("takes a state up to what core keeps beside the rest of the request, and no more", () => {
+    // Measured beside the longest id a person can have.
+    const person = "u".repeat(SIGN_IN_REQUEST_BUDGET.userId);
+    const keptBytes = (state: string) => {
+      const reading = read({ state });
+      return reading.ok
+        ? Buffer.byteLength(
+            JSON.stringify(keptRequest(reading.request, person)),
+            "utf8"
+          )
+        : null;
+    };
+    const room = SECRET_DATA_MAX_BYTES - (keptBytes("s") ?? 0) + 1;
+    expect(room).toBeGreaterThan(SIGN_IN_REQUEST_BUDGET.state);
+    expect(keptBytes("s".repeat(room))).toBe(SECRET_DATA_MAX_BYTES);
+    expect(read({ state: "s".repeat(room + 1) })).toMatchObject({
+      ok: false,
+      reason: "state",
+    });
+    // A quote takes two bytes once it is kept.
+    expect(read({ state: '"'.repeat(room) })).toMatchObject({ ok: false });
   });
 
   it("fits what core keeps at its longest, with a challenge or an error", () => {
@@ -374,14 +422,14 @@ describe("the site's AI access setting", () => {
     expect(connectStateOf(answer)).toEqual({ open: false, reason: "off" });
   });
 
-  it("counts as off when it can't be read, and says so in the log", async () => {
+  it("is open to nobody when it can't be read, which isn't called off, and the log says so", async () => {
     const warn = vi.fn();
     const ctx = { logger: { warn } } as unknown as PluginContext;
     expect(
       await connectState(ctx, async () => {
         throw new Error("no answer");
       })
-    ).toEqual({ open: false, reason: "off" });
+    ).toEqual({ open: false, reason: "unread" });
     expect(warn).toHaveBeenCalledOnce();
   });
 });
@@ -398,12 +446,12 @@ describe("who may connect an app", () => {
     expect(await mayConnect(ctx, request, async () => false)).toBe(false);
   });
 
-  it("is nobody while the site can't say, which the log tells", async () => {
+  it("is nobody while the site can't say, which is no answer about them, and the log tells", async () => {
     warn.mockClear();
     const unread = async () => {
       throw new Error("no answer");
     };
-    expect(await mayConnect(ctx, request, unread)).toBe(false);
+    expect(await mayConnect(ctx, request, unread)).toBeNull();
     expect(warn).toHaveBeenCalledOnce();
   });
 

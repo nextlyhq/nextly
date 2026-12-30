@@ -19,7 +19,7 @@ import type { SignInAddress } from "./address";
 import type { AccessLevel } from "./ceiling";
 import type { ClientCheckDeps } from "./client-check";
 import { signInError } from "./errors";
-import type { SignInParts } from "./parts";
+import type { ConnectionsToEnd, SignInParts } from "./parts";
 
 /** What the routes are built from. */
 export interface SignInServing {
@@ -88,22 +88,23 @@ export function clientCheckDeps(
 /**
  * The site's state, once it is open to AI apps.
  *
- * @throws `MCP_SIGN_IN_CLOSED` while AI access is off or agents are paused
+ * @throws `MCP_SIGN_IN_CLOSED` while AI access is off or agents are paused,
+ *   saying which, and whether the person asking may change it;
+ *   `MCP_SIGN_IN_TRY_AGAIN` where the site can't say
  */
-export async function openState(
-  ctx: PluginContext,
+async function openState(
+  ctx: PluginRouteContext,
   serving: SignInServing
 ): Promise<Extract<ConnectState, { open: true }>> {
   const state = await connectState(ctx, serving.parts.aiAccess);
   if (state.open) return state;
+  if (state.reason === "unread") {
+    throw signInError("MCP_SIGN_IN_TRY_AGAIN", "ai-access-unread");
+  }
   throw signInError("MCP_SIGN_IN_CLOSED", `closed-${state.reason}`, {
     reason: state.reason,
+    mayChange: (await ctx.caller?.can("manage", "ai-access")) === true,
   });
-}
-
-/** What a person who may not connect an app is told. */
-export function personMayNot(): NextlyError {
-  return signInError("MCP_SIGN_IN_NOT_ALLOWED", "person-may-not-connect");
 }
 
 /** Who is answering for an app, and the most they may allow it. */
@@ -113,13 +114,35 @@ export interface Connecting {
 }
 
 /**
- * The signed-in person answering for an app, once they and the site may
- * connect one. Asked before the request is read, and so before anything is
- * fetched on their behalf.
+ * The most the person asking may allow an app, once they and the site may
+ * connect one. Whoever can't is told why, and never of a no nobody gave: a
+ * setting that can't be read lets nobody connect, and says to try again.
  *
- * @throws `FORBIDDEN` for a caller that isn't a signed-in person;
- *   `MCP_SIGN_IN_NOT_ALLOWED` for one who may not connect an app;
- *   `MCP_SIGN_IN_CLOSED` while AI access is off or agents are paused
+ * @throws `MCP_SIGN_IN_NOT_ALLOWED` for a person who may not connect an app;
+ *   `MCP_SIGN_IN_CLOSED` while AI access is off or agents are paused;
+ *   `MCP_SIGN_IN_TRY_AGAIN` where either can't be read
+ */
+export async function mostAllowed(
+  request: Request,
+  ctx: PluginRouteContext,
+  serving: SignInServing
+): Promise<AccessLevel> {
+  const may = await mayConnect(ctx, request, serving.parts.mayConnect);
+  if (may === null) {
+    throw signInError("MCP_SIGN_IN_TRY_AGAIN", "who-may-connect-unread");
+  }
+  if (!may) {
+    throw signInError("MCP_SIGN_IN_NOT_ALLOWED", "person-may-not-connect");
+  }
+  return (await openState(ctx, serving)).highestLevel;
+}
+
+/**
+ * The signed-in person answering for an app, once they may. Asked before the
+ * request is read, and so before anything is fetched on their behalf.
+ *
+ * @throws `FORBIDDEN` for a caller that isn't a signed-in person, and what
+ *   {@link mostAllowed} does
  */
 export async function personConnecting(
   request: Request,
@@ -127,64 +150,39 @@ export async function personConnecting(
   serving: SignInServing
 ): Promise<Connecting> {
   const userId = personAsking(ctx, "connect an AI app");
-  if (!(await mayConnect(ctx, request, serving.parts.mayConnect))) {
-    throw personMayNot();
-  }
-  const { highestLevel } = await openState(ctx, serving);
-  return { userId, highestLevel };
+  return { userId, highestLevel: await mostAllowed(request, ctx, serving) };
 }
 
 /**
- * End a connection: its pass first, and only then is it noted as ended, so
- * one whose pass couldn't be ended is still found the next time. `blockId`
- * names the block of its app that ends it, where one does.
+ * End the pass of a connection the record holds as ended already. One that
+ * can't be, or that another address of the site issued, is refused when it is
+ * next used, so nothing waits for this.
  */
-export async function endConnection(
-  ctx: PluginRouteContext,
-  serving: SignInServing,
-  connectionId: string,
-  blockId?: string
+export async function endPass(
+  ctx: PluginContext,
+  connectionId: string
 ): Promise<void> {
-  await passesOf(ctx).end({ connectionId });
-  await serving.parts.recorder.ended(ctx, connectionId, blockId);
-}
-
-/** End every connection of the app with this client ID. */
-export async function endConnectionsOf(
-  ctx: PluginRouteContext,
-  serving: SignInServing,
-  clientId: string
-): Promise<void> {
-  const { recorder } = serving.parts;
-  for (const connectionId of await recorder.connectionsOf(ctx, clientId)) {
-    await endConnection(ctx, serving, connectionId);
+  try {
+    await passesOf(ctx).end({ connectionId });
+  } catch (error) {
+    ctx.logger.warn("The pass of an AI app's ended connection still stands", {
+      reason: "mcp-pass-end-failed",
+      connectionId,
+      error: error instanceof Error ? error.message : String(error),
+    });
   }
 }
 
 /**
- * End every connection of a blocked app that can be ended, in the name of its
- * block: one that can't doesn't keep the rest. Answers how many are left.
- * Whoever read the block a while ago may call it: once the block is lifted it
- * ends nothing, and never a connection made since.
+ * End every connection of an app, at every address of the site: over from this
+ * moment, however many there are, since the record says so.
  */
-export async function endBlocked(
+export async function endConnections(
   ctx: PluginRouteContext,
   serving: SignInServing,
-  blockId: string
-): Promise<number> {
-  let left = 0;
-  const { recorder } = serving.parts;
-  for (const id of await recorder.connectionsUnder(ctx, blockId)) {
-    try {
-      await endConnection(ctx, serving, id, blockId);
-    } catch (error) {
-      left += 1;
-      ctx.logger.error("A blocked AI app's connection can't be ended", {
-        reason: "mcp-block-end-failed",
-        connectionId: id,
-        error: error instanceof Error ? error.message : String(error),
-      });
-    }
+  which: ConnectionsToEnd
+): Promise<void> {
+  for (const connectionId of await serving.parts.recorder.endAll(ctx, which)) {
+    await endPass(ctx, connectionId);
   }
-  return left;
 }
