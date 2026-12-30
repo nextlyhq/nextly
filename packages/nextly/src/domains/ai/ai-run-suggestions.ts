@@ -3,14 +3,18 @@
  * beside it for a person and writes nothing to it.
  *
  * A proposal is made from what its task read, so it is shown to nobody who may be shown less than
- * that. Two rules hold this, for the field it is for and for each field the task read, and both are
- * asked again whenever one is shown (`aiSuggestionsShownTo`):
+ * that. Three rules hold this, asked again whenever one is shown (`aiSuggestionsShownTo`). For the
+ * field it is for and for each field the task read:
  *
  * - no part of the field is declared hidden, a password or under a read rule (`fieldMayKeepPartsBack`):
  *   a run is refused where one is, whatever the field holds, since no read can say who may see a
  *   value that isn't stored;
  * - the person's own read of the field is the field as it is stored, so nothing a read rule or a
  *   hook takes out of it, or changes in it, is told by a proposal.
+ *
+ * And for each field the task read: where it holds another value than it did then, a proposal may
+ * tell of one that no read can be asked about any more, so only the person it was made for, who was
+ * shown that value, is told of it. A keyed mark of the value is kept for this, never the value.
  *
  * @module domains/ai/ai-run-suggestions
  */
@@ -19,6 +23,8 @@ import { fieldMayKeepPartsBack } from "../../plugins/field-parts-rules";
 import type { PluginRouteIdentity } from "../../plugins/routes/route-types";
 import type { ServiceOpts } from "../../plugins/service-opts";
 import { canonicalJson } from "../../shared/lib/canonical-json";
+import { env } from "../../shared/lib/env";
+import { keyedDigest } from "../../shared/lib/keyed-digest";
 import type { AuthUserId } from "../../types/auth";
 import { readDocumentIn } from "../i18n/pipeline/document-access";
 
@@ -27,8 +33,15 @@ import type {
   AIRunDraftSaved,
   AIRunSuggestionPlace,
   AIRunTarget,
+  AISuggestionRead,
 } from "./ai-contract";
-import { entryAt, fieldAt, noPlace, placeOf } from "./ai-result-place";
+import {
+  entryAt,
+  fieldAt,
+  noPlace,
+  placeOf,
+  refusePartsWithEditRules,
+} from "./ai-result-place";
 import { draftAt } from "./ai-run-drafts";
 
 type Fields = Readonly<Record<string, unknown>>;
@@ -48,6 +61,7 @@ export async function admitRunSuggestion(
   const place = placeOf(target, "suggestion");
   const { collection, field } = place;
   await fieldAt(place, "suggestion");
+  await refusePartsWithEditRules(place, "suggestion");
   const { entry } = await entryAt(caller, place, "suggestion");
   // A field the person isn't shown is one the model isn't told of.
   const read = reads.filter(name => Object.hasOwn(entry, name));
@@ -64,22 +78,31 @@ export async function admitRunSuggestion(
       );
     }
   }
-  return Object.freeze({ entry, reads: Object.freeze(read) });
+  const marked = read.map(name =>
+    Object.freeze({
+      field: name,
+      mark: markOf({ collection, id: entry.id }, name, entry[name]),
+    })
+  );
+  return Object.freeze({ entry, reads: Object.freeze(marked) });
 }
 
-/** @experimental A suggestion as asked about: its field, the value it proposes, and what it was made from. */
+/** @experimental A suggestion as asked about: its field, the value it proposes, and what it was made from and for whom. */
 export interface AISuggestionAsked {
   readonly field: string;
   readonly proposed: unknown;
   /** The fields its task read, as its run was told them (`AIRunSuggestionPlace.reads`). */
-  readonly reads: readonly string[];
+  readonly reads: readonly AISuggestionRead[];
+  /** The person its run was for, by id. */
+  readonly madeFor: string | null;
 }
 
 /**
  * @experimental Of the suggestions `asked` about one entry, what `identity` is shown: each one's
  * field as it stands now, any waiting draft in place, or null for a suggestion they aren't to be
  * told of. They are shown one where they may change its field, and are shown the whole of that field
- * and of each field it was made from. Null says no more than that: the answer is the same for an
+ * and of each field it was made from; and where one of those holds another value by now, only as the
+ * person it was made for, signed in themselves. Null says no more than that: the answer is the same for an
  * entry that isn't there, one they may not read, and a rule that leaves one part of it out. Nor does
  * the time it takes say that something waits which they aren't told of: an entry they may read is
  * read and one place in it judged, by every rule, whether or not anything was asked about it.
@@ -101,8 +124,15 @@ export async function aiSuggestionsShownTo(
   if (shown === null) return asked.map(() => null);
   const stored = await storedEntry(collection, id);
   // Every rule is asked, whatever another answers, so an answer's time doesn't tell them apart.
-  const isShown = async ({ field, proposed, reads }: AISuggestionAsked) => {
-    const from = [...new Set([field, ...reads])];
+  const isShown = async (each: AISuggestionAsked) => {
+    const { field, proposed, reads, madeFor } = each;
+    const from = [...new Set([field, ...reads.map(read => read.field)])];
+    const unchanged = reads.map(read => {
+      const now = markOf({ collection, id }, read.field, stored?.[read.field]);
+      return now !== "" && now === read.mark;
+    });
+    const isTheirs =
+      authenticatedScope === undefined && String(user.id) === madeFor;
     const [mayChange, ...keptBack] = await Promise.all([
       mayChangeField(identity, { collection, id, field, value: proposed }),
       ...from.map(name => fieldMayKeepPartsBack({ collection, field: name })),
@@ -110,6 +140,7 @@ export async function aiSuggestionsShownTo(
     return (
       mayChange &&
       !keptBack.includes(true) &&
+      (isTheirs || !unchanged.includes(false)) &&
       from.every(name => shownWhole(shown, stored, name))
     );
   };
@@ -125,7 +156,8 @@ export async function aiSuggestionsShownTo(
 const NOTHING_WAITS: AISuggestionAsked = {
   field: "id",
   proposed: null,
-  reads: [],
+  reads: [{ field: "id", mark: "" }],
+  madeFor: null,
 };
 
 /** @experimental A suggestion a person may accept: its field as they are shown it, and the save that accepts it. */
@@ -169,6 +201,24 @@ export async function aiSuggestionToAccept(
     current: draft.entry[field] ?? null,
     save: () => draft.save(proposed),
   });
+}
+
+/** What the marks' key is derived for, that use alone. */
+const MARK_KEY_INFO = "nextly ai suggestion read";
+
+/**
+ * The mark of one field's value in one entry: the same value elsewhere has another. Empty for a value
+ * JSON can't hold, which no value is taken to match.
+ */
+function markOf(
+  { collection, id }: { readonly collection: string; readonly id: string },
+  field: string,
+  value: unknown
+): string {
+  const told = canonicalJson([collection, id, field, value ?? null]);
+  return told === undefined
+    ? ""
+    : keyedDigest(MARK_KEY_INFO, told, env.NEXTLY_SECRET ?? "");
 }
 
 /** The entry as a save would read it: every field as it is stored, any waiting draft in place, no read hook run. */

@@ -437,6 +437,13 @@ export interface AIRunDraft {
   save(answer: unknown): Promise<AIRunDraftSaved>;
 }
 
+/** @experimental A field a suggestion was made from. */
+export interface AISuggestionRead {
+  readonly field: string;
+  /** Tells whether the field holds the same value still, and nothing of the value itself. */
+  readonly mark: string;
+}
+
 /**
  * @experimental Where the run of a task whose result is a suggestion proposes it: beside one field of
  * one entry, judged before the provider was asked. The provider keeps the suggestion.
@@ -448,10 +455,11 @@ export interface AIRunSuggestionPlace {
    */
   readonly entry: AIRunDocument;
   /**
-   * The fields the task reads that the run's person is shown, by name. Kept with the suggestion:
-   * it may tell of any of them, so it is shown to nobody who isn't shown them whole.
+   * The fields the task reads that the run's person is shown, each with the mark of its value now.
+   * Kept with the suggestion as they are: it may tell of any of them, so it is shown to nobody who
+   * isn't shown them whole, and where one changed since, to nobody but the run's person.
    */
-  readonly reads: readonly string[];
+  readonly reads: readonly AISuggestionRead[];
   /**
    * The value to propose, made from `answer` once core's own check passes it: the task's own words
    * for its result, where it has any. Refused once the run has ended.

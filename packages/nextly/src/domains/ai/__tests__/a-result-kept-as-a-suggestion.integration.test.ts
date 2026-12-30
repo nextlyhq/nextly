@@ -36,7 +36,10 @@ import {
 } from "../../../plugins/test-nextly";
 import { registerFieldFunctions } from "../../../shared/lib/field-level-registry";
 import type { AIProvider, AIProviderRunRequest } from "../ai-contract";
-import { aiSuggestionsShownTo } from "../ai-run-suggestions";
+import {
+  aiSuggestionsShownTo,
+  type AISuggestionAsked,
+} from "../ai-run-suggestions";
 
 type Doc = Record<string, unknown>;
 
@@ -111,6 +114,8 @@ const plugin = definePlugin({
     aiTasks: [
       task("propose", ["title", "gone"]),
       task("from-notes", ["title", "notes"]),
+      task("from-masked", ["masked"]),
+      task("from-group", ["openGroup"]),
     ],
   },
 });
@@ -142,6 +147,8 @@ const fields = () => [
   fieldGroup({ name: "openCard", component: "aisopen" }),
   fieldGroup({ name: "ruledCard", component: "aisruled" }),
   fieldGroup({ name: "hiddenCard", component: "aishidden" }),
+  // Shown whole to everybody, with a part nobody may change.
+  fieldGroup({ name: "fixedCard", component: "aisfixed" }),
   group({
     name: "heldCard",
     fields: [fieldGroup({ name: "card", component: "aisruled" })],
@@ -175,6 +182,10 @@ describeEachDialect("an AI result kept as a suggestion", dialect => {
         card("aisopen", text({ name: "part" })),
         card("aisruled", text({ name: "part", access: { read: notNarrow } })),
         card("aishidden", text({ name: "part", admin: { hidden: true } })),
+        card(
+          "aisfixed",
+          text({ name: "part", access: { update: () => false } })
+        ),
       ],
       collections: [
         defineCollection({
@@ -233,19 +244,26 @@ describeEachDialect("an AI result kept as a suggestion", dialect => {
     );
     return { code: String(error?.code), paid: asked !== undefined };
   };
-  /** Whether each person is told of a suggestion, and of which value now. */
+  type Reads = AISuggestionAsked["reads"];
+  /** What a run of the task `name` made for the editor says it was made from. */
+  const readsOf = async (id: string, name = "propose"): Promise<Reads> => {
+    answer = "From AI";
+    await run({ id, field: "summary" }, { task: { owner: "@test/ai", name } });
+    return asked?.suggestion?.reads ?? [];
+  };
+  /** Whether each person is told of a suggestion made for the editor, and of which value now. */
   const toldOf = async (
     id: string,
     field: string,
     value: unknown,
-    reads: readonly string[] = ["title"]
+    reads: Reads = []
   ) => {
     const told: Record<string, unknown> = {};
     for (const who of [EDITOR, NARROW, READER]) {
       const [one] = await aiSuggestionsShownTo(
         { user: { id: who } } as never,
         { collection: POSTS, id },
-        [{ field, proposed: value, reads }]
+        [{ field, proposed: value, reads, madeFor: EDITOR }]
       );
       told[who] = one === null ? "nothing" : one;
     }
@@ -272,7 +290,7 @@ describeEachDialect("an AI result kept as a suggestion", dialect => {
       expect(asked?.suggestion).toMatchObject({
         entry: { id, summary: "Before" },
         // Only what the entry has, and the person is shown.
-        reads: ["title"],
+        reads: [{ field: "title", mark: expect.any(String) as unknown }],
       });
       expect(
         JSON.stringify(await t.adapter.select<Doc>(`dc_${POSTS}`, {}))
@@ -298,6 +316,14 @@ describeEachDialect("an AI result kept as a suggestion", dialect => {
         });
       }
     );
+
+    it("is refused, as a draft is, for a field group with a part under an edit rule, before the provider is asked", async () => {
+      const id = await make();
+      expect(await refused(() => run({ id, field: "fixedCard" }))).toEqual({
+        code: "INVALID_INPUT",
+        paid: false,
+      });
+    });
 
     it.each<[string, Doc]>([
       ["no field", { field: undefined }],
@@ -370,20 +396,21 @@ describeEachDialect("an AI result kept as a suggestion", dialect => {
 
     it("made from a field somebody isn't shown is told to whoever is shown it", async () => {
       const id = await make({ summary: "Now", notes: "the secret" });
-      expect(
-        await toldOf(id, "summary", "It says: the secret", ["title", "notes"])
-      ).toEqual({
-        [EDITOR]: { current: "Now" },
-        [NARROW]: "nothing",
-        [READER]: "nothing",
-      });
+      const reads = await readsOf(id, "from-notes");
+      expect(await toldOf(id, "summary", "It says: the secret", reads)).toEqual(
+        {
+          [EDITOR]: { current: "Now" },
+          [NARROW]: "nothing",
+          [READER]: "nothing",
+        }
+      );
     });
 
     it("is told to nobody who is shown its field, or one it was made from, changed by a hook", async () => {
       const id = await make({ summary: "Now", masked: "the secret" });
       for (const [field, reads] of [
-        ["masked", ["title"]],
-        ["summary", ["masked"]],
+        ["masked", []],
+        ["summary", await readsOf(id, "from-masked")],
       ] as const) {
         const told = await toldOf(id, field, "It says: the secret", reads);
         expect(told[EDITOR]).toHaveProperty("current");
@@ -391,11 +418,56 @@ describeEachDialect("an AI result kept as a suggestion", dialect => {
       }
     });
 
+    it("is told only to the person it was made for once a field it was made from holds another value, and to the rest again once it is back", async () => {
+      const id = await make({ summary: "Now", masked: "the secret" });
+      const reads = await readsOf(id, "from-masked");
+      const hold = (masked: string | null) =>
+        t.nextly.update({
+          collection: POSTS,
+          id,
+          data: { masked, _overwrite: true },
+          ...trusted,
+        } as never);
+      const told = () => toldOf(id, "summary", "It says: the secret", reads);
+      // Emptied, it looks whole to everybody; what was made from it still tells it.
+      await hold(null);
+      expect(await told()).toEqual({
+        ...NOBODY,
+        [EDITOR]: { current: "Now" },
+      });
+      const [asKey] = await aiSuggestionsShownTo(
+        {
+          user: { id: EDITOR },
+          authenticatedScope: { actorType: "apiKey", permissions: [] },
+        } as never,
+        { collection: POSTS, id },
+        [{ field: "summary", proposed: "x", reads, madeFor: EDITOR }]
+      );
+      expect(asKey).toBeNull();
+      const open = await make({ summary: "Now", title: "A" });
+      const fromTitle = await readsOf(open);
+      const toldOpen = async () =>
+        (await toldOf(open, "summary", "x", fromTitle))[NARROW];
+      expect(await toldOpen()).toEqual({ current: "Now" });
+      const title = (value: string) =>
+        t.nextly.update({
+          collection: POSTS,
+          id: open,
+          data: { title: value, _overwrite: true },
+          ...trusted,
+        } as never);
+      await title("B");
+      expect(await toldOpen()).toBe("nothing");
+      await title("A");
+      expect(await toldOpen()).toEqual({ current: "Now" });
+    });
+
     it("is told to nobody once a part of its field, or of one it was made from, is under a rule", async () => {
       const id = await make({ summary: "Now" });
+      const reads = await readsOf(id, "from-group");
       const both = async () => [
         await toldOf(id, "openGroup", { words: "w", part: "secret" }),
-        await toldOf(id, "summary", "It says: secret", ["openGroup"]),
+        await toldOf(id, "summary", "It says: secret", reads),
       ];
       for (const told of await both()) {
         expect(told[NARROW]).toHaveProperty("current");

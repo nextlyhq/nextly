@@ -5,6 +5,7 @@ import { pageById, parsedRows, runtimeLabels } from "../ledger/archive";
 import { suggestions } from "../schema/tables";
 import { ARCHIVED_ATTRIBUTION } from "../versions/archive";
 
+import { READS } from "./shown";
 import { restoreWaiting, WAITING } from "./store";
 
 const ARCHIVED_SUGGESTION = z.object({
@@ -16,7 +17,7 @@ const ARCHIVED_SUGGESTION = z.object({
   // What the store wrote: the value inside an object.
   proposedValue: z.object({ value: z.unknown() }),
   contentHash: z.string().regex(/^[0-9a-f]{64}$/),
-  readFields: z.array(z.string()).nullable(),
+  readFields: READS.nullable(),
   state: z.literal(WAITING),
   reviewerId: z.string().max(36).nullable(),
   reviewedAt: z.coerce.date().nullable(),
