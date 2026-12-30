@@ -325,7 +325,9 @@ export interface PluginContext {
   audit?: PluginAuditApi;
 
   /**
-   * @experimental Recording and fixing this plugin's own Inbox items.
+   * @public Recording and fixing this plugin's own Inbox items. The one
+   * part still experimental is an alert's `onRepeat`, what a repeat does to
+   * the alert a person already has.
    *
    * Present only when the plugin declares `contributes.notices`.
    */

@@ -12,6 +12,9 @@
  * `nextly doctor` is not part of this release, so its part of the check is
  * reported as not run.
  *
+ * A plugin the config lists switched off is not recorded installed: its
+ * install waits until it is on, which is a warning and no failure.
+ *
  * A plugin may declare files of the person's own that stop it working, such
  * as a project's own `app/sitemap.ts` for SEO. Each one the project has is
  * named, with the reason, as a warning: the check still passes, and the file
@@ -294,6 +297,35 @@ async function typesCheck(
   }
 }
 
+/** Whether the config lists the plugin and holds it back with `enabled: false`. */
+const isSwitchedOff = (
+  loaded: LoadConfigResult,
+  { pluginName }: HealthCheckInput
+): boolean =>
+  (loaded.config.plugins ?? []).some(
+    each => each.name === pluginName && each.enabled === false
+  );
+
+/** Whether the database records the plugin installed, as far as one that is on or off can be. */
+function recordedInstalled(
+  pluginName: string,
+  installed: boolean,
+  switchedOff: boolean
+): HealthCheckItem {
+  if (installed) return item("recorded-installed", "passed");
+  return switchedOff
+    ? item(
+        "recorded-installed",
+        "warned",
+        `${pluginName} is switched off, so its install is not finished.`
+      )
+    : item(
+        "recorded-installed",
+        "failed",
+        `The database does not record ${pluginName} installed.`
+      );
+}
+
 /** Whether nothing is pending on the database and the plugin is recorded installed there. */
 async function databaseChecks(
   input: HealthCheckInput,
@@ -320,13 +352,11 @@ async function databaseChecks(
             "failed",
             `Not applied yet: ${pending.join(", ")}.`
           ),
-      installed
-        ? item("recorded-installed", "passed")
-        : item(
-            "recorded-installed",
-            "failed",
-            `The database does not record ${input.pluginName} installed.`
-          ),
+      recordedInstalled(
+        input.pluginName,
+        installed,
+        isSwitchedOff(loaded, input)
+      ),
     ];
   } catch (error) {
     return [

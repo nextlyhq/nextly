@@ -50,9 +50,15 @@ async function savedPost(
   return { title, saved };
 }
 
-/** Open a post from the list, so Back from it returns to the list. */
+/**
+ * Open a post from the list, so Back from it returns to the list. From the list itself: the
+ * Content menu's Recent links the posts opened before by the same titles.
+ */
 async function openFromList(page: Page, title: string): Promise<void> {
-  await page.getByRole("link", { name: title }).click();
+  await page
+    .getByTestId("page-container")
+    .getByRole("link", { name: title })
+    .click();
   await expect(page).not.toHaveURL(LIST_PATH, { timeout: 30_000 });
 }
 

@@ -35,7 +35,7 @@ import {
   statesBefore,
   waitIsOver,
 } from "./request-states";
-import { approvalPagePath, stateWordAt } from "./request-view";
+import { approvalPagePath, stateClauseAt } from "./request-view";
 import {
   ApprovalRequestsRepository,
   type ApprovalRequestsDatabase,
@@ -713,7 +713,7 @@ export class ApprovalRequests {
   private alreadyEnded(row: ApprovalRequestRow): NextlyError {
     return NextlyError.conflict({
       reason: "state",
-      message: `The approval request is ${stateWordAt(row, this.now())}, so it can't be withdrawn.`,
+      message: `The approval request ${stateClauseAt(row, this.now())}, so it can't be withdrawn.`,
       logContext: { id: row.id, state: row.state },
     });
   }

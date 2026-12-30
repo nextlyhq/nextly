@@ -184,6 +184,8 @@ export function settingsOperations(runtime: AIRuntime): OperationDefinition[] {
     // The summary schema core reads it with: one shape, published as is.
     output: AI_SETTINGS_SUMMARY_SCHEMA,
     level: "read",
+    // The site's settings, budgets and spend.
+    showsSiteData: true,
     effects: READS,
     doors: [...DOORS],
     permission: MANAGE,

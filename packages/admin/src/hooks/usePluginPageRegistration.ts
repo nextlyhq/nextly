@@ -35,6 +35,8 @@ function registerPluginRoutes(plugin: PluginMetadata, slug: string): string[] {
     component: page.component,
     requiredPermission: page.requiredPermission,
     section: pluginSurfaceSection(page.section, plugin.placement, slug),
+    ...(page.frame === "solo" ? { frame: page.frame } : {}),
+    ...(page.forbidsFraming === true ? { forbidsFraming: true as const } : {}),
   }));
   registerPluginPages(slug, routes);
 
@@ -44,13 +46,15 @@ function registerPluginRoutes(plugin: PluginMetadata, slug: string): string[] {
   // delimiter — `posts:read` style permissions being the common case — which
   // a flat join would render ambiguous. The resolved section is part of it:
   // it decides the rail entry lit while the page is open, so a page that moves
-  // re-resolves the open route as a new one would.
+  // re-resolves the open route as a new one would. So is the frame, which
+  // decides whether the admin's own is drawn around it.
   return routes.map(route =>
     JSON.stringify([
-      pluginPagePath(slug, route.path),
+      pluginPagePath(slug, route.path, route.forbidsFraming),
       route.component,
       route.requiredPermission ?? "",
       route.section ?? "",
+      route.frame ?? "",
     ])
   );
 }
@@ -85,7 +89,11 @@ function registerHostedSettings(
   const hosted = hostedSettings(plugins, SETTINGS_NAV);
   registerPluginSettingsPages(
     hosted,
-    SETTINGS_NAV.map(group => group.id)
+    // Core's AI group is left out: the pages in it but core's own are
+    // plugins', so an address there still says which plugin it needs.
+    SETTINGS_NAV.filter(group => group.otherPagesArePlugins !== true).map(
+      group => group.id
+    )
   );
   return [
     ...hosted.groups.map(group => JSON.stringify(["settings-group", group.id])),

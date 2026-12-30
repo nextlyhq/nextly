@@ -138,6 +138,19 @@ function subjectWhere(subject: UsageSubject): {
   };
 }
 
+/** The languages `subject`'s rows are recorded under, the shared values' none left out. */
+export async function recordedLanguages(
+  db: Pick<UsageDb, "select">,
+  subject: UsageSubject
+): Promise<string[]> {
+  const rows = await db.select<{ locale: string }>(MEDIA_USAGE_TABLE, {
+    columns: ["locale"],
+    distinct: true,
+    where: subjectWhere(subject),
+  });
+  return rows.map(({ locale }) => locale).filter(locale => locale !== "");
+}
+
 /**
  * The forms an address may name an item's own address in: itself, and for an
  * absolute address its path, since content may hold an item's address made
@@ -713,6 +726,13 @@ export async function listMediaUsage(
  * something a reader of a complete record relies on.
  */
 export const MEDIA_USAGE_RECORDED_KEY = "media.usage.recorded:4";
+
+/**
+ * Which rebuild of the record began last. Each writes its own name here before
+ * it takes the mark above away, and sets the mark only while the name is still
+ * its own, so of two that run at once the one that began last completes it.
+ */
+export const MEDIA_USAGE_REBUILD_KEY = "media.usage.rebuild";
 
 /**
  * Which build of the record stands, or `null` while none does: the mark's

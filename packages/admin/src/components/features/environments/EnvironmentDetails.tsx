@@ -152,6 +152,8 @@ function EnvironmentDetails({
 /** What the details' popover is drawn from: the mark's button, and whether it is open. */
 export interface EnvironmentDetailsPopoverProps
   extends EnvironmentDetailsProps {
+  /** What the mark's button names as the popup it controls. */
+  id: string;
   /** The mark's button, which the popover opens under and gives focus back to. */
   anchor: React.RefObject<HTMLButtonElement | null>;
   open: boolean;
@@ -164,6 +166,7 @@ export interface EnvironmentDetailsPopoverProps
  * press on it is not taken for a press outside; closing gives it focus back.
  */
 export function EnvironmentDetailsPopover({
+  id,
   anchor,
   open,
   onOpenChange,
@@ -174,6 +177,7 @@ export function EnvironmentDetailsPopover({
     <Popover open={open} onOpenChange={onOpenChange}>
       <PopoverAnchor virtualRef={anchor} />
       <PopoverContent
+        id={id}
         align="start"
         sideOffset={6}
         aria-label="This site's environment"

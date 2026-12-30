@@ -336,7 +336,7 @@ export const PLUGIN_CASES = {
   PLUGIN_DISABLED: () =>
     new NextlyError({
       code: "PLUGIN_DISABLED",
-      publicMessage: `The plugin "${PLUGIN}" is disabled in config. Enable it in the config to install or uninstall it.`,
+      publicMessage: `The plugin "${PLUGIN}" is disabled in config. Enable it in the config to uninstall it.`,
     }),
   PLUGIN_UNINSTALL_UNFINISHED: () =>
     thrown(() =>

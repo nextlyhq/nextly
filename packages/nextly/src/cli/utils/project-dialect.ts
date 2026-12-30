@@ -135,7 +135,7 @@ async function askDialect(): Promise<SupportedDialect> {
  *
  * @throws {CliError} `DIALECT_NOT_STATED` where nothing says and nobody can be asked
  */
-async function projectDialect(args: {
+export async function projectDialect(args: {
   flag?: SupportedDialect;
   migrationsDir: string;
   env?: Readonly<Record<string, string | undefined>>;

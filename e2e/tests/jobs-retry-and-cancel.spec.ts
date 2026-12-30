@@ -173,7 +173,8 @@ test("a failed job is retried from its row's menu, by keyboard, and says who ret
   await tabTo(page, menu);
   await page.keyboard.press("Enter");
   const items = page.getByRole("menu");
-  await expect(items.getByRole("menuitem")).toHaveText(["Retry", "Cancel…"]);
+  // A job that already stopped working is discarded; one still to run, cancelled.
+  await expect(items.getByRole("menuitem")).toHaveText(["Retry", "Discard…"]);
   await expectNoAxeFindings(page, "the open row menu (light)");
 
   await expect(items.getByRole("menuitem", { name: "Retry" })).toBeFocused();

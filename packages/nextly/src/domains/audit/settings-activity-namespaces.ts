@@ -270,13 +270,30 @@ export const SETTINGS_ACTIVITY_KINDS = {
   },
   // One row per change of the site's AI access setting: who changed it, and
   // the level it moved `from` and `to`, each one of the four levels' ids
-  // (`off`, `read-only`, `drafts`, `full`). Under "Agents and AI access", and
+  // (`off`, `read-only`, `drafts`, `full`). One per change of who may connect
+  // AI apps too, its `setting` saying so: the choice it moved `from` and `to`,
+  // and the ids of the roles each named, never their names. And one for each
+  // person whose connections someone ended (`setting` saying so): from which
+  // `connectionSource`, whose by their id, how many and of which `kinds`, and
+  // the ended `connections` by their ids. Under "Agents and AI access", and
   // read by whoever may read the site's settings, as the usage-data switch's
   // rows are.
   "ai-access": {
     type: "agents",
     label: "AI access",
-    facts: ["from", "to", CHANGED_FIELDS],
+    facts: [
+      "setting",
+      "from",
+      "to",
+      "fromRoles",
+      "toRoles",
+      "connectionSource",
+      "person",
+      "ended",
+      "kinds",
+      "connections",
+      CHANGED_FIELDS,
+    ],
     readWith: "read-settings",
   },
   // One row per email a plugin sent the site's owners, written by the

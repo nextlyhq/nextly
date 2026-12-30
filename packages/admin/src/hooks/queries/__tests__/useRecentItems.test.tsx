@@ -14,6 +14,7 @@ import {
   forgetPerson,
   resetDeviceMemoryForTests,
 } from "@admin/lib/device-memory/device-memory";
+import type { OpenedOutcome } from "@admin/lib/navigation/opened-document";
 
 const api = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn() }));
 vi.mock("@admin/lib/api/protectedApi", () => ({ protectedApi: api }));
@@ -32,6 +33,10 @@ const ITEM: RecentItem = {
   title: "Hello",
   openedAt: "2026-12-18T09:00:00.000Z",
 };
+
+/** An editor's document on screen. */
+const SHOWN = { title: "Hello" };
+type Shown = { outcome: OpenedOutcome | undefined };
 
 let client: QueryClient;
 
@@ -96,7 +101,8 @@ describe("recording an open", () => {
 
   it("records the item once while the editor stays on it, and again for another", async () => {
     const { rerender } = renderHook(
-      ({ target }: { target: RecentTarget | null }) => useRecordOpen(target),
+      ({ target }: { target: RecentTarget }) =>
+        useRecordOpen(target, { title: "Hello" }),
       { wrapper, initialProps: { target: entry("p1") } }
     );
     await settle();
@@ -121,23 +127,41 @@ describe("recording an open", () => {
   });
 
   it("records nothing until the editor shows its document", async () => {
-    renderHook(() => useRecordOpen(null), { wrapper });
+    const { rerender } = renderHook(
+      ({ outcome }: { outcome: OpenedOutcome | undefined }) =>
+        useRecordOpen(entry("p1"), outcome),
+      { wrapper, initialProps: { outcome: undefined } as Shown }
+    );
     await settle();
     expect(api.post).not.toHaveBeenCalled();
+
+    // Refused, missing, or its read failed.
+    rerender({ outcome: "not-opened" });
+    await settle();
+    expect(api.post).not.toHaveBeenCalled();
+
+    rerender({ outcome: { title: "Hello" } });
+    await settle();
+    expect(api.post).toHaveBeenCalledTimes(1);
+
+    // A title changed while the editor stays on the entry: the same open.
+    rerender({ outcome: { title: "Hello again" } });
+    await settle();
+    expect(api.post).toHaveBeenCalledTimes(1);
   });
 
   it("reads the person's recent items again once an open is recorded", async () => {
     renderHook(() => useRecentItems(), { wrapper });
     await waitFor(() => expect(api.get).toHaveBeenCalledTimes(1));
 
-    renderHook(() => useRecordOpen(entry("p1")), { wrapper });
+    renderHook(() => useRecordOpen(entry("p1"), SHOWN), { wrapper });
 
     await waitFor(() => expect(api.get).toHaveBeenCalledTimes(2));
   });
 
   it("says nothing when the record fails, and throws nowhere", async () => {
     api.post.mockRejectedValue(new Error("offline"));
-    renderHook(() => useRecordOpen(entry("p1")), { wrapper });
+    renderHook(() => useRecordOpen(entry("p1"), SHOWN), { wrapper });
     await settle();
     expect(api.post).toHaveBeenCalledTimes(1);
   });

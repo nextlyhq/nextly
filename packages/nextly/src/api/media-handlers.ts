@@ -59,6 +59,7 @@
 
 import { z } from "zod";
 
+import { runDetachedFromRequest } from "../auth/caller-scope";
 import { LIST_READ_GATES, requireListRead } from "../auth/list-read-gates";
 import {
   createJsonErrorResponse,
@@ -1409,7 +1410,10 @@ export function createMediaHandlers(options?: MediaHandlerOptions) {
         // The library's reads start the backstop sweep for any delete whose
         // window ended while no timer or job finished it, in the background:
         // the read answers with its own statements alone.
-        if (LIBRARY_READS.has(route.type)) librarySweep.offer();
+        // Nobody's work, whoever's read it is started by.
+        if (LIBRARY_READS.has(route.type)) {
+          runDetachedFromRequest(() => librarySweep.offer());
+        }
 
         let response: Response;
         switch (route.type) {

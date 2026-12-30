@@ -1973,7 +1973,11 @@ export class SingleMutationService extends BaseService {
       const refused = await this.staleRefusalAfterRollback(params, stale);
       if (refused) {
         return {
-          ...buildSingleErrorResult(refused, "Failed to take the live values"),
+          ...buildSingleErrorResult(
+            refused,
+            "Failed to take the live values",
+            this.adapter.dialect
+          ),
           data: undefined,
         };
       }
@@ -1986,7 +1990,8 @@ export class SingleMutationService extends BaseService {
               trusted: fieldTrustOf(params),
             })
           ),
-          "Failed to take the live values"
+          "Failed to take the live values",
+          this.adapter.dialect
         ),
         data: undefined,
       };
@@ -2337,7 +2342,8 @@ export class SingleMutationService extends BaseService {
         return {
           ...buildSingleErrorResult(
             refused,
-            "Failed to discard the shared changes"
+            "Failed to discard the shared changes",
+            this.adapter.dialect
           ),
           data: undefined,
         };
@@ -2351,7 +2357,8 @@ export class SingleMutationService extends BaseService {
               trusted: fieldTrustOf(params),
             })
           ),
-          "Failed to discard the shared changes"
+          "Failed to discard the shared changes",
+          this.adapter.dialect
         ),
         data: undefined,
       };
@@ -3322,7 +3329,10 @@ export class SingleMutationService extends BaseService {
    * tables hold, for `nextly media reindex-usage`. Returns whether the Single
    * has a document to read: one that has never been saved has none.
    */
-  async rebuildMediaUsage(slug: string): Promise<boolean> {
+  async rebuildMediaUsage(
+    slug: string,
+    heldLanguages: readonly string[]
+  ): Promise<boolean> {
     const singleMeta = await resolveSingleForRequest(
       this.adapter,
       this.singleRegistryService,
@@ -3360,6 +3370,7 @@ export class SingleMutationService extends BaseService {
         tableName: singleMeta.tableName,
         fields: singleMeta.fields ?? [],
         companion,
+        heldLanguages,
       });
     });
     return true;
@@ -3789,7 +3800,11 @@ export class SingleMutationService extends BaseService {
             : (rawOptions.locale ?? this.localization?.defaultLocale ?? null),
       });
     } catch (error) {
-      return buildSingleErrorResult(error, "Failed to update Single document");
+      return buildSingleErrorResult(
+        error,
+        "Failed to update Single document",
+        this.adapter.dialect
+      );
     }
     // An accepted suggestion's claims are server code's own, over the body's.
     const provenanceClaims = rawOptions.acceptance
@@ -4198,7 +4213,8 @@ export class SingleMutationService extends BaseService {
               },
             },
           }),
-          "Failed to update Single document"
+          "Failed to update Single document",
+          this.adapter.dialect
         );
       }
 
@@ -5523,9 +5539,14 @@ export class SingleMutationService extends BaseService {
           lockedDocumentId = existingDoc.id;
           // The main row's version, read under the lock as it is now: a save
           // committed since the caller read leaves it out of date. Kept for an
-          // overwrite, whose history names whom it replaced from this read.
+          // overwrite, whose history names whom it replaced from this read. Its
+          // languages, and the version an overwrite is compared with below, are
+          // read as committed now too (`lockingReads`): at REPEATABLE READ a
+          // plain read answers from the transaction's first snapshot, where a
+          // save committed since is not yet made.
+          const current = lockingReads(tx, this.adapter.dialect);
           const mainBefore = await refuseIfMainMoved(
-            tx,
+            current,
             this.adapter.dialect,
             versionCheck,
             {
@@ -5552,7 +5573,7 @@ export class SingleMutationService extends BaseService {
               // here where `_rev` named none for the read above.
               overwriteLanguages === judgedLanguages
                 ? mainBefore
-                : await readDocumentRevision(tx, {
+                : await readDocumentRevision(current, {
                     dialect: this.adapter.dialect,
                     table: singleMeta.tableName,
                     id: existingDoc.id,
@@ -6193,6 +6214,11 @@ export class SingleMutationService extends BaseService {
           }
           // Set on every attempt, so the one that commits decides.
           heldEditCommitted = holdEdit;
+          // A held save is built on the row as read under the lock: the live
+          // document its draft is laid over, and what it answers and tells.
+          if (holdEdit && preRow?.id === existingDoc.id) {
+            existingDoc = preRow as SingleDocument;
+          }
           // A held change keeps no junction links, so one that changes them is refused rather
           // than kept without them: a publish of it would never put them live.
           if (holdEdit) {
@@ -9286,7 +9312,8 @@ export class SingleMutationService extends BaseService {
               },
             },
           }),
-          "Failed to update Single document"
+          "Failed to update Single document",
+          this.adapter.dialect
         );
       }
       // A translation table dropped after its `ready` verdict was remembered,
@@ -9299,7 +9326,8 @@ export class SingleMutationService extends BaseService {
       if (translationsGone) {
         return buildSingleErrorResult(
           translationsGone,
-          "Failed to update Single document"
+          "Failed to update Single document",
+          this.adapter.dialect
         );
       }
       this.logger.error("Failed to update Single document", { slug, error });
@@ -9316,7 +9344,9 @@ export class SingleMutationService extends BaseService {
             }),
             { written: committedWrite }
           ),
-          "Failed to update Single document"
+          "Failed to update Single document",
+          this.adapter.dialect,
+          { written: committedWrite }
         ),
         eventRecorded,
         revalidationIntent,
@@ -11019,7 +11049,8 @@ export class SingleMutationService extends BaseService {
               authenticatedScope: call.authenticatedScope,
             },
           }),
-          "Failed to rewrite the field"
+          "Failed to rewrite the field",
+          this.adapter.dialect
         );
         return { ...refused, data: undefined };
       }
@@ -11036,7 +11067,9 @@ export class SingleMutationService extends BaseService {
             }),
             { written: committed }
           ),
-          "Failed to rewrite the field"
+          "Failed to rewrite the field",
+          this.adapter.dialect,
+          { written: committed }
         ),
         data: undefined,
         committed,

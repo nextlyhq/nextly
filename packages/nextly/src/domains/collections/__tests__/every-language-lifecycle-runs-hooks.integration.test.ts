@@ -361,8 +361,15 @@ describe.each(getConfiguredTestDialects())(
     const languagesOf = (slug: string): (string | undefined)[] =>
       slug === NOTES ? [undefined] : ["en", "es"];
 
-    /** An entry at `status` in every language it has, with no hook armed. */
-    async function seed(slug: string, status: string): Promise<string> {
+    /**
+     * An entry at `status` in every language it has, with no hook armed.
+     * `spanish` is Spanish's own status where it is to differ.
+     */
+    async function seed(
+      slug: string,
+      status: string,
+      spanish = status
+    ): Promise<string> {
       // Seeded with no hook refusing, whatever the case has armed.
       const armed = refuseAt;
       const stamping = stampTagline;
@@ -386,7 +393,7 @@ describe.each(getConfiguredTestDialects())(
             overrideAccess: true,
             locale: "es",
           },
-          { title: "Inicio", status, _overwrite: true }
+          { title: "Inicio", status: spanish, _overwrite: true }
         );
         expect(es.success, JSON.stringify(es)).toBe(true);
       }
@@ -411,13 +418,17 @@ describe.each(getConfiguredTestDialects())(
       return out;
     }
 
-    /** The hooks a status change of one language runs: measured through `PATCH`. */
+    /**
+     * The hooks a status change of one language runs: measured through `PATCH`.
+     * `spanish` is the other language's status, where it is to differ.
+     */
     async function oneLanguageChange(
       slug: string,
       from: string,
-      to: string
+      to: string,
+      spanish = from
     ): Promise<{ status: number; json: Doc; hooks: string[] }> {
-      const id = await seed(slug, from);
+      const id = await seed(slug, from, spanish);
       const answer = await rest("PATCH", ["collections", slug, "entries", id], {
         status: to,
       });
@@ -494,10 +505,13 @@ describe.each(getConfiguredTestDialects())(
           // `plugin:beforeUpdate` names the shared `tagline`, so its field
           // hooks run, as they do for a status change of one language.
           stampTagline = true;
+          // Spanish is a draft: taking one language down may not also change a
+          // shared value another live language shows.
           const baseline = await oneLanguageChange(
             slug,
             direction.from,
-            direction.to
+            direction.to,
+            "draft"
           );
           expect(baseline.status, JSON.stringify(baseline.json)).toBe(200);
           const before = beforeTheWrite(baseline.hooks);

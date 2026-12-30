@@ -319,30 +319,43 @@ describe("a page form's files, uploaded as they are picked", () => {
     ).toBe(true);
   });
 
-  it("says the page's sentence when the server refuses a file for its size", () => {
-    const sentence = tooLargeMessage(4 * 1024 * 1024, visitorWordsFor("de"));
-    const { input } = page({ sizeMessage: sentence });
+  it("says the server's own words when it refuses a file for its size, naming the limit it holds now", () => {
+    const words = visitorWordsFor("de");
+    const { input } = page({
+      maxSize: 4 * 1024 * 1024,
+      sizeMessage: tooLargeMessage(4 * 1024 * 1024, words),
+    });
     pick(input, [file("cv.pdf")]);
-    // The upload route can't tell the page's language; the page can.
+    // The author lowered the field's limit after the page was drawn: the
+    // route judges the file by the field as it is now, in the page's
+    // language, which the upload address names.
+    const now = tooLargeMessage(2 * 1024 * 1024, words);
     FakeRequest.made[0]?.answer(400, {
       error: {
         message: "Validation failed.",
         data: {
-          errors: [
-            {
-              path: "file",
-              code: "SIZE_EXCEEDED",
-              message: "This file is too large. Please choose one up to 4 MB.",
-            },
-          ],
+          errors: [{ path: "file", code: "SIZE_EXCEEDED", message: now }],
         },
       },
     });
-    expect(sentence).toBe(
-      "Diese Datei ist zu groß. Wähle eine Datei bis 4 MB aus."
-    );
+    expect(now).toBe("Diese Datei ist zu groß. Wähle eine Datei bis 2 MB aus.");
+    expect(document.body.textContent).toContain(now);
+    expect(document.body.textContent).not.toContain("bis 4 MB");
+    expect(live()).toContain(now);
+  });
+
+  it("says the page's sentence when the server refuses a file for its size without words of its own", () => {
+    const sentence = tooLargeMessage(4 * 1024 * 1024, visitorWordsFor("de"));
+    const { input } = page({ sizeMessage: sentence });
+    pick(input, [file("cv.pdf")]);
+    FakeRequest.made[0]?.answer(400, {
+      error: {
+        message: "Validation failed.",
+        data: { errors: [{ path: "file", code: "SIZE_EXCEEDED" }] },
+      },
+    });
     expect(document.body.textContent).toContain(sentence);
-    expect(live()).toContain(sentence);
+    expect(document.body.textContent).not.toContain("Validation failed.");
   });
 
   it("replaces a single file field's file, and keeps a multiple field to its most", () => {
