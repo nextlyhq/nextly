@@ -19,8 +19,12 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { recordStatements } from "../../../../__tests__/helpers/record-statements";
 import { perLanguageStorageSuite } from "../../../../__tests__/storage-layout";
 import { adapterOf } from "../../../../cli/__tests__/helpers/local-people";
+import { Nextly } from "../../../../direct-api/nextly";
 import { NextlyError } from "../../../../errors/nextly-error";
-import { getConfiguredTestDialects } from "../../../../plugins/test-nextly";
+import {
+  getConfiguredTestDialects,
+  type TestNextly,
+} from "../../../../plugins/test-nextly";
 import type { OperationRunOutcome } from "../../../run/request";
 import type { ContentItem, SavedOutput } from "../input";
 
@@ -35,6 +39,7 @@ import {
   POSTS,
   TEXTS,
   THREE,
+  TONGUES,
   type ContentSite,
   type Reader,
 } from "./content-site";
@@ -338,23 +343,22 @@ describe.each(getConfiguredTestDialects())(
       expect(JSON.stringify(await versionsOf(second))).toContain("the oldest");
     });
 
-    it("counts a version whoever may read it, and says nothing of where a text stands", async () => {
-      const id = await made(TEXTS, {
+    it("counts a version she may not read, and doesn't say where a text stands", async () => {
+      const red = partlyRed("Kept ", "in German", " alone.");
+      const id = await made(TONGUES, {
         title: "T",
-        body: partlyRed("Some ", "red", " words."),
+        body: red,
         status: "draft",
       });
-      const versions = await site.key("reads and saves alone", [
-        ["read", TEXTS],
-        ["update", TEXTS],
-      ]);
+      // The same text in the other language, whose version is the newer one: two are kept.
+      await site.t.nextly.update({
+        collection: TONGUES,
+        id,
+        locale: "de",
+        data: { title: "T", body: red, _overwrite: true },
+      } as never);
       const result = saved(
-        await update(
-          TEXTS,
-          id,
-          { fields: { body: "Else." } },
-          { reader: versions }
-        )
+        await update(TONGUES, id, { fields: { body: "Else." } })
       );
       expect(result.forGood).toEqual([]);
       expect(result.lost).toHaveLength(1);
@@ -363,7 +367,36 @@ describe.each(getConfiguredTestDialects())(
         "field",
         "formatting",
       ]);
-      expect(JSON.stringify(result)).not.toMatch(/version/i);
+      expect(JSON.stringify(result)).not.toMatch(/version|german|\bde\b/i);
+
+      // One version alone has it still, and she may read only the others.
+      const holds = ({ snapshot }: { snapshot: unknown }) =>
+        JSON.stringify(snapshot).includes("in German");
+      const history = async (
+        reads: Nextly | TestNextly["nextly"],
+        more = {}
+      ) => {
+        const target = { collection: TONGUES, id, ...more };
+        const { items } = await reads.versions.list(target);
+        return Promise.all(
+          items.map(({ versionNo }) =>
+            reads.versions.get({ ...target, versionNo: Number(versionNo) })
+          )
+        );
+      };
+      const kept = await history(site.t.nextly, { overrideAccess: true });
+      expect(kept.filter(holds)).toHaveLength(1);
+      const hers = await history(new Nextly({ user: { id: "ed" } }));
+      expect(hers.length).toBeGreaterThan(0);
+      expect(hers.filter(holds)).toEqual([]);
+      const { versionNo } = kept.find(holds) ?? {};
+      await expect(
+        new Nextly({ user: { id: "ed" } }).versions.get({
+          collection: TONGUES,
+          id,
+          versionNo: Number(versionNo),
+        })
+      ).rejects.toMatchObject({ code: "NOT_FOUND" });
     });
 
     it("refuses to lose formatting where no version is kept, and rewrites a plain text there", async () => {
@@ -625,6 +658,34 @@ describe.each(getConfiguredTestDialects())(
       const now = JSON.parse(await stored(TEXTS, id)) as ContentItem;
       expect((now.seo as ContentItem | null)?.line ?? null).toBeNull();
       expect(now.parts ?? []).toEqual([]);
+    });
+
+    it("takes a group for the parts that change, and one that says nothing for no change at all", async () => {
+      const start = {
+        title: "T",
+        seo: { line: "l", intro: plain("i") },
+        parts: [{ words: plain("w") }],
+      };
+      for (const id of [
+        await made(TEXTS, { ...start, status: "draft" }),
+        await waitingWith(start, { title: "Waits" }),
+      ]) {
+        expect(
+          refusedFor(await update(TEXTS, id, { fields: { seo: {} } })).errors
+        ).toMatchObject([{ path: "fields.seo", code: "GROUP_SAYS_NOTHING" }]);
+        // What it leaves out stays, for it is completed before it is saved.
+        saved(await update(TEXTS, id, { fields: { seo: { line: "new" } } }));
+        const now = JSON.parse(await stored(TEXTS, id)) as ContentItem;
+        expect(now.seo).toMatchObject({ line: "new" });
+        expect(JSON.stringify(now.seo)).toContain('"text":"i"');
+      }
+      // Of a name there isn't, no more is said than that.
+      const id = await made(TEXTS, { ...start, status: "draft" });
+      expect(
+        refusedFor(
+          await update(TEXTS, id, { fields: { memo: {}, nosuch: {} } })
+        ).errors.map(({ code }) => code)
+      ).toEqual(["UNKNOWN_FIELD", "UNKNOWN_FIELD"]);
     });
 
     it("stays a draft or is refused, whatever the collection", async () => {

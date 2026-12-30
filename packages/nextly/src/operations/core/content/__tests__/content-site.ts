@@ -93,6 +93,8 @@ export const LOOSE = "cr-loose";
 export const BRIEF = "cr-brief";
 /** Keeps three versions. */
 export const THREE = "cr-three";
+/** In two languages, German read by Ada alone, with two versions kept. */
+export const TONGUES = "cr-tongues";
 /** Its own hook publishes whatever is saved. */
 export const EAGER = "cr-eager";
 /** A Single nobody has opened, so it has no document. */
@@ -375,6 +377,20 @@ const collections = [
     fields: [text({ name: "title" }), richText({ name: "body" })],
   }),
   defineCollection({
+    slug: TONGUES,
+    dbName: "cr_tongues",
+    status: true,
+    localized: true,
+    versions: { drafts: true, maxPerDoc: 2 },
+    access: {
+      read: ({ user, locale }) => user?.id === "ada" || locale !== "de",
+    },
+    fields: [
+      text({ name: "title", localized: true }),
+      richText({ name: "body", localized: true }),
+    ],
+  }),
+  defineCollection({
     slug: EAGER,
     dbName: "cr_eager",
     status: true,
@@ -472,6 +488,7 @@ const READS: [string, string][] = [
   ["read", LOOSE],
   ["read", BRIEF],
   ["read", THREE],
+  ["read", TONGUES],
   ["read", LETTERS],
   ["read", BANNER],
   ["read", SETTINGS],
@@ -514,6 +531,7 @@ export async function contentSite(dialect: TestDialect): Promise<ContentSite> {
       ["update", LOOSE],
       ["update", BRIEF],
       ["update", THREE],
+      ["update", TONGUES],
       ["create", MANY],
       ["update", MANY],
       ["create", EAGER],

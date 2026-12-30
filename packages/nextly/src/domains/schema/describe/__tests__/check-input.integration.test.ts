@@ -1334,6 +1334,8 @@ describe.each(getConfiguredTestDialects())(
         kind: "checked",
         data: { other: "x" },
         problems: [],
+        texts: [],
+        isChanged: true,
       });
       expect(
         await told({

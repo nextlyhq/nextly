@@ -128,7 +128,7 @@ Read it with `--draft` first and give the `_rev` of that read as `--rev`: where 
 
 `fields` takes only what changes, by name:
 
-- **A group** is given as its parts that change. The others stay.
+- **A group** is given as its parts that change. The others stay. `{}` is refused, since it doesn't say what is meant.
 - **A list** is given with all its rows: one it has as its `id` and the parts that change, a new one without an `id`. A row left out is refused unless `removeRows` names its ID.
 - **Rich text** is given as Markdown, the whole text. To change a part of one, use `richText` instead, by the text's path:
 

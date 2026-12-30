@@ -21,7 +21,6 @@ import { container } from "../../../di/container";
 import { getService } from "../../../di/service-access";
 import type { DocumentLockService } from "../../../domains/document-lock";
 import type { CheckedInput } from "../../../domains/schema/describe/check-input";
-import type { DescribedSource } from "../../../domains/schema/describe/describe-source";
 import type { ChangedText } from "../../../domains/schema/describe/given-texts";
 import type { InputProblem } from "../../../domains/schema/describe/input-places";
 import { changesSinceStartedFrom } from "../../../domains/versions/recovery-point-changes";
@@ -66,6 +65,7 @@ import {
   missingLines,
   removedBlocks,
 } from "./saved-changes";
+import { wholeGroups } from "./whole-groups";
 
 /** How many problems one answer tells; it says how many more there are. */
 const PROBLEMS_SAID = 20;
@@ -293,32 +293,27 @@ function assertMayReplace(input: Input, { forGood }: Looked): void {
   if (forGood.length > 0 && !isAsked) throw refusal(refusedInput(forGood));
 }
 
-/** What a change that waits as a draft can't empty as a whole, and what empties it there. */
-const EMPTIED_BY: Readonly<Record<string, string>> = {
-  group: "an object with null for each of its fields",
-  repeater: "[], and the ids of its rows in removeRows",
-};
-
-/** Tells of each group and list given as null in a change that waits as a draft. */
-function notEmptied(
+/**
+ * The groups given whole that say too little (`wholeGroups`), but for those the check knows no
+ * field of that name for: whether there is one isn't said.
+ */
+function saidTooLittle(
   fields: ContentItem,
-  { keepsDrafts, fields: described }: DescribedSource,
-  before: ContentItem | undefined
+  names: DeclaredNames,
+  waits: boolean,
+  { problems }: Looked["checked"]
 ): InputProblem[] {
-  const { status } = before ?? {};
-  const waits = typeof status === "string" && isPublicState(status);
-  if (!keepsDrafts || !waits) return [];
-  return described.flatMap(({ name, type }) =>
-    fields[name] === null && Object.hasOwn(EMPTIED_BY, type)
-      ? [
-          {
-            path: name,
-            code: "NOT_EMPTIED_IN_A_DRAFT",
-            message: "This can't be emptied in a draft yet.",
-            needs: EMPTIED_BY[type],
-          },
-        ]
-      : []
+  const unknown = problems.flatMap(({ path, code }) =>
+    code === "UNKNOWN_FIELD" ? [path] : []
+  );
+  return wholeGroups(fields, names.fields, waits).filter(
+    ({ path }) =>
+      !unknown.some(
+        each =>
+          path === each ||
+          path.startsWith(`${each}.`) ||
+          path.startsWith(`${each}[`)
+      )
   );
 }
 
@@ -402,8 +397,13 @@ async function look(context: OperationContext, input: Input): Promise<Looked> {
     );
   }
   if (checked.kind !== "checked") throw noSuchContent(named);
+  const { status } = before ?? {};
+  const waits =
+    described.source.keepsDrafts &&
+    typeof status === "string" &&
+    isPublicState(status);
   const problems = [
-    ...notEmptied(input.fields ?? {}, described.source, before),
+    ...saidTooLittle(input.fields ?? {}, names, waits, checked),
     ...checked.problems,
   ];
   if (problems.length > 0) throw refusedInput(problems);
