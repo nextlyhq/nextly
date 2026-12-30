@@ -218,7 +218,11 @@ async function adoptColumnsAlreadyAdded(
   const copied = copiedColumnsOf(keep, companionTable, adapter.dialect);
   const seeded =
     copied.length === 0 ? null : await seededFromMainOf(adapter, localization);
-  const owed = copied.filter(column => !(seeded?.has(column) ?? false));
+  // A record outlives the column it names when the field went back to shared in between, so a
+  // copy is left out only where the table still holds that column before this file runs.
+  const owed = copied.filter(
+    column => !((seeded?.has(column) ?? false) && live.has(column))
+  );
   if (owed.length === copied.length) {
     return packUpStatements(keep, statements.length, upSql);
   }

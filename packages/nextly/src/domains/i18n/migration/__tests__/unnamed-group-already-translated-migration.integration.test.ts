@@ -431,6 +431,57 @@ for (const entry of DIALECTS) {
         expect(mainAfter?.columns.map(c => c.name)).not.toContain("subtitle");
       });
 
+      // A record outlives the column it names: an earlier move copied the value in and recorded
+      // it, then the field went back to shared and its column left the translations table. The
+      // record alone says nothing of what the table holds, so the `joins` file that makes the
+      // field translated again copies the main value into the column it adds, before the main
+      // file drops the main column.
+      it("copies the main value into a column the joins file adds anew, though a record of an earlier copy survives", async () => {
+        const main = `dc_docs${tag}`;
+        const companion = `${main}_locales`;
+        const slug = `docs${tag}`;
+        const entity: MinimalConfigEntity = {
+          slug,
+          tableName: main,
+          localized: true,
+          fields: [
+            { name: "headline", type: "text" },
+            {
+              type: "group",
+              fields: [{ name: "subtitle", type: "text", localized: false }],
+            },
+          ] as unknown as MinimalConfigEntity["fields"],
+        };
+        await migrateCreate("collection", entity);
+        await migrate();
+        await insert(main, { id: "'e1'", subtitle: "'Edited'" });
+        await adapter.executeQuery(
+          `INSERT INTO ${q(companion)} (${q("_parent")}, ${q("_locale")}, ${q("headline")}) VALUES ('e1', 'en', 'Head')`
+        );
+
+        // The earlier copy's record, its column gone with the move back to shared.
+        const store = await resolveTransitionStore(
+          adapter as unknown as Parameters<typeof resolveTransitionStore>[0]
+        );
+        await recordI18nSeededFromMain(store, "collection", slug, ["subtitle"]);
+        const [before] = (await live([companion])).tables;
+        expect(before?.columns.map(c => c.name)).not.toContain("subtitle");
+
+        await migrateCreate("collection", { ...entity, fields: FIELDS });
+        await expect(migrate()).resolves.toBeGreaterThan(0);
+
+        // The main value is English's now, and the main column is gone.
+        const rows = await adapter.executeQuery<{
+          locale: string;
+          subtitle: unknown;
+        }>(
+          `SELECT ${q("_locale")} AS locale, ${q("subtitle")} AS subtitle FROM ${q(companion)} WHERE ${q("_parent")} = 'e1' ORDER BY ${q("_locale")}`
+        );
+        expect(rows).toEqual([{ locale: "en", subtitle: "Edited" }]);
+        const [mainAfter] = (await live([main])).tables;
+        expect(mainAfter?.columns.map(c => c.name)).not.toContain("subtitle");
+      });
+
       it("renames the child's translations column instead of adding one anew", async () => {
         const main = `dc_docs${tag}`;
         const companion = `${main}_locales`;
