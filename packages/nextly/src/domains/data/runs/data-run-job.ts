@@ -46,6 +46,8 @@ import type { TransactionContext } from "@nextlyhq/adapter-drizzle/types";
 import { z } from "zod";
 
 import { NextlyError } from "../../../errors";
+import { getNextlyLogger } from "../../../observability/logger";
+import { failureCode } from "../../audit/failure-code";
 import { readPersonActions } from "../../jobs/job-person-action-record";
 import { defineJob, type JobDefinition } from "../../jobs/job-registry";
 import { enqueueInTransaction } from "../../jobs/jobs-repository";
@@ -54,8 +56,13 @@ import { JOBS_TABLE } from "../../jobs/jobs-table";
 import { liveRunAsReads, runAsResolver, type RunAsResolver } from "./run-as";
 import { NO_HELD_EFFECTS, type RunHeldEffects } from "./run-held-effects";
 import type { RunKindRegistry } from "./run-kinds";
-import { runSteps, type RunRunner } from "./run-steps";
-import { RunsRepository, type RunsDatabase } from "./runs-repository";
+import { startedWithOf } from "./run-credential";
+import { runSteps, type RunRunner, type StarterFellCause } from "./run-steps";
+import {
+  RunsRepository,
+  type DataRunRow,
+  type RunsDatabase,
+} from "./runs-repository";
 
 /** The job type every data run pass runs as. In core's reserved namespace. */
 export const DATA_RUN_JOB_SLUG = "nextly:data-run";
@@ -66,6 +73,13 @@ export const DATA_RUN_JOB_SLUG = "nextly:data-run";
  * on, short enough that the run barely notices.
  */
 export const UNKNOWN_KIND_RETRY_MS = 60_000;
+
+/**
+ * How long a pass that couldn't tell whether its run's starter still stands
+ * waits before the next asks again: long enough for a busy database to catch
+ * up, well inside the run's hold.
+ */
+const STARTER_UNCHECKED_RETRY_MS = 60_000;
 
 /** A pass's input, as stored on its job. */
 const passInput = z.object({ runId: z.string().min(1) });
@@ -168,9 +182,10 @@ export interface DataRunJobDeps {
   kinds: RunKindRegistry;
   heldEffects?: RunHeldEffects;
   /**
-   * Rebuilds a run's starter before each step of a kind that runs as them.
-   * Absent, the site's own: its users, its key service and its access
-   * decision, read on the pass's database.
+   * Judges the starter of a run a person started, once a pass, and rebuilds
+   * them for each step of a kind that runs as them. Absent, the site's own:
+   * its users, its credentials and keys and its access decision, read on the
+   * pass's database.
    */
   runAs?: RunAsResolver;
   /** Overrides for tests; see `run-steps`. */
@@ -214,6 +229,8 @@ export function createDataRunJob(
               runAt: dueAt,
               waitsUntil: dueAt,
             }),
+          onStarterFell: recordStarterFell,
+          onStarterUnchecked: warnStarterUnchecked,
           now,
         },
         {
@@ -235,12 +252,71 @@ export function createDataRunJob(
         // so the hold runs from now: a pass that never comes shows by it.
         const later = new Date(now().getTime() + UNKNOWN_KIND_RETRY_MS);
         await queueNextPass(db, { runId, from, now, runAt: later });
+      } else if (result.outcome === "unchecked") {
+        // Tried again later, for the same reason: attempts spent on a busy
+        // database would leave a run whose starter still stands with no pass.
+        const later = new Date(now().getTime() + STARTER_UNCHECKED_RETRY_MS);
+        await queueNextPass(db, { runId, from, now, runAt: later });
       }
     },
   });
   // A run goes on for as long as its pass lets it: it leaves the site's other
   // scheduled work its share of every pass (`run-jobs`).
   return { ...job, sharesPass: true };
+}
+
+/**
+ * Record in the site's Activity log that a run stopped because its starter no
+ * longer stands: the site's own act, naming the run, its kind, what kind of
+ * credential it was started with and why it stopped, and never the person,
+ * whose account may be gone. The run's own words say less, since whoever
+ * follows runs reads those. A row that can't be written is logged: the run
+ * has stopped whatever becomes of it.
+ */
+async function recordStarterFell(
+  run: DataRunRow,
+  cause: StarterFellCause
+): Promise<void> {
+  const credential = startedWithOf(run.startedWith)?.credential.kind;
+  try {
+    // Loaded with the first run that stops so: most never do.
+    const { recordSettingsActivity } = await import(
+      "../../audit/record-settings-activity"
+    );
+    await recordSettingsActivity({
+      action: "run",
+      collection: "operation-runs",
+      entityId: run.id,
+      entityTitle: run.kind,
+      metadata: {
+        operation: run.kind,
+        outcome: "failed",
+        reason: cause,
+        ...(credential === undefined ? {} : { credential }),
+      },
+      bySite: true,
+    });
+  } catch (error) {
+    getNextlyLogger().warn({
+      kind: "data-run-stop-not-recorded",
+      message:
+        "A background run stopped because whoever started it no longer may, and the Activity log could not record it.",
+      runId: run.id,
+      reason: cause,
+      code: failureCode(error),
+    });
+  }
+}
+
+/** Say in the site's log that a pass took no step because its run's starter couldn't be judged. */
+function warnStarterUnchecked(run: DataRunRow, error: unknown): void {
+  getNextlyLogger().warn({
+    kind: "data-run-starter-unchecked",
+    message:
+      "A background run waits: whether whoever started it still may could not be checked. It is tried again in a minute.",
+    runId: run.id,
+    code: failureCode(error),
+  });
 }
 
 /**

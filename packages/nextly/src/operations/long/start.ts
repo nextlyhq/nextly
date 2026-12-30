@@ -7,9 +7,13 @@
  * at once hands back the run's ID; the command line then drives the run's passes itself while it
  * waits (`drive.ts`), and anything else that runs the site's jobs carries on once it stops.
  *
+ * The run is held to the person who asked, to the credential the door took their call with, and to
+ * the operation's own permission: every pass asks after all three again (`domains/data/runs/run-as`).
+ *
  * @module operations/long/start
  * @experimental
  */
+import type { RunStarter } from "../../domains/data/runs/run-credential";
 import { NextlyError } from "../../errors/nextly-error";
 import type { Door, OperationRunInput } from "../definition";
 import type { ListedOperation } from "../list";
@@ -50,8 +54,8 @@ export interface StartBackgroundRun {
   readonly operation: ListedOperation;
   /** What the operation's own code answered: its run's input. */
   readonly input: unknown;
-  /** The person the run acts for, by account ID, where a person asked. */
-  readonly startedBy: string | null;
+  /** The person the run acts for, by account ID, and what they asked with; null where no person did. */
+  readonly starter: RunStarter | null;
   /** The fingerprint of the plan the run went ahead on, where it had one. */
   readonly planDigest: string | null;
   /** The door the run was started through, which its job is reported to. */
@@ -75,11 +79,20 @@ export async function startBackgroundRun(
       },
     });
   }
+  const { starter } = start;
+  const { permission } = start.operation;
   const run = await start.record.start({
     kind: start.operation.id,
     input: start.input,
     runsIn: "jobs",
-    startedBy: start.startedBy,
+    ...(starter === null
+      ? {}
+      : {
+          startedBy: starter.startedBy,
+          startedWith: starter.credential,
+          // The one right the operation was let through on, which the run goes on needing.
+          needs: permission.kind === "permission" ? [permission.name] : [],
+        }),
     planDigest: start.planDigest,
   });
   return jobOf(run, start.operation, start.door);

@@ -34,6 +34,7 @@ export const nextlyDataRunsSqlite = sqliteTable(
     step: integer("step").notNull().default(0),
     planDigest: text("plan_digest"),
     startedBy: text("started_by"),
+    startedWith: text("started_with", { mode: "json" }),
     onBehalfOf: text("on_behalf_of"),
     siteRole: text("site_role"),
     backupId: text("backup_id"),

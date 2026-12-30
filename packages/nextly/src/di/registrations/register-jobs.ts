@@ -19,6 +19,7 @@
  * @module di/registrations/register-jobs
  */
 
+import { cliCredentialStore } from "../../auth/cli-credentials/store";
 import { nextly } from "../../direct-api/nextly";
 import { APPROVAL_WAITING_NOTICE } from "../../domains/agent-access/approvals/approval-notice";
 import { approvalRunKind } from "../../domains/agent-access/approvals/approval-run-kind";
@@ -258,11 +259,14 @@ export function registerJobServices(ctx: RegistrationContext): void {
     "dataRunKinds",
     () => dataRunKinds
   );
-  // The key a run was started on is looked up by the key service of this
-  // registration, on the database the run is kept in.
+  // What a run was started with is looked up by this registration's own
+  // services, on the database the run is kept in.
   const runAs = () =>
     runAsResolver(
-      liveRunAsReads(adapter, container.get<ApiKeyService>("apiKeyService"))
+      liveRunAsReads(adapter, {
+        keys: container.get<ApiKeyService>("apiKeyService"),
+        credentials: cliCredentialStore(adapter),
+      })
     );
   container.registerSingleton<DataRuns>(
     "dataRuns",

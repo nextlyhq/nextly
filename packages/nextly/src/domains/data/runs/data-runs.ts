@@ -36,9 +36,9 @@ import {
   liveRunAsReads,
   runAsResolver,
   starterOf,
-  storedInput,
   type RunAsResolver,
 } from "./run-as";
+import type { RunCredential, RunStarter } from "./run-credential";
 import type { RunHeldEffects } from "./run-held-effects";
 import { runnerStopped } from "./run-hold";
 import type { RunJson, RunKindRegistry, RunSteerer } from "./run-kinds";
@@ -93,7 +93,19 @@ export interface StartDataRun {
   input: RunJson;
   /** `jobs` (the default) queues it for the jobs runner; `local` is the CLI. */
   runsIn?: DataRunRunner;
+  /** The person who starts it, by id, with `startedWith`. */
   startedBy?: string | null;
+  /**
+   * The credential that person starts it with, as the door that took it
+   * resolved it: required beside `startedBy`, since every pass holds the run
+   * to it.
+   */
+  startedWith?: RunCredential;
+  /**
+   * The rights the run goes on needing, spelled as stored (a long operation's
+   * own permission): held at every pass, beside those its kind names.
+   */
+  needs?: readonly string[];
   onBehalfOf?: string | null;
   siteRole?: string | null;
   planDigest?: string | null;
@@ -104,10 +116,9 @@ export interface StartDataRun {
    */
   waitForApproval?: boolean;
   /**
-   * Who starts it, as an enforced read takes the caller: required for a kind
-   * that runs as its starter, whose steps act as them. The run records the
-   * person (`startedBy`) and, for a caller on an API key, the key's id, and
-   * nothing else of them. Not with `startedBy`.
+   * Who starts it, as the caller of an authenticated request: the run records
+   * the person and what they came with, an API key's id or their session's
+   * epoch, and nothing else of them. Not with `startedBy`.
    */
   as?: ReadCaller;
 }
@@ -157,11 +168,6 @@ export class DataRuns {
       });
     }
     const starter = await this.starter(kind, request);
-    const actsAs =
-      kind.runAs === undefined || starter === null
-        ? null
-        : { keyId: starter.keyId };
-    const input = storedInput(request.input, actsAs);
     const id = crypto.randomUUID();
     const now = this.now();
     const begin = await kind.start(request.input, { runId: id, now });
@@ -175,13 +181,21 @@ export class DataRuns {
       await this.repo.create(tx, {
         id,
         kind: kind.kind,
-        input,
+        input: request.input,
         position: begin.position,
         stage: begin.stage,
         counts: begin.counts,
         runsIn,
         planDigest: request.planDigest ?? null,
-        startedBy: starter?.startedBy ?? request.startedBy ?? null,
+        startedBy: starter?.startedBy ?? null,
+        startedWith:
+          starter === null
+            ? null
+            : {
+                credential: starter.credential,
+                needs: [...new Set(request.needs ?? [])],
+                actsAs: kind.runAs !== undefined,
+              },
         onBehalfOf: request.onBehalfOf ?? null,
         siteRole: request.siteRole ?? null,
         backupId: request.backupId ?? null,
@@ -194,47 +208,44 @@ export class DataRuns {
   }
 
   /**
-   * Who a run is started as, where the request names a caller: the person
-   * and their key's id. A kind that runs as its starter needs one, and they
-   * must stand now, holding what the kind needs: a precondition, judged
-   * before anything is recorded, as every step after judges them again.
+   * Who a run is started by, and with what, or null where nobody starts it.
+   * For a kind that runs as its starter they must stand now, holding what the
+   * kind needs: a precondition, judged before anything is recorded, as every
+   * step after judges them again.
    */
   private async starter(
     kind: NonNullable<ReturnType<RunKindRegistry["get"]>>,
     request: StartDataRun
-  ): Promise<{ startedBy: string; keyId: string | null } | null> {
-    if (request.as === undefined) {
-      if (kind.runAs !== undefined) {
-        throw NextlyError.invalidInput({
-          message: `A run of "${kind.kind}" runs as the person who starts it, so it is started with them.`,
-        });
-      }
-      return null;
-    }
-    if (request.startedBy !== undefined && request.startedBy !== null) {
+  ): Promise<RunStarter | null> {
+    const starter = startedAs(request);
+    if (kind.runAs === undefined) return starter;
+    if (starter === null) {
       throw NextlyError.invalidInput({
-        message:
-          "A data run is started either as a caller or with startedBy, not both.",
+        message: `A run of "${kind.kind}" runs as the person who starts it, so it is started with them.`,
       });
     }
-    // A kind that runs as nobody keeps who started it, and no key: nothing
-    // acts with it.
-    if (kind.runAs === undefined) {
-      return {
-        startedBy: starterOf({ user: request.as.user }).startedBy,
-        keyId: null,
-      };
-    }
-    const starter = starterOf(request.as);
     // Said rather than dropped: a rule that decides on a claim would judge
     // the run's steps by somebody the sign-in never described.
-    if (kind.runAs.withoutClaims !== true && carriesClaims(request.as)) {
+    if (
+      request.as !== undefined &&
+      kind.runAs.withoutClaims !== true &&
+      carriesClaims(request.as)
+    ) {
       throw NextlyError.invalidInput({
         message: `A run of "${kind.kind}" can't be started by someone whose sign-in carries claims of its own: the run keeps none, so its steps would act without them.`,
         logContext: { reason: "run-starter-carries-claims", kind: kind.kind },
       });
     }
-    const answer = await this.runAs.resolve(starter, kind.runAs);
+    // An AI app acts within what its person allowed it, and nothing here
+    // holds a step's caller to that: its steps would act with all they may do.
+    if (starter.credential.kind === "ai-app-pass") {
+      throw NextlyError.forbidden({
+        logContext: { reason: "run-acts-past-ai-app-pass", kind: kind.kind },
+      });
+    }
+    const answer = await this.runAs.resolve(starter, {
+      permissions: [...(request.needs ?? []), ...kind.runAs.permissions],
+    });
     if (!answer.stands) {
       throw NextlyError.forbidden({
         logContext: {
@@ -399,6 +410,33 @@ export class DataRuns {
     }
     return run;
   }
+}
+
+/**
+ * Who `request` says starts the run, and with what: its caller, or the person
+ * and the credential a door resolved. A person with no credential is refused:
+ * no pass could hold the run to one, so it would never take a step.
+ */
+function startedAs(request: StartDataRun): RunStarter | null {
+  const { as, startedBy, startedWith } = request;
+  const named = startedBy !== undefined && startedBy !== null;
+  if (as !== undefined) {
+    if (named) {
+      throw NextlyError.invalidInput({
+        message:
+          "A data run is started either as a caller or with startedBy, not both.",
+      });
+    }
+    return starterOf(as);
+  }
+  if (!named) return null;
+  if (startedWith === undefined) {
+    throw NextlyError.invalidInput({
+      message:
+        "A data run a person starts says what they started it with (startedWith): every pass holds the run to it.",
+    });
+  }
+  return { startedBy, credential: startedWith };
 }
 
 /**

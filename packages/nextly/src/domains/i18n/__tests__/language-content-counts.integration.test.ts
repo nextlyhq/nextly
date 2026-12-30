@@ -13,12 +13,12 @@ vi.mock("../../../auth/session", async importActual => {
   const actual = await importActual<typeof import("../../../auth/session")>();
   return {
     ...actual,
-    getSession: vi.fn(
+    readSession: vi.fn(
       async (
-        ...args: Parameters<typeof actual.getSession>
-      ): ReturnType<typeof actual.getSession> =>
+        ...args: Parameters<typeof actual.readSession>
+      ): ReturnType<typeof actual.readSession> =>
         signedIn.id === null
-          ? actual.getSession(...args)
+          ? actual.readSession(...args)
           : {
               authenticated: true,
               user: {
@@ -28,6 +28,7 @@ vi.mock("../../../auth/session", async importActual => {
                 image: null,
                 roleIds: [],
               },
+              sessionEpoch: 0,
             }
     ),
   };

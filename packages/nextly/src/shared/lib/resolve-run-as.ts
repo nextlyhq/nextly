@@ -46,6 +46,12 @@ export interface RunAsUser {
   isActive: boolean;
   name?: string;
   email?: string;
+  /**
+   * The account's session epoch, where the lookup could read it: what a run
+   * started on an admin session is held to. Never part of the context a job
+   * runs with.
+   */
+  sessionEpoch?: number;
 }
 
 /**

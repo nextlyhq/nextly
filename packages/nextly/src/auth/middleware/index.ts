@@ -23,8 +23,6 @@ import { NextlyError } from "../../errors/nextly-error";
 import { presentedApiKey } from "../../middleware/rest-callers";
 import { currentRestLimitGate } from "../../middleware/rest-limit-gate";
 import { getNextlyLogger } from "../../observability/logger";
-// getSession from ../session is a backward-compat wrapper that delegates
-// to the new jose-based session/get-session.ts module internally.
 import { answerForRefusal, type GateVerdict } from "../access/gate-adapters";
 import {
   refusalMessageFor,
@@ -56,7 +54,7 @@ import {
 } from "../authenticated-scope";
 import { requestAuthenticatedAs } from "../caller-scope";
 import { readAccessTokenCookie } from "../cookies/access-token-cookie";
-import { getSession } from "../session";
+import { readSession } from "../session";
 import { startServicesForAuthentication } from "../session/session-standing";
 
 import { apiKeyRateLimitRefusal } from "./api-key-budget";
@@ -201,6 +199,13 @@ export interface AuthContext {
   grants?: readonly GrantedPermission[];
   roles: string[];
   authMethod: "session" | "api-key";
+  /**
+   * The session epoch the session's token was signed at, present only for
+   * `session` requests and only from authentication: what work founded on the
+   * session, and going on after the request, is held to. A number that says
+   * nothing of the session's token.
+   */
+  sessionEpoch?: number;
   /**
    * Whether the API key carries super-admin authority: a full-access key whose
    * maker is an active super-admin for this request. Set only by
@@ -421,7 +426,7 @@ export async function requireApiKeyAuth(req: Request): Promise<
 /**
  * The claims a token carried beyond the identity fields the framework defines.
  *
- * `getSession` already spreads them onto the session user, so this only has to
+ * `readSession` already spreads them onto the session user, so this only has to
  * separate them from the canonical keys, which travel in their own fields and
  * must not be able to be restated (and so overridden) from a claim.
  */
@@ -459,10 +464,9 @@ export function carriesNoCredential(req: Request): boolean {
 export async function requireAuthentication(
   req: Request
 ): Promise<AuthContext | ErrorResponse> {
-  // getSession returns GetSessionResult; extract user or null for backward compat
-  const sessionResult = await getSession(req, env.NEXTLY_SECRET || "");
+  const sessionResult = await readSession(req, env.NEXTLY_SECRET || "");
   if (sessionResult.authenticated) {
-    const { user } = sessionResult;
+    const { user, sessionEpoch } = sessionResult;
     requestAuthenticatedAs(req, null);
     return {
       userId: user.id,
@@ -471,6 +475,7 @@ export async function requireAuthentication(
       permissions: [],
       roles: user.roleIds,
       authMethod: "session",
+      sessionEpoch,
       claims: sessionClaims(user),
     };
   }

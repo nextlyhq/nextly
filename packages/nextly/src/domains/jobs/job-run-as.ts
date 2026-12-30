@@ -87,6 +87,11 @@ export function databaseRunAs(
       const user: RunAsUser = { id: row.id, isActive: Boolean(row.isActive) };
       if (typeof row.name === "string") user.name = row.name;
       if (typeof row.email === "string") user.email = row.email;
+      // Stored as nothing until the account's sessions are first ended, which
+      // is epoch zero (`readSessionStanding`). Anything else that is no whole
+      // number is left out, as a value that could not be read.
+      const epoch = row.sessionEpoch === null ? 0 : Number(row.sessionEpoch);
+      if (Number.isSafeInteger(epoch)) user.sessionEpoch = epoch;
       return user;
     },
     listRoleSlugs,

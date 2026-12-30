@@ -682,6 +682,107 @@ function familyOf(
 }
 
 /**
+ * A pass stands only while its sign-in does, whatever its own row says: a
+ * revocation of the family that raced the pass's making still ends it.
+ */
+async function familyRefusal(
+  store: CredentialStandingStore,
+  row: CliCredentialRow
+): Promise<CliCredentialRefusal | null> {
+  if (row.familyId === row.id) return null;
+  const [root] = await store.find([row.familyId]);
+  return !root || root.revokedAt !== null ? "revoked" : null;
+}
+
+/**
+ * Whether the person a credential belongs to may still use it: active, and
+ * at the session epoch the credential was made at. Read from the user row
+ * on every call, as the admin's sessions are judged.
+ */
+async function accountRefusal(
+  store: CredentialStandingStore,
+  row: CliCredentialRow
+): Promise<CliCredentialRefusal | null> {
+  const standing = await store.standingOf(row.userId);
+  return standing?.isActive === true &&
+    standing.sessionEpoch === row.sessionEpoch
+    ? null
+    : "account";
+}
+
+/**
+ * Whether an AI-app pass's person still holds every role they held when
+ * they consented, read from their assignments in force on every call: a
+ * role removed, or one whose assignment has lapsed, ends the connection,
+ * so a later reassignment brings none of it back.
+ */
+async function roleRefusal(
+  store: CredentialStandingStore,
+  row: CliCredentialRow
+): Promise<CliCredentialRefusal | null> {
+  if (row.purpose !== "ai-app-pass") return null;
+  const held = new Set(await store.rolesInForce(row.userId));
+  if ((row.allowedByRoles ?? []).every(role => held.has(role))) return null;
+  await store.revoke(familyOf(row), Date.now(), "role-lost");
+  return "account";
+}
+
+/** What judging a stored credential's standing reads, and ends it by. */
+export type CredentialStandingStore = Pick<
+  CliCredentialStore,
+  "find" | "standingOf" | "rolesInForce" | "revoke"
+>;
+
+/**
+ * Why a credential whose own row holds is refused for what it rests on: the
+ * sign-in it came from, its person's account, or a role they held at
+ * consent. The one rule for a token presented at a door and for a credential
+ * asked about by its id ({@link credentialRefusal}).
+ */
+async function restsOnRefusal(
+  store: CredentialStandingStore,
+  row: CliCredentialRow
+): Promise<CliCredentialRefusal | null> {
+  return (
+    (await familyRefusal(store, row)) ??
+    (await accountRefusal(store, row)) ??
+    (await roleRefusal(store, row))
+  );
+}
+
+/**
+ * Why the credential `asked` names no longer stands, or null while it does:
+ * for work that goes on after the call that presented its token, and holds
+ * only its id. Judged as a door judges the token (revoked, ended, its
+ * sign-in, its person, their roles), and past its idle end too, which a door
+ * meets as a token that could not be renewed. A read that fails throws: it is
+ * no answer either way.
+ */
+export async function credentialRefusal(
+  store: CredentialStandingStore,
+  asked: { id: string; purpose: CliCredentialPurpose; userId: string },
+  now: number
+): Promise<CliCredentialRefusal | null> {
+  const [row] = await store.find([asked.id]);
+  if (
+    row === undefined ||
+    row.purpose !== asked.purpose ||
+    row.userId !== asked.userId
+  ) {
+    return "invalid";
+  }
+  return (
+    signInRefusal(row, now) ??
+    // A pass that says nothing of what its person allowed, or of the plugin
+    // that issued it, is refused at every door.
+    (row.purpose === "ai-app-pass"
+      ? issuerRefusal(row, row.issuedBy ?? "")
+      : null) ??
+    (await restsOnRefusal(store, row))
+  );
+}
+
+/**
  * What a credential that is no AI-app pass stores in the columns only a pass
  * uses: nothing.
  */
@@ -851,49 +952,6 @@ export function createCliCredentialService(
   }
 
   /**
-   * A pass stands only while its sign-in does, whatever its own row says: a
-   * revocation of the family that raced the pass's making still ends it.
-   */
-  async function familyRefusal(
-    row: CliCredentialRow
-  ): Promise<CliCredentialRefusal | null> {
-    if (row.familyId === row.id) return null;
-    const root = await findOne(row.familyId);
-    return !root || root.revokedAt !== null ? "revoked" : null;
-  }
-
-  /**
-   * Whether the person a credential belongs to may still use it: active, and
-   * at the session epoch the credential was made at. Read from the user row
-   * on every call, as the admin's sessions are judged.
-   */
-  async function accountRefusal(
-    row: CliCredentialRow
-  ): Promise<CliCredentialRefusal | null> {
-    const standing = await store.standingOf(row.userId);
-    return standing?.isActive === true &&
-      standing.sessionEpoch === row.sessionEpoch
-      ? null
-      : "account";
-  }
-
-  /**
-   * Whether an AI-app pass's person still holds every role they held when
-   * they consented, read from their assignments in force on every call: a
-   * role removed, or one whose assignment has lapsed, ends the connection,
-   * so a later reassignment brings none of it back.
-   */
-  async function roleRefusal(
-    row: CliCredentialRow
-  ): Promise<CliCredentialRefusal | null> {
-    if (row.purpose !== "ai-app-pass") return null;
-    const held = new Set(await store.rolesInForce(row.userId));
-    if ((row.allowedByRoles ?? []).every(role => held.has(role))) return null;
-    await store.revoke(familyOf(row), Date.now(), "role-lost");
-    return "account";
-  }
-
-  /**
    * A refresh token that is not the sign-in's current one. One this site
    * issued at an earlier generation was replaced, and its return means two
    * holders: end the sign-in and everything issued from it. Anything else is
@@ -983,9 +1041,7 @@ export function createCliCredentialService(
     const refusal =
       rowRefusal(row, claims, door, Date.now()) ??
       doorRefusal(row, claims, asked) ??
-      (await familyRefusal(row)) ??
-      (await accountRefusal(row)) ??
-      (await roleRefusal(row));
+      (await restsOnRefusal(store, row));
     return refusal
       ? refused(refusal)
       : {
@@ -1121,14 +1177,14 @@ export function createCliCredentialService(
     const now = Date.now();
     const standing = signInRefusal(row, now);
     if (standing) return over(standing, false);
-    if (await accountRefusal(row)) {
+    if (await accountRefusal(store, row)) {
       // The person's sessions were ended since the consent: the connection
       // ends too, so a reactivation brings none of it back.
       const ended = await store.revoke(familyOf(row), now, "account-ended");
       return over("account", ended > 0);
     }
     // Which ends the connection itself, where a role is lost.
-    const roles = await roleRefusal(row);
+    const roles = await roleRefusal(store, row);
     if (roles) return over(roles, true);
     // Last of all, so only a good code or token learns of it, and before the
     // write that spends it: the same one works once the hold is gone.
@@ -1207,7 +1263,7 @@ export function createCliCredentialService(
       const now = Date.now();
       const standing = signInRefusal(row, now);
       if (standing) return refused(standing);
-      if (await accountRefusal(row)) {
+      if (await accountRefusal(store, row)) {
         // The person's sessions were ended since this sign-in was made: it
         // and everything from it end too, so a reactivation brings none back.
         await store.revoke({ familyId: row.familyId }, now, "account-ended");
@@ -1230,7 +1286,7 @@ export function createCliCredentialService(
       const now = Date.now();
       const standing = signInRefusal(signIn, now);
       if (standing) return refused(standing);
-      if (await accountRefusal(signIn)) return refused("account");
+      if (await accountRefusal(store, signIn)) return refused("account");
       const id = newCredentialId();
       const row: CliCredentialRow = {
         id,

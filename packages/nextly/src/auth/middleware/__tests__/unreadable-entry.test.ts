@@ -37,7 +37,7 @@ vi.mock("../../../di/container", () => ({
 }));
 
 vi.mock("../../session", () => ({
-  getSession: async () => ({ authenticated: false }),
+  readSession: async () => ({ authenticated: false }),
 }));
 
 vi.mock("../../../lib/env", () => ({ env: { NEXTLY_SECRET: "test-secret" } }));
