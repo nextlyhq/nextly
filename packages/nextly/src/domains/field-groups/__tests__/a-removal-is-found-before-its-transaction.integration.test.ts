@@ -25,6 +25,7 @@ process.env.NEXTLY_SECRET =
   process.env.NEXTLY_SECRET ??
   "test-secret-must-be-at-least-32-characters-long!!";
 
+import { randomUUID } from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -1342,6 +1343,100 @@ describe.each(getConfiguredTestDialects())(
         "kept",
       ]);
     });
+  }
+);
+
+/**
+ * Two field groups placed side by side in one instance, each stored in a
+ * table of its own under the same instance id, which each table allows on
+ * its own. Clearing the instance takes both, and each is judged by its own
+ * stored row: the first's kept guard refuses the clear, whichever table is
+ * read last.
+ */
+describe.each(getConfiguredTestDialects())(
+  "two removed instances sharing an id in different tables (%s)",
+  (dialect: TestDialect) => {
+    let t: TestNextly | undefined;
+
+    afterEach(async () => {
+      await t?.destroy();
+      t = undefined;
+    });
+
+    it.each([
+      ["first", "second"],
+      ["second", "first"],
+    ])(
+      "judges each by its own row, the %s holding the kept guard",
+      async (keeps: string, empty: string) => {
+        t = await createTestNextly({
+          ...(dialect === "sqlite" ? {} : { dialect }),
+          plugins: [guardPlugin],
+          localization: { locales: ["en", "de"], defaultLocale: "en" },
+          fieldGroups: [
+            defineFieldGroup({ slug: "pairleft", fields: [guard()] }),
+            defineFieldGroup({ slug: "pairright", fields: [guard()] }),
+            defineFieldGroup({
+              slug: "pairnote",
+              fields: [
+                text({ name: "label" }),
+                fieldGroup({ name: "first", component: "pairleft" }),
+                fieldGroup({ name: "second", component: "pairright" }),
+              ],
+            }),
+          ],
+          collections: [
+            defineCollection({
+              slug: "pairpages",
+              fields: [
+                text({ name: "title" }),
+                fieldGroup({ name: "parent", component: "pairnote" }),
+              ],
+            }),
+          ],
+        } as never);
+        const trusted = new Nextly({ overrideAccess: true });
+        const { item } = await trusted.create({
+          collection: "pairpages",
+          data: {
+            title: "Home",
+            parent: {
+              label: "p",
+              [keeps]: { guard: "kept" },
+              [empty]: { guard: "" },
+            },
+          },
+        } as never);
+        const id = String((item as Doc).id);
+        const ids = async (table: string) =>
+          (await t!.adapter.select<Doc>(table, {})).map(row => String(row.id));
+        // Both under one id, each in its own table: a write given a UUID keeps
+        // it where its own table holds no row of it (`usableGivenInstanceId`).
+        const shared = randomUUID();
+        for (const table of ["fg_pairleft", "fg_pairright"]) {
+          const [was] = await ids(table);
+          await t.adapter.update(
+            table,
+            { id: shared },
+            { and: [{ column: "id", op: "=", value: was }] }
+          );
+        }
+        expect(await ids("fg_pairleft")).toEqual([shared]);
+        expect(await ids("fg_pairright")).toEqual([shared]);
+
+        const said = await outcome(
+          trusted.update({
+            collection: "pairpages",
+            id,
+            data: { parent: null, _overwrite: true },
+          } as never)
+        );
+
+        expect(said).toContain("A kept guard may not be dropped");
+        expect(await ids("fg_pairleft")).toEqual([shared]);
+        expect(await ids("fg_pairright")).toEqual([shared]);
+      }
+    );
   }
 );
 

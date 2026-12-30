@@ -509,8 +509,10 @@ interface WriteScope {
     Promise<ComponentFieldResolver | undefined>
   >;
   /**
-   * The stored rows this write has read, by id: an update of one is judged
-   * against what its container columns hold, since each is written whole.
+   * The stored rows this write has read, by table and id (`storedKey`): an
+   * update of one is judged against what its container columns hold, since
+   * each is written whole. By table too, since two field groups' tables may
+   * each hold a row under the same id.
    */
   stored: Map<string, ComponentRow>;
   /** The language the write is made in, for a translated container's row. */
@@ -980,11 +982,19 @@ function keptLevel(kept: KeptInstance): DiscoveryParent {
   };
 }
 
-/** `rows`, each noted on the current write's scope by its id. */
-function rememberStored(rows: ComponentRow[]): ComponentRow[] {
+/** `rows` of `tableName`, each noted on the current write's scope by its table and id. */
+function rememberStored(
+  rows: ComponentRow[],
+  tableName: string
+): ComponentRow[] {
   const stored = writeScope.getStore()?.stored;
-  for (const row of rows) stored?.set(row.id, row);
+  for (const row of rows) stored?.set(storedKey(tableName, row.id), row);
   return rows;
+}
+
+/** Where `WriteScope.stored` keeps a row: its table and its id. */
+function storedKey(tableName: string, id: string): string {
+  return JSON.stringify([tableName, id]);
 }
 
 /**
@@ -2224,7 +2234,7 @@ export class FieldGroupMutationService extends BaseService {
     try {
       return {
         rows: filedByPlace(
-          rememberStored(await rowsHeldAll(this.adapter, read))
+          rememberStored(await rowsHeldAll(this.adapter, read), read.tableName)
         ),
       };
     } catch (error) {
@@ -4085,7 +4095,8 @@ export class FieldGroupMutationService extends BaseService {
         await this.adapter.select<ComponentRow>(tableName, {
           where: this.whereAnd(instanceKey(parentId, parentTable, fieldName)),
           orderBy: INSTANCE_ORDER,
-        })
+        }),
+        tableName
       );
     } catch (error) {
       // As on a transaction: a moved table still holds its instances.
@@ -4120,7 +4131,8 @@ export class FieldGroupMutationService extends BaseService {
         await read.select<ComponentRow>(tableName, {
           where: this.whereAnd(instanceKey(parentId, parentTable, fieldName)),
           orderBy: INSTANCE_ORDER,
-        })
+        }),
+        tableName
       );
     } catch (error) {
       // A table this running instance has not registered is refused, not
@@ -4843,11 +4855,9 @@ export class FieldGroupMutationService extends BaseService {
     componentFields: readonly FieldConfig[],
     read: StoredRead = {}
   ): Promise<Record<string, unknown>> {
+    const storedRow = await this.storedRowsOf(slug);
     const instance = {
-      ...storedFieldValues(
-        writeScope.getStore()?.stored.get(instanceId),
-        componentFields
-      ),
+      ...storedFieldValues(storedRow(instanceId), componentFields),
       id: instanceId,
     };
     const translated = await this.translatedRow(
@@ -4865,6 +4875,23 @@ export class FieldGroupMutationService extends BaseService {
       });
     }
     return instance;
+  }
+
+  /**
+   * The rows of `slug`'s own table this write has read, by id: each found by
+   * its table as well, never another field group's row stored under the same
+   * id (`storedKey`).
+   */
+  private async storedRowsOf(
+    slug: string
+  ): Promise<(id: string) => ComponentRow | undefined> {
+    const scope = writeScope.getStore();
+    if (scope === undefined) return () => undefined;
+    const { tableName } = await this.registryService.getComponent(
+      slug,
+      scope.executor
+    );
+    return id => scope.stored.get(storedKey(tableName, id));
   }
 
   /**
@@ -5315,9 +5342,9 @@ export class FieldGroupMutationService extends BaseService {
     ids: readonly string[],
     componentFields: readonly FieldConfig[]
   ): Promise<Map<string, StoredLanguage[]>> {
-    const stored = writeScope.getStore()?.stored;
+    const storedRow = await this.storedRowsOf(slug);
     const own = (id: string) => ({
-      ...storedFieldValues(stored?.get(id), componentFields),
+      ...storedFieldValues(storedRow(id), componentFields),
       id,
     });
     const companion = await this.readyCompanion(slug);
@@ -5581,7 +5608,8 @@ export class FieldGroupMutationService extends BaseService {
             instanceKey(parent.parentId, parent.parentTable, fieldName)
           ),
           orderBy: INSTANCE_ORDER,
-        })
+        }),
+        tableName
       );
     } catch (error) {
       await raiseIfMoved({
@@ -6185,7 +6213,10 @@ async function rowsBeneathAll(
     };
     try {
       found.push(
-        ...rememberStored(await store.select<ComponentRow>(table, { where }))
+        ...rememberStored(
+          await store.select<ComponentRow>(table, { where }),
+          table
+        )
       );
     } catch (error) {
       if (isUnregisteredTable(error)) return [];
