@@ -1,18 +1,25 @@
 /**
  * Asks the fields themselves of the values in some input, required ones among them, as the save
- * asks them of the entry and of each item of a field group.
+ * asks them of the entry and of each item of a field group. The type a plugin brings is told which
+ * entry is written and by whom, as the save tells it, so what only some may change, or what is wrong
+ * for the rows around it, is said here too.
  *
  * @module domains/schema/describe/input-values
  */
 import type { FieldConfig } from "../../../collections/fields/types";
 import { getService } from "../../../di/service-access";
 import {
+  type JudgedEntryWrite,
   NOT_AN_ENTRY_WRITE,
+  type NotAnEntryWrite,
   refusedOnlyForRequired,
   untouchedOptionalInstance,
   validateEntryData,
   type ValidatableField,
 } from "../../../shared/lib/entry-validation";
+import { fieldWriteCaller } from "../../../shared/lib/field-write-caller";
+import { entryWriteContext } from "../../collections/services/stored-field-read";
+import { appLocalization } from "../../i18n/configured-locales";
 import { containedComponentResolver } from "../../versions/tag-component-types";
 
 import {
@@ -70,22 +77,69 @@ export async function askTheFields(
   }
 }
 
+/**
+ * The write the values of `entity` are judged as: the change of the entry by whoever makes it, as
+ * the save tells a field's type, which reads what is stored and writes nothing. An item of a field
+ * group is judged by the save as it writes it, so its types are told of no write here.
+ */
+function writeOf(
+  entity: Entity,
+  judging: Judging
+): JudgedEntryWrite | NotAnEntryWrite {
+  if (entity.kind === "fieldGroup") return NOT_AN_ENTRY_WRITE;
+  const {
+    entry,
+    locale,
+    grants,
+    asked: { caller },
+  } = judging;
+  return {
+    ...entryWriteContext({
+      kind: entity.kind,
+      slug: entity.slug,
+      // A Single has no ID a write names it by.
+      ...(entity.kind === "single" || entry?.id === undefined
+        ? {}
+        : { id: entry.id }),
+      ...(locale === undefined ? {} : { locale }),
+      connection: {
+        db: getService("adapter"),
+        executor: undefined,
+        defaultLocale: appLocalization()?.defaultLocale ?? null,
+      },
+    }),
+    caller: fieldWriteCaller({
+      grants,
+      ...(caller === undefined
+        ? {}
+        : {
+            user: { ...caller.user },
+            ...(caller.authenticatedScope === undefined
+              ? {}
+              : { authenticatedScope: caller.authenticatedScope }),
+          }),
+    }),
+  };
+}
+
 /** What the save's own validation says of `values`, those of one entity. */
 function issuesOf(
   { entity, isNew }: JudgedEntity,
   values: Item,
   componentFields: Awaited<ReturnType<typeof containedComponentResolver>>,
-  { top, keepsDraft, requiresTexts }: Judging
+  judging: Judging
 ): Promise<Issue[]> {
+  const { top, keepsDraft, requiresTexts, asked } = judging;
   // An item with a table of its own is a row there, which waits for no publishing.
   const isRow = entity.kind === "fieldGroup";
   // A field's own `validate` is run by the save alone, once.
   return validateEntryData(values, entity.fields as ValidatableField[], {
     mode: isNew ? "create" : "update",
+    req: asked.caller === undefined ? {} : { user: { ...asked.caller.user } },
     draft: !isRow && keepsDraft,
     localizedFieldNames: new Set(isRow ? [] : top.translates.texts),
     enforceLocalizedRequired: requiresTexts,
-    write: NOT_AN_ENTRY_WRITE,
+    write: writeOf(entity, judging),
     componentFields,
     fieldGroupRow: isRow,
     dialect: getService("adapter").dialect,

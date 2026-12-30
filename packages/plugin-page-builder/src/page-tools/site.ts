@@ -17,13 +17,19 @@ import {
   type BlockDocument,
   type DocumentLimits,
 } from "@nextlyhq/blocks-engine";
-import { NextlyError, type OperationDefinition } from "@nextlyhq/plugin-sdk";
+import {
+  getCachedNextly,
+  NextlyError,
+  type OperationDefinition,
+} from "@nextlyhq/plugin-sdk";
 
 import { LAYOUTS_SLUG } from "../collections/layouts";
 import { PAGES_CONTENT_FIELD, PAGES_SLUG } from "../collections/pages";
 import { PATTERNS_SLUG } from "../collections/patterns";
 import { blocksDocumentOf } from "../composition-route-kit";
 import type { Definition } from "../plugin-definition/state";
+import type { SiteStyleData } from "../site-style";
+import { loadSiteStyle } from "../site-style-load";
 
 /** What an operation's own code is given when it runs. */
 export type RunContext = Parameters<OperationDefinition["run"]>[0];
@@ -148,6 +154,17 @@ export function documentIn(row: unknown, def: Definition): BlockDocument {
 /** How large a page of this site may be: the bounds its pages are saved and drawn under. */
 export const limitsOf = (def: Definition): DocumentLimits =>
   def.opts.limits ?? DEFAULT_LIMITS;
+
+/** The design as every visitor's page is drawn with it, whoever asks. */
+export async function designOf(def: Definition): Promise<SiteStyleData> {
+  return loadSiteStyle({
+    nextly: await getCachedNextly(),
+    ...(def.opts.siteStyle === undefined
+      ? {}
+      : { defaults: def.opts.siteStyle }),
+    blocks: def.blocks,
+  });
+}
 
 /** Where the admin opens a page, after a sign-in. */
 export const adminPathOf = (def: Definition, id: string): string =>

@@ -57,6 +57,13 @@ export const isCutOf = (given: unknown, stored: unknown): boolean =>
   stored.length > START_SHOWN &&
   given === startOf(stored);
 
+/** Whether `given` is all that is shown of props too many to show, and not somebody's own. */
+export const isCutWhole = (given: unknown, stored: unknown): boolean =>
+  typeof given === "object" &&
+  given !== null &&
+  Object.keys(given).length === 0 &&
+  JSON.stringify(stored).length > ROOM_FOR_BLOCKS / 2;
+
 /** The blocks from `id` on, among those beside it; none where the page has no such block. */
 export function siblingsFrom(
   page: Siblings,

@@ -78,8 +78,9 @@ export interface FieldsNamespace {
    * A field is judged against what `describe` tells the caller of, so one kept from them is
    * answered as one that isn't there. What a change of a rich text doesn't touch stays as it is
    * stored, and `texts` in the answer names the looks a text lost. Somebody who may read the entry and not save it is answered
-   * `not-allowed`. The save has the last word: hooks, a field's own `validate`, a value that is
-   * taken already, the revision, a workflow's steps, and whether a value every language shares can
+   * `not-allowed`. The type a plugin brings to a field judges its value here as the save has it do,
+   * told who makes the change and of which entry. The save has the last word: hooks, a field's own
+   * `validate`, a value that is taken already, the revision, a workflow's steps, and whether a value every language shares can
    * wait while another language is published, are asked there alone.
    *
    * @experimental

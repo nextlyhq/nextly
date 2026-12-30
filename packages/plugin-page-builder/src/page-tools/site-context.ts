@@ -13,8 +13,7 @@ import { getCachedNextly } from "@nextlyhq/plugin-sdk";
 
 import { readLayoutSettings } from "../default-layout/store";
 import type { Definition } from "../plugin-definition/state";
-import { siteBreakpoints } from "../site-style";
-import { loadSiteStyle } from "../site-style-load";
+import { siteBreakpoints, type SiteStyleData } from "../site-style";
 
 import type {
   BreakpointItem,
@@ -30,6 +29,7 @@ import type {
 } from "./reading-shapes";
 import {
   contentOf,
+  designOf,
   isNotTheirs,
   slugsOf,
   textIn,
@@ -62,19 +62,7 @@ function some<T extends { readonly id: string }>(
   };
 }
 
-/** The design as every visitor's page is drawn with it. */
-const designOf = async (def: Definition) =>
-  loadSiteStyle({
-    nextly: await getCachedNextly(),
-    ...(def.opts.siteStyle === undefined
-      ? {}
-      : { defaults: def.opts.siteStyle }),
-    blocks: def.blocks,
-  });
-
-type Design = Awaited<ReturnType<typeof designOf>>;
-
-const tokensOf = ({ tokens }: Design, asked: Asked): Part<TokenItem> =>
+const tokensOf = ({ tokens }: SiteStyleData, asked: Asked): Part<TokenItem> =>
   some(
     (tokens?.tokens ?? []).map(token => ({
       id: tokenIdentity(token),
@@ -85,7 +73,7 @@ const tokensOf = ({ tokens }: Design, asked: Asked): Part<TokenItem> =>
     asked
   );
 
-const stylesOf = ({ classes }: Design, asked: Asked): Part<StyleItem> =>
+const stylesOf = ({ classes }: SiteStyleData, asked: Asked): Part<StyleItem> =>
   some(
     (classes ?? [])
       // A block type's own look is on every block of it, and no block names it.
@@ -98,7 +86,7 @@ const stylesOf = ({ classes }: Design, asked: Asked): Part<StyleItem> =>
     asked
   );
 
-function breakpointsOf(design: Design, asked: Asked): Part<BreakpointItem> {
+function breakpointsOf(design: SiteStyleData, asked: Asked): Part<BreakpointItem> {
   const { viewport, container } = siteBreakpoints(design);
   const told = (of: "viewport" | "container") =>
     (of === "viewport" ? viewport : container).map(

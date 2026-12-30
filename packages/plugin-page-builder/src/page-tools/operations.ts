@@ -16,6 +16,7 @@ import { defineOperation, type OperationDefinition } from "@nextlyhq/plugin-sdk"
 import { PAGES_SLUG } from "../collections/pages";
 import type { Definition } from "../plugin-definition/state";
 
+import { CHECK_PAGE_INPUT, CHECK_PAGE_OUTPUT } from "./change-shapes";
 import { PAGE_OPERATIONS } from "./names";
 import {
   DESCRIBE_BLOCKS_INPUT,
@@ -56,6 +57,12 @@ const READING = {
   long: false,
   exitCodes: [],
   stability: "experimental",
+} as const;
+
+/** Changing them, asked for a check of a change too: it says what the person could save. */
+const CHANGES_PAGES = {
+  kind: "permission",
+  name: `update-${PAGES_SLUG}`,
 } as const;
 
 const AN_ID = "0193c2b4-7c1e-7a10-9d3f-2b8c4e6a1f20";
@@ -139,5 +146,43 @@ export function pageOperations(def: Definition): OperationDefinition[] {
     },
   });
 
-  return [listBlocks, describeBlocks, getPage, siteContext];
+  const checkPage = defineOperation({
+    ...READING,
+    ...PAGE_OPERATIONS.checkPage,
+    permission: CHANGES_PAGES,
+    summary: "Check a page, or a change of one, without saving it",
+    description:
+      "Says everything that is wrong with a page before it is saved: each problem with the block it is about, its place and what is needed. Takes a whole page, or changes of single blocks by their IDs, for the page id names; a whole page without id is checked by itself. Errors stop a save; warnings don't. Saves nothing. As you: needs the update permission on the pages, and says what you could save. It doesn't say whether somebody has the page open or changed it since: the save does.",
+    input: CHECK_PAGE_INPUT,
+    output: CHECK_PAGE_OUTPUT,
+    content: "read",
+    examples: [
+      {
+        summary: "A new heading at the end of a page",
+        input: {
+          id: AN_ID,
+          changes: [
+            {
+              kind: "insert",
+              block: { type: "core/heading", props: { text: "Desserts" } },
+            },
+          ],
+        },
+      },
+      {
+        summary: "A whole page by itself",
+        input: {
+          page: {
+            nodes: [{ type: "core/heading", props: { text: "Our menu" } }],
+          },
+        },
+      },
+    ],
+    run: async (context, input) => {
+      const { checkPage: check } = await import("./check-page");
+      return check(context, def, input);
+    },
+  });
+
+  return [listBlocks, describeBlocks, getPage, checkPage, siteContext];
 }

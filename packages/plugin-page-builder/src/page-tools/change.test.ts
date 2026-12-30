@@ -1,0 +1,352 @@
+/**
+ * What a coding tool's change makes of a page: what it says is made, and nothing else of the page
+ * goes, changes or is given up without a word.
+ *
+ * What separates it from a plausible broken one: a whole page made from a part of it wipes the rest;
+ * an update that writes the props given alone drops the others; one failed change that ends the
+ * list hides what is wrong with those after it; and custom CSS left out of what is sent is lost.
+ */
+import {
+  createBlockRegistry,
+  type AnyBlockDefinition,
+  type BlockDocument,
+  type BlockNode,
+  DEFAULT_LIMITS,
+} from "@nextlyhq/blocks-engine";
+import { describe, expect, it } from "vitest";
+
+import { changedPage, patternsAsked } from "./change";
+import type { ChangeAsked } from "./change-shapes";
+import { startOf } from "./page-parts";
+
+const definition = (
+  name: string,
+  more: Partial<AnyBlockDefinition> = {}
+): AnyBlockDefinition => ({
+  name,
+  version: 1,
+  description: `The ${name} block`,
+  example: { props: { text: "Words" } },
+  props: { text: { type: "text" } },
+  render: () => null,
+  ...more,
+});
+
+const blocks = createBlockRegistry();
+blocks.register(
+  [
+    definition("acme/text", { version: 3 }),
+    definition("acme/box", { slots: { inside: {} }, props: {} }),
+  ],
+  { source: "acme" }
+);
+
+const text = (
+  id: string,
+  words: string,
+  more: Partial<BlockNode> = {}
+): BlockNode => ({
+  id,
+  type: "acme/text",
+  version: 3,
+  props: { text: words, tone: "calm" },
+  ...more,
+});
+
+const box = (id: string, inside: BlockNode[]): BlockNode => ({
+  id,
+  type: "acme/box",
+  version: 1,
+  props: {},
+  slots: { inside },
+});
+
+const page = (
+  nodes: BlockNode[],
+  settings?: BlockDocument["settings"]
+): BlockDocument => ({
+  formatVersion: 1,
+  kind: "page",
+  nodes,
+  ...(settings === undefined ? {} : { settings }),
+});
+
+const PAGE = page([
+  text("a", "One"),
+  box("b", [text("c", "Two"), text("d", "Three")]),
+]);
+
+const make = (
+  asked: ChangeAsked,
+  before = PAGE,
+  patterns = new Map<string, BlockDocument>()
+) => changedPage(before, asked, { blocks, limits: DEFAULT_LIMITS, patterns });
+
+const codes = ({ problems }: ReturnType<typeof make>) =>
+  problems.map(({ block, code }) => [block, code]);
+
+/** The page's blocks by ID, each with those inside it. */
+const outline = (nodes: readonly BlockNode[]): unknown[] =>
+  nodes.map(({ id, slots }) =>
+    slots === undefined ? id : [id, ...outline(Object.values(slots).flat())]
+  );
+
+describe("changes of single blocks", () => {
+  it("adds a block with an ID and its version, at the end or where it is told", () => {
+    const { document, problems, added } = make({
+      changes: [
+        { kind: "insert", block: { type: "acme/text", props: { text: "New" } } },
+        {
+          kind: "insert",
+          block: { type: "acme/text", id: "first" },
+          at: { index: 0 },
+        },
+        {
+          kind: "insert",
+          block: { type: "acme/text", id: "in" },
+          at: { in: "b" },
+        },
+      ],
+    });
+    expect(problems).toEqual([]);
+    const made = document.nodes.at(-1);
+    expect(made).toMatchObject({ version: 3, props: { text: "New" } });
+    expect(outline(document.nodes)).toEqual([
+      "first",
+      "a",
+      // The one slot of the box, which nobody had to name.
+      ["b", "c", "d", "in"],
+      made?.id,
+    ]);
+    expect(added).toEqual([
+      { id: made?.id, type: "acme/text" },
+      { id: "first", type: "acme/text" },
+      { id: "in", type: "acme/text" },
+    ]);
+  });
+
+  it("changes the props given and leaves the others, and the page as it was where nothing changes", () => {
+    const { document } = make({
+      changes: [
+        {
+          kind: "update",
+          id: "c",
+          props: { text: "Changed" },
+          set: { name: "Lead" },
+        },
+        { kind: "update", id: "d", removeProps: ["tone"] },
+      ],
+    });
+    const [c, d] = document.nodes[1]?.slots?.inside ?? [];
+    expect(c).toEqual(text("c", "Changed", { name: "Lead" }));
+    expect(d?.props).toEqual({ text: "Three" });
+
+    const same = make({
+      changes: [{ kind: "update", id: "a", props: { text: "One" } }],
+    });
+    expect(same).toEqual({ document: PAGE, problems: [], added: [] });
+  });
+
+  it("moves and removes blocks", () => {
+    const { document, problems } = make({
+      changes: [
+        { kind: "move", id: "a", to: { in: "b", slot: "inside", index: 1 } },
+        { kind: "move", id: "c", to: { in: "b" } },
+        { kind: "remove", id: "d" },
+      ],
+    });
+    expect(problems).toEqual([]);
+    expect(outline(document.nodes)).toEqual([["b", "a", "c"]]);
+  });
+
+  it("goes on past a change that can't be made, naming each with its block", () => {
+    const made = make({
+      changes: [
+        { kind: "update", id: "gone", props: { text: "x" } },
+        { kind: "remove", id: "a" },
+        { kind: "insert", block: { type: "acme/text" }, at: { in: "nope" } },
+        { kind: "move", id: "b", to: { in: "c" } },
+        { kind: "insertPattern", pattern: "p1" },
+      ],
+    });
+    expect(made.problems.map(({ block, path }) => [block, path])).toEqual([
+      ["gone", "changes[0]"],
+      ["nope", "changes[2]"],
+      ["b", "changes[3]"],
+      [null, "changes[4]"],
+    ]);
+    expect(outline(made.document.nodes)).toEqual([["b", "c", "d"]]);
+  });
+
+  it("copies a pattern's blocks in under new IDs", () => {
+    const asked: ChangeAsked = {
+      changes: [
+        { kind: "insertPattern", pattern: "p1", at: { index: 0 } },
+        { kind: "insertPattern", pattern: "p1" },
+      ],
+    };
+    expect(patternsAsked(asked)).toEqual(["p1"]);
+    const pattern: BlockDocument = {
+      ...page([text("a", "From the pattern")]),
+      kind: "pattern",
+    };
+    const { document, problems, added } = make(
+      asked,
+      PAGE,
+      new Map([["p1", pattern]])
+    );
+    expect(problems).toEqual([]);
+    expect(document.nodes[0]?.props.text).toBe("From the pattern");
+    expect(document.nodes).toHaveLength(4);
+    expect(new Set(document.nodes.map(({ id }) => id)).size).toBe(4);
+    expect(added).toHaveLength(2);
+  });
+
+  it("changes no custom CSS and no lock, and no locked block", () => {
+    const before = page([
+      text("a", "One", { customCss: "selector { color: red }" }),
+      text("l", "Locked", { locked: true }),
+    ]);
+    const made = make(
+      {
+        changes: [
+          {
+            kind: "insert",
+            block: { type: "acme/text", id: "n", customCss: "selector {}" },
+          },
+          {
+            kind: "insert",
+            block: { type: "acme/text", id: "m", locked: false },
+          },
+          { kind: "update", id: "l", props: { text: "x" } },
+          { kind: "update", id: "a", props: { text: "Two" } },
+        ],
+      },
+      before
+    );
+    expect(codes(made)).toEqual([
+      ["n", "CUSTOM_CSS_IS_A_PERSONS"],
+      ["l", "CHANGE_NOT_MADE"],
+    ]);
+    const [a, l] = made.document.nodes;
+    expect(a).toMatchObject({
+      props: { text: "Two" },
+      customCss: "selector { color: red }",
+    });
+    expect(l).toEqual(before.nodes[1]);
+  });
+});
+
+describe("a whole page", () => {
+  it("takes the place of the page, new blocks with the old", () => {
+    const { document, problems, added } = make({
+      page: {
+        nodes: [
+          { type: "acme/text", props: { text: "Intro" } },
+          text("a", "One, said again"),
+          { ...PAGE.nodes[1] },
+        ] as Record<string, unknown>[],
+      },
+    });
+    expect(problems).toEqual([]);
+    expect(document.nodes).toHaveLength(3);
+    expect(document.nodes[1]?.props.text).toBe("One, said again");
+    expect(added).toEqual([
+      { id: document.nodes[0]?.id, type: "acme/text" },
+    ]);
+  });
+
+  it("is refused where it leaves out a block nobody asked to remove, however deep", () => {
+    const rest = [
+      { ...text("a", "One") },
+      { id: "b", type: "acme/box", slots: { inside: [text("c", "Two")] } },
+    ];
+    expect(codes(make({ page: { nodes: rest } }))).toEqual([
+      ["d", "BLOCK_LEFT_OUT"],
+    ]);
+    expect(
+      make({ page: { nodes: rest }, removeBlocks: ["d"] }).problems
+    ).toEqual([]);
+    // One with others in it is named once, and removed with them.
+    const [first] = rest;
+    expect(codes(make({ page: { nodes: [first ?? {}] } }))).toEqual([
+      ["b", "BLOCK_LEFT_OUT"],
+    ]);
+    expect(
+      make({ page: { nodes: [first ?? {}] }, removeBlocks: ["b"] }).problems
+    ).toEqual([]);
+  });
+
+  it("keeps what isn't shown or can't be changed: custom CSS, page code, locks and settings", () => {
+    const settings = {
+      customCss: ".menu {}",
+      code: { head: "<meta>" },
+      seo: { title: ["Menu"] },
+    };
+    const before = page(
+      [text("a", "One", { customCss: "selector {}", locked: true })],
+      settings
+    );
+    const nodes = [{ ...text("a", "One") }];
+    expect(make({ page: { nodes } }, before)).toEqual({
+      document: before,
+      problems: [],
+      added: [],
+    });
+    const given = make(
+      { page: { nodes, settings: { seo: { title: ["New"] } } } },
+      before
+    );
+    expect(given.document.settings).toEqual({
+      ...settings,
+      seo: { title: ["New"] },
+    });
+    const refused = make(
+      {
+        page: {
+          nodes: [{ ...text("a", "One"), locked: false }],
+          settings: { customCss: "", code: { head: "<script>" } },
+        },
+      },
+      before
+    );
+    expect(codes(refused).toSorted()).toEqual(
+      [
+        ["a", "LOCK_IS_A_PERSONS"],
+        [null, "CUSTOM_CSS_IS_A_PERSONS"],
+        [null, "PAGE_CODE_IS_A_PERSONS"],
+      ].toSorted()
+    );
+    expect(refused.document.settings).toEqual(settings);
+  });
+
+  it("is refused where a text comes back as a read cut it", () => {
+    const long = "word ".repeat(9_000);
+    const before = page([text("a", long)]);
+    const cut = { ...text("a", startOf(long)) };
+    expect(make({ page: { nodes: [cut] } }, before).problems).toMatchObject([
+      { block: "a", code: "CUT_TEXT", path: "blocks[a].props.text" },
+    ]);
+    expect(
+      codes(
+        make(
+          {
+            changes: [
+              { kind: "update", id: "a", props: { text: startOf(long) } },
+            ],
+          },
+          before
+        )
+      )
+    ).toEqual([["a", "CUT_TEXT"]]);
+  });
+
+  it("keeps what is no block for the judgement to name", () => {
+    const { document } = make({
+      page: { nodes: [{ ...text("a", "One") }, {}] },
+      removeBlocks: ["b"],
+    });
+    expect(document.nodes).toHaveLength(2);
+    expect(document.nodes[1]).not.toHaveProperty("type");
+  });
+});

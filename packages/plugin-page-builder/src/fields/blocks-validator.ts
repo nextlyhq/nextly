@@ -616,8 +616,32 @@ function textLimitIssues(
     .map(({ node, text }) => ({
       path,
       code: TEXT_TOO_LONG,
-      message: `${label}: the ${blockWords(node, blocks)} block's ${text.words} must be ${text.max.toLocaleString("en-US")} characters or less.`,
+      message: `${label}: ${overLimitWords(node, text, blocks)}`,
     }));
+}
+
+/** What is wrong with a text over its limit, naming its block and field as an author does. */
+function overLimitWords(
+  node: BlockNode,
+  text: LimitedText,
+  blocks: BlockRegistryReader
+): string {
+  return `the ${blockWords(node, blocks)} block's ${text.words} must be ${text.max.toLocaleString("en-US")} characters or less.`;
+}
+
+/**
+ * The blocks of `doc` with a text over its limit, each by its ID and with the end of the message a
+ * save refuses that text with: for a reader that has to say which block it is, and not only what an
+ * author calls it.
+ */
+export function blocksOverTextLimit(
+  doc: BlockDocument,
+  blocks: BlockRegistryReader
+): { readonly id: string; readonly says: string }[] {
+  return overLimitTexts(doc, blocks).map(({ node, text }) => ({
+    id: node.id,
+    says: overLimitWords(node, text, blocks),
+  }));
 }
 
 /** Each text in `doc` over the limit its block declares, with its block. */

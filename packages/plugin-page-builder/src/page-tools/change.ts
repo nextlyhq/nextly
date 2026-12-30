@@ -1,0 +1,511 @@
+/**
+ * What a page would be, from a whole page or from changes of single blocks: a new block's ID and
+ * version filled in, and everything a coding tool doesn't change kept as the page has it.
+ *
+ * Three things are kept, and refused where one is given another way: custom CSS, a page's own code,
+ * and the lock a person puts on a block. And nothing goes unsaid: a block missing from a whole page
+ * is refused until its removal is asked for, since who sends the page may have read only a part of
+ * it, and so is a text sent back as a read cut it.
+ *
+ * Nothing is read or saved here. What the page would be is judged by `./judge`, and by the save.
+ *
+ * @module page-tools/change
+ */
+import {
+  applyOp,
+  DEFAULT_SLOT,
+  findNode,
+  isPlainRecord,
+  newId,
+  OpError,
+  planInsertPattern,
+  sameStoredValue,
+  walkNodes,
+  type BlockDocument,
+  type BlockNode,
+  type BlockRegistryReader,
+  type BuilderOp,
+  type DocumentLimits,
+  type OpPosition,
+} from "@nextlyhq/blocks-engine";
+
+import type {
+  ChangeAsked,
+  ChangeInput,
+  PageProblem,
+  PlaceInput,
+} from "./change-shapes";
+import { isCutOf, isCutWhole } from "./page-parts";
+
+/** What a change is made with. */
+export interface ChangingWith {
+  readonly blocks: BlockRegistryReader;
+  readonly limits: DocumentLimits;
+  /** The patterns a change inserts, by ID, as the person may read them. */
+  readonly patterns: ReadonlyMap<string, BlockDocument>;
+}
+
+/** A page as a change leaves it. */
+export interface ChangedPage {
+  readonly document: BlockDocument;
+  /** What of the change couldn't be made. */
+  readonly problems: PageProblem[];
+  /** The new blocks, without those inside them. */
+  readonly added: { readonly id: string; readonly type: string }[];
+}
+
+/** One change that can't be made, and why. */
+class NotMade extends Error {
+  constructor(
+    readonly block: string | null,
+    readonly code: string,
+    message: string
+  ) {
+    super(message);
+  }
+}
+
+const noSuchBlock = (id: string): NotMade =>
+  new NotMade(
+    id,
+    "UNKNOWN_BLOCK",
+    `The page has no block "${id}". Read the page again for the blocks it has now.`
+  );
+
+const problemOf = (
+  block: string | null,
+  path: string,
+  code: string,
+  message: string
+): PageProblem => ({ block, path, code, message, severity: "error" });
+
+/** Every block of a page, by its ID. */
+function byId(nodes: BlockNode[]): Map<string, BlockNode> {
+  const found = new Map<string, BlockNode>();
+  walkNodes(nodes, node => {
+    if (typeof node.id === "string") found.set(node.id, node);
+  });
+  return found;
+}
+
+// ============================================================
+// What stays as the page has it
+// ============================================================
+
+/** What a coding tool never changes of a block, by the name it is stored under, with why. */
+const KEPT_OF_A_BLOCK = {
+  customCss: {
+    code: "CUSTOM_CSS_IS_A_PERSONS",
+    message:
+      "Custom CSS isn't changed here: leave customCss out, and what the block has stays. A person changes it in the editor.",
+  },
+  locked: {
+    code: "LOCK_IS_A_PERSONS",
+    message:
+      "A block's lock isn't changed here: leave locked out, and it stays as it is. A person locks and unlocks blocks in the editor.",
+  },
+} as const;
+
+/** The same of what a page states as a whole. */
+const KEPT_OF_THE_PAGE = {
+  customCss: KEPT_OF_A_BLOCK.customCss,
+  code: {
+    code: "PAGE_CODE_IS_A_PERSONS",
+    message:
+      "The page's own code isn't changed here: leave code out, and what the page has stays. A person changes it in the editor.",
+  },
+} as const;
+
+/**
+ * `given` with each of `kept` as `stored` has it, whatever was given for it; `refuse` is told of
+ * each that was given another way.
+ */
+function withKept<T extends Record<string, unknown>>(
+  given: T,
+  stored: Readonly<Record<string, unknown>>,
+  kept: Readonly<Record<string, { code: string; message: string }>>,
+  refuse: (name: string, code: string, message: string) => void
+): T {
+  const made: Record<string, unknown> = { ...given };
+  for (const [name, { code, message }] of Object.entries(kept)) {
+    const said = given[name];
+    // An unlocked block and one with no CSS store neither, however that is said.
+    const meant = said === false || said === "" ? undefined : said;
+    if (said !== undefined && !sameStoredValue(meant, stored[name])) {
+      refuse(name, code, message);
+    }
+    if (stored[name] === undefined) delete made[name];
+    else made[name] = stored[name];
+  }
+  return made as T;
+}
+
+/** Where in `given` a text stands that a read cut from `stored`, or undefined. */
+function cutIn(given: unknown, stored: unknown, at: string): string | undefined {
+  if (isCutOf(given, stored)) return at;
+  if (Array.isArray(given) && Array.isArray(stored)) {
+    for (const [index, each] of given.entries()) {
+      const found = cutIn(each, stored[index], `${at}[${index}]`);
+      if (found !== undefined) return found;
+    }
+    return undefined;
+  }
+  if (!isPlainRecord(given) || !isPlainRecord(stored)) return undefined;
+  for (const [key, each] of Object.entries(given)) {
+    const found = cutIn(each, stored[key], `${at}.${key}`);
+    if (found !== undefined) return found;
+  }
+  return undefined;
+}
+
+const CUT_TEXT =
+  "This is only the start of what stands here, as a read cut it, and saving it would lose the rest. Leave it out of a change of this block, or give the whole of it.";
+
+// ============================================================
+// Blocks as they are given
+// ============================================================
+
+/**
+ * A block as it was given, with those inside it, made whole: its ID and version where they were
+ * left out, and what only a person changes as `stored` has it. What isn't a block is kept as it is,
+ * for the judgement to name.
+ */
+function wholeBlock(
+  given: unknown,
+  stored: ReadonlyMap<string, BlockNode>,
+  { blocks, limits }: ChangingWith,
+  problems: PageProblem[]
+): unknown {
+  const made = (value: unknown, depth: number): unknown => {
+    // Deeper than a page may be, which the judgement says: no deeper walk helps it.
+    if (!isPlainRecord(value) || depth > limits.maxDepth + 1) return value;
+    const id = value.id === undefined ? newId() : value.id;
+    const { type, slots } = value;
+    const known = typeof id === "string" ? stored.get(id) : undefined;
+    const before = known?.type === type ? known : undefined;
+    const block = typeof id === "string" ? id : null;
+    const tell = (name: string, code: string, message: string) =>
+      problems.push(
+        problemOf(block, `blocks[${String(id)}].${name}`, code, message)
+      );
+    const props = value.props ?? {};
+    const cut =
+      before === undefined
+        ? undefined
+        : isCutWhole(props, before.props)
+          ? "props"
+          : cutIn(props, before.props, "props");
+    if (cut !== undefined) tell(cut, "CUT_TEXT", CUT_TEXT);
+    const whole: Record<string, unknown> = {
+      ...withKept(value, { ...before }, KEPT_OF_A_BLOCK, tell),
+      id,
+      version:
+        value.version ??
+        before?.version ??
+        (typeof type === "string" ? blocks.get(type)?.version : undefined) ??
+        1,
+      props,
+    };
+    if (isPlainRecord(slots)) {
+      whole.slots = Object.fromEntries(
+        Object.entries(slots).map(([slot, inside]) => [
+          slot,
+          Array.isArray(inside)
+            ? inside.map(each => made(each, depth + 1))
+            : inside,
+        ])
+      );
+    }
+    return whole;
+  };
+  return made(given, 1);
+}
+
+// ============================================================
+// A whole page
+// ============================================================
+
+/**
+ * The blocks that `after` has no more though nobody asked for their removal, each once and without
+ * those inside it: who sends a whole page may have read a part of it.
+ */
+function goneUnsaid(
+  before: BlockDocument,
+  after: ReadonlyMap<string, BlockNode>,
+  removed: ReadonlySet<string>
+): PageProblem[] {
+  const problems: PageProblem[] = [];
+  const look = (nodes: readonly BlockNode[]): void => {
+    for (const node of nodes) {
+      if (removed.has(node.id)) continue;
+      if (after.has(node.id)) {
+        for (const inside of Object.values(node.slots ?? {})) look(inside);
+        continue;
+      }
+      problems.push(
+        problemOf(
+          node.id,
+          "page.nodes",
+          "BLOCK_LEFT_OUT",
+          `The page has the block "${node.id}" (${node.type}), which isn't in what was given. Put it back, or name it in removeBlocks to remove it with all that is in it.`
+        )
+      );
+    }
+  };
+  look(before.nodes);
+  return problems;
+}
+
+function wholePage(
+  before: BlockDocument,
+  page: NonNullable<ChangeAsked["page"]>,
+  removeBlocks: readonly string[],
+  using: ChangingWith
+): ChangedPage {
+  const problems: PageProblem[] = [];
+  const stored = byId(before.nodes);
+  const nodes = page.nodes.map(node =>
+    wholeBlock(node, stored, using, problems)
+  ) as BlockNode[];
+  const { settings: _settings, ...envelope } = before;
+  const settings =
+    page.settings === undefined
+      ? before.settings
+      : withKept(
+          page.settings,
+          { ...before.settings },
+          KEPT_OF_THE_PAGE,
+          (name, code, message) =>
+            problems.push(problemOf(null, `settings.${name}`, code, message))
+        );
+  const document: BlockDocument = {
+    ...envelope,
+    nodes,
+    ...(settings === undefined || Object.keys(settings).length === 0
+      ? {}
+      : { settings: settings as BlockDocument["settings"] }),
+  };
+  const after = byId(nodes);
+  problems.push(...goneUnsaid(before, after, new Set(removeBlocks)));
+  const added: ChangedPage["added"] = [];
+  const look = (inside: readonly BlockNode[]): void => {
+    for (const node of inside) {
+      if (!isPlainRecord(node)) continue;
+      if (typeof node.id === "string" && !stored.has(node.id)) {
+        added.push({ id: node.id, type: String(node.type) });
+        continue;
+      }
+      for (const each of Object.values(node.slots ?? {})) {
+        if (Array.isArray(each)) look(each);
+      }
+    }
+  };
+  look(nodes);
+  return { document, problems, added };
+}
+
+// ============================================================
+// Changes of single blocks
+// ============================================================
+
+/** The slot a block takes others in where none is named: its only one, or the usual one. */
+function usualSlot(parent: BlockNode, blocks: BlockRegistryReader): string {
+  const slots = Object.keys(blocks.get(parent.type)?.slots ?? {});
+  return slots.length === 1 ? (slots[0] ?? DEFAULT_SLOT) : DEFAULT_SLOT;
+}
+
+/** The place `at` names on `document`: the end of what is there, less `moved`, unless it says where. */
+function placeOf(
+  document: BlockDocument,
+  at: PlaceInput | undefined,
+  blocks: BlockRegistryReader,
+  moved?: string
+): OpPosition {
+  const endOf = (nodes: readonly BlockNode[]) =>
+    nodes.filter(({ id }) => id !== moved).length;
+  if (at?.in === undefined) {
+    if (at?.slot !== undefined) {
+      throw new NotMade(
+        null,
+        "SLOT_OF_NO_BLOCK",
+        "A slot is another block's: say which block with in."
+      );
+    }
+    return { index: at?.index ?? endOf(document.nodes) };
+  }
+  const parent = findNode(document.nodes, at.in);
+  if (parent === undefined) throw noSuchBlock(at.in);
+  const slot = at.slot ?? usualSlot(parent, blocks);
+  return {
+    parentId: at.in,
+    slot,
+    index: at.index ?? endOf(parent.slots?.[slot] ?? []),
+  };
+}
+
+type UpdateChange = Extract<ChangeInput, { kind: "update" }>;
+
+/** The edit an update asks for, or undefined where the block says all of it already. */
+function updateOp(node: BlockNode, change: UpdateChange): BuilderOp | undefined {
+  const { props = {}, removeProps = [], set = {}, unset = [] } = change;
+  const cut = cutIn(props, node.props, "props");
+  if (cut !== undefined) throw new NotMade(node.id, "CUT_TEXT", CUT_TEXT);
+  const next: Record<string, unknown> = { ...node.props, ...props };
+  for (const name of removeProps) delete next[name];
+  const parts = Object.entries(set).filter(
+    ([name, value]) =>
+      value !== undefined &&
+      !sameStoredValue(value, node[name as keyof BlockNode])
+  );
+  const taken = unset.filter(name => node[name] !== undefined);
+  const patch = {
+    ...(sameStoredValue(next, node.props) ? {} : { props: next }),
+    ...Object.fromEntries(parts),
+  };
+  if (Object.keys(patch).length === 0 && taken.length === 0) return undefined;
+  return {
+    kind: "update",
+    id: node.id,
+    patch,
+    ...(taken.length === 0 ? {} : { unset: taken }),
+  };
+}
+
+/** The edits one change is, on the page as the changes before it left it. */
+function opsOf(
+  document: BlockDocument,
+  change: ChangeInput,
+  using: ChangingWith,
+  problems: PageProblem[]
+): readonly BuilderOp[] {
+  const { blocks } = using;
+  switch (change.kind) {
+    case "insert":
+      return [
+        {
+          kind: "insert",
+          // A new block has nothing of a stored one to keep.
+          node: wholeBlock(
+            change.block,
+            new Map(),
+            using,
+            problems
+          ) as BlockNode,
+          at: placeOf(document, change.at, blocks),
+        },
+      ];
+    case "insertPattern": {
+      const pattern = using.patterns.get(change.pattern);
+      if (pattern === undefined) {
+        throw new NotMade(
+          null,
+          "UNKNOWN_PATTERN",
+          `There is no published pattern "${change.pattern}" that you may read.`
+        );
+      }
+      const plan = planInsertPattern(
+        document,
+        { id: change.pattern, document: pattern },
+        placeOf(document, change.at, blocks),
+        blocks.nestingSource()
+      );
+      if (plan.problem !== undefined) {
+        throw new NotMade(
+          change.at?.in ?? null,
+          "PATTERN_NOT_PLACED",
+          `The pattern can't be placed there (${plan.problem}).`
+        );
+      }
+      return plan.pageOps;
+    }
+    case "update": {
+      const node = findNode(document.nodes, change.id);
+      if (node === undefined) throw noSuchBlock(change.id);
+      const op = updateOp(node, change);
+      return op === undefined ? [] : [op];
+    }
+    case "move": {
+      if (findNode(document.nodes, change.id) === undefined) {
+        throw noSuchBlock(change.id);
+      }
+      return [
+        {
+          kind: "move",
+          id: change.id,
+          to: placeOf(document, change.to, blocks, change.id),
+        },
+      ];
+    }
+    case "remove":
+      if (findNode(document.nodes, change.id) === undefined) {
+        throw noSuchBlock(change.id);
+      }
+      return [{ kind: "remove", id: change.id }];
+  }
+}
+
+function changedBlocks(
+  before: BlockDocument,
+  changes: readonly ChangeInput[],
+  using: ChangingWith
+): ChangedPage {
+  const problems: PageProblem[] = [];
+  const inserted: string[] = [];
+  let document = before;
+  for (const [index, change] of changes.entries()) {
+    const path = `changes[${index}]`;
+    try {
+      const ops = opsOf(document, change, using, problems);
+      // All of one change or none of it: the page moves on once each of its edits is made.
+      let next = document;
+      for (const op of ops) {
+        next = applyOp(next, op, using.limits).document;
+      }
+      document = next;
+      for (const op of ops) if (op.kind === "insert") inserted.push(op.node.id);
+    } catch (error) {
+      if (error instanceof NotMade) {
+        problems.push(problemOf(error.block, path, error.code, error.message));
+      } else if (error instanceof OpError) {
+        const block = "id" in change ? change.id : (atOf(change)?.in ?? null);
+        problems.push(
+          problemOf(block, path, "CHANGE_NOT_MADE", error.message)
+        );
+      } else {
+        throw error;
+      }
+    }
+  }
+  const after = byId(document.nodes);
+  return {
+    document,
+    problems,
+    added: inserted.flatMap(id => {
+      const node = after.get(id);
+      return node === undefined ? [] : [{ id, type: node.type }];
+    }),
+  };
+}
+
+const atOf = (change: ChangeInput): PlaceInput | undefined =>
+  "at" in change ? change.at : undefined;
+
+/** The page `before` as `asked` would leave it. */
+export function changedPage(
+  before: BlockDocument,
+  asked: ChangeAsked,
+  using: ChangingWith
+): ChangedPage {
+  return asked.page === undefined
+    ? changedBlocks(before, asked.changes ?? [], using)
+    : wholePage(before, asked.page, asked.removeBlocks ?? [], using);
+}
+
+/** The IDs of the patterns `asked` inserts, each once. */
+export const patternsAsked = ({ changes }: ChangeAsked): string[] => [
+  ...new Set(
+    (changes ?? []).flatMap(change =>
+      change.kind === "insertPattern" ? [change.pattern] : []
+    )
+  ),
+];
