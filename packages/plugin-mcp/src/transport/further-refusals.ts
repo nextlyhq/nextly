@@ -29,7 +29,8 @@ const further = new Map<string, Further>();
 /** Tell what is counted of `caller` in a minute. */
 function tellInAMinute(caller: CountedCaller): void {
   const timer = setTimeout(() => {
-    void tellOf(caller);
+    // Nobody waits for it, so a record that can't be made ends here.
+    tellOf(caller).catch(() => undefined);
   }, MINUTE);
   // It keeps no process alive that is done otherwise.
   timer.unref();
