@@ -1291,9 +1291,11 @@ async function readRecoveryInputs(run: ReconcileRun): Promise<
  * still owed is filled. The locale comes from the record, never from today's configuration.
  *
  * A record marked `seeded` is the copy that RAN and whose clearing a crash cut short. Its values
- * are already in place, so it is only cleared: re-issuing the seed over it would read a later
- * deliberate `null` save as an unfilled copy and copy main's stale value back over it. A record
- * without the mark is the copy still owed, and is seeded. Resolves false where the run stops.
+ * are already in place, so it is only cleared, and the seed is not re-issued: re-issuing it would
+ * read a later deliberate `null` save as an unfilled copy and copy main's stale value back over
+ * it. The run goes on after it, so the columns this run still owes are added (`columnsInStep`
+ * keeps an in-step companion from doing more). A record without the mark is the copy still owed,
+ * and is seeded. Resolves false where the run stops.
  */
 async function recoverPendingSeed(
   run: ReconcileRun,
@@ -1314,7 +1316,7 @@ async function recoverPendingSeed(
   }
   if (pending.seeded === true) {
     await clearSeededRecord(args, pending.columns, liveMain);
-    return false;
+    return true;
   }
   const onMainNow = new Set(liveMain.map(c => c.name));
   // The pending columns the companion has, for a field it holds, standing on main or not.
@@ -1418,11 +1420,15 @@ async function reseedInterrupted(
  * main columns that still stand (`recordI18nSeededFromMain`), and they are cleared off the pending
  * record. Marked before it is cleared, so a crash in between leaves a record the next boot clears
  * without re-copying; recorded copied, so the move that later drops the main columns does not copy
- * them again over what the author writes, or clears, meanwhile.
+ * them again over what the author writes, or clears, meanwhile. `withoutCopy` names columns the
+ * run settled with no copy behind them — a field whose column no main column ever held — cleared
+ * off the record but not recorded copied, since no main column stands for them to keep a later
+ * move from filling.
  */
 async function settleSeedRecords(
   owner: SeedRecordOwner,
-  columns: readonly string[]
+  columns: readonly string[],
+  withoutCopy: readonly string[] = []
 ): Promise<void> {
   if (!owner.transitionStore || !owner.kind) return;
   await markI18nSeedPendingSeeded(
@@ -1436,12 +1442,10 @@ async function settleSeedRecords(
     owner.slug,
     columns
   );
-  await clearI18nSeedPending(
-    owner.transitionStore,
-    owner.kind,
-    owner.slug,
-    columns
-  );
+  await clearI18nSeedPending(owner.transitionStore, owner.kind, owner.slug, [
+    ...columns,
+    ...withoutCopy,
+  ]);
 }
 
 /**
@@ -1539,7 +1543,15 @@ async function seedAddedColumns(
     )) {
       await run.adapter.executeQuery(stmt);
     }
-    await settleSeedRecords(args, seeded);
+    // Every column this run added leaves the pending record, whatever its seed had to do: one
+    // whose field is brand new has no main column to copy from, and a record naming it would
+    // spend the next reconcile clearing itself instead of adding the columns that run owes, and
+    // keep a later join from copying a main column the field gains after being shared.
+    await settleSeedRecords(
+      args,
+      seeded,
+      added.filter(column => !onMain.has(column))
+    );
   } catch (error) {
     // Not left to the reconcile's catch, which takes the columns' presence as success: here the
     // columns are present and the seed they were added for is not done. The pending record

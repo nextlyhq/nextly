@@ -21,9 +21,14 @@ import {
   type TestNextly,
 } from "../../plugins/test-nextly";
 
+import { introspectLiveSnapshot } from "../schema/pipeline/diff/introspect-live";
 import { buildLocalizationDownStatements } from "./migration/generate-down";
 import { resolveTransitionStore } from "./migration/transition-recorder";
-import { recordI18nSeedPending } from "./migration/transition-state";
+import {
+  markI18nSeedPendingSeeded,
+  readI18nSeedPending,
+  recordI18nSeedPending,
+} from "./migration/transition-state";
 import {
   ensureCompanionTable,
   localizedColumnsOnMain,
@@ -437,6 +442,128 @@ describe.each(getConfiguredTestDialects())(
 
       expect(first).toBe(false);
       expect(errors).toHaveLength(1);
+    });
+
+    /** The companion's column names, read from the database. */
+    async function companionColumns(adapter: {
+      getDrizzle(): unknown;
+    }): Promise<string[]> {
+      const live = await introspectLiveSnapshot(adapter.getDrizzle(), dialect, [
+        "dc_seedsrc_locales",
+      ]);
+      return live.tables[0]?.columns.map(c => c.name) ?? [];
+    }
+
+    /** The reconcile's arguments for the fields given, with the records' store. */
+    function reconcileArgs(
+      t: TestNextly,
+      store: Awaited<ReturnType<typeof resolveTransitionStore>>,
+      fields: { name: string; type: string }[]
+    ): Parameters<typeof reconcileCompanionColumns>[1] {
+      return {
+        builtBy: "codeFirst" as const,
+        slug: "seedsrc",
+        tableName: "dc_seedsrc",
+        fields,
+        dialect,
+        defaultLocale: "en",
+        kind: "collection" as const,
+        transitionStore: store,
+      };
+    }
+
+    const TITLE = { name: "title", type: "text", localized: true };
+
+    // A field the run adds that no main column ever held — a brand-new translated field, whose
+    // column the desired main table omits — has nothing to seed from. Its record must still be
+    // settled off all the same, or the next reconcile spends itself clearing the record and adds
+    // nothing: the column the run after it owes waits one more run, and so does every later one.
+    it("gives a second added field its column on the next run, though the first had nothing to seed", async () => {
+      const t = await bootUnlocalized([text({ name: "title" })]);
+      const adapter = t.adapter as unknown as {
+        executeQuery: <T = unknown>(sql: string) => Promise<T[]>;
+        getDrizzle: () => unknown;
+      };
+      const store = await resolveTransitionStore(
+        t.adapter as unknown as Parameters<typeof resolveTransitionStore>[0]
+      );
+      await ensureCompanionTable(
+        t.adapter as Parameters<typeof ensureCompanionTable>[0],
+        {
+          builtBy: "codeFirst" as const,
+          slug: "seedsrc",
+          tableName: "dc_seedsrc",
+          fields: [TITLE],
+          dialect,
+        }
+      );
+
+      // First run: `a` is added, and no main column holds its value.
+      await reconcileCompanionColumns(
+        t.adapter as Parameters<typeof reconcileCompanionColumns>[0],
+        reconcileArgs(t, store, [
+          TITLE,
+          { name: "a", type: "text", localized: true },
+        ])
+      );
+      expect(
+        await readI18nSeedPending(store, "collection", "seedsrc")
+      ).toBeUndefined();
+
+      // Second run: `b` is added too, and its column must land.
+      await reconcileCompanionColumns(
+        t.adapter as Parameters<typeof reconcileCompanionColumns>[0],
+        reconcileArgs(t, store, [
+          TITLE,
+          { name: "a", type: "text", localized: true },
+          { name: "b", type: "text", localized: true },
+        ])
+      );
+      expect(await companionColumns(adapter)).toContain("b");
+    });
+
+    // The same run owed more than the record it cleared: a record whose copy ran only settles
+    // that copy, and the reconcile must go on to add whatever columns are still missing rather
+    // than end on the clearing.
+    it("goes on after clearing a record whose copy ran, and adds the column the run still owes", async () => {
+      const t = await bootUnlocalized([text({ name: "title" })]);
+      const adapter = t.adapter as unknown as {
+        getDrizzle: () => unknown;
+      };
+      const store = await resolveTransitionStore(
+        t.adapter as unknown as Parameters<typeof resolveTransitionStore>[0]
+      );
+      await ensureCompanionTable(
+        t.adapter as Parameters<typeof ensureCompanionTable>[0],
+        {
+          builtBy: "codeFirst" as const,
+          slug: "seedsrc",
+          tableName: "dc_seedsrc",
+          fields: [TITLE],
+          dialect,
+        }
+      );
+      // `a`'s copy ran and only the clearing of its record was cut short, as a crashed pass
+      // leaves it: the record says so, and `a`'s column stands.
+      await recordI18nSeedPending(store, "collection", "seedsrc", ["a"], "en");
+      await markI18nSeedPendingSeeded(store, "collection", "seedsrc");
+      await t.adapter.executeQuery(
+        `ALTER TABLE ${q("dc_seedsrc_locales")} ADD COLUMN ${q("a")} text`
+      );
+
+      await reconcileCompanionColumns(
+        t.adapter as Parameters<typeof reconcileCompanionColumns>[0],
+        reconcileArgs(t, store, [
+          TITLE,
+          { name: "a", type: "text", localized: true },
+          { name: "b", type: "text", localized: true },
+        ])
+      );
+
+      expect(
+        await readI18nSeedPending(store, "collection", "seedsrc")
+      ).toBeUndefined();
+      expect(await companionColumns(adapter)).toContain("b");
     });
   }
 );
