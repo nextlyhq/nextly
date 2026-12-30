@@ -3184,6 +3184,10 @@ describe("an operation's own code going wrong", () => {
       { removesForGood: "no" },
     ],
     [
+      "says what works instead of removing data with something not text",
+      { insteadOfRemoving: 1 },
+    ],
+    [
       "counts a summary in part of an item",
       {
         summary: {

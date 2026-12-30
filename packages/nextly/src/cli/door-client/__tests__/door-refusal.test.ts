@@ -86,6 +86,18 @@ describe("a content save a site refused", () => {
     expect(siteRefusalExitCode(error)).toBe(2);
   });
 
+  it("says what works instead of a text written over for good, in full", () => {
+    const message =
+      "This run changes more than 25 items at once or removes data for good, which needs a safety copy first, and this version of Nextly can't take one yet, so nothing was changed. Without replaceForGood, change parts of the text with richText and its edits.";
+    const error = answered(409, {
+      code: "SAFETY_COPY_NOT_AVAILABLE",
+      message,
+    });
+    expect(error.code).toBe("SAFETY_COPY_NOT_AVAILABLE");
+    expect(error.what).toBe(message);
+    expect(siteRefusalExitCode(error)).toBe(2);
+  });
+
   it.each([
     ["CONFLICT", {}],
     ["FORBIDDEN", { draftRefusal: "something-newer" }],

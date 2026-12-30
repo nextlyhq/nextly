@@ -253,6 +253,10 @@ function assertStaysDraft(
   );
 }
 
+/** What changes a text and needs no `replaceForGood`. */
+const PARTS_INSTEAD =
+  "Without replaceForGood, change parts of the text with richText and its edits.";
+
 /** What a text is rewritten for good for, and how else it can be changed. */
 const FOR_GOOD_NEEDS =
   "replaceForGood (--replace-for-good) to do it all the same, or edits, which change only what they name";
@@ -487,6 +491,7 @@ export async function planSave(
     // What the run asks for decides, not only what is found: the text a run may write over for good
     // is looked for again when it saves.
     removesForGood: isAsked,
+    ...(isAsked ? { insteadOfRemoving: PARTS_INSTEAD } : {}),
     summary: {
       action: before === undefined ? "Create" : "Change",
       count: 1,

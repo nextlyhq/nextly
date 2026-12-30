@@ -675,7 +675,12 @@ describe.each(getConfiguredTestDialects())(
       ] as const) {
         const stopped = await update(BRIEF, id, asked, rules);
         expect(stopped).toMatchObject({ status: "refused", exitCode: 2 });
-        expect((stopped.error as NextlyError).code).toBe(code);
+        const { code: told, publicMessage } = stopped.error as NextlyError;
+        expect(told).toBe(code);
+        // Whoever asked, an agent on a site included, is told what works.
+        expect(publicMessage).toMatch(
+          /so nothing was changed\..* change parts of the text with richText and its edits\.$/
+        );
       }
       expect((await read(BRIEF, id)).body).toEqual(before);
 

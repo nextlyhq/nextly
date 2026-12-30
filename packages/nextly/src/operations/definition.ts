@@ -371,6 +371,11 @@ export interface OperationPlanDraft {
    */
   readonly removesForGood?: boolean;
   /**
+   * For a run that removes data for good, what does the same work without that, in a sentence. A
+   * refusal of the run for what it removes ends with it, so whoever asked knows what works.
+   */
+  readonly insteadOfRemoving?: string;
+  /**
    * The run in one line, as a person deciding on it reads it: what it does,
    * to how many of what (`count` is what the approval rules weigh against
    * the bulk number), and a detail line.

@@ -813,6 +813,30 @@ async function outcomeOf(
   );
 }
 
+/** The rules' refusals of a run for the data it removes for good. */
+const REFUSED_FOR_REMOVING: ReadonlySet<string> = new Set([
+  "SAFETY_COPY_NOT_AVAILABLE",
+  "PRODUCTION_DATABASE_REFUSED",
+]);
+
+/** The rules' refusal, with what works instead where they refuse what the plan removes for good. */
+function withInstead(error: CliError, plan: OperationPlan | null): CliError {
+  const { removesForGood, insteadOfRemoving } = plan ?? {};
+  if (
+    removesForGood !== true ||
+    insteadOfRemoving === undefined ||
+    !REFUSED_FOR_REMOVING.has(error.code)
+  ) {
+    return error;
+  }
+  const { code, what, why, next, logContext: context } = error;
+  return new CliError(
+    code,
+    { what: `${what} ${insteadOfRemoving}`, why, next, context },
+    error
+  );
+}
+
 /**
  * The rules' answer about this run, or the outcome that ends it there: their
  * refusal (any answer other than an exact "run" or "hold"), or their failure.
@@ -854,8 +878,9 @@ async function rulesAnswer(
     outcome: ended("refused", {
       ...withPlan(plan),
       error:
-        answer?.error ??
-        approvalsNotAvailable(op.command, question.level, request.door),
+        answer === undefined
+          ? approvalsNotAvailable(op.command, question.level, request.door)
+          : withInstead(answer.error, plan),
     }),
   };
 }
