@@ -1552,8 +1552,8 @@ export type { FieldPartsCheck } from "nextly";
  *   on as "not found" and never counts it. `aiSuggestionToAccept` answers one of them for its person to
  *   accept (`AISuggestionToAccept`): the same of it, and a `save` that puts
  *   the value proposed in the field as their own draft, or as their own live
- *   save where the entry keeps none (`goesLive`), in the transaction it is
- *   called in. Tell the person before a save that goes live. An API key is
+ *   save where the entry keeps none (`goesLive`), with what the plugin
+ *   writes of its own in the same transaction. Tell the person before a save that goes live. An API key is
  *   refused; whether anybody else acts for the person is the route's to ask
  *   first.
  */

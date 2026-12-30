@@ -16,8 +16,10 @@ import { getService } from "../../di/service-access";
 import { createErrorFromResult } from "../../direct-api/namespaces/helpers";
 import { NextlyError } from "../../errors/nextly-error";
 import { DOCUMENT_VERSION_KEY } from "../../lib/system-columns";
+import { databaseBinderOf } from "../../plugins/plugin-database-binder";
 import type { ServiceOpts } from "../../plugins/service-opts";
 import { addressableFields } from "../../shared/addressable-fields";
+import { withOnWritten, type OnWritten } from "../../shared/lib/on-written";
 import { askKeptBack } from "../collections/services/kept-back";
 import {
   refuseSaveGoingLive,
@@ -30,6 +32,7 @@ import type {
   AIRunDocument,
   AIRunDraftSaved,
   AIRunTarget,
+  AISaveWithin,
 } from "./ai-contract";
 import {
   asCaller,
@@ -74,9 +77,12 @@ export async function admitRunDraft(
 }
 
 /** A place for a person's own save of a value they accept. */
-export interface PlaceToAccept extends AdmittedDraft {
+export interface PlaceToAccept {
+  readonly entry: AIRunDocument;
   /** Whether the save is live at once (`editGoesLive`). */
   readonly goesLive: boolean;
+  /** Save `value` into the field, `within` written in the same transaction. */
+  save(value: unknown, within?: AISaveWithin): Promise<AIRunDraftSaved>;
 }
 
 /**
@@ -95,7 +101,7 @@ export async function placeToAccept(
   return Object.freeze({
     entry,
     goesLive,
-    save: (value: unknown) =>
+    save: (value: unknown, within?: AISaveWithin) =>
       saveInto(
         caller,
         { ...place, id: entry.id },
@@ -105,6 +111,7 @@ export async function placeToAccept(
           required: judged.required,
           value,
           staysDraft: !goesLive,
+          within,
         }
       ),
   });
@@ -133,9 +140,12 @@ async function saveInto(
     value: unknown;
     /** Whether the save is refused where it would change what visitors see. */
     staysDraft: boolean;
+    /** What the plugin the save is made for writes in its transaction. */
+    within?: AISaveWithin;
   }
 ): Promise<AIRunDraftSaved> {
   const { collection, id, field } = place;
+  const { within } = save;
   if (save.value === undefined) {
     throw NextlyError.externalService({
       publicMessage: "The AI task gave no result. Nothing was saved.",
@@ -149,24 +159,51 @@ async function saveInto(
     shown: save.entry,
     required: save.required,
   });
+  let written = within === undefined;
+  const onWritten =
+    within &&
+    writing(within, () => {
+      written = true;
+    });
   const result = await asCaller(caller, resolved =>
     getService("collectionsHandler").updateEntry(
-      {
-        collectionName: collection,
-        entryId: id,
-        user: resolved.user,
-        overrideAccess: false,
-        authenticatedScope: resolved.authenticatedScope,
-        actor: resolved.actor,
-        context,
-        depth: 0,
-        staysDraft: save.staysDraft,
-      },
+      withOnWritten(
+        {
+          collectionName: collection,
+          entryId: id,
+          user: resolved.user,
+          overrideAccess: false,
+          authenticatedScope: resolved.authenticatedScope,
+          actor: resolved.actor,
+          context,
+          depth: 0,
+          staysDraft: save.staysDraft,
+        },
+        onWritten
+      ),
       { [field]: save.value, [DOCUMENT_VERSION_KEY]: save.version }
     )
   );
   if (!result.success) throw createErrorFromResult(result);
+  // A save that found nothing to write skips it, and then nothing was saved to write beside.
+  if (!written) {
+    throw NextlyError.internal({
+      logContext: { reason: "ai-save-without-what-goes-with-it", ...place },
+    });
+  }
   return Object.freeze({ keptBack: Object.freeze([...keptBack()]) });
+}
+
+/**
+ * `within` as the save runs it, `done` told once it has. Refused before anything is saved where its
+ * database is no plugin's.
+ */
+function writing(within: AISaveWithin, done: () => void): OnWritten {
+  const bind = databaseBinderOf(within.db);
+  return async tx => {
+    await bind(tx, db => within.write(db));
+    done();
+  };
 }
 
 /** Whether a collection has Draft/Published, and whether a change to a live entry there waits as a draft. */

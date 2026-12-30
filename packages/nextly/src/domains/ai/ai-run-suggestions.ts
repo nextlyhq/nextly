@@ -36,6 +36,7 @@ import type {
   AIRunDraftSaved,
   AIRunSuggestionPlace,
   AIRunTarget,
+  AISaveWithin,
   AISuggestionRead,
 } from "./ai-contract";
 import {
@@ -201,10 +202,10 @@ export interface AISuggestionToAccept extends AISuggestionShown {
    * Save the value proposed into the field as the person's own save, over the entry as `current` was
    * read: refused as stale where it was saved since. It is a draft of theirs, and refused with nothing
    * saved where it would change what visitors see; where `goesLive`, it is live at once, so call it
-   * then only for somebody who was told that. What they may not change is kept back and named. Joins
-   * the transaction it is called in.
+   * then only for somebody who was told that. What they may not change is kept back and named.
+   * `within` is written in the save's own transaction: both stand, or neither does.
    */
-  save(): Promise<AIRunDraftSaved>;
+  save(within?: AISaveWithin): Promise<AIRunDraftSaved>;
 }
 
 /**
@@ -240,7 +241,7 @@ export async function aiSuggestionToAccept(
   return Object.freeze({
     current: place.entry[field] ?? null,
     goesLive: place.goesLive,
-    save: () => place.save(proposed),
+    save: (within?: AISaveWithin) => place.save(proposed, within),
   });
 }
 
