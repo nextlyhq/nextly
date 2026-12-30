@@ -136,6 +136,7 @@ function deps(
         })
       ).operations;
     },
+    views: () => Promise.resolve([]),
     handCommands: () => [],
     packageManager: "npm",
     packageStep: version => ({
