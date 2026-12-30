@@ -40,6 +40,7 @@ import {
   approvalRequestsNeedSignIn,
   approvalsNotAvailable,
   operationDoorRefused,
+  operationNotConfirmed,
   operationPageOnly,
   operationPlanChanged,
   operationStoppedAtChangedTarget,
@@ -806,6 +807,8 @@ async function outcomeOf(
   if (op.pageOnly === true && request.approvedRun?.via !== "page-decision") {
     return ended("refused", { error: operationPageOnly(op.command) });
   }
+  const unconfirmed = await notConfirmed(op, plan, dependencies);
+  if (unconfirmed !== undefined) return unconfirmed;
   made.ran = plan;
   return ranToEnd(
     op,
@@ -815,6 +818,24 @@ async function outcomeOf(
     dependencies,
     made
   );
+}
+
+/**
+ * What ends a run whose plan asks a person something, unless they said yes to it: a no, nobody to
+ * ask, or asking that failed. Undefined for a yes, and for a run that asks nothing.
+ */
+async function notConfirmed(
+  op: RunnableOperation,
+  plan: OperationPlan | null,
+  { confirm }: OperationRunDependencies
+): Promise<OperationRunOutcome | undefined> {
+  if (plan?.asks === undefined) return undefined;
+  try {
+    if ((await confirm?.(plan)) === true) return undefined;
+  } catch (error) {
+    return ended("failed", { error });
+  }
+  return ended("refused", { error: operationNotConfirmed(op.command) });
 }
 
 /**

@@ -7,7 +7,7 @@ description: "A run that no person at a terminal on the site's own machine asked
 
 A run that no person at a terminal on the site's own machine asked for would write over a text for good, so nothing was saved.
 
-`--replace-for-good` (`replaceForGood` in the input) writes over a text that couldn't be had back. Only a person at a terminal may ask for that, on the machine the site's database is on. An agent, an API key, a script, a pipe, a CI run and every run with `--site` are refused, whatever the person behind them may do.
+`--replace-for-good` (`replaceForGood` in the input) writes over a text that couldn't be had back. Only a person at a terminal may ask for that, on the machine the site's database is on. An agent, an API key, a script, a pipe, a CI run and every run with `--site` are refused, whatever the person behind them may do. Nextly tells this by the terminal itself and doesn't guess who is typing: an agent that is given a terminal of its own has the rights of the person whose terminal it is.
 
 ## Fix
 

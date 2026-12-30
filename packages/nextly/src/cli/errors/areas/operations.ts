@@ -142,6 +142,10 @@ export const OPERATION_CODES = defineCodes({
     cause:
       "The operation is one a person must do themselves, such as approving in a workflow, and was asked for with an agent pass or an API key, so it was refused before anything was changed.",
   },
+  OPERATION_NOT_CONFIRMED: {
+    cause:
+      "A run that asks a person at the terminal before it goes ahead was not answered yes, so nothing was changed.",
+  },
   OPERATION_PAGE_ONLY: {
     cause:
       "The operation runs only once a person approves it on the site's approval page, and was asked to run any other way, so it was refused before anything was changed.",
@@ -302,6 +306,18 @@ export function operationKeptForPerson(command: readonly string[]): CliError {
     what: `Only a person signed in with their own sign-in can run \`${commandLine(command)}\`, never an agent or an API key, whatever the person behind it may do. Nothing was changed.`,
     why: "Some acts are kept for a person: approving or requesting changes in a workflow, publishing without review, making preview links, accepting a translation suggestion and marks in a document's history.",
     next: "Ask the person to do it themselves, in the admin or from their own terminal with no agent running.",
+  });
+}
+
+/**
+ * A run of `command` whose plan asks a person at the terminal (`OperationPlanDraft.asks`), and that
+ * they did not answer yes to, or that had no terminal to ask at.
+ */
+export function operationNotConfirmed(command: readonly string[]): CliError {
+  return new CliError("OPERATION_NOT_CONFIRMED", {
+    what: `\`${commandLine(command)}\` was not answered yes, so nothing was changed.`,
+    why: "What this run would do can't be undone, so it goes ahead only once a person at the terminal has seen it and answers y. Enter and the end of input are no, and --yes never answers it.",
+    next: "Run the command again and answer y, or add --dry-run to see what it would do without being asked.",
   });
 }
 

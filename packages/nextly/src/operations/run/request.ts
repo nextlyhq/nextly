@@ -168,6 +168,14 @@ export interface OperationRunDependencies {
    * @experimental
    */
   readonly apiKeys?: OperationApiKeysContext;
+  /**
+   * Shows a person the plan and asks what it asks (`OperationPlanDraft.asks`), and answers whether
+   * they said yes. Given by the command line at a terminal alone; where it is left out, a run whose
+   * plan asks something is refused.
+   *
+   * @experimental
+   */
+  readonly confirm?: (plan: OperationPlan) => Promise<boolean>;
 }
 
 /**

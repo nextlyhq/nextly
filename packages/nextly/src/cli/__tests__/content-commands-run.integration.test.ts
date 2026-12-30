@@ -13,6 +13,8 @@
  * - an entry is created and changed as a draft, and each way a change ends has its exit code: 0 for
  *   one that is saved or only planned, 1 for wrong values, 2 for one that something named would
  *   put right;
+ * - a person at the terminal is shown which text would go for good, and asked: only a yes writes, and
+ *   `--yes` is none;
  * - a read changes nothing at its start either: with a collection newly in the configuration and
  *   a Single nobody has opened, no definition changes and no statement that writes is sent.
  *
@@ -46,6 +48,7 @@ import {
   role,
 } from "../../domains/workflows/__tests__/helpers/step-harness";
 import { CORE_OPERATIONS } from "../../operations/core";
+import { richTextOf } from "../../operations/core/content/__tests__/content-site";
 import { takenNouns } from "../../operations/core/content/taken-nouns";
 import {
   contentEntities,
@@ -65,6 +68,7 @@ import {
 } from "../local-owner/choice-store";
 import { createProgram } from "../program";
 import type { JsonDocument } from "../render/json-document";
+import { INTERRUPTED } from "../site-questions";
 
 import { account, makeSuperAdmin, minute } from "./helpers/local-people";
 
@@ -72,6 +76,9 @@ const state = vi.hoisted(() => ({
   config: undefined as unknown,
   home: "",
   owners: "",
+  /** What the person at the terminal was asked, and what they type. */
+  asked: [] as string[],
+  types: null as unknown,
 }));
 
 // The project's configuration is the test's own; a real load reads it from a file.
@@ -95,6 +102,14 @@ vi.mock("../utils/config-loader", async importOriginal => {
 vi.mock("../local-owner/choice-store", async importOriginal => ({
   ...(await importOriginal<typeof import("../local-owner/choice-store")>()),
   localOwnersFolder: () => state.owners,
+}));
+
+// The person at the terminal: what they are asked, and what they type.
+vi.mock("../site-questions/terminal-answer", () => ({
+  answerAtTerminal: (question: string) => {
+    state.asked.push(question);
+    return Promise.resolve(state.types);
+  },
 }));
 
 // A run reaches the program's telemetry hook; nothing here is reported. Every run is a person's.
@@ -147,6 +162,14 @@ const PAPERS = defineCollection({
     richText({ name: "body" }),
   ],
 });
+/** One version alone is kept, so a draft left waiting stands nowhere else. */
+const NOTES = defineCollection({
+  slug: "notes",
+  dbName: "ccr_notes",
+  status: true,
+  versions: { drafts: true, maxPerDoc: 1 },
+  fields: [text({ name: "title" }), richText({ name: "body" })],
+});
 const SINGLES = [
   defineSingle({ slug: "site-settings", fields: [text({ name: "tagline" })] }),
   defineSingle({ slug: "footer", fields: [text({ name: "note" })] }),
@@ -192,7 +215,7 @@ describe.each(getConfiguredTestDialects())(
       }
       useDatabase(dialect);
       const n = await createTestNextly({
-        collections: [POSTS, PAPERS],
+        collections: [POSTS, PAPERS, NOTES],
         singles: SINGLES,
         adapter: (await connect()) as never,
       });
@@ -210,6 +233,8 @@ describe.each(getConfiguredTestDialects())(
             ["read", "papers"],
             ["create", "papers"],
             ["update", "papers"],
+            ["read", "notes"],
+            ["update", "notes"],
           ])
         );
         for (const title of [
@@ -228,6 +253,26 @@ describe.each(getConfiguredTestDialects())(
           });
           ids[title.slice(0, 6)] = String((item as { id: unknown }).id);
         }
+        const { item } = await n.nextly.create({
+          collection: "notes",
+          data: {
+            title: "N",
+            body: richTextOf("Old", "Live."),
+            status: "published",
+          },
+        });
+        ids.Note = String((item as { id: unknown }).id);
+        await n.nextly.update({
+          collection: "notes",
+          id: ids.Note,
+          data: {
+            body: richTextOf(
+              "Old",
+              `Left waiting with a ${ESCAPE}[31mred\u0007 bell.`
+            ),
+            _overwrite: true,
+          },
+        });
         await n.nextly.updateSingle({
           slug: "site-settings",
           data: { tagline: "Good soup", _overwrite: true },
@@ -236,7 +281,7 @@ describe.each(getConfiguredTestDialects())(
         await n.destroy();
       }
       state.config = defineConfig({
-        collections: [POSTS, PAPERS, NEW],
+        collections: [POSTS, PAPERS, NOTES, NEW],
         singles: SINGLES,
       });
     }, 180_000);
@@ -296,7 +341,7 @@ describe.each(getConfiguredTestDialects())(
         beforeAction: () => loadCliEnvironment(undefined, state.home),
         views: contentViews(
           contentEntities({
-            collections: [POSTS, PAPERS, NEW],
+            collections: [POSTS, PAPERS, NOTES, NEW],
             singles: SINGLES,
           }),
           CORE_OPERATIONS,
@@ -521,17 +566,6 @@ describe.each(getConfiguredTestDialects())(
       expect(late.errors).toContain(
         `This change was made from revision ${rev}`
       );
-      const { _rev: nowRev } = now.document?.result as { _rev: string };
-      // Into a pipe there is no person to ask for it; at a terminal there is.
-      const words = ["papers", "update", id, "--rev", nowRev, "--json"];
-      const text = '{"fields":{"body":"New."}}';
-      const whole = [...words, "--data", text, "--replace-for-good"];
-      const piped = await nextly(whole);
-      expect(piped.code).toBe(2);
-      expect(piped.document?.errors).toMatchObject([
-        { code: "CONTENT_FOR_GOOD_NEEDS_PERSON" },
-      ]);
-      expect((await nextly(whole, true)).code).toBe(0);
       const shown = await nextly([
         "papers",
         "create",
@@ -541,6 +575,60 @@ describe.each(getConfiguredTestDialects())(
       expect(shown.out).toMatch(
         /^Saved \S+ as a draft\. Visitors don't see it/
       );
+    });
+
+    it("shows a person at the terminal which text would go for good, and asks", async () => {
+      const get = async () =>
+        (await nextly(["notes", "get", ids.Note, "--draft", "--json"], true))
+          .document?.result as { body: unknown; _rev: string };
+      const before = await get();
+      const whole = [
+        ...["notes", "update", ids.Note, "--rev", before._rev, "--json"],
+        ...["--data", '{"fields":{"body":"New."}}', "--replace-for-good"],
+      ];
+      // The field, and enough of the text to know it by, with nothing in it that acts on a terminal.
+      const OLD =
+        /fields\.body: A draft somebody left waiting .* It says now: ## Old Left waiting with a .*red.* bell\./;
+      state.asked = [];
+
+      // Into a pipe there is nobody to ask.
+      const piped = await nextly(whole);
+      expect(piped.code).toBe(2);
+      expect(piped.document?.errors).toMatchObject([
+        { code: "CONTENT_FOR_GOOD_NEEDS_PERSON" },
+      ]);
+      const dry = await nextly([...whole, "--dry-run"], true);
+      expect(dry.code).toBe(0);
+      expect(dry.document?.plan?.steps.join("\n")).toMatch(OLD);
+      // `--yes` answers no question here, this one least of all: the run ends before it.
+      state.types = "y";
+      expect((await nextly([...whole, "--yes"], true)).code).toBe(2);
+      expect(state.asked).toEqual([]);
+
+      for (const [types, code, codes] of [
+        ["n", 2, ["OPERATION_NOT_CONFIRMED"]],
+        ["", 2, ["OPERATION_NOT_CONFIRMED"]],
+        [null, 2, ["OPERATION_NOT_CONFIRMED"]],
+        [INTERRUPTED, 130, []],
+      ] as const) {
+        state.types = types;
+        state.asked = [];
+        const { code: ended, document, errors } = await nextly(whole, true);
+        expect(ended, String(types)).toBe(code);
+        expect(document?.errors.map(error => error.code)).toEqual(codes);
+        expect(document?.declined).toBe(code === 2);
+        expect(state.asked).toEqual(["Write over this text for good? [y/N]"]);
+        expect(errors).toMatch(OLD);
+        expect(errors).not.toContain(`${ESCAPE}[31m`);
+        expect(errors).not.toContain("\u0007");
+      }
+      expect(await get()).toEqual(before);
+
+      state.types = "y";
+      state.asked = [];
+      expect((await nextly(whole, true)).code).toBe(0);
+      expect(state.asked).toHaveLength(1);
+      expect(JSON.stringify((await get()).body)).toContain("New.");
     });
 
     it("ends alike for an entry that isn't there and one the person may not read", async () => {

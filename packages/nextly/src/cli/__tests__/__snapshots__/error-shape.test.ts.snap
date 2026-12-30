@@ -2100,6 +2100,13 @@ exports[`each code, as a command ends with it > OPERATION_NEEDS_PERSON 1`] = `
   Docs: https://nextlyhq.com/docs/cli/errors/operation-needs-person  (OPERATION_NEEDS_PERSON)"
 `;
 
+exports[`each code, as a command ends with it > OPERATION_NOT_CONFIRMED 1`] = `
+"✗ \`nextly content update\` was not answered yes, so nothing was changed.
+  Why:  What this run would do can't be undone, so it goes ahead only once a person at the terminal has seen it and answers y. Enter and the end of input are no, and --yes never answers it.
+  Next: Run the command again and answer y, or add --dry-run to see what it would do without being asked.
+  Docs: https://nextlyhq.com/docs/cli/errors/operation-not-confirmed  (OPERATION_NOT_CONFIRMED)"
+`;
+
 exports[`each code, as a command ends with it > OPERATION_NOT_TRUSTED 1`] = `
 "✗ \`nextly media orphans\` declares that it runs without access checks (maintenance), and only Nextly's own maintenance operations may. Nothing was read or changed.
   Why:  Access checks are never off except for Nextly's fixed set of schema upkeep and project operations; any other operation runs as a person, held to their permissions.
