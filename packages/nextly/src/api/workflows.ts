@@ -480,6 +480,15 @@ async function assertReadable(
 ): Promise<void> {
   if (asker === null) return;
   await assertEntityReadable(asker, document.scopeKind, document.scopeSlug);
+  await assertDocumentReadable(asker, document, parts);
+}
+
+/** The second half of {@link assertReadable}: the document itself, once its collection or Single may be read. */
+async function assertDocumentReadable(
+  asker: NonNullable<WorkflowAsker>,
+  document: ReviewDocument,
+  parts: "all" | readonly (string | null)[]
+): Promise<void> {
   // Each language named is asked about in its own right: one the caller may not read refuses the
   // whole move.
   await assertVersionDocumentReadable(
@@ -493,6 +502,28 @@ async function assertReadable(
       ? namedParts("all", (await documentTableOf(document)).localized)
       : parts
   );
+}
+
+/**
+ * The document `ref` names, once the asker may read it in every part named
+ * ({@link assertReadable}). The collection or Single is asked about first, before anything of it is
+ * looked at: a Single's document is found by its stored row, and one whose table can't be read
+ * would otherwise answer a caller who may not read it unlike a name that is not there.
+ */
+async function readableDocument(
+  asker: WorkflowAsker,
+  ref: z.infer<typeof DocumentRef>,
+  parts: "all" | readonly (string | null)[] = []
+): Promise<ReviewDocument> {
+  if (asker === null) return documentOf(ref);
+  if ("collection" in ref) {
+    await assertEntityReadable(asker, "collection", ref.collection);
+  } else {
+    await assertEntityReadable(asker, "single", ref.single);
+  }
+  const document = await documentOf(ref);
+  await assertDocumentReadable(asker, document, parts);
+  return document;
 }
 
 /** Whether the asker may read `document`; refusals other than not found are thrown. */
@@ -756,8 +787,9 @@ async function assignmentsOf(
 ): Promise<Assignment[]> {
   const assignments: Assignment[] = [];
   for (const each of body.assignments) {
-    const document = await documentOf(each.document);
-    if (check) await assertReadable(asker, document, [each.part]);
+    const document = check
+      ? await readableDocument(asker, each.document, [each.part])
+      : await documentOf(each.document);
     assignments.push({
       document,
       part: each.part,
@@ -780,8 +812,7 @@ export const workflowOperations = {
    * document, or one the caller may not read, is not found whether or not a workflow is attached.
    */
   async reviewState(asker: WorkflowAsker, input: unknown) {
-    const document = await documentOf(parse(DocumentRef, input));
-    await assertReadable(asker, document);
+    const document = await readableDocument(asker, parse(DocumentRef, input));
     const review = await reviewStateOf(adapter(), document, callerOf(asker));
     if (asker === null || review.workflow === null) return review;
     // Only the parts in a language the caller may read the document in, and the shared part,
@@ -819,8 +850,7 @@ export const workflowOperations = {
   /** One step on one document, as the caller saw it. */
   async takeStep(asker: WorkflowAsker, input: unknown) {
     const body = parse(StepBody, input);
-    const document = await documentOf(body.document);
-    await assertReadable(asker, document, body.parts);
+    const document = await readableDocument(asker, body.document, body.parts);
     return takeWorkflowStep(adapter(), {
       document,
       step: body.step,
@@ -838,8 +868,7 @@ export const workflowOperations = {
    */
   async submit(asker: WorkflowAsker, input: unknown) {
     const body = parse(SubmitBody, input);
-    const document = await documentOf(body.document);
-    await assertReadable(asker, document, body.parts);
+    const document = await readableDocument(asker, body.document, body.parts);
     return submitForReview(adapter(), {
       document,
       ...(body.step === undefined ? {} : { step: body.step }),
