@@ -21,10 +21,15 @@
  * input goes on showing the old name behind the editor, and the author's next
  * keystroke saves the old name back over the rename.
  *
+ * ONE LINE OF TEXT THAT WRAPS. A title is read whole, so it takes the lines it
+ * needs, which only a text area can. In all else it is the single-line field
+ * it stands for: it holds no line break, and Enter submits the form where a
+ * single-line field would.
+ *
  * @module components/features/entries/EntryForm/EntryTitleInput
  */
 
-import type { JSX } from "react";
+import type { ChangeEvent, JSX, KeyboardEvent } from "react";
 import { useController, type Control } from "react-hook-form";
 
 import { cn } from "@admin/lib/utils";
@@ -70,8 +75,36 @@ export interface EntryTitleInputProps {
   /** Whether this title is being edited in a right-to-left language. */
   rtl: boolean;
   /** Published so the header can focus it when creating. */
-  inputRef?: (element: HTMLInputElement | null) => void;
+  inputRef?: (element: HTMLTextAreaElement | null) => void;
   className?: string;
+}
+
+/** A line break, however it was written; a text area reports it as one character. */
+const LINE_BREAK = /\r\n|[\r\n]/g;
+
+/** The input types of which a form may hold one and still submit on Enter. */
+const SINGLE_LINE =
+  /^(text|search|tel|url|email|password|number|date|month|week|time|datetime-local)$/;
+
+/**
+ * Submits the form as the browser does for Enter in a single-line field: by
+ * its first submit button, which does nothing while disabled; and with none,
+ * only where the form holds no other single-line field.
+ */
+function submitAsSingleLine(form: HTMLFormElement | null): void {
+  const controls = Array.from(form?.elements ?? []) as HTMLInputElement[];
+  const button = controls.find(control => control.type === "submit");
+  if (button) button.click();
+  else if (controls.filter(c => SINGLE_LINE.test(c.type)).length === 1) {
+    form?.requestSubmit();
+  }
+}
+
+function onKeyDown(event: KeyboardEvent<HTMLTextAreaElement>): void {
+  // An Enter that accepts a word being composed is the keyboard's own.
+  if (event.key !== "Enter" || event.nativeEvent.isComposing) return;
+  event.preventDefault();
+  submitAsSingleLine(event.currentTarget.form);
 }
 
 export function EntryTitleInput({
@@ -115,31 +148,58 @@ export function EntryTitleInput({
    * different change from this one.
    */
   const raw: unknown = field.value;
-  const value = PRIMITIVE_TITLES.has(typeof raw) ? String(raw) : "";
+  const value = PRIMITIVE_TITLES.has(typeof raw)
+    ? String(raw).replace(LINE_BREAK, " ")
+    : "";
+
+  const onChange = (event: ChangeEvent<HTMLTextAreaElement>) => {
+    const { target } = event;
+    if (/[\r\n]/.test(target.value)) {
+      // One character for another, so the caret keeps its place.
+      const caret = target.selectionStart;
+      target.value = target.value.replace(LINE_BREAK, " ");
+      target.setSelectionRange(caret, caret);
+    }
+    field.onChange(event);
+  };
 
   return (
-    <input
-      name={field.name}
-      value={value}
-      onChange={field.onChange}
-      onBlur={field.onBlur}
-      ref={element => {
-        field.ref(element);
-        inputRef?.(element);
-      }}
-      type="text"
-      placeholder="Untitled"
-      aria-label={label}
-      disabled={submitting}
-      readOnly={locked}
-      {...(rtl ? { dir: "rtl" as const } : {})}
+    // The box is as tall as the same text drawn behind the field, in the same
+    // letters, so it has its height from the first paint and in every browser.
+    <div
+      data-title={value}
       className={cn(
-        "w-full text-xl font-semibold tracking-tight text-foreground",
-        "bg-transparent outline-none placeholder:text-muted-foreground",
-        submitting && "opacity-60 cursor-not-allowed",
-        locked && "cursor-default text-foreground/80",
+        "grid grid-cols-1 whitespace-pre-wrap break-words text-xl font-semibold tracking-tight text-foreground",
+        "after:invisible after:col-start-1 after:row-start-1 after:content-[attr(data-title)_'_']",
         className
       )}
-    />
+    >
+      <textarea
+        rows={1}
+        name={field.name}
+        value={value}
+        onChange={onChange}
+        onKeyDown={onKeyDown}
+        onBlur={field.onBlur}
+        ref={element => {
+          field.ref(element);
+          inputRef?.(element);
+        }}
+        placeholder="Untitled"
+        aria-label={label}
+        disabled={submitting}
+        readOnly={locked}
+        {...(rtl ? { dir: "rtl" as const } : {})}
+        className={cn(
+          "col-start-1 row-start-1 w-full resize-none overflow-hidden",
+          "bg-transparent outline-none placeholder:text-muted-foreground",
+          submitting && "opacity-60 cursor-not-allowed",
+          locked && "cursor-default text-foreground/80"
+        )}
+      />
+      {/* Counted, not used: a browser submits a form without a submit button
+          on Enter in its only single-line field, and the title is one. */}
+      <input type="text" hidden readOnly tabIndex={-1} aria-hidden="true" />
+    </div>
   );
 }

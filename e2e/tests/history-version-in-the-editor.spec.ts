@@ -242,10 +242,13 @@ test.describe("a past version in the editor", () => {
     await gotoAdmin(page, `/collections/history-notes/${item.id}?history=1`);
     const field = page.getByRole("textbox", { name: "Title", exact: true });
     await expect(field).toHaveValue(title, { timeout: 30_000 });
-    // In full below the top row: nothing of it scrolled out of the box.
+    // In full below the top row, on as many lines as it takes: nothing of it
+    // scrolled out of the box, to the side or below.
     expect(
       await field.evaluate(
-        element => element.scrollWidth <= element.clientWidth + 1
+        element =>
+          element.scrollWidth <= element.clientWidth + 1 &&
+          element.scrollHeight <= element.clientHeight + 1
       )
     ).toBe(true);
     // The trail's last item may be cut on screen; what it holds is whole.
