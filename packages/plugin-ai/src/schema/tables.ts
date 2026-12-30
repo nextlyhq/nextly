@@ -313,10 +313,10 @@ type VersionOriginsColumns = Id & {
 
 /**
  * What AI made a version of an entry with, one row for each save that put a
- * result in a field: as the run's own draft, or as the draft of a person who
+ * result in a field: as the run's own draft, or as the save of a person who
  * accepted it. Names and ids, never what was written. `versionNo` is empty
- * where the save recorded no version. Kept as long as the package's tables
- * are, as an entry's versions may be.
+ * where the save recorded no version. Kept for good, as who saved a version is:
+ * no clean-up takes a row away, nor does the end of an account it names.
  */
 export const versionOrigins: TableDefinition<
   "version_origins",

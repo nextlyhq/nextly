@@ -290,6 +290,7 @@ describe.each(getConfiguredTestDialects())(
       const edits = ["use-ai", "read-posts", "update-posts"];
       await account("editor", edits);
       await account("narrow", edits);
+      await account("leaver", edits);
       await account("reader", ["use-ai", "read-posts"]);
       for (const name of ["editor", "owner"]) {
         const { key } = await site.nextly.apiKeys.create({
@@ -677,6 +678,10 @@ describe.each(getConfiguredTestDialects())(
             status: "published",
           });
           expect(await results()).toEqual(["kept"]);
+          const { body } = await versions(who["editor"] ?? null);
+          expect(body["items"]).toMatchObject([
+            { versionNo: 3, via: "accepted", acceptedBy: ids["editor"] },
+          ]);
         },
         SLOW
       );
@@ -766,6 +771,30 @@ describe.each(getConfiguredTestDialects())(
             (await versions(reader, "", "no-such-entry")).body
           );
           expect((await versions(null)).status).toBe(401);
+        },
+        SLOW
+      );
+
+      it(
+        "is kept for good: no clean-up takes it away, nor the end of the account that accepted it",
+        async () => {
+          const id = (await run()).suggestion?.id ?? "";
+          const leaver = who["leaver"] ?? null;
+          const shown = await call("GET", `/${id}`, leaver);
+          const accepted = await call("POST", `/${id}/accept`, leaver, {
+            seenHash: shown.body["currentHash"],
+          });
+          expect(accepted.status).toBe(200);
+          await site.nextly.users.delete({ id: ids["leaver"] ?? "" });
+          const inTenYears = new Date(Date.now() + 3650 * DAY_MS);
+          const deadline = new Date(inTenYears.getTime() + 60_000);
+          expect(await suggestionsPass(db(), inTenYears, deadline)).toBe(
+            "done"
+          );
+          const { body } = await versions(who["editor"] ?? null);
+          expect(body["items"]).toMatchObject([
+            { via: "accepted", acceptedBy: ids["leaver"], suggestionId: id },
+          ]);
         },
         SLOW
       );
