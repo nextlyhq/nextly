@@ -8,8 +8,9 @@
  * the error. The text is built only from constants and from names the caller
  * may use: a `NextlyError`'s public message stays in the structured content,
  * since some quote stored values, and stored text is never written into the
- * answer's own words. The one stored text it shows is where the things of a
- * shared name are, after the sentence that says it is data.
+ * answer's own words. The one stored text it shows is where the folders of a
+ * shared name are, after the sentence that says it is data. The rest of the
+ * text is bounded by its parts: constants, and a few names, each cut.
  *
  * Anything that is not a `NextlyError` is answered as core's internal error,
  * and logged by its kind and call frames only: a driver's or a network
@@ -237,14 +238,19 @@ function unknownNameOf(data: unknown): UnknownNameData["unknown"] | undefined {
 }
 
 /**
- * What several things have one name (`error.data.sharedName`) adds to the
- * answer: the ID of each and where it is. The paths hold names that people
- * typed, so they come after the sentence that says so, each on one line with
- * its markup escaped.
+ * The folders of a shared name (`error.data.sharedName`): how many have it,
+ * and a line for each one the refusal names, its ID and where it is, on one
+ * line with its markup escaped. Undefined for a refusal that names none, and
+ * for a kind the answer has no words for.
  */
-function sharedNameLines(data: unknown): string[] {
-  const choices = fieldOf(fieldOf(data, "sharedName"), "choices");
-  if (!Array.isArray(choices)) return [];
+function sharedNameOf(
+  data: unknown
+): { readonly all: number; readonly lines: readonly string[] } | undefined {
+  const shared = fieldOf(data, "sharedName");
+  const choices = fieldOf(shared, "choices");
+  if (fieldOf(shared, "kind") !== "folder" || !Array.isArray(choices)) {
+    return undefined;
+  }
   const lines = choices.flatMap((choice: unknown) => {
     const id = fieldOf(choice, "id");
     const path = fieldOf(choice, "path");
@@ -252,16 +258,47 @@ function sharedNameLines(data: unknown): string[] {
       ? [`- ID ${code(id)}, at ${escapeInline(path)}`]
       : [];
   });
-  return lines.length === 0
-    ? []
-    : [
-        "",
-        "Several things have the name you gave. Send the ID of the one you mean in its place.",
-        "",
-        VALUES_ARE_DATA_LINE,
-        "",
-        ...lines,
-      ];
+  if (lines.length === 0) return undefined;
+  // The refusal can name fewer than have the name.
+  const count = fieldOf(shared, "count");
+  const all = Number.isSafeInteger(count) ? Number(count) : 0;
+  return { all: Math.max(all, lines.length), lines };
+}
+
+/**
+ * What a name that several folders have adds to the answer, in at most `room`
+ * characters. The paths hold names that people typed, so they come after the
+ * sentence that says so.
+ *
+ * Escaping can double a path, so the lines are measured as they are written:
+ * one that doesn't fit is left out, and the answer says how many are and
+ * where else a folder's ID stands.
+ */
+function sharedNameLines(data: unknown, room: number): string[] {
+  const shared = sharedNameOf(data);
+  if (shared === undefined) return [];
+  const { all, lines } = shared;
+  const says =
+    "Several folders have the name you gave. Send the ID of the one you mean in its place.";
+  const leftOut = (left: number) =>
+    `Left out here: ${left} of the ${all} folders with this name. An item in the one you mean gives its ID as \`folderId\`.`;
+  // Each line takes its break as well, and the words around them are counted
+  // whole, the blank lines between them too.
+  let space =
+    room -
+    ["", says, "", VALUES_ARE_DATA_LINE, "", "", leftOut(all), ""].join("\n")
+      .length;
+  const shown = lines.filter(line => {
+    const fits = line.length + 1 <= space;
+    if (fits) space -= line.length + 1;
+    return fits;
+  });
+  return [
+    "",
+    says,
+    ...(shown.length === 0 ? [] : ["", VALUES_ARE_DATA_LINE, "", ...shown]),
+    ...(shown.length === all ? [] : ["", leftOut(all - shown.length)]),
+  ];
 }
 
 /** The longest name an answer repeats; longer ones are cut, marked with "…". */
@@ -473,16 +510,23 @@ export function errorAnswer(
       ...(suggestions.length > 0 ? { suggestions } : {}),
     },
   });
-  const lines = [
+  const before = [
     `**Refused: ${code(json.code)}**`,
     "",
     next,
     ...(close === undefined ? [] : ["", close]),
-    // Left out where the details were too long to send, as the data is.
-    ...("data" in data.error ? sharedNameLines(json.data) : []),
+  ];
+  const after = [
     "",
     `Request ID: ${code(requestId)}. \`structuredContent.error\` has the same, with the details as data.`,
   ];
+  // What the rest leaves of the cap, and nothing where the details were too
+  // long to send as data: the text then lists none of them either.
+  const room =
+    "data" in data.error
+      ? MAX_ANSWER_CHARACTERS - [...before, ...after].join("\n").length
+      : 0;
+  const lines = [...before, ...sharedNameLines(json.data, room), ...after];
   return {
     content: [{ type: "text", text: lines.join("\n") }],
     structuredContent: { ...data },
