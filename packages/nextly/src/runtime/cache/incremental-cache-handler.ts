@@ -16,6 +16,7 @@
  */
 
 import { awaitStartInFlight, startInFlight } from "../../init/start-in-flight";
+import { getNextlyLogger } from "../../observability/logger";
 
 import { sharedEntries } from "./bounded-entries";
 import {
@@ -24,7 +25,7 @@ import {
   type CacheHandlerContext,
 } from "./build-output";
 import { retryFailedRecordsAtRead } from "./record-retry";
-import { resumeDataTags } from "./resume-data-tags";
+import { resumeDataTags, withoutExpiredReads } from "./resume-data-tags";
 import {
   expireOrMarkStale,
   noteStaleReadExpiredAtOnce,
@@ -48,6 +49,8 @@ interface StoredEntry {
   /** When the fill that made it began, on `localNow`'s clock: what it is judged by. */
   begunAt: number;
   tags: readonly string[];
+  /** The tags of the reads a page holds only for its resumption (`resume-data-tags`). */
+  readTags: readonly string[];
   // The lifetime Next.js derives a route's revalidation from, handed back as
   // given: an entry without it would revalidate after a second.
   cacheControl?: unknown;
@@ -203,6 +206,47 @@ function sizeOf(value: unknown, seen = new WeakSet<object>()): number {
     bytes += key.length + sizeOf(part, seen);
   }
   return bytes;
+}
+
+/**
+ * Whether `value` is an empty shell: the page of a route that waits for its
+ * address before it draws anything, stored with no HTML and the state to resume
+ * it from. Nothing in it can be out of date but the reads it holds for that,
+ * and Next.js can't draw it again outside a build unless the route says it may
+ * wait (`instant = false`): the page then answers 500. A shell with HTML is
+ * drawn again like any page, so it is judged by all its tags together.
+ */
+function isEmptyShell(value: unknown): boolean {
+  const page = value as { html?: unknown; postponed?: unknown } | null;
+  return page?.html === "" && typeof page.postponed === "string";
+}
+
+/** Whether a shell whose reads could not be taken out was reported in this process. */
+let unwrittenReported = false;
+
+/**
+ * `shell` without the reads `expired` says of, or undefined where they can't be
+ * taken out: such a shell is not served, since it would show them.
+ */
+function withoutReads(
+  shell: StoredEntry,
+  expired: (tags: readonly string[]) => boolean
+): StoredEntry | undefined {
+  try {
+    const { value, tags } = withoutExpiredReads(shell.value, expired);
+    return { ...shell, value, readTags: tags };
+  } catch (error) {
+    if (!unwrittenReported) {
+      unwrittenReported = true;
+      getNextlyLogger().warn({
+        kind: "resume-data-not-rewritten",
+        message:
+          "The expired reads could not be taken out of a route's stored shell, so the shell is made again. Where the route's page waits for its address, export `instant = false` from its page file.",
+        error: error instanceof Error ? error.message : String(error),
+      });
+    }
+    return undefined;
+  }
 }
 
 /** Stored pages, routes and fetches, shared by every handler Next.js makes. */
@@ -405,6 +449,8 @@ export default class NextlyIncrementalCacheHandler {
    * The entry stored for `key` while none of its tags expired after it began,
    * and whether one was marked stale since. A cached fetch with no revalidate
    * time cannot be served stale, so a mark refuses it, as an expiry would.
+   * An empty shell is gone by its own tags alone: a read it holds for its
+   * resumption is taken out once a tag of that read expired or went stale.
    */
   private async freshEntry(
     key: string,
@@ -415,16 +461,38 @@ export default class NextlyIncrementalCacheHandler {
     if (retrying !== undefined) await retrying;
     const stored = entries().get(key) ?? (await this.storedFromBuild(key, ctx));
     if (stored === undefined) return undefined;
-    const tags = [
+    const own = [
       ...stored.tags,
       ...(ctx?.tags ?? []),
       ...(ctx?.softTags ?? []),
       ...headerTags(stored.value),
     ];
+    const tags = [...own, ...stored.readTags];
     // Only the tags this entry carries are asked about, so a hit costs at
     // most one ledger read, and none while their answers are fresh.
     await refreshTagExpiries(tags);
     const state = entryState(tags, stored.begunAt);
+    if (state !== "fresh" && isEmptyShell(stored.value)) {
+      const ownState = entryState(own, stored.begunAt);
+      if (ownState !== "gone") {
+        const kept =
+          entryState(stored.readTags, stored.begunAt) === "fresh"
+            ? stored
+            : withoutReads(
+                stored,
+                named => entryState(named, stored.begunAt) !== "fresh"
+              );
+        if (kept === undefined) {
+          entries().deleteIf(key, stored);
+          return undefined;
+        }
+        // Kept for the next visit, unless the shell was made anew meanwhile.
+        if (kept !== stored) {
+          entries().replaceIf(key, stored, kept, sizeOf(kept.value));
+        }
+        return { stored: kept, stale: ownState === "stale" };
+      }
+    }
     const refused =
       state === "gone" ||
       (state === "stale" &&
@@ -462,26 +530,32 @@ export default class NextlyIncrementalCacheHandler {
     // kept by a shared cache too. A render on a miss waits for the start as it
     // always has. A copy carrying only its path tags read nothing tagged, so
     // it is served at once; every later read asks about those tags as well.
-    const contentTags = [
-      ...headerTags(built.value),
-      ...readTags,
-      ...(ctx?.tags ?? []),
-    ].filter(tag => !tag.startsWith(NEXT_IMPLICIT_TAG_PREFIX));
-    if (contentTags.length > 0 && !(await expiriesCanBeAsked())) {
-      return undefined;
-    }
+    // Where it can't be asked, an empty shell is served without its tagged
+    // reads instead: Next.js may not be able to draw it (`isEmptyShell`).
+    const isContent = (tag: string) =>
+      !tag.startsWith(NEXT_IMPLICIT_TAG_PREFIX);
+    const named = [...headerTags(built.value), ...(ctx?.tags ?? [])].some(
+      isContent
+    );
+    const unasked =
+      (named || readTags.some(isContent)) && !(await expiriesCanBeAsked());
+    if (unasked && (named || !isEmptyShell(built.value))) return undefined;
     // A page stored while the disk was read is newer than the build's copy
     // (a regeneration another request finished first), so it stands.
     const storedMeanwhile = entries().get(key);
     if (storedMeanwhile !== undefined) return storedMeanwhile;
-    const entry: StoredEntry = {
+    const whole: StoredEntry = {
       value: built.value,
       lastModified: built.lastModified,
       begunAt: built.lastModified,
-      tags: readTags,
+      tags: [],
+      readTags,
       cacheControl: built.cacheControl ?? ctx?.cacheControl,
     };
-    entries().set(key, entry, sizeOf(built.value));
+    const entry = unasked
+      ? withoutReads(whole, tagsOfRead => tagsOfRead.some(isContent))
+      : whole;
+    if (entry !== undefined) entries().set(key, entry, sizeOf(entry.value));
     return entry;
   }
 
@@ -500,7 +574,8 @@ export default class NextlyIncrementalCacheHandler {
           begunAt: fillBegan(key),
           // Read once here rather than on every get: a page's postponed
           // state is compressed, and its reads' tags never change.
-          tags: [...(ctx?.tags ?? []), ...resumeDataTags(data)],
+          tags: ctx?.tags ?? [],
+          readTags: resumeDataTags(data),
           cacheControl: ctx?.cacheControl,
         },
         sizeOf(data)

@@ -1,5 +1,6 @@
 /**
- * The tags of the cached reads a stored page carries for its own resumption.
+ * The cached reads a stored page carries for its own resumption: their tags,
+ * and the page without the ones that expired.
  *
  * Under Cache Components, a page Next.js prerenders with a part left to the
  * request is stored with its postponed state, and that state holds the cached
@@ -7,20 +8,27 @@
  * served from its route's fallback shell, and the build can fill that shell's
  * reads from another page of the route. The shell's own tags then miss them:
  * it can carry none of the site style's tags while it holds a read of the site
- * style, and a design change would not reach it until something else expired
- * it. Judged by its reads' tags too, the page is rendered again once any of
- * them expires.
+ * style. Next.js resumes a page from these reads before it asks any cache, so
+ * one that expired would be shown until something else expired the shell.
+ *
+ * The shell itself is still good, since nothing in it was drawn from those
+ * reads, and it may be one Next.js can't draw again: it refuses an empty shell
+ * outside a build, and the page then answers 500. So the expired reads are
+ * taken out and the shell is kept. A read it no longer holds is made afresh
+ * when the page is resumed, as any read a cache misses is. A read made of other
+ * cached reads names their tags too, so it leaves with any of them.
  *
  * The postponed state is read as the installed Next.js writes it
  * (`serializePostponedState` and `stringifyResumeDataCache`):
  * `<length>:<postponed string><resume data>`, the resume data `null`, JSON, or
- * JSON compressed with zlib and written in base64. A state in any other form
- * adds no tags, so the page is judged as before.
+ * JSON compressed with zlib and written in base64. A page is written back in
+ * the form it was read in. A state in any other form adds no tags, and the page
+ * is judged by its own.
  *
  * @module runtime/cache/resume-data-tags
  */
 
-import { inflateSync } from "node:zlib";
+import { deflateSync, inflateSync } from "node:zlib";
 
 import { getNextlyLogger } from "../../observability/logger";
 
@@ -34,38 +42,72 @@ const MAX_RESUME_DATA_BYTES = 64 * 1024 * 1024;
 /** Whether an unreadable state has been reported in this process. */
 let reported = false;
 
+/** The reads kept for resuming, by kind and key, as Next.js names them. */
+interface ResumeStore {
+  cache?: unknown;
+  fetch?: unknown;
+}
+
+/** A postponed state taken apart. */
+interface ResumeData {
+  /** What stands before the resume data: the postponed string and its length. */
+  head: string;
+  compressed: boolean;
+  data: { store?: ResumeStore };
+}
+
+/**
+ * `value`'s resume data, or undefined where it has none. Throws where the state
+ * is in a form not known here. The length counts UTF-16 units, as Next.js
+ * writes it from the string's own `length`.
+ */
+function readResumeData(value: unknown): ResumeData | undefined {
+  const postponed = (value as { postponed?: unknown } | null)?.postponed;
+  if (typeof postponed !== "string") return undefined;
+  const length = /^([0-9]+):/.exec(postponed)?.[1];
+  if (length === undefined) return undefined;
+  const start = length.length + 1 + Number(length);
+  const resumeData = postponed.slice(start);
+  if (resumeData === "" || resumeData === "null") return undefined;
+  const compressed = !resumeData.startsWith("{");
+  const text = compressed
+    ? inflateSync(Buffer.from(resumeData, "base64"), {
+        maxOutputLength: MAX_RESUME_DATA_BYTES,
+      }).toString("utf8")
+    : resumeData;
+  return {
+    head: postponed.slice(0, start),
+    compressed,
+    data: JSON.parse(text) as ResumeData["data"],
+  };
+}
+
+/** The tags a cached function's read names. */
+const cacheReadTags = (read: unknown): string[] =>
+  strings((read as { entry?: { tags?: unknown } } | null)?.entry?.tags);
+
+/** The tags a cached fetch's read names. */
+const fetchReadTags = (read: unknown): string[] =>
+  strings((read as { tags?: unknown } | null)?.tags);
+
+/** Every tag the reads of `store` name, once each, in the order first named. */
+function tagsOf(store: ResumeStore | undefined): string[] {
+  return [
+    ...new Set([
+      ...Object.values(objectOr(store?.cache)).flatMap(cacheReadTags),
+      ...Object.values(objectOr(store?.fetch)).flatMap(fetchReadTags),
+    ]),
+  ];
+}
+
 /**
  * The tags named by the cached reads in `value`'s postponed state: every tag
  * once, in the order first named. Empty where the value has no postponed
  * state, its state holds no reads, or the state is in a form not known here.
  */
 export function resumeDataTags(value: unknown): string[] {
-  const postponed = (value as { postponed?: unknown } | null)?.postponed;
-  if (typeof postponed !== "string") return [];
-  const length = /^([0-9]+):/.exec(postponed)?.[1];
-  if (length === undefined) return [];
-  const resumeData = postponed.slice(length.length + 1 + Number(length));
-  if (resumeData === "" || resumeData === "null") return [];
   try {
-    const text = resumeData.startsWith("{")
-      ? resumeData
-      : inflateSync(Buffer.from(resumeData, "base64"), {
-          maxOutputLength: MAX_RESUME_DATA_BYTES,
-        }).toString("utf8");
-    const store = (JSON.parse(text) as { store?: unknown }).store as
-      | { cache?: unknown; fetch?: unknown }
-      | undefined;
-    const tags = new Set<string>();
-    for (const read of Object.values(objectOr(store?.cache))) {
-      addTags(
-        tags,
-        (read as { entry?: { tags?: unknown } } | null)?.entry?.tags
-      );
-    }
-    for (const read of Object.values(objectOr(store?.fetch))) {
-      addTags(tags, (read as { tags?: unknown } | null)?.tags);
-    }
-    return [...tags];
+    return tagsOf(readResumeData(value)?.data.store);
   } catch (error) {
     if (!reported) {
       reported = true;
@@ -80,13 +122,50 @@ export function resumeDataTags(value: unknown): string[] {
   }
 }
 
+/**
+ * `value` without the reads `expired` says of by the tags they name, and the
+ * tags of those left. A read that names no tag stays: no write expires it. All
+ * else in the state is kept as it was. `value` itself where it holds no reads.
+ *
+ * Throws where the state can't be taken apart or written again, so a caller
+ * never hands on a page that may hold an expired read.
+ */
+export function withoutExpiredReads<T>(
+  value: T,
+  expired: (tags: readonly string[]) => boolean
+): { value: T; tags: string[] } {
+  const read = readResumeData(value);
+  if (read === undefined) return { value, tags: [] };
+  const kept = (reads: unknown, tagsIn: (read: unknown) => string[]) =>
+    Object.fromEntries(
+      Object.entries(objectOr(reads)).filter(([, one]) => {
+        const tags = tagsIn(one);
+        return tags.length === 0 || !expired(tags);
+      })
+    );
+  const store = {
+    ...read.data.store,
+    cache: kept(read.data.store?.cache, cacheReadTags),
+    fetch: kept(read.data.store?.fetch, fetchReadTags),
+  };
+  const text = JSON.stringify({ ...read.data, store });
+  const resumeData = read.compressed
+    ? deflateSync(text).toString("base64")
+    : text;
+  return {
+    value: { ...value, postponed: read.head + resumeData },
+    tags: tagsOf(store),
+  };
+}
+
 function objectOr(value: unknown): Record<string, unknown> {
   return value !== null && typeof value === "object"
     ? (value as Record<string, unknown>)
     : {};
 }
 
-function addTags(into: Set<string>, tags: unknown): void {
-  if (!Array.isArray(tags)) return;
-  for (const tag of tags) if (typeof tag === "string") into.add(tag);
+function strings(value: unknown): string[] {
+  return Array.isArray(value)
+    ? value.filter((one): one is string => typeof one === "string")
+    : [];
 }

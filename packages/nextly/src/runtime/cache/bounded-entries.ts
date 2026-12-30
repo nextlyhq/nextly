@@ -58,6 +58,14 @@ export class BoundedEntries<V> {
     if (this.entries.get(key)?.value === value) this.delete(key);
   }
 
+  /**
+   * Puts `next` in the place of `value` only while `key` still holds it, for
+   * the same reason: what was derived from an entry never replaces a newer one.
+   */
+  replaceIf(key: string, value: V, next: V, valueBytes: number): void {
+    if (this.entries.get(key)?.value === value) this.set(key, next, valueBytes);
+  }
+
   delete(key: string): void {
     const found = this.entries.get(key);
     if (found === undefined) return;
