@@ -481,6 +481,42 @@ describe("snapshot-io", () => {
       );
     });
 
+    // A snapshot that accounts for hand-written migrations names them, in name order, so a reader
+    // of the folder finds them accounted for; every other snapshot is written as before, without
+    // the field.
+    it("records the hand-written migrations it accounts for, in name order, and none when it accounts for none", async () => {
+      const accounting = await writeSnapshot(
+        metaDir,
+        "20260429_154500_003_record_snapshot",
+        { tables: [] },
+        "SELECT 1;",
+        {},
+        undefined,
+        undefined,
+        undefined,
+        "legacy",
+        {},
+        [],
+        undefined,
+        ["20260429_154500_002_backfill", "20260429_154500_001_add_slug"]
+      );
+      expect(
+        parseSnapshotFile(await readFile(accounting, "utf-8"), "x").accountsFor
+      ).toEqual([
+        "20260429_154500_001_add_slug",
+        "20260429_154500_002_backfill",
+      ]);
+      const none = await writeSnapshot(
+        metaDir,
+        "20260429_154500_004_none",
+        { tables: [] },
+        "SELECT 1;"
+      );
+      expect(JSON.parse(await readFile(none, "utf-8"))).not.toHaveProperty(
+        "accountsFor"
+      );
+    });
+
     // Where an index the file drops before its column was found, for `nextly migrate` to check
     // that an index of that name stands there; only a file that holds such a drop records it.
     it("records the indexes the file drops before their column, in name order, and none when it drops none", async () => {

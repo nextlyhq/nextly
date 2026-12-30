@@ -920,7 +920,12 @@ export async function prepareSnapshot(
   /** The indexes the file drops before their column (`SnapshotFile.goingIndexDrops`). */
   goingIndexDrops: readonly GoingIndexDrop[] = [],
   /** The older unique indexes the file drops (`SnapshotFile.leftoverUniqueDrops`). */
-  leftoverUniqueDrops?: readonly LeftoverUniqueDrop[]
+  leftoverUniqueDrops?: readonly LeftoverUniqueDrop[],
+  /**
+   * The hand-written migrations this snapshot accounts for, by name (`SnapshotFile.accountsFor`):
+   * their effects are in the schema it records.
+   */
+  accountsFor: readonly string[] = []
 ): Promise<PreparedFile> {
   await mkdir(metaDir, { recursive: true });
   // By code point, so the bytes are the same whatever locale the writer runs in.
@@ -974,6 +979,9 @@ export async function prepareSnapshot(
             ? { merges: [...line.merges].sort() }
             : {}),
         }),
+    // Only where it accounts for one, in a stable order, so every other file is written exactly as
+    // before.
+    ...(accountsFor.length > 0 ? { accountsFor: [...accountsFor].sort() } : {}),
     // Sort tables by name for reproducibility across machines.
     snapshot: {
       tables: [...snapshot.tables]

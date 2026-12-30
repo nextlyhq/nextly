@@ -2645,6 +2645,8 @@ interface MigrationPair {
   goingIndexDrops?: readonly GoingIndexDrop[];
   /** The older unique indexes the file drops (`SnapshotFile.leftoverUniqueDrops`). */
   leftoverUniqueDrops?: Parameters<typeof prepareSnapshot>[11];
+  /** The hand-written migrations the snapshot accounts for (`SnapshotFile.accountsFor`). */
+  accountsFor?: readonly string[];
 }
 
 /**
@@ -2717,7 +2719,8 @@ async function writeMigrationPair(
               pair.fieldGroupNaming,
               pair.owners,
               pair.goingIndexDrops,
-              pair.leftoverUniqueDrops
+              pair.leftoverUniqueDrops,
+              pair.accountsFor
             ),
           ...(pair.companions ?? []),
         ]);
