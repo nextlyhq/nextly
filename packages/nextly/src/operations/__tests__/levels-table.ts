@@ -304,8 +304,8 @@ export const CORE_LEVELS_TABLE: Readonly<Record<string, LevelsRow>> = {
     level: "draft",
     raises: [],
     effects: { ...PLAIN, idempotent: false, outside: true },
-    doors: ["local", "site"],
-    chatExposed: false,
+    doors: ["local", "site", "chat"],
+    chatExposed: true,
     personOnly: false,
   },
   // A change can write over a draft's text for good, where the run asks for it.
@@ -313,8 +313,8 @@ export const CORE_LEVELS_TABLE: Readonly<Record<string, LevelsRow>> = {
     level: "draft",
     raises: [],
     effects: { ...PLAIN, destroys: true, idempotent: false, outside: true },
-    doors: ["local", "site"],
-    chatExposed: false,
+    doors: ["local", "site", "chat"],
+    chatExposed: true,
     personOnly: false,
   },
   // Says what a collection or a Single is made of, as the person may know it.

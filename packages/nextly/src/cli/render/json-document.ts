@@ -20,7 +20,7 @@ import type {
 import { getCoreVersion } from "../../plugins/core-version";
 import type { DatabasePlace } from "../../shared/lib/database-place";
 import { databaseText, type DatabaseTarget } from "../database-target";
-import type { ContentProblem } from "../errors/cli-error";
+import { problemsIn, type ContentProblem } from "../errors/areas/content";
 import { toCliError } from "../errors/from-thrown";
 import { cliErrorDocsUrl } from "../errors/registry";
 import { recordRunErrorCode } from "../usage-data/run-error";
@@ -209,7 +209,7 @@ export { documentSchemaOf };
  */
 export function documentProblemOf(error: unknown): DocumentProblem {
   const cliError = toCliError(error);
-  const problems = cliError.problems ?? [];
+  const problems = problemsIn(cliError);
   return {
     code: cliError.code,
     message: cliError.what,

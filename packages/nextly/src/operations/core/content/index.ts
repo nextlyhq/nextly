@@ -231,7 +231,9 @@ const contentCreateOperation = defineOperation({
   output: SAVED_OUTPUT,
   level: "draft",
   effects: SAVES_DRAFTS,
-  doors: ["local", "site"],
+  doors: ["local", "site", "chat"],
+  // Marked for agents, whose tools they are.
+  chatExposed: true,
   permission: {
     kind: "entity",
     action: "create",
@@ -281,7 +283,9 @@ const contentUpdateOperation = defineOperation({
   output: SAVED_OUTPUT,
   level: "draft",
   effects: CHANGES_DRAFTS,
-  doors: ["local", "site"],
+  doors: ["local", "site", "chat"],
+  // Marked for agents, whose tools they are.
+  chatExposed: true,
   permission: {
     kind: "entity",
     action: "update",

@@ -80,8 +80,9 @@ const PASSED_OVER: Readonly<Record<Door, readonly string[]>> = {
   deploy: [],
 };
 
-/** Core's reads: of content, its fields, the media library, and where content stands in review. */
-const READS = [
+/** What reads content, its fields, the media library and reviews, and what saves drafts. */
+const TOOLS = [
+  "create_draft",
   "describe_collection",
   "find_entries",
   "get_entry",
@@ -89,13 +90,14 @@ const READS = [
   "get_workflow",
   "list_media",
   "list_waiting_for_review",
+  "update_draft",
 ];
 
 /** The tools each door serves of core's operations. No endpoint serves the chat door's. */
 const SERVED: Readonly<Record<Door, readonly string[]>> = {
-  local: READS,
-  site: READS,
-  chat: READS,
+  local: TOOLS,
+  site: TOOLS,
+  chat: TOOLS,
   deploy: [],
 };
 

@@ -14,9 +14,10 @@ approves, publishes or changes content. A person reviews what an agent submits.
 The endpoint serves five tools: `get_initial_context`, `get_workflow`, `get_review_state`,
 `list_waiting_for_review` and `submit_for_review`. It offers no resources and no prompts.
 
-A coding tool on your own machine gets seven tools through `nextly mcp`, which only read, as you:
+A coding tool on your own machine gets nine tools through `nextly mcp`, as you. Seven only read:
 `find_entries`, `get_entry` and `describe_collection` for content, `list_media` for the media
-library, and `get_workflow`, `get_review_state` and `list_waiting_for_review` for review. See
+library, and `get_workflow`, `get_review_state` and `list_waiting_for_review` for review. Two save
+drafts, `create_draft` and `update_draft`: nothing they do is live until a person publishes it. See
 [`nextly mcp`](https://nextlyhq.com/docs/cli/mcp).
 
 ## Install

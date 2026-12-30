@@ -357,6 +357,21 @@ const ContentRefusalSchema = z.object({
   draftRefusal: z
     .enum(["open-in-admin", "would-go-live", "not-allowed", "for-a-person"])
     .optional(),
+  currentVersion: ProblemText.optional(),
+  changedBy: z
+    .object({
+      kind: z.enum([
+        "person",
+        "apiKey",
+        "release",
+        "agent",
+        "principal",
+        "system",
+      ]),
+      name: ProblemText.nullable(),
+    })
+    .optional(),
+  changedAt: ProblemText.optional(),
 });
 
 /** What the site said of a content save it refused, in the form an error's data has. */
@@ -366,6 +381,14 @@ function contentRefusalData(answer: SiteAnswer): PublicData | undefined {
   if (data?.errors !== undefined) return { errors: data.errors };
   if (data?.draftRefusal !== undefined) {
     return { draftRefusal: data.draftRefusal };
+  }
+  const { currentVersion, changedBy, changedAt } = data ?? {};
+  if (currentVersion !== undefined) {
+    return {
+      currentVersion,
+      ...(changedBy === undefined ? {} : { changedBy }),
+      ...(changedAt === undefined ? {} : { changedAt }),
+    };
   }
   return undefined;
 }

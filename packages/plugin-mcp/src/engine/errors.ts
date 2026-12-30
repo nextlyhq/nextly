@@ -8,8 +8,9 @@
  * the error. The text is built only from constants and from names the caller
  * may use: a `NextlyError`'s public message stays in the structured content,
  * since some quote stored values, and stored text is never written into the
- * answer's own words. The one stored text it shows is where the things of a
- * shared name are, after the sentence that says it is data.
+ * answer's own words. What it shows of stored text comes after the sentence
+ * that says it is data: where the things of a shared name are, and what is
+ * wrong with each value sent.
  *
  * Anything that is not a `NextlyError` is answered as core's internal error,
  * and logged by its kind and call frames only: a driver's or a network
@@ -94,6 +95,33 @@ const NEXT_BY_CODE: Readonly<Partial<Record<NextlyErrorCode, string>>> = {
   TOKEN_EXPIRED:
     "The sign-in this connection uses has expired. Ask the person to connect this app again, then call again.",
 };
+
+/** What to do next where a save of a draft was refused, by why (`error.data.draftRefusal`). */
+const NEXT_BY_DRAFT_REFUSAL: Readonly<Record<string, string>> = {
+  "open-in-admin":
+    "Somebody has it open in the admin, so nothing was saved. Don't call again at once: tell the person, and try again when it is closed there.",
+  "would-go-live":
+    "This tool saves drafts only, and this change would be live at once, so nothing was saved. Don't call again: tell the person, who can make the change in the admin or have drafts turned on there.",
+  "not-allowed":
+    "The person this connection acts for may not save this, so nothing was saved. Don't call again: tell them.",
+};
+
+/** What to do next where a text would be written over that couldn't be had back. */
+const NEXT_ON_TEXT_NOT_KEPT =
+  "Nothing was saved, since a text would be written over that couldn't be had back. Change parts of it with `richText` and `edits`. Only a person can write over the whole of it, with the command line or in the admin.";
+
+/** What to do next after a refused save, where its data says more than its code does. */
+function nextForRefusedSave(data: unknown): string | undefined {
+  const why = fieldOf(data, "draftRefusal");
+  if (typeof why === "string" && Object.hasOwn(NEXT_BY_DRAFT_REFUSAL, why)) {
+    return NEXT_BY_DRAFT_REFUSAL[why];
+  }
+  const errors = fieldOf(data, "errors");
+  return Array.isArray(errors) &&
+    errors.some(each => fieldOf(each, "code") === "TEXT_NOT_KEPT")
+    ? NEXT_ON_TEXT_NOT_KEPT
+    : undefined;
+}
 
 /** What to do next for each status, when the code has no advice of its own. */
 const NEXT_BY_STATUS: Readonly<Record<number, string>> = {
@@ -262,6 +290,51 @@ function sharedNameLines(data: unknown): string[] {
         "",
         ...lines,
       ];
+}
+
+/** The most of a refusal's details its text holds; the data holds them all. */
+const MAX_DETAILS = 20;
+const MAX_DETAIL_CHARACTERS = 300;
+
+/** A detail on one line, its markup escaped, cut to {@link MAX_DETAIL_CHARACTERS}. */
+const detail = (text: string): string =>
+  escapeInline(
+    text.length > MAX_DETAIL_CHARACTERS
+      ? `${text.slice(0, MAX_DETAIL_CHARACTERS)}…`
+      : text
+  );
+
+/**
+ * What a refusal says is wrong with each value that was sent (`error.data.errors`), and what it
+ * says of an entry that somebody has open or changed. Those words can quote what is stored, a
+ * choice's name or what the call sent, so they come after the sentence that says so.
+ */
+function detailLines({ message, data }: NextlyErrorResponseJSON): string[] {
+  const errors = fieldOf(data, "errors");
+  const problems = (Array.isArray(errors) ? errors : []).flatMap(
+    (each: unknown) => {
+      const [path, said, needs] = ["path", "message", "needs"].map(key =>
+        fieldOf(each, key)
+      );
+      if (typeof path !== "string" || typeof said !== "string") return [];
+      const at = path === "" ? "" : `${code(path)}: `;
+      const wanted =
+        typeof needs === "string" ? ` Needs: ${detail(needs)}` : "";
+      return [`- ${at}${detail(said)}${wanted}`];
+    }
+  );
+  const more = problems.length - MAX_DETAILS;
+  const lines = [
+    ...(typeof fieldOf(data, "draftRefusal") === "string" ||
+    typeof fieldOf(data, "currentVersion") === "string"
+      ? [`- ${detail(message)}`]
+      : []),
+    ...problems.slice(0, MAX_DETAILS),
+    ...(more > 0 ? [`- and ${more} more, in the data`] : []),
+  ];
+  return lines.length === 0
+    ? []
+    : ["", "What was refused:", "", VALUES_ARE_DATA_LINE, "", ...lines];
 }
 
 /** The longest name an answer repeats; longer ones are cut, marked with "…". */
@@ -460,7 +533,10 @@ export function errorAnswer(
   const { requestId } = options;
   const refusal = refusalFor(error, options);
   const json = refusal.toResponseJSON(requestId);
-  const next = options.next ?? nextStepFor(json.code, refusal.statusCode);
+  const next =
+    options.next ??
+    nextForRefusedSave(json.data) ??
+    nextStepFor(json.code, refusal.statusCode);
   const unknown = unknownNameOf(json.data);
   const suggestions = unknown
     ? nearestNames(unknown.name, unknown.choices)
@@ -479,7 +555,9 @@ export function errorAnswer(
     next,
     ...(close === undefined ? [] : ["", close]),
     // Left out where the details were too long to send, as the data is.
-    ...("data" in data.error ? sharedNameLines(json.data) : []),
+    ...("data" in data.error
+      ? [...sharedNameLines(json.data), ...detailLines(json)]
+      : []),
     "",
     `Request ID: ${code(requestId)}. \`structuredContent.error\` has the same, with the details as data.`,
   ];

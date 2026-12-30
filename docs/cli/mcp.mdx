@@ -73,13 +73,15 @@ The server serves the tools of the [MCP plugin](/docs/plugins/mcp)'s curated lis
 
 Only operations marked for agents are served: commands meant for the person at the terminal, such as `nextly plugins add`, are not tools, and neither is a repair or anything else that runs without checking what the person may do. An operation marked for agents that the curated list does not name is passed over.
 
-Three tools read your content, one the media library, and three where content stands in review. All of them only read, and all are experimental.
+Three tools read your content, one the media library, and three where content stands in review. Two save drafts; nothing they do is live until a person publishes it. All are experimental.
 
 | Tool                      | What it does                                                                        | Runs                       |
 | ------------------------- | ----------------------------------------------------------------------------------- | -------------------------- |
 | `find_entries`            | Finds the entries of one collection, newest first, a page at a time.                | `nextly content list`      |
 | `get_entry`               | Gets one entry by its ID, or a Single by its slug.                                  | `nextly content get`       |
 | `describe_collection`     | Says which fields a collection or a Single has, and what each takes.                | `nextly content describe`  |
+| `create_draft`            | Creates an entry as a draft.                                                        | `nextly content create`    |
+| `update_draft`            | Changes an entry or a Single as a draft; what is published stays as it is.          | `nextly content update`    |
 | `list_media`              | Lists the media library's items, newest first, a page at a time.                    | `nextly media list`        |
 | `get_workflow`            | Shows the review workflow of a collection or Single: its stages and steps.          | `nextly workflows get`     |
 | `get_review_state`        | Shows where an entry or Single stands in review, and the steps the person may take. | `nextly workflows status`  |
@@ -121,6 +123,38 @@ Both give rich text as Markdown and links to other entries as their IDs.
 
 The same in a terminal is [`nextly posts describe`](/docs/cli/content#content-describe), or `nextly posts describe seo` for one field.
 
+### `create_draft`
+
+```json
+{
+  "collection": "posts",
+  "fields": { "title": "Spring menu", "body": "## Starters\n\nPea soup." }
+}
+```
+
+`fields` takes the values by name, as `describe_collection` tells them: rich text as Markdown, a link as the ID of the entry it leads to. `locale` saves one language. The answer has the new entry's `id`, its `_rev` for the next change, the required fields still `missing`, and a link into the admin.
+
+### `update_draft`
+
+```json
+{
+  "collection": "posts",
+  "id": "…",
+  "rev": "7.en:3",
+  "richText": {
+    "body": { "edits": [{ "find": "Munday", "replace": "Monday" }] }
+  }
+}
+```
+
+- **`rev`:** the `_rev` of a `get_entry` with `draft`: true. Where somebody saved the entry since, the change is refused and says so. For a Single nobody has opened yet it is `new`.
+- **`fields`**, **`richText`** and **`removeRows`** work as in [`nextly content update`](/docs/cli/content#content-update).
+- **What it can't do:** publish, or write over a text that couldn't be had back. That is kept for a person, on the command line or in the admin.
+
+Both save drafts and nothing else. A change that would be live at once is refused, as in a collection without drafts, and so is one of an entry that somebody has open in the admin. Everything wrong with the values is told at once, each by its path. No answer holds a link that shows a draft without signing in: a person makes one in the admin.
+
+On a saved site both need the AI access level Drafts or Full. The [MCP plugin](/docs/plugins/mcp)'s endpoint for AI apps doesn't serve them.
+
 ### `list_media`
 
 ```json
@@ -152,7 +186,7 @@ None of them takes a step: a person submits, approves and publishes. A workflow,
 What the person they act for sees in a terminal, and no more:
 
 - **On this machine** that is the project's local owner, the person `nextly whoami` names, with that person's permissions and under the read rules of your collections and fields. A super-admin passes a collection's own rules here as everywhere, so a tool acting for one reads every entry of an open collection. Hidden fields and passwords are left out for everyone, a field a rule withholds from the person is left out, and a collection [closed to super-admins](/docs/permissions#collections-closed-to-super-admin-experimental) is refused to them. Drafts are read where the call asks for them.
-- **On a saved site** it is the person whose sign-in the agent pass was made from, under the site's AI access level: Read only, Drafts and Full each allow these reads, and Off allows nothing, from the next call on.
+- **On a saved site** it is the person whose sign-in the agent pass was made from, under the site's AI access level: Read only, Drafts and Full each allow the reads, Drafts and Full the drafts too, and Off allows nothing, from the next call on.
 
 A coding tool sends what it reads to its model's provider. Choose a local owner who may read only what you want it to see.
 

@@ -17,8 +17,14 @@ import type {
   DraftRefusalPublicData,
   ValidationPublicData,
 } from "../../../errors/public-data";
-import type { CliErrorParts, ContentProblem } from "../cli-error";
+import type { CliErrorParts } from "../cli-error";
 import { defineCodes } from "../define";
+
+/** One thing wrong with what was given, by its place in the input. */
+export type ContentProblem = Pick<
+  ValidationPublicData["errors"][number],
+  "path" | "code" | "message" | "needs"
+>;
 
 /** The reason a save's operation refuses its input for, as `operations/core/content/write.ts` says. */
 export const CONTENT_INPUT_REFUSED = "content-input-refused";
@@ -29,7 +35,10 @@ export const CONTENT_INPUT_REFUSED = "content-input-refused";
  */
 const INPUT_PLACE = /^(fields|richText|removeRows)\.[A-Za-z_]/;
 
-const problemsIn = (error: NextlyError): readonly ContentProblem[] =>
+/** The problems an error's data lists; none for one that lists none. */
+export const problemsIn = (
+  error: Pick<NextlyError, "publicData">
+): readonly ContentProblem[] =>
   (error.publicData as Partial<ValidationPublicData> | undefined)?.errors ?? [];
 
 /** The problems of a content save's input that `error` holds; none for any other error. */
@@ -70,6 +79,7 @@ const said =
     what: error.publicMessage,
     why,
     next,
+    data: error.publicData,
   });
 
 export const CONTENT_CODES = defineCodes({
@@ -84,7 +94,7 @@ export const CONTENT_CODES = defineCodes({
         describe: error => ({
           what: "A text would be written over that couldn't be had back. Nothing was saved.",
           why: problemLines(error),
-          problems: problemsIn(error),
+          data: error.publicData,
           next: "Change parts of the text with `richText` and its `edits`, or, at a terminal on the site's own machine, add `--replace-for-good` to write over it all the same.",
         }),
       },
@@ -100,7 +110,7 @@ export const CONTENT_CODES = defineCodes({
         describe: error => ({
           what: "What was given can't be saved as it is. Nothing was saved.",
           why: problemLines(error),
-          problems: problemsIn(error),
+          data: error.publicData,
           next: "Correct each of these and run the command again. `nextly content describe` says what every field takes.",
         }),
       },
@@ -167,7 +177,8 @@ export const CONTENT_CODES = defineCodes({
       {
         code: "FORBIDDEN",
         when: refusedFor("not-allowed"),
-        describe: () => ({
+        describe: error => ({
+          data: error.publicData,
           what: "You may not save this. Nothing was saved.",
           why: "The permission is there, and the collection's or the Single's own rule on who may create or change it says no.",
           next: "Ask somebody who may change it, or run the command as them.",
@@ -176,3 +187,7 @@ export const CONTENT_CODES = defineCodes({
     ],
   },
 });
+
+/** Whether `code` is one a refused save of content reads as. */
+export const isContentCode = (code: string): boolean =>
+  Object.hasOwn(CONTENT_CODES, code);

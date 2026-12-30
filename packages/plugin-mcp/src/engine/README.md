@@ -70,7 +70,8 @@ name the new one.
 A row can also say what its tool takes away from the operation: inputs it
 doesn't offer (`leftOut`), inputs it sets itself on every call (`fixed`), and
 the property of a list's result that states its page a second time
-(`pageStatedIn`). `whole` keeps a tool's answer from ever being cut to a
+(`pageStatedIn`). `required` lists inputs the tool's schema asks for though the
+operation refuses a call without them in words of its own. `whole` keeps a tool's answer from ever being cut to a
 concise one, and `says` is a sentence the answer says first, for a tool whose
 answer holds texts other people wrote though its operation isn't one on
 content. A call sending such an input is refused, and a row naming one the
