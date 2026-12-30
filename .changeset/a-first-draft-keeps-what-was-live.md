@@ -29,6 +29,6 @@
 "nextly": patch
 ---
 
-The first draft of a page that was live before it kept versions can be published. Where a collection or Single began to keep drafts after its content was written, publishing the first change to a field group with a field marked `localized: false` was refused with "Shared values were published by someone else after this change began", though nobody had published. The save that begins a change now keeps the live content as a version first, dated when that content was written, and the change is judged against it. That version shows in the history, can be restored, and goes when the history is trimmed. A change published by somebody else in between is still refused.
+The first draft of a page that was live before it kept versions can be published. Where a collection or Single began to keep drafts after its content was written, publishing the first change to a field group with a field marked `localized: false` was refused with "Shared values were published by someone else after this change began", though nobody had published. The save that begins a change now keeps the live content as a version first, dated when that content was written, and the change is judged against it. That version shows in the history, can be restored, and goes when the history is trimmed. A change is still refused where the live value it would overwrite has moved since it began.
 
 A draft that was already refused this way stays refused, since nothing records what it began from: copy your text, discard the draft and make the change again.
