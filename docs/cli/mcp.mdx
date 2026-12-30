@@ -73,7 +73,7 @@ The server serves the tools of the [MCP plugin](/docs/plugins/mcp)'s curated lis
 
 Only operations marked for agents are served: commands meant for the person at the terminal, such as `nextly plugins add`, are not tools, and neither is a repair or anything else that runs without checking what the person may do. An operation marked for agents that the curated list does not name is passed over.
 
-Three tools read your content, one the media library, and three where content stands in review. Two save drafts; nothing they do is live until a person publishes it, or a release that is planned already does. All are experimental.
+Three tools read your content, one the media library, and three where content stands in review. Two save drafts; nothing they do is live until a person publishes it, or a release that is planned already does. With the [Page Builder](/docs/page-builder) in your project there are six more, which [build draft pages](#the-page-tools). All are experimental.
 
 | Tool                      | What it does                                                                        | Runs                       |
 | ------------------------- | ----------------------------------------------------------------------------------- | -------------------------- |
@@ -182,6 +182,50 @@ Each item comes with its `id`, its name (`originalFilename`), `mimeType`, `size`
 - **`get_review_state`:** `{ "document": … }`, as the list names it. Each part, a language or `null` for the part every language shares, comes with its stage, who it waits for, its last move and each step out of its stage. A language the person may not read is left out.
 
 None of them takes a step: a person submits, approves and publishes. A workflow, document or collection that doesn't exist and one the person may not read are answered alike. The [MCP plugin](/docs/plugins/mcp)'s endpoint has tools of the same names with the same inputs, except that they take no `format` and the list pages with `page`.
+
+### The page tools
+
+Where the project has the [Page Builder](/docs/page-builder), six tools build its pages. A site without it has none of them.
+
+| Tool               | What it does                                                                                       | Runs                                 |
+| ------------------ | -------------------------------------------------------------------------------------------------- | ------------------------------------ |
+| `list_blocks`      | Lists the site's blocks, then its published patterns, a page at a time.                            | `nextly page-builder blocks list`    |
+| `get_block_schema` | Says how blocks are written: their settings, slots and an example, several at once.                | `nextly page-builder blocks describe` |
+| `get_page`         | Shows a page's blocks and its waiting draft, a part at a time where there are many.                | `nextly page-builder pages get`      |
+| `validate_page`    | Checks a page, or a change of one, and says everything that is wrong. Saves nothing.               | `nextly page-builder pages check`    |
+| `update_page`      | Changes a page's draft; what is published stays as it is.                                          | `nextly page-builder pages update`   |
+| `get_site_context` | Says which design tokens, shared styles, screen sizes, languages, collections and Layouts there are. | `nextly page-builder info`           |
+
+They work on the Page Builder's own pages collection. Reading needs the permission to read pages, checking and changing the one to update them. Patterns, Layouts and collections the person may not read are left out.
+
+`update_page` takes the page's `id`, the `_rev` of a `get_page` as `rev`, and one of two things:
+
+```json
+{
+  "id": "…",
+  "rev": "7.en:3",
+  "changes": [
+    { "kind": "update", "id": "…", "props": { "text": "Summer menu" } },
+    {
+      "kind": "insert",
+      "block": { "type": "core/heading", "props": { "text": "Desserts" } }
+    }
+  ]
+}
+```
+
+- **`changes`:** changes of single blocks, made in order. `insert` adds a `block`, and `insertPattern` copies a `pattern` in, `at` a place: `in` a block, its `slot`, and how many blocks come before it, as `index`; at the end of the page where nothing is said. `update` changes the `props` it names and leaves the others; `move` and `remove` name a block by its ID.
+- **`page`:** the whole page, as `{ "nodes": […] }`. A block the page has that isn't in it is refused, unless `removeBlocks` names it, so a part of a page never takes the place of the whole.
+- **What the answer has:** the new `_rev`, the blocks `added` with their IDs, warnings, and a link into the admin, which opens the draft after a sign-in. A save can fill in defaults of the site's own, so read the page again before you build on it.
+
+`validate_page` takes the same, without `rev`; a whole `page` without `id` is checked by itself. Each problem names its block, its place, a code and what is wrong. An error stops a save: a block the site doesn't have, a setting that is missing, a block where it may not stand, a style or a token there isn't, or something your role may not change. A warning doesn't. What was on the page already isn't held against a change of something else.
+
+- **A large page** comes in parts. `leftOut` in the answer of `get_page` says which blocks aren't in it and the `from` to ask for them with; `cut` names a text too long to show whole.
+- **What they leave alone:** custom CSS, the page's own code and the lock on a block. `get_page` says where there is any and doesn't show it; a change keeps all three as they are, and is refused where it gives one.
+- **When a change is refused:** where somebody saved the page since `rev`, where somebody has it open in the editor, whom the answer names, and where the change would be live at once. Nothing is saved then.
+- **What none of them does:** publish, delete a page, or change its title, address or Layout. `update_draft` changes the title and the address.
+
+On a saved site `update_page` needs the AI access level Drafts or Full. The [MCP plugin](/docs/plugins/mcp)'s endpoint for AI apps serves none of the six.
 
 ### What the tools can see
 
