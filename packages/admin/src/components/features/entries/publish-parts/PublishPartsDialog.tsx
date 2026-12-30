@@ -60,6 +60,7 @@ import {
 import type { ShownCopy } from "@admin/lib/document-version";
 import type {
   PartMarks,
+  PartsDescribedFrom,
   PartsLanguageOutcome,
   PublishPartsDirection,
   PublishPartsResult,
@@ -187,6 +188,9 @@ const DESCRIPTION: Record<PublishPartsDirection, string> = {
     "Take down the languages you choose, or the whole document with every language and the shared fields.",
 };
 
+/** Said in place of the choice of parts where the document is not translated. */
+const WHOLE_DESCRIPTION = "What goes live, and what stays waiting.";
+
 function titleOf(
   direction: PublishPartsDirection,
   openedBy: PartsDialogOpener | undefined
@@ -300,7 +304,7 @@ interface DescribedParts {
    * What the description of the request was made from: its own, or, where it was refused for
    * want of approval alone, what the refusal says it was made from.
    */
-  from: { _rev?: string; marks?: PartMarks } | undefined;
+  from: PartsDescribedFrom | undefined;
 }
 
 /** Whether what publishing every language would do is asked: for a publish among languages. */
@@ -362,7 +366,7 @@ function useDescribedParts({
   const description = usePublishPartsDescription({
     target,
     direction,
-    request: { locales: request.locales, shared: request.shared },
+    request,
     enabled: open && !settling,
   });
   if (!editsShared && needsShared(description.error)) setEditsShared(true);
@@ -469,6 +473,7 @@ function useDrawnParts({
     chosenAnswer: parts.chosenAnswer,
     everyLanguageAnswer: parts.everyLanguageAnswer,
     sharedPending: parts.sharedPending,
+    waiting: parts.from?.waiting,
     outOfDate,
   });
 }
@@ -574,8 +579,7 @@ function usePartsMove({
     const described = made?._rev ?? parts.everyLanguageAnswer?._rev;
     try {
       const done = await move.mutateAsync({
-        locales: request.locales,
-        shared: request.shared,
+        ...request,
         ...(described === undefined ? {} : { described }),
         ...(withoutReview === undefined
           ? {}
@@ -831,7 +835,11 @@ export function PublishPartsDialog(
       >
         <DialogHeader>
           <DialogTitle>{titleOf(direction, props.openedBy)}</DialogTitle>
-          <DialogDescription>{DESCRIPTION[direction]}</DialogDescription>
+          <DialogDescription>
+            {translated || direction === "unpublish"
+              ? DESCRIPTION[direction]
+              : WHOLE_DESCRIPTION}
+          </DialogDescription>
         </DialogHeader>
 
         <fieldset className="space-y-3" aria-describedby={undefined}>
@@ -842,6 +850,7 @@ export function PublishPartsDialog(
           ) : null}
           <PartRows
             rows={rows}
+            translated={translated}
             refused={refused}
             onChoose={(part, chosen) =>
               setChoice(current =>
@@ -929,10 +938,12 @@ export function PublishPartsDialog(
 /** The parts, each a choice of its own, the shared fields last. */
 function PartRows({
   rows,
+  translated,
   refused,
   onChoose,
 }: {
   rows: readonly PublishChoiceRow[];
+  translated: boolean;
   refused: ReadonlyMap<string, readonly string[]>;
   onChoose: (part: string, chosen: boolean) => void;
 }): JSX.Element {
@@ -945,7 +956,7 @@ function PartRows({
           id={`${listId}-${row.part}`}
           row={row}
           hint={
-            row.part === SHARED_PATH
+            translated && row.part === SHARED_PATH
               ? "The fields every language shares."
               : undefined
           }

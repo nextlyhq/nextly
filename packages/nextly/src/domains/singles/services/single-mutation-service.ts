@@ -223,12 +223,14 @@ import {
 } from "../../field-groups/direct-component-fields";
 import {
   applyInlineFieldGroupWriteAccess,
+  fieldsBySlug,
   judgesStoredValues,
   keepDeniedAtStoredOnUpdate,
   keepDeniedFieldGroupsInDraft,
   keepDeniedInCleanedPart,
   keepDeniedInDraft,
   unreadBy,
+  withNewRowDefaults,
   withStoredFieldGroups,
 } from "../../field-groups/field-group-write-access";
 import { liveFieldGroupReadPass } from "../../field-groups/live-read-access";
@@ -7867,6 +7869,20 @@ export class SingleMutationService extends BaseService {
                 return absent;
               },
             });
+            // Under a workflow each new row of a field group holds the group's
+            // defaults from the save on, as an entry's does, so a reviewer is
+            // shown what the publish puts live.
+            if (
+              singleComponentSchemas !== null &&
+              workflowAttachedTo("single", slug) !== undefined
+            ) {
+              pending = await withNewRowDefaults({
+                document: pending,
+                stored: liveDocument,
+                fields: fieldConfigs,
+                fieldGroupFields: fieldsBySlug(singleComponentSchemas),
+              });
+            }
             // Kept by part, each field-group list instance the save holds is
             // named by an id as soon as the held document is whole: before its
             // field rules judge it, as an entry's held save judges the document

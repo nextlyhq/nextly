@@ -68,6 +68,7 @@ import {
   publishValueRefusal,
   type PublishPartsRequest,
 } from "../../domains/collections/services/publish-parts";
+import { publishingSave } from "../../domains/collections/services/save-door-gate";
 import type { UpdateDryRun } from "../../domains/collections/services/update-dry-run";
 import type { DynamicCollectionService } from "../../domains/dynamic-collections";
 import type { SanitizedLocalizationConfig } from "../../domains/i18n/config/types";
@@ -1315,6 +1316,11 @@ export class CollectionEntryService extends BaseService {
       ...(params.withoutReview === undefined
         ? {}
         : { withoutReview: params.withoutReview }),
+      save: locale =>
+        this.updateEntry(
+          { ...params, ...(locale && { locale }) },
+          publishingSave(params.data, params.withoutReview)
+        ),
       // The transition of every language, told which parts it moves.
       move: (direction, parts, describe) => {
         // The gate's early answer was asked above, with the rest of the request: the move asks

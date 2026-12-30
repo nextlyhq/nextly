@@ -376,6 +376,11 @@ Everything chosen moves together, or nothing moves:
   pending until the shared part is published. Someone who may publish one language alone can't
   publish it while its pending change holds a shared edit; to throw the shared edits away instead,
   see [Discarding shared changes](#discarding-shared-changes).
+- **An entry without translations is published as its own Publish does it.** It has no languages to
+  choose, so send `"locales": [], "shared": true`: its waiting change goes live in the default
+  language, or in the one `"locale": "fr"` names. Where one of its field groups is translated,
+  another language's waiting text stays waiting; `describe` names those languages in
+  `waiting.stays`.
 - **A unique translated field needs a value in each language.** A unique field is never filled
   from another language, so a language whose required unique field is empty is refused with
   `UNIQUE_VALUE_REQUIRED_IN_LANGUAGE`.

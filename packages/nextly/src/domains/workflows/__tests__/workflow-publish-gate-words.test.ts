@@ -76,4 +76,32 @@ describe("the publish gate's refusal words", () => {
       holdReason(registered, "es", approvedWithout("es"), notLive, undefined)
     ).toBe('The "es" language has no current approval.');
   });
+
+  it.each([
+    ["a language", "es", true, 'The "es" language'],
+    ["the shared fields", null, true, "The shared fields"],
+    ["a document without translations", null, false, "This document"],
+  ])(
+    "says %s changed since its approval, and what to do",
+    (_what, part, localized, named) => {
+      const state: ReviewState = {
+        ...approvedWithout(part),
+        approval: {
+          by: "ann",
+          at: new Date("2026-11-19T09:00:00Z"),
+          versionNo: 1,
+          digest: "approved",
+        },
+      };
+
+      expect(
+        holdReason(registered, part, state, notLive, true, localized)
+      ).toBe(null);
+      expect(
+        holdReason(registered, part, state, notLive, false, localized)
+      ).toBe(
+        `${named} changed since it was approved. Save the change, have it approved again, then publish.`
+      );
+    }
+  );
 });

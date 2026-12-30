@@ -231,6 +231,20 @@ export function withoutReviewOfBody(
   });
 }
 
+/** The body of a save that publishes and writes nothing else, from the version `data` names. */
+export function publishingSave(
+  data: Readonly<Record<string, unknown>> | undefined,
+  withoutReview: { reason: string } | undefined
+): Record<string, unknown> {
+  return {
+    ...data,
+    status: "published",
+    ...(withoutReview === undefined
+      ? {}
+      : { [WITHOUT_REVIEW_KEY]: withoutReview }),
+  };
+}
+
 /**
  * Asks the gate whether a field rewrite may change a document's live copy in place
  * (`refuseLiveChange`), on the rewrite's transaction under its row lock and before anything is

@@ -121,6 +121,7 @@ export function usePublishPartsDescription(args: {
       direction,
       request.locales,
       request.shared ?? false,
+      request.locale,
     ],
     queryFn: () => describeParts(target, direction, request),
     enabled: enabled && chosen,

@@ -257,7 +257,7 @@ describe("the shared fields' row", () => {
           current: false,
           chosen: true,
           offered: true,
-          says: "Their unpublished changes go live.",
+          says: "The unpublished changes go live.",
         },
       ],
       facts: [],
@@ -269,6 +269,44 @@ describe("the shared fields' row", () => {
         says: undefined,
       }),
     ]);
+  });
+
+  it("is the language on screen of a document that is not translated, with what stays waiting", () => {
+    const listed = (
+      waiting: NonNullable<PublishPartsResult["waiting"]>,
+      chosenAnswer?: PublishPartsResult
+    ) =>
+      publishChoices({
+        languages: [],
+        labelOf,
+        currentLocale: undefined,
+        choice: { locales: [], shared: true, locale: "en" },
+        chosenAnswer,
+        everyLanguageAnswer: undefined,
+        sharedPending: false,
+        waiting,
+        outOfDate: [],
+      });
+    // Live already: its publishing state stays as it is, and its change goes live all the same.
+    const live = answer([]);
+    expect(listed({ goesLive: true, stays: ["fr", "es"] }, live)).toMatchObject(
+      {
+        rows: [{ label: "English", says: "The unpublished changes go live." }],
+        facts: [
+          "The French text stays waiting.",
+          "The Spanish text stays waiting.",
+        ],
+      }
+    );
+    expect(listed({ goesLive: false, stays: ["fr"] }, live)).toMatchObject({
+      rows: [{ label: "English", says: "Nothing new to publish." }],
+      facts: ["The French text stays waiting."],
+    });
+    // Refused for want of approval: what the refusal says of its changes is still said.
+    expect(listed({ goesLive: true, stays: ["fr"] })).toMatchObject({
+      rows: [{ says: "The unpublished changes go live." }],
+      facts: ["The French text stays waiting."],
+    });
   });
 
   it("is offered where they are not live and hold no changes, and no chosen language takes them", () => {

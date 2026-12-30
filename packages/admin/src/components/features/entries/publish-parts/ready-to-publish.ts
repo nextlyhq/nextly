@@ -14,7 +14,10 @@
  */
 
 import { isApiError, validationIssues } from "@admin/lib/api/parseApiError";
-import type { PartMarks } from "@admin/services/publishParts";
+import type {
+  PartMarks,
+  PartsDescribedFrom,
+} from "@admin/services/publishParts";
 import type { PartReview, ReviewStep } from "@admin/types/workflows";
 
 import { leadingReviewStep } from "../EntryForm/document-actions";
@@ -40,7 +43,7 @@ export function refusedForApprovalAlone(refusal: unknown): boolean {
  */
 export function describedPastReview(
   refusal: unknown
-): { _rev: string; marks: PartMarks } | undefined {
+): PartsDescribedFrom | undefined {
   if (!isApiError(refusal) || !refusedForApprovalAlone(refusal)) {
     return undefined;
   }
@@ -48,7 +51,7 @@ export function describedPastReview(
     | { _rev?: unknown; marks?: unknown }
     | undefined;
   return typeof described?._rev === "string" && isMarks(described.marks)
-    ? { _rev: described._rev, marks: described.marks }
+    ? (described as PartsDescribedFrom)
     : undefined;
 }
 

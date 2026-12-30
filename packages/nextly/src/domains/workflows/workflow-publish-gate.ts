@@ -51,7 +51,7 @@ import type {
 import { recordWriteEvent } from "../content-events/write-event";
 import type { VersionsDbApi } from "../versions/db-api";
 
-import { partExemptFields, stillApproved } from "./approval-digest";
+import { holdsApprovedContent } from "./approved-content";
 import { partStage, pendingPartsOn } from "./implicit-stage";
 import {
   documentTableOn,
@@ -175,6 +175,15 @@ function partWith(part: string | null, verb: "is" | "has"): string {
   return `${partName(part)} ${verb === "is" ? "are" : "have"}`;
 }
 
+/**
+ * What a part that is not what was approved is refused with, whenever the gate finds it so, and
+ * what to do about it: a save sends it back to review by itself.
+ */
+function changedSinceApproval(part: string | null, localized: boolean): string {
+  const name = part === null && !localized ? "This document" : partName(part);
+  return `${name} changed since it was approved. Save the change, have it approved again, then publish.`;
+}
+
 /** Whether a part was live before the move, as core read it. */
 function wasLive(question: PublishGateQuestion, part: string | null): boolean {
   return part === null
@@ -295,7 +304,8 @@ function refuseEvery(
  * Why a part may not go live, or null where it may: its stage (the review state's, or where its
  * content puts it) must allow publishing, and it must hold an approval given under the definition
  * attached now, whose content is still what goes live (`approvedNow`; undefined where the content
- * was not compared).
+ * was not compared). `localized` is whether the document is translated, which names its shared part
+ * in the reason alone: a caller asking only whether the part is held leaves it out.
  *
  * Exported as the one per-part decision a release asks of each part it would publish
  * (`part-approval`), so a release and a publish hold a part for the same reasons.
@@ -305,7 +315,8 @@ export function holdReason(
   part: string | null,
   state: ReviewState | null,
   content: { live: boolean; pending: boolean },
-  approvedNow: boolean | undefined
+  approvedNow: boolean | undefined,
+  localized = true
 ): string | null {
   const stage = partStage(registered.workflow, state, content);
   // Live with nothing pending: the publish puts nothing new live.
@@ -320,7 +331,7 @@ export function holdReason(
     return `${partWith(part, "has")} no current approval.`;
   }
   if (approvedNow === false) {
-    return `${partName(part)} changed since it was approved.`;
+    return changedSinceApproval(part, localized);
   }
   return null;
 }
@@ -514,7 +525,8 @@ async function judgeOnLock(
       key,
       state,
       { live: wasLive(question, key), pending: pending(key) || written },
-      approvedNow
+      approvedNow,
+      table.localized
     );
     judged.push({ part: key, state, held: message, written });
     // Let through without review: a part held is gone past, not refused.
@@ -539,19 +551,55 @@ async function judgeOnLock(
           judged
         );
       }
-      await settle(adapter, tx, question, registered, judged, bypass);
+      await settle(adapter, tx, question, registered, table, judged, bypass);
     },
   };
 }
 
 /**
+ * Of the parts judged on an approval, those `asked` names that are no longer what was approved.
+ * Compared as `judge` compares an approval, on the part's newest recorded version, which after a
+ * move's writes is the one the move recorded, so values sent exactly as they were approved still
+ * match. Asked on the move's own transaction.
+ */
+async function partsNotAsApproved(
+  tx: TransactionContext,
+  registered: RegisteredWorkflow,
+  document: ReviewDocument,
+  table: DocumentTable,
+  asked: readonly JudgedPart[]
+): Promise<(string | null)[]> {
+  const changed: (string | null)[] = [];
+  for (const { part, state } of asked) {
+    if (state?.approval == null) continue;
+    if (
+      !(await stillApprovedOn(tx, registered, document, table, part, state))
+    ) {
+      changed.push(part);
+    }
+  }
+  return changed;
+}
+
+/** The refusal of a move over `parts`, each no longer what was approved. */
+function changedRefusal(
+  parts: readonly (string | null)[],
+  localized: boolean
+): NextlyError {
+  return refusalError(
+    parts.map(part => ({
+      part,
+      code: "NOT_APPROVED",
+      message: changedSinceApproval(part, localized),
+    }))
+  );
+}
+
+/**
  * Refuses a move that wrote values to a part let through on its approval, where what the part
- * shows now is no longer what was approved. The approval named the content stored before the
- * move, and the values sent beside the status were never shown to a reviewer. Compared as `judge`
- * compares an approval, on the part's newest recorded version, which is now the one the move
- * recorded, so values sent exactly as they were approved still match. Asked on the move's own
- * transaction, after its parts are written; never of a publish let through without review, which
- * goes past every hold.
+ * shows now is no longer what was approved (`partsNotAsApproved`). The approval named the content
+ * stored before the move, and the values sent beside the status were never shown to a reviewer.
+ * Never asked of a publish let through without review, which goes past every hold.
  */
 async function refuseChangedSinceApproval(
   tx: TransactionContext,
@@ -560,24 +608,14 @@ async function refuseChangedSinceApproval(
   table: DocumentTable,
   judged: readonly JudgedPart[]
 ): Promise<void> {
-  const changed: (string | null)[] = [];
-  for (const { part, state, written } of judged) {
-    if (!written || state?.approval == null) continue;
-    if (
-      !(await stillApprovedOn(tx, registered, document, table, part, state))
-    ) {
-      changed.push(part);
-    }
-  }
-  if (changed.length > 0) {
-    throw refusalError(
-      changed.map(part => ({
-        part,
-        code: "NOT_APPROVED" as const,
-        message: `${partName(part)} changed since it was approved.`,
-      }))
-    );
-  }
+  const changed = await partsNotAsApproved(
+    tx,
+    registered,
+    document,
+    table,
+    judged.filter(({ written }) => written)
+  );
+  if (changed.length > 0) throw changedRefusal(changed, table.localized);
 }
 
 /**
@@ -657,8 +695,10 @@ async function refuseLiveChangeOnLock(
 
 /**
  * Whether the content a part puts live is still what its approval approved: the part's newest
- * recorded version, as a reviewer is shown it, without the stage's exempt fields. A Single's saves
- * do not withdraw an approval as they write, so this is the check that holds one to its content.
+ * recorded version, as a reviewer is shown it, without the stage's exempt fields
+ * (`holdsApprovedContent`). A save that changes approved content withdraws the approval itself, an
+ * entry's and a Single's alike, so what this finds is content that changed without one: written by
+ * the move being judged, or past the saves.
  * Read on the move's transaction under its lock, or (`read: "pool"`) by a release's check, which
  * writes nothing and is judged again by the publish it leads to.
  */
@@ -674,16 +714,14 @@ export async function stillApprovedOn(
   if (state.approval === null) return false;
   const shown = await shownContentOn(tx, document, table, part, read);
   if (!shown) return false;
-  return stillApproved(
-    state.approval.digest,
-    shown.snapshot,
-    document.scopeKind,
-    partExemptFields(
-      registered.workflow.onEdit.exemptFields,
-      part,
-      table.translated
-    )
-  );
+  return holdsApprovedContent(tx, {
+    document,
+    part,
+    approval: state.approval,
+    snapshot: shown.snapshot,
+    table,
+    exemptFields: registered.workflow.onEdit.exemptFields,
+  });
 }
 
 /**
@@ -720,6 +758,7 @@ async function settle(
   tx: TransactionContext,
   question: PublishGateQuestion,
   registered: RegisteredWorkflow,
+  table: DocumentTable,
   judged: readonly JudgedPart[],
   bypass: Bypass
 ): Promise<void> {
@@ -736,7 +775,20 @@ async function settle(
           );
     if (!unchanged) stale.push(part);
   }
-  if (stale.length > 0) throw staleRefusal(stale);
+  if (stale.length > 0) {
+    // The move's own save withdraws an approval whose content it changed, which moves the review
+    // state too: said as the change it is. Any other move of the state is a step taken meanwhile.
+    const changed = await partsNotAsApproved(
+      tx,
+      registered,
+      document,
+      table,
+      judged.filter(({ part }) => stale.includes(part))
+    );
+    throw changed.length > 0
+      ? changedRefusal(changed, table.localized)
+      : staleRefusal(stale);
+  }
 
   const actor = actorOf(question);
   const subject = {

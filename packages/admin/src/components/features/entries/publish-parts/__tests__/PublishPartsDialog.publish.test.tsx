@@ -659,7 +659,7 @@ describe("what the dialog is called, and its confirm", () => {
       languages: [],
       initialChoice: { locales: [], shared: true },
     });
-    await screen.findByText("Their unpublished changes go live.");
+    await screen.findByText("The unpublished changes go live.");
 
     expect(screen.getAllByRole("checkbox")).toHaveLength(1);
     expect(part("Shared fields")).toBeChecked();
@@ -671,6 +671,41 @@ describe("what the dialog is called, and its confirm", () => {
     await pressConfirm(screen.getByRole("button", { name: "Publish" }));
     await waitFor(() =>
       expect(moves()).toEqual([{ locales: [], shared: true }])
+    );
+  });
+
+  it("is published in the language on screen where it is not translated, and says what stays waiting", async () => {
+    const waiting = { goesLive: true, stays: ["es"] };
+    api.publishParts.mockImplementation(
+      (_s: string, _i: string, _d: string, choice: PublishPartsChoice) =>
+        Promise.resolve({
+          ...answerTo(choice, [], true),
+          ...(choice.describe === true ? { _rev: "7", waiting } : {}),
+        })
+    );
+    open({
+      languages: [],
+      initialChoice: { locales: [], shared: true, locale: "en" },
+    });
+    await screen.findByText("The unpublished changes go live.");
+
+    expect(part("English")).toBeChecked();
+    expect(screen.getByText("The Spanish text stays waiting.")).toBeVisible();
+    expect(
+      screen.getByText("What goes live, and what stays waiting.")
+    ).toBeVisible();
+    expect(screen.queryByText("The fields every language shares.")).toBeNull();
+
+    await pressConfirm(screen.getByRole("button", { name: "Publish" }));
+    await waitFor(() =>
+      expect(choices().at(-1)).toMatchObject({
+        locales: [],
+        shared: true,
+        locale: "en",
+      })
+    );
+    expect(choices().map(({ locale }) => locale)).toEqual(
+      choices().map(() => "en")
     );
   });
 });

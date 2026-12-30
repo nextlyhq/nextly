@@ -1,0 +1,346 @@
+/**
+ * Whether what a part holds now is the content its approval approved, told by the part's fields
+ * where the two are not written alike.
+ *
+ * An approval keeps a digest of the version a reviewer was shown (`approval-digest`). A version
+ * recorded while a change waits holds each value as it was sent, and the one its publish records
+ * holds each as the database keeps it: a row of a field group carries its table's timestamps and
+ * an id, a decimal is the text of its column, a date is its instant, and a link is the id of the
+ * entry it was sent with. Nobody changed any of these, so where the digest differs, both sides are
+ * read as the write stores them, by the definitions, and compared.
+ *
+ * Only what the write itself does to a value is left out, and only where the definitions say the
+ * value is one it does that to. A field group held inside a group or a repeater is stored as it was
+ * sent, the words of an entry linked in it among them, so it is compared whole; and so is a JSON
+ * value, whatever it looks like.
+ *
+ * @module domains/workflows/approved-content
+ */
+import { declaresOwnId } from "../../collections/fields/repeater-row-identity";
+import type { FieldConfig } from "../../collections/fields/types";
+import { canonicalJson } from "../../shared/lib/canonical-json";
+import { decimalByValue, isDecimalField } from "../../shared/lib/decimal-text";
+import { normalizeRelationshipFields } from "../../shared/lib/field-transform";
+import { storageTypeToken } from "../../shared/lib/plugin-storage";
+import type { SupportedDialect } from "../../types/database";
+import { fieldsOfRow } from "../field-groups/decimals-by-value";
+import { fieldGroupOfInstance } from "../field-groups/field-group-instances";
+import { holdsOneOfSeveral, instanceHeld } from "../field-groups/one-instance";
+import { isFieldGroupFieldType } from "../field-groups/storage/field-group-field-type";
+import { currentFieldGroupTypeKey } from "../field-groups/storage/field-group-type-key";
+import type { VersionsDbApi } from "../versions/db-api";
+import type { ComponentSchemas } from "../versions/restore-snapshot";
+import { resolveComponentSchemas } from "../versions/restore-version";
+import { snapshotRecord } from "../versions/shared-publish-base";
+import { VersionsRepository } from "../versions/versions-repository";
+
+import {
+  keysLeftOut,
+  partExemptFields,
+  stillApproved,
+} from "./approval-digest";
+import type { DocumentTable } from "./part-versions";
+import type { ReviewApproval, ReviewDocument } from "./review-state-repository";
+import { withSharedValuesOf } from "./shared-values";
+
+type Values = Record<string, unknown>;
+
+/**
+ * Where a value is kept, which decides what its write does to it. In a `column` of a table's row,
+ * the document's or a field group's own. As `json`, in a group or a repeater such a row holds. Or
+ * `inline`, in a field group held in one of those, which is stored as it was sent.
+ */
+type Place = "column" | "json" | "inline";
+
+/** One reading of a document: the field groups its fields reach, and each row found on the way. */
+interface Reading {
+  dialect: SupportedDialect;
+  groups: ComponentSchemas;
+  /**
+   * The objects the definitions say are rows the system gives an id: a field group's instance, and
+   * a repeater's row that declares no `id` of its own.
+   */
+  rows: WeakSet<object>;
+}
+
+/** A plain object, and not a date, which is compared as the text it is stored as. */
+function isValues(value: unknown): value is Values {
+  return (
+    value !== null &&
+    typeof value === "object" &&
+    !Array.isArray(value) &&
+    !(value instanceof Date)
+  );
+}
+
+/** `value`, or each item of a list, through `read`. */
+function eachOf(value: unknown, read: (item: unknown) => unknown): unknown {
+  return Array.isArray(value) ? value.map(read) : read(value);
+}
+
+/** The fields a group or a repeater holds, or none for any other field. */
+function innerFieldsOf(field: FieldConfig): readonly FieldConfig[] | undefined {
+  if (field.type !== "group" && field.type !== "repeater") return undefined;
+  const { fields } = field as { fields?: unknown };
+  return Array.isArray(fields) ? (fields as FieldConfig[]) : undefined;
+}
+
+/** Whether a field holds a list, which a row holding none reads as an empty one. */
+function holdsList(field: FieldConfig): boolean {
+  const { repeatable, hasMany } = field as {
+    repeatable?: unknown;
+    hasMany?: unknown;
+  };
+  return repeatable === true || hasMany === true;
+}
+
+/** A link by the reference its write keeps of it (`normalizeRelationshipFields`). */
+function linkAsStored(field: FieldConfig & { name: string }, value: unknown) {
+  const holder: Values = { [field.name]: value };
+  normalizeRelationshipFields(holder, [field]);
+  return holder[field.name];
+}
+
+/**
+ * What each database keeps of an instant in milliseconds: PostgreSQL all of it, SQLite the second
+ * it stands in, and MySQL the nearest second, since its column rounds. No field's date column is
+ * made with a precision of its own. A MySQL server set to cut the fraction instead
+ * (`TIME_TRUNCATE_FRACTIONAL`) keeps the second before the one named here from half a second on, so
+ * a date sent with such a fraction reads as changed there, and its publish is refused.
+ */
+const INSTANT_KEPT: Record<SupportedDialect, (at: number) => number> = {
+  postgresql: at => at,
+  sqlite: at => Math.floor(at / 1000),
+  mysql: at => Math.round(at / 1000),
+};
+
+/** A date by its instant, as far as the database in use keeps one. */
+function dateAsStored(value: unknown, dialect: SupportedDialect): unknown {
+  if (typeof value !== "string" && !(value instanceof Date)) return value;
+  const at = new Date(value).getTime();
+  return Number.isNaN(at) ? value : INSTANT_KEPT[dialect](at);
+}
+
+/** One value that holds no fields of its own, as a column or a container's JSON keeps it. */
+function plainAsStored(
+  field: FieldConfig,
+  value: unknown,
+  place: Place,
+  { dialect }: Reading
+): unknown {
+  if (place === "inline") return value;
+  if (field.type === "relationship" || field.type === "upload") {
+    return linkAsStored(field, value);
+  }
+  if (isDecimalField(field)) return decimalByValue(value);
+  return place === "column" && storageTypeToken(field) === "date"
+    ? dateAsStored(value, dialect)
+    : value;
+}
+
+/** One instance of a field group, as its own row or its container keeps it. */
+function instanceAsStored(
+  field: FieldConfig,
+  value: unknown,
+  place: Place,
+  reading: Reading
+): unknown {
+  const slug = fieldGroupOfInstance(field, value);
+  const group = slug === undefined ? undefined : reading.groups.get(slug);
+  if (!isValues(value) || group === undefined || group.resolved === false) {
+    return value;
+  }
+  const own = fieldsOfRow(group.fields);
+  // A row of the field group's table keeps its declared fields, one left out as none, beside its
+  // id and its kind: what else a read gives of it, its timestamps among them, is the table's.
+  const row =
+    place === "column"
+      ? {
+          ...Object.fromEntries(
+            own.map(each => [each.name, value[String(each.name)] ?? null])
+          ),
+          id: value.id,
+          [currentFieldGroupTypeKey]: slug,
+        }
+      : value;
+  const stored = rowAsStored(
+    row,
+    own,
+    place === "column" ? "column" : "inline",
+    reading
+  );
+  reading.rows.add(stored);
+  return stored;
+}
+
+/** A group's value or a repeater's rows. */
+function containerAsStored(
+  field: FieldConfig,
+  inner: readonly FieldConfig[],
+  value: unknown,
+  place: Place,
+  reading: Reading
+): unknown {
+  const within = place === "inline" ? "inline" : "json";
+  return eachOf(value, item => {
+    if (!isValues(item)) return item;
+    const row = rowAsStored(item, fieldsOfRow(inner), within, reading);
+    if (field.type === "repeater" && !declaresOwnId(inner)) {
+      reading.rows.add(row);
+    }
+    return row;
+  });
+}
+
+/** One field's value as its write stores it. */
+function valueAsStored(
+  field: FieldConfig,
+  value: unknown,
+  place: Place,
+  reading: Reading
+): unknown {
+  if (value === null || value === undefined) {
+    return place === "column" && holdsList(field) ? [] : value;
+  }
+  if (isFieldGroupFieldType(field.type)) {
+    const held = holdsOneOfSeveral(field) ? instanceHeld(value) : value;
+    return eachOf(held, each => instanceAsStored(field, each, place, reading));
+  }
+  const inner = innerFieldsOf(field);
+  return inner === undefined
+    ? plainAsStored(field, value, place, reading)
+    : containerAsStored(field, inner, value, place, reading);
+}
+
+/** A copy of `row` with each value of `fields` it names as its write stores it. */
+function rowAsStored(
+  row: Values,
+  fields: readonly FieldConfig[],
+  place: Place,
+  reading: Reading
+): Values {
+  const stored = { ...row };
+  for (const field of fields) {
+    const name = String(field.name);
+    if (!Object.hasOwn(stored, name)) continue;
+    stored[name] = valueAsStored(field, stored[name], place, reading);
+  }
+  return stored;
+}
+
+/**
+ * Whether `now` holds what `approved` does. A row approved before it had an id may have one now:
+ * its write gives it that.
+ */
+function holdsApproved(
+  approved: unknown,
+  now: unknown,
+  rows: WeakSet<object>
+): boolean {
+  if (Array.isArray(approved) && Array.isArray(now)) {
+    return (
+      approved.length === now.length &&
+      approved.every((item, index) => holdsApproved(item, now[index], rows))
+    );
+  }
+  if (!isValues(approved) || !isValues(now)) {
+    return canonicalJson(approved) === canonicalJson(now);
+  }
+  const given =
+    approved.id === undefined && rows.has(approved) && rows.has(now);
+  return [...new Set([...Object.keys(approved), ...Object.keys(now)])].every(
+    key =>
+      (given && key === "id") || holdsApproved(approved[key], now[key], rows)
+  );
+}
+
+/** What a comparison with an approval reads. */
+export interface ApprovedQuestion {
+  document: ReviewDocument;
+  /** The part approved: a language, or null for the shared part. */
+  part: string | null;
+  approval: Pick<ReviewApproval, "digest" | "versionNo">;
+  /** What the part shows now, as a version holds it. */
+  snapshot: unknown;
+  /** The document's fields, the translated ones among them, and the database they are kept in. */
+  table: Pick<DocumentTable, "fields" | "translated" | "dialect">;
+  /** The fields the workflow lets an edit change while an approval stands. */
+  exemptFields: readonly string[];
+}
+
+/** How many versions recorded after the approved one are looked through for its shared values. */
+const LATER_VERSIONS = 50;
+
+/**
+ * The content the approval's digest was made of, or undefined where the history no longer holds it.
+ *
+ * The version the approval names, told by the digest. A language is approved as it is shown: its
+ * own version with the shared values of the document's newest one, which another language's later
+ * save may have recorded, so those are laid over it from each of the versions that follow.
+ */
+async function approvedContent(
+  db: VersionsDbApi,
+  question: ApprovedQuestion,
+  exempt: readonly string[]
+): Promise<unknown> {
+  const { approval, document, part, table } = question;
+  const isIt = (content: unknown) =>
+    stillApproved(approval.digest, content, document.scopeKind, exempt);
+  const versions = new VersionsRepository(db);
+  const named = await versions.findByVersionNo(document, approval.versionNo);
+  if (named === undefined) return undefined;
+  if (isIt(named.snapshot)) return named.snapshot;
+  const { translated } = table;
+  if (part === null || translated === null) return undefined;
+  const later = await versions.snapshotsByVersionNo(
+    document,
+    Array.from({ length: LATER_VERSIONS }, (_, i) => approval.versionNo + 1 + i)
+  );
+  return [...later.values()]
+    .map(shared =>
+      withSharedValuesOf(document, named.snapshot, shared, translated)
+    )
+    .find(isIt);
+}
+
+/**
+ * Whether a part still holds what its approval approved: by the approval's digest, and where that
+ * differs, by the approved version itself, both read as a write stores them.
+ */
+export async function holdsApprovedContent(
+  db: VersionsDbApi,
+  question: ApprovedQuestion
+): Promise<boolean> {
+  const { approval, document, part, snapshot, table } = question;
+  const exempt = partExemptFields(
+    question.exemptFields,
+    part,
+    table.translated
+  );
+  const entity = document.scopeKind;
+  if (stillApproved(approval.digest, snapshot, entity, exempt)) return true;
+  const approved = await approvedContent(db, question, exempt);
+  if (approved === undefined) return false;
+  const reading: Reading = {
+    dialect: table.dialect,
+    groups: await resolveComponentSchemas(
+      [...table.fields],
+      (db as { getDrizzle?: () => unknown }).getDrizzle?.()
+    ),
+    rows: new WeakSet(),
+  };
+  const fields = fieldsOfRow(table.fields);
+  const left = new Set([...keysLeftOut(entity), ...exempt]);
+  // As the digest reads them: without the framework's keys and the exempt fields, and a top-level
+  // field holding nothing like one that is absent.
+  const contentOf = (held: unknown): Values =>
+    Object.fromEntries(
+      Object.entries(
+        rowAsStored(snapshotRecord(held), fields, "column", reading)
+      ).filter(
+        ([key, value]) =>
+          !left.has(key) && value !== null && value !== undefined
+      )
+    );
+  return holdsApproved(contentOf(approved), contentOf(snapshot), reading.rows);
+}

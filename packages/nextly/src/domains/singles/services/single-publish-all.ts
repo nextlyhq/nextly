@@ -901,8 +901,7 @@ export class SinglePublishAllService extends BaseService {
 
   /**
    * The counters and drafts of the Single's document as they stand, for a description of its parts
-   * to say what it was made from. Its languages only where each moves on its own, as a move of
-   * them is judged.
+   * to say what it was made from, each language it keeps texts in among them.
    *
    * @experimental
    */
@@ -918,11 +917,11 @@ export class SinglePublishAllService extends BaseService {
       { intent: "write" }
     );
     if (!singleMeta) return undefined;
-    const { companion, companionPublishable } = await this.resolveLifecycle(
+    const { companion, companionReady } = await this.resolveLifecycle(
       slug,
       singleMeta
     );
-    const languagesTable = translationTableOf(companion, companionPublishable);
+    const languagesTable = translationTableOf(companion, companionReady);
     return readDocumentStanding(this.adapter, {
       dialect: this.adapter.dialect,
       ref: { scopeKind: "single", scopeSlug: slug, entryId: id },

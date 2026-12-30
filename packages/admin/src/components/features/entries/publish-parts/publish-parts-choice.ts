@@ -28,6 +28,8 @@ export interface PartsChoice {
   /** Chosen languages, in the order the app configures them. */
   locales: readonly string[];
   shared: boolean;
+  /** The language on screen where the document is not translated: published in it, not chosen. */
+  locale?: string;
 }
 
 /** The path a refusal names the shared fields by. */
@@ -47,8 +49,10 @@ export function defaultPartsChoice(args: {
   /** Whether the shared fields hold changes nobody has published yet. */
   sharedPending: boolean;
 }): PartsChoice {
-  if (args.languages.length === 0) return { locales: [], shared: true };
   const current = args.currentLocale ?? args.defaultLocale;
+  if (args.languages.length === 0) {
+    return { locales: [], shared: true, ...(current && { locale: current }) };
+  }
   return {
     locales:
       current !== undefined && args.languages.includes(current)
@@ -135,10 +139,12 @@ export function sharedSentence(
   if (shared.added) {
     return "Go live too: a first publish always takes the shared fields with it.";
   }
-  if (!shared.changes) return "Nothing changes.";
-  return direction === "publish"
-    ? "Their unpublished changes go live."
-    : "Come down with the document.";
+  if (direction === "publish") {
+    return shared.changes
+      ? "The unpublished changes go live."
+      : "Nothing new to publish.";
+  }
+  return shared.changes ? "Come down with the document." : "Nothing changes.";
 }
 
 /**

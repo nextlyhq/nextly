@@ -445,7 +445,8 @@ describe.each(getConfiguredTestDialects())(
           expect(await judged(publishing(scope, id))).toEqual([
             expect.objectContaining({
               code: "NOT_APPROVED",
-              message: expect.stringContaining("changed since it was approved"),
+              message:
+                "This document changed since it was approved. Save the change, have it approved again, then publish.",
             }),
           ]);
         }

@@ -2187,6 +2187,20 @@ function anyDeclaresDefault(items: unknown[]): boolean {
   return false;
 }
 
+/** Each field group's fields by its slug, of `schemas`; one not found is left out. */
+export function fieldsBySlug(
+  schemas: ReadonlyMap<
+    string,
+    { fields: readonly FieldConfig[]; resolved?: boolean }
+  >
+): ReadonlyMap<string, readonly FieldConfig[]> {
+  return new Map(
+    [...schemas]
+      .filter(([, schema]) => schema.resolved !== false)
+      .map(([slug, schema]) => [slug, schema.fields])
+  );
+}
+
 /**
  * A copy of `document` in which each field-group instance the save will write as a new row holds
  * its field group's declared defaults, as that save gives them; a stored row is left as it is

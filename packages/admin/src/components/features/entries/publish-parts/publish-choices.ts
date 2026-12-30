@@ -114,6 +114,8 @@ interface PartsKnown {
   everyLanguageAnswer: PublishPartsResult | undefined;
   /** Whether the shared fields hold changes nobody has published. */
   sharedPending: boolean;
+  /** What the changes of a document that is not translated do, once the server has said. */
+  waiting?: PublishPartsResult["waiting"];
 }
 
 /**
@@ -206,19 +208,20 @@ function sharedSays(known: PartsKnown): string | undefined {
 function sharedRow(
   offered: PartsChoice,
   chosenAnswer: PublishPartsResult | undefined,
-  known: PartsKnown
+  known: PartsKnown & { labelOf: LanguageLabel }
 ): PublishChoiceRow {
   const base = { part: SHARED_PATH, label: "Shared fields", current: false };
-  // Not translated: the shared fields are the whole document.
+  // Not translated: the shared fields are the whole document, published in the language on screen.
   if (known.languages.length === 0) {
+    const shared = known.waiting?.goesLive
+      ? { changes: true, added: false }
+      : chosenAnswer?.shared;
     return {
       ...base,
+      ...(offered.locale && { label: known.labelOf(offered.locale) }),
       chosen: offered.shared,
       offered: true,
-      says:
-        chosenAnswer === undefined
-          ? undefined
-          : sharedSentence("publish", chosenAnswer.shared),
+      says: shared && sharedSentence("publish", shared),
     };
   }
   if (
@@ -281,6 +284,9 @@ export function publishChoices(
       ? [SHARED_CHANGE_EVERY_LANGUAGE]
       : []),
     ...(forecast === null ? [] : [forecast]),
+    ...(args.waiting?.stays ?? []).map(
+      locale => `The ${args.labelOf(locale)} text stays waiting.`
+    ),
   ];
   return { rows: [...languageRows, shared], facts };
 }

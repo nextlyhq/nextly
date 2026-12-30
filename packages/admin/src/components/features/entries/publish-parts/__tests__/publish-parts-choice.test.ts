@@ -59,6 +59,23 @@ describe("the choice the menu opens with", () => {
       })
     ).toEqual({ locales: [], shared: true });
   });
+
+  it.each([
+    ["es", "es"],
+    [undefined, "en"],
+  ])(
+    "names the language on screen for a document that is not translated (%s)",
+    (currentLocale, locale) => {
+      expect(
+        defaultPartsChoice({
+          languages: [],
+          currentLocale,
+          defaultLocale: "en",
+          sharedPending: false,
+        })
+      ).toEqual({ locales: [], shared: true, locale });
+    }
+  );
 });
 
 describe("the choice of other languages", () => {
@@ -155,6 +172,9 @@ describe("what each part will do", () => {
       /first publish/
     );
     expect(sharedSentence("publish", { changes: false, added: false })).toBe(
+      "Nothing new to publish."
+    );
+    expect(sharedSentence("unpublish", { changes: false, added: false })).toBe(
       "Nothing changes."
     );
   });

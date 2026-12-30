@@ -836,6 +836,12 @@ export interface PublishArgs<TSlug extends CollectionSlug = CollectionSlug>
   locales: readonly string[] | "all";
   /** Whether the shared part is chosen as well. */
   shared?: boolean;
+  /**
+   * The language an entry without translations is published in, the default one where absent: its
+   * field groups may keep their texts per language. A translated entry names its languages in
+   * `locales`.
+   */
+  locale?: string;
   /** Say what the change would do, and change nothing. */
   describe?: boolean;
   /**
@@ -866,6 +872,8 @@ export interface PublishResult {
   _rev?: string;
   /** With `describe`, a mark of each part, to compare with another description's. */
   marks?: PartMarks;
+  /** With `describe`, without translations: whether a waiting change goes live, and which stay. */
+  waiting?: { goesLive: boolean; stays: string[] };
 }
 
 /** What every `nextly.rewriteField` call names, of an entry or of a Single. */
