@@ -17,6 +17,7 @@ import type { ServiceMap } from "../di/register";
 import type { AINamespace } from "../direct-api/namespaces/ai";
 import type { ContentEventsNamespace } from "../direct-api/namespaces/content-events";
 import type { EmailDeliveriesNamespace } from "../direct-api/namespaces/email";
+import type { FieldsNamespace } from "../direct-api/namespaces/fields";
 import type { FilesNamespace } from "../direct-api/namespaces/files";
 import type { FieldGroupsNamespace } from "../direct-api/namespaces/index";
 import type { JobsNamespace } from "../direct-api/namespaces/jobs";
@@ -1182,6 +1183,13 @@ export interface Nextly {
    * ```
    */
   trash: TrashNamespace;
+
+  /**
+   * @experimental What a collection or a Single is made of, as the caller the
+   * call names may know it, and as the anonymous visitor where it names none.
+   * `overrideAccess` changes nothing here.
+   */
+  fields: FieldsNamespace;
 
   /**
    * @experimental A collection's private files: the checked download, for

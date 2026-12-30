@@ -32,12 +32,12 @@ import {
   CI_MARKERS,
   DEPLOY_BUILD_MARKERS,
   TOOLS_NOTICE_VERSION,
-  detectAgent,
   markMachineNoticeShown,
 } from "@nextlyhq/telemetry";
 import { nextlySettingsFolder } from "@nextlyhq/telemetry/settings-folder";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { asPerson } from "./helpers/person-environment";
 import { ENTRY_ENV, NEXTLY_RUN_TIMEOUT, entryArgs } from "./helpers/run-nextly";
 import { MARKER } from "./helpers/usage-fixture-marker";
 
@@ -109,9 +109,9 @@ function baseEnv(): Record<string, string | undefined> {
   ]) {
     for (const name of names) env[name] = undefined;
   }
-  for (const [name, value] of Object.entries(process.env)) {
-    if (detectAgent({ [name]: value }).run_by === "agent")
-      env[name] = undefined;
+  const person = asPerson(process.env);
+  for (const name of Object.keys(process.env)) {
+    if (!(name in person)) env[name] = undefined;
   }
   return env;
 }
@@ -368,9 +368,16 @@ describe("the event's name, and what it never carries", () => {
     NEXTLY_RUN_TIMEOUT
   );
 
-  it(
-    "names a mistyped word unknown, without the word",
-    async () => {
+  it.each([
+    ["", undefined],
+    // Its configuration is read for a collection of that name before the word is refused.
+    [" inside a project", "export default { collections: [] };\n"],
+  ])(
+    "names a mistyped word unknown, without the word%s",
+    async (_where, config) => {
+      if (config !== undefined) {
+        writeFileSync(join(dir, "nextly.config.ts"), config);
+      }
       const { event, result } = await debugRun(
         ["migrat"],
         {},

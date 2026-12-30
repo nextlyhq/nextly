@@ -70,6 +70,10 @@ export const WORKFLOWS = {
     // suite never reached a verdict is not tested. Every part of it, by the
     // prefix its parts' names share.
     "Browser tests part (",
+    // Not in CI gate either, and the only check of a production build after a
+    // merge. A push run rarely reaches it, since newer pushes cancel or
+    // supersede it, so a commit is tested only once it has a verdict here too.
+    "Production browser tests",
   ],
   "integration.yml": [
     "Integration (postgres) shard (1)",

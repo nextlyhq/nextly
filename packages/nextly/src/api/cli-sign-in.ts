@@ -54,7 +54,9 @@ import type { CompleteLoginDeps } from "../auth/plugin-auth-api";
 import type { AIAccessLevel } from "../domains/ai/ai-contract";
 import type { AuditLogWriter } from "../domains/audit/audit-log-writer";
 import { auditReason } from "../domains/audit/audit-reasons";
+import { recordConnectionsEnded } from "../domains/command-door/ai-access-activity";
 import { agentPassIssuanceRefusal } from "../domains/command-door/door-level";
+import { SIGN_INS_SOURCE } from "../domains/connected/core-sources";
 import { admitCliSignInCodeEntry } from "../domains/limits/cli-sign-in-code-entry";
 import { NextlyError } from "../errors/nextly-error";
 import { getNextlyLogger } from "../observability/logger";
@@ -725,7 +727,17 @@ export function createCliSignInHandlers(
       const userId = await signedInPerson(deps, request);
       const revoked = await deps.credentials.revoke(
         { credentialId, userId },
-        "revoked"
+        "revoked",
+        // The same record an end on "Connected apps and devices" leaves.
+        (rows, tx) =>
+          recordConnectionsEnded(
+            {
+              actor: { type: "user", id: userId },
+              source: SIGN_INS_SOURCE,
+              rows,
+            },
+            tx
+          )
       );
       // Another person's credential answers as a missing one: a known id is
       // not enough to learn whether it exists.

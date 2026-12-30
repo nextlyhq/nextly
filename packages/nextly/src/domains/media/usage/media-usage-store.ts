@@ -138,6 +138,19 @@ function subjectWhere(subject: UsageSubject): {
   };
 }
 
+/** The languages `subject`'s rows are recorded under, the shared values' none left out. */
+export async function recordedLanguages(
+  db: Pick<UsageDb, "select">,
+  subject: UsageSubject
+): Promise<string[]> {
+  const rows = await db.select<{ locale: string }>(MEDIA_USAGE_TABLE, {
+    columns: ["locale"],
+    distinct: true,
+    where: subjectWhere(subject),
+  });
+  return rows.map(({ locale }) => locale).filter(locale => locale !== "");
+}
+
 /**
  * The forms an address may name an item's own address in: itself, and for an
  * absolute address its path, since content may hold an item's address made
@@ -707,10 +720,19 @@ export async function listMediaUsage(
  * (`media.usage.recorded`) therefore reads as still being built until the
  * rebuild writes this key. The same holds for `media.usage.recorded:2`, whose
  * rows for a block document with its own list of items lack the addresses its
- * nodes name. Raise the format whenever the rows gain something a reader of
- * a complete record relies on.
+ * nodes name, and for `media.usage.recorded:3`: from this format on, the rows
+ * hold the uses in a repeater or a group beside its text, and those of a field
+ * inside a group with no name. Raise the format whenever the rows gain
+ * something a reader of a complete record relies on.
  */
-export const MEDIA_USAGE_RECORDED_KEY = "media.usage.recorded:3";
+export const MEDIA_USAGE_RECORDED_KEY = "media.usage.recorded:4";
+
+/**
+ * Which rebuild of the record began last. Each writes its own name here before
+ * it takes the mark above away, and sets the mark only while the name is still
+ * its own, so of two that run at once the one that began last completes it.
+ */
+export const MEDIA_USAGE_REBUILD_KEY = "media.usage.rebuild";
 
 /**
  * Which build of the record stands, or `null` while none does: the mark's

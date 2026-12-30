@@ -26,11 +26,27 @@ export {
 } from "./plugins/test-widget-load";
 
 /**
+ * A barrier for concurrency tests: resolves once another session in the test's
+ * database waits on a lock, so a test races two writes at the moment one is
+ * known to be blocked rather than after a delay. PostgreSQL and MySQL.
+ * @experimental
+ */
+export { untilSomeoneWaitsOnALock } from "./plugins/lock-wait";
+
+/**
  * A plugin's routes that declare neither a permission, `public`, a
  * `principal`, nor `siteWide: false`, and so are refused for every caller.
  * A plugin's own test asserts it is empty.
  */
 export { undeclaredPluginRoutes } from "./plugins/routes/undeclared-routes";
+
+/**
+ * Whether a plugin named `name` counts as a package of Nextly's own, as a
+ * plugin's email to the site's owners is judged: for a build test that asks
+ * it inside a deployed app, where only the installed packages are on disk.
+ * @internal Not a runtime API: only the test entries export it.
+ */
+export { isVerifiedNextlyPackage } from "./plugins/plugin-label";
 
 /**
  * Whether a preset role grants an action on an ordinary content collection,

@@ -311,7 +311,7 @@ function DocumentPicker({
         ids={ids}
         search={search}
         onSearch={setSearch}
-        scope={scope}
+        scope={sources.scope}
         onScope={setScope}
         scopes={sources.scopes}
         pendingOnly={pendingOnly}
@@ -613,6 +613,11 @@ function PickerList({
       {sources.truncated.length > 0 ? (
         <p className="px-2 text-xs text-muted-foreground">
           More in {sources.truncated.join(", ")}. Search to narrow them.
+        </p>
+      ) : null}
+      {sources.unread.length > 0 ? (
+        <p className="px-2 text-xs text-muted-foreground">
+          Documents from {sources.unread.join(", ")} couldn&apos;t be loaded.
         </p>
       ) : null}
       {sources.changesUnknown ? (

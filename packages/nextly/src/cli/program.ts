@@ -17,11 +17,13 @@ import {
   setNonInteractive,
 } from "../domains/schema/migrate/can-prompt";
 import { CORE_OPERATIONS } from "../operations/core";
+import type { ContentView } from "../operations/core/content/views";
 import { provideUpgradeCommandLine } from "../operations/core/upgrade";
 import type { OperationDefinition } from "../operations/definition";
 import { getCoreVersion } from "../plugins/core-version";
 
 import { registerAddCommand } from "./commands/add.command";
+import { registerAgentsSetupCommand } from "./commands/agents-setup.command";
 import { registerAISetupCommand } from "./commands/ai-setup.command";
 import { registerAIStatusCommand } from "./commands/ai-status.command";
 import { registerAICommand } from "./commands/ai-test.command";
@@ -54,6 +56,7 @@ import { registerMigrateResolveCommand } from "./commands/migrate-resolve.comman
 import { registerMigrateStatusCommand } from "./commands/migrate-status.command";
 import { registerMigrateCommand } from "./commands/migrate.command";
 import { createPermissionsCleanupCommand } from "./commands/permissions-cleanup.command";
+import { registerPlanCommands } from "./commands/plan.command";
 import { registerPluginsCommand } from "./commands/plugins.command";
 import { registerPruneCommand } from "./commands/prune.command";
 import { registerRepairColumnsCommand } from "./commands/repair-columns.command";
@@ -70,6 +73,7 @@ import { addExitCodesHelp } from "./exit-codes";
 import { declareFirstLine, ownLine } from "./first-line";
 import { printFirstLine } from "./first-line-print";
 import { beginLocalOwnerRun } from "./local-owner/setup-only";
+import { enterSetUpProject } from "./project-entry";
 import { addOperationCommands } from "./render/build";
 import { outputModeOf } from "./render/output-mode";
 import { agentDetectedIn, jsonHintFor, promptsOff } from "./render/terminal";
@@ -122,6 +126,11 @@ export interface ProgramOptions {
    * gives another, to run a listed operation end to end while core's list is empty.
    */
   operations?: readonly OperationDefinition[];
+  /**
+   * The commands of the project's own collections and Singles (`nextly posts list`), made from
+   * its schema. Each runs the content operation it is a view of, from the same list; none without.
+   */
+  views?: readonly ContentView[];
   /**
    * Runs once a command's action is about to run, after its first line and
    * the run's defaults, with the program and that command: the entry point
@@ -196,7 +205,8 @@ ${pc.bold("Documentation:")}
   // `nextly upgrade` is handed its package work here, which a running site's build, reading core's
   // list too, must never reach.
   provideUpgradeCommandLine(loadUpgradeCommandLine);
-  addOperationCommands(program, operations, () =>
+  const views = options.views ?? [];
+  addOperationCommands(program, [...operations, ...views], () =>
     import("../operations/run/cli").then(runner =>
       runner.operationCommandRunner(operations)
     )
@@ -209,6 +219,9 @@ ${pc.bold("Documentation:")}
   refuseHelpForUnknownCommands(program);
 
   program.hook("preAction", async (thisCommand, actionCommand) => {
+    // A command that works from the root of a set-up project enters it first, so the environment
+    // files read next are the project's (`project-entry.ts`).
+    await enterSetUpProject(thisCommand, actionCommand);
     // First, before anything a command loads: only an action reaches this
     // hook, so `--help`, `--version` and an unknown command never run it.
     await options.beforeAction?.(thisCommand);
@@ -343,9 +356,15 @@ function registerCommands(program: Command): void {
   // Signing this command line in to a live site, and out (experimental).
   registerLoginCommands(program);
 
+  // Several commands sent to a live site as one plan, approved once (experimental).
+  registerPlanCommands(program);
+
   // The local MCP server a coding tool starts: loads `@nextlyhq/plugin-mcp`'s `./stdio` export
   // from the project (experimental).
   registerMcpCommand(program);
+
+  // Sets up the coding tools in use: each one's MCP file and its permission rules (experimental).
+  registerAgentsSetupCommand(program);
 }
 
 /**

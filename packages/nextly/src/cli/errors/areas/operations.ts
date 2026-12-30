@@ -22,6 +22,8 @@
  */
 
 import type { Door, RiskLevel } from "../../../operations/definition";
+import type { EntityNameProblem } from "../../../operations/run/entity-permission";
+import type { EntityKind } from "../../../operations/run/request";
 import { CliError } from "../cli-error";
 import { defineCodes } from "../define";
 
@@ -345,31 +347,109 @@ export function apiKeysNeedSignIn(command: readonly string[]): CliError {
 
 /** What each kind an operation may only be in Nextly's fixed set for declares, as a refusal says it. */
 const UNTRUSTED_KIND_WORDS: Readonly<
-  Record<"background-run" | "own-approval-requests", string>
+  Record<
+    "background-run" | "own-approval-requests" | "entity" | "review-state",
+    string
+  >
 > = {
   "background-run":
     "is judged on the background run it reads or steers (background-run), and only Nextly's own jobs operations may",
   "own-approval-requests":
     "is handed the caller's own approval requests (own-approval-requests), and only Nextly's own approvals operations may",
+  entity:
+    "is judged on the collection or Single its input names (entity), and only Nextly's own content and trash operations may",
+  "review-state":
+    "reads review state as whoever asks (review-state), and only Nextly's own workflows operations may",
 };
 
 /**
  * `command` declares it runs without access checks, is judged on the background run it reads
- * (`background-run`), or is handed the caller's own approval requests (`own-approval-requests`),
- * and is not in Nextly's fixed set for that kind.
+ * (`background-run`), is handed the caller's own approval requests (`own-approval-requests`), is
+ * judged on the collection or Single its input names (`entity`), or reads review state as whoever
+ * asks (`review-state`), and is not in Nextly's fixed set for that kind.
  */
 export function operationNotTrusted(
   command: readonly string[],
-  kind: "maintenance" | "project" | "background-run" | "own-approval-requests"
+  kind:
+    | "maintenance"
+    | "project"
+    | "background-run"
+    | "own-approval-requests"
+    | "entity"
+    | "review-state"
 ): CliError {
   return new CliError("OPERATION_NOT_TRUSTED", {
     what:
-      kind === "background-run" || kind === "own-approval-requests"
+      kind === "background-run" ||
+      kind === "own-approval-requests" ||
+      kind === "entity" ||
+      kind === "review-state"
         ? `\`${commandLine(command)}\` declares that it ${UNTRUSTED_KIND_WORDS[kind]}. Nothing was read or changed.`
         : `\`${commandLine(command)}\` declares that it runs without access checks (${kind}), and only Nextly's own ${kind} operations may. Nothing was read or changed.`,
     why: "Access checks are never off except for Nextly's fixed set of schema upkeep and project operations; any other operation runs as a person, held to their permissions.",
     next: "If a plugin declares this operation, update the plugin or remove it from `plugins` in `nextly.config.ts`.",
     context: { kind },
+  });
+}
+
+/** What is wrong with how an input names a collection or Single, as its refusal says it. */
+const ENTITY_NAME_PROBLEMS: Readonly<Record<EntityNameProblem, string>> = {
+  none: "its input names neither",
+  both: "its input names both",
+  "not-a-slug": "what its input names is not a slug",
+};
+
+/**
+ * A run of `command`, judged on the collection or Single its input names, whose input names no
+ * one of them. Under `INPUT_REFUSED`, like any other input a command refuses. The value given is
+ * not repeated: it can be anything.
+ */
+export function entityNotNamed(
+  command: readonly string[],
+  problem: EntityNameProblem
+): CliError {
+  return new CliError("INPUT_REFUSED", {
+    what: `\`${commandLine(command)}\` works on one collection or one Single, and ${ENTITY_NAME_PROBLEMS[problem]}. Nothing was read or changed.`,
+    why: "The permission the run needs is the one on the collection or Single it names, so it runs only when its input names exactly one, by its slug: lowercase letters, numbers, hyphens and underscores, starting with a letter.",
+    next: "Name one collection or one Single by its slug, and run it again.",
+    context: { problem },
+  });
+}
+
+/** A collection and a Single, as a refusal says what a name is. */
+const ENTITY_KIND_WORDS: Readonly<Record<EntityKind, string>> = {
+  collection: "a collection",
+  single: "a Single",
+};
+
+/**
+ * The site has no collection or Single named `slug`, or has one of the other kind (`found`) than
+ * the input of `command` took it for. Said only to someone who holds the permission on `slug`:
+ * anyone else is told which permission they lack, the same whether it exists or not. What to try
+ * instead of a name the site doesn't have is said in one place, the last `next` here.
+ */
+export function entityNotFound(
+  command: readonly string[],
+  slug: string,
+  found: EntityKind | null
+): CliError {
+  const line = commandLine(command);
+  if (found !== null) {
+    const is = ENTITY_KIND_WORDS[found];
+    const taken =
+      ENTITY_KIND_WORDS[found === "collection" ? "single" : "collection"];
+    return new CliError("INPUT_REFUSED", {
+      what: `\`${line}\` was given \`${slug}\` as ${taken}, and it is ${is}. Nothing was read or changed.`,
+      why: "A collection and a Single are named apart, so a run never works on one taken for the other.",
+      next: `Name \`${slug}\` as ${is}, and run it again.`,
+      context: { slug },
+    });
+  }
+  return new CliError("INPUT_REFUSED", {
+    what: `\`${line}\` found no collection or Single named \`${slug}\`. Nothing was read or changed.`,
+    why: "The name is none of the collections and Singles the site has.",
+    next: "Check the name against the site's collections and Singles, and run it again.",
+    context: { slug },
   });
 }
 

@@ -85,7 +85,11 @@ test("a form on two pages says so, lists them, and names them before Delete", as
   ).toBeVisible();
   await page.keyboard.press("Escape");
 
-  await page.getByRole("button", { name: "More" }).click();
+  // The form's own menu, not the rail's More.
+  await page
+    .locator('[data-slot="form-editor-bar"]')
+    .getByRole("button", { name: "More" })
+    .click();
   await page.getByRole("menuitem", { name: "Delete form…" }).click();
   const dialog = page.getByRole("alertdialog");
   await expect(dialog).toContainText(`“Contact ${stamp}”`);

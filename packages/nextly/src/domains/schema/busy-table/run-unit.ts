@@ -64,6 +64,8 @@ export interface BusyTableRun {
   readonly notify: (line: string) => void;
   /** The units this run applied before the one about to run. */
   readonly appliedBefore: () => readonly string[];
+  /** The report's next step for a unit that is no migration file (`BusyTableStop.resume`). */
+  readonly resume?: string;
   /**
    * A statement whose failure this accepts is passed over and counts as run (a runner that
    * tolerates a statement already applied); see `StatementTryBound.passOver` for where it is
@@ -458,6 +460,7 @@ export async function runUnitInTries(
       change: unit.source,
       ...(unit.direction === undefined ? {} : { direction: unit.direction }),
       appliedBefore: run.appliedBefore(),
+      ...(run.resume === undefined ? {} : { resume: run.resume }),
       notify: run.notify,
       notice: tryNotice,
       assertHeld: assertSchemaLockHeld,

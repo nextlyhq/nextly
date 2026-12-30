@@ -1,11 +1,12 @@
 "use client";
 
 /**
- * The queue's list: the loaded pages flattened into one sequence, grouped by
- * the document each field belongs to, with what the server could not check
- * named above it rather than swallowed.
+ * The queue's list: the loaded pages flattened into one sequence, one row per
+ * text as the queue is designed (the document, the text's state, and its
+ * collection and field under them), with what the server could not check named
+ * above it rather than swallowed.
  *
- * A field is a button, not a link: selecting one swaps the item beside the
+ * A text is a button, not a link: selecting one swaps the item beside the
  * list, which is not a navigation the router owns — and the queue asks before
  * a selection leaves unsaved words behind, which an anchor could not do.
  *
@@ -37,6 +38,94 @@ const STATE_MARK: Record<string, string> = {
   outOfDate: "Out of date",
   mayBeOutOfDate: "May be out of date",
 };
+
+/**
+ * One text's row: its document, its state, and its collection and field under
+ * them, as a button that hands the text back to be worked on.
+ */
+function QueueRow({
+  item,
+  active,
+  onSelect,
+}: {
+  item: QueueItemKey;
+  /** Whether this is the text the item beside the list writes. */
+  active: boolean;
+  onSelect: (item: QueueItemKey) => void;
+}): JSX.Element {
+  const state = STATE_MARK[item.state] ?? item.state;
+  const where = `${item.collectionLabel} · ${item.fieldLabel}`;
+  return (
+    <li className="border-b border-border last:border-b-0">
+      {/* Named for the document AND its state AND where the text is: titles
+          are not unique across collections, and one document holds several
+          texts. The name follows the words the button shows, in their order,
+          each part apart, so a person who says what they see reaches it.
+          The row being worked on is the current one, said as such: a row
+          picks the text the item beside the list writes, it is not a toggle,
+          so it carries no pressed state. */}
+      <button
+        type="button"
+        aria-current={active ? "true" : undefined}
+        aria-label={`${item.title}, ${state}, ${where}`}
+        onClick={() => onSelect(item)}
+        className={cn(
+          "flex w-full flex-col gap-0.5 rounded-md px-2 py-2 text-left",
+          "focus-visible:outline-2 focus-visible:outline-ring",
+          // The admin's selected look, as the version history draws the
+          // version shown beside it: the accent surface, read in the accent's
+          // own ink, with a line at its left edge. The muted fill every row
+          // takes on hover could not be told from the list behind it, in
+          // either scheme.
+          active
+            ? "bg-accent text-accent-foreground hover:bg-accent shadow-[inset_2px_0_0_var(--nx-foreground)]"
+            : "hover:bg-muted"
+        )}
+      >
+        <span className="flex min-w-0 items-center justify-between gap-3">
+          <span className="truncate text-sm font-medium">{item.title}</span>{" "}
+          {/* A missing text is a filled chip, an out-of-date one an outlined chip. */}
+          <Badge
+            // A quiet chip for work nobody has written yet and a bare outline
+            // for work that has, each a look the admin's badge has.
+            variant={item.state === "missing" ? "default" : "outline"}
+            // A filled chip keeps its own surface and ink; an outlined one has
+            // no surface, so on the current row it reads in the accent's ink,
+            // as the row's text does.
+            className={cn(
+              "shrink-0",
+              active &&
+                item.state !== "missing" &&
+                "text-accent-foreground dark:text-accent-foreground"
+            )}
+          >
+            {state}
+          </Badge>
+        </span>{" "}
+        <span
+          className={cn(
+            "truncate text-xs",
+            active ? "text-accent-foreground" : "text-muted-foreground"
+          )}
+        >
+          {where}
+        </span>
+      </button>
+    </li>
+  );
+}
+
+/**
+ * Said under the list: the server lists only what the reader may read, so a
+ * list without a document says nothing of whether that document has work.
+ */
+function ReadableOnlyNote(): JSX.Element {
+  return (
+    <p className="px-1 text-xs text-muted-foreground">
+      Only documents you may read are listed.
+    </p>
+  );
+}
 
 function ListSkeleton(): JSX.Element {
   return (
@@ -220,6 +309,7 @@ export function QueueList({
         </p>
         {failed}
         {hasNextPage ? loadMore : null}
+        <ReadableOnlyNote />
       </div>
     );
   }
@@ -232,69 +322,15 @@ export function QueueList({
         remedy={meta?.unanswerableRemedy}
       />
       <ol aria-label="Translation work" className="flex flex-col">
-        {documents.map(row => {
-          const fields = flattenQueueItems([row]).filter(
-            item => !removedKeys.has(itemKeyOf(item))
-          );
-          if (fields.length === 0) return null;
+        {items.map(item => {
+          const key = itemKeyOf(item);
           return (
-            <li
-              key={`${row.collection}:${row.id}`}
-              className="border-b border-border py-2 last:border-b-0"
-            >
-              <p className="flex min-w-0 items-baseline gap-2 px-1 pb-1">
-                <span className="truncate text-sm font-medium">
-                  {row.title}
-                </span>
-                <span className="truncate text-xs text-muted-foreground">
-                  {row.collectionLabel}
-                </span>
-              </p>
-              <ul className="flex flex-col">
-                {fields.map(item => {
-                  const key = itemKeyOf(item);
-                  const active =
-                    selected !== undefined && itemKeyOf(selected) === key;
-                  return (
-                    <li key={key}>
-                      {/* Named for the field AND its state AND the document:
-                          reached by keyboard, this button is read without its
-                          group, and titles are not unique across collections.
-                          The name starts with the words the button shows, so
-                          a person who says what they see reaches it. The two
-                          words are separated by a space of their own: set
-                          apart by layout alone, they read as one word that is
-                          in no name. */}
-                      <button
-                        type="button"
-                        aria-pressed={active}
-                        aria-label={`${item.fieldLabel}, ${STATE_MARK[item.state] ?? item.state}, ${item.title}, in ${item.collectionLabel}`}
-                        onClick={() => onSelect(item)}
-                        className={cn(
-                          "flex w-full items-center justify-between gap-3 rounded-md px-2 py-1.5 text-left text-sm",
-                          "hover:bg-muted focus-visible:outline-2 focus-visible:outline-ring",
-                          active && "bg-muted"
-                        )}
-                      >
-                        <span className="truncate">{item.fieldLabel}</span>{" "}
-                        {/* A missing value is a filled chip, an out-of-date one an outlined chip. */}
-                        <Badge
-                          // A quiet chip for work nobody has written yet and a
-                          // bare outline for work that has, each a look the
-                          // admin's badge has.
-                          variant={
-                            item.state === "missing" ? "default" : "outline"
-                          }
-                          className="shrink-0"
-                        >
-                          {STATE_MARK[item.state] ?? item.state}
-                        </Badge>
-                      </button>
-                    </li>
-                  );
-                })}
-              </ul>
-            </li>
+            <QueueRow
+              key={key}
+              item={item}
+              active={selected !== undefined && itemKeyOf(selected) === key}
+              onSelect={onSelect}
+            />
           );
         })}
       </ol>
@@ -309,6 +345,7 @@ export function QueueList({
                 : "Nothing further is known to need work."}
             </p>
           )}
+      <ReadableOnlyNote />
     </div>
   );
 }

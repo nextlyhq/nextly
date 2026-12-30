@@ -1229,7 +1229,7 @@ describeEachDialect("a shared value waits for its publish", dialect => {
     );
 
     // A later save naming only a status folds nothing held into the live document: French's held
-    // shared change stays pending, and taking French down with it waiting is refused.
+    // shared change stays pending, and French goes down alone with it waiting.
     it.each(
       HOLDERS.flatMap(what =>
         (["French unpublished", "French live"] as const).map(french => ({
@@ -1251,14 +1251,7 @@ describeEachDialect("a shared value waits for its publish", dialect => {
           })
         );
         const answer = await by.save(path, "fr", { status: "draft" });
-        // Kept whole, taking French down would fold its change, shared values and all, into the
-        // live row, so it is refused; kept by part, the shared draft stays waiting and French goes
-        // down alone.
-        if (french === "French live" && what === "an entry") {
-          expect(answer.status, JSON.stringify(answer.json)).toBe(
-            perLanguageStorage ? 200 : 409
-          );
-        }
+        expect(answer.status, JSON.stringify(answer.json)).toBe(200);
         expect(await liveFlag(path)).toBe("live");
         expect(
           (await by.read(path, "fr", "&status=all&draft=1")).sharedFlag
@@ -3541,7 +3534,9 @@ describeEachDialect("a shared value waits for its publish", dialect => {
     );
 
     // The control the French publish is matched with: the same change held in English and put
-    // live through the publish route, judged as a promotion is, on the document it writes.
+    // live through the publish route. English's rule is asked on English's own document with the
+    // change laid over it at each door: where it refuses `pinned`, the held save holds no change
+    // to it and the publish puts none live; where it allows it, the change is held and goes live.
     it.each(
       HOLDERS.flatMap(what => AUDIENCES.map(english => ({ what, english })))
     )(
@@ -3552,11 +3547,20 @@ describeEachDialect("a shared value waits for its publish", dialect => {
           english
         );
         await everywhere.ok(everywhere.save(path, "en", { pinned: "held" }));
+        if (english === "private") {
+          // The held save left `pinned` out of English's held change.
+          expect((await by.read(path, "en", "&draft=1")).pinned).toBe("live");
+        }
         const answer = await everywhere.publish(path, {
           locales: ["en"],
           shared: true,
         });
-        await expectPinned(answer, english, pinned);
+        if (english === "public") {
+          await expectPinned(answer, english, pinned);
+          return;
+        }
+        expect(answer.status, JSON.stringify(answer.json)).toBeLessThan(300);
+        expect(await pinned()).toBe("live");
       }
     );
 

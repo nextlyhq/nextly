@@ -245,6 +245,61 @@ export async function judgeRewriteCopies(
   }
 }
 
+/** Where a rewrite's copies find the documents their field rules read them over. */
+export interface RewriteDocuments {
+  /** Each language's live document, read once each. */
+  liveIn: (locale: string) => Promise<Record<string, unknown>>;
+  /**
+   * A copy's own document, as it stands without the rewrite, which the copy's field rules read
+   * its new value over (`refuseRewriteKeptByFieldRules`'s `standing`): the live document for the
+   * live copy, and for a draft the document as a held save in its language reads it, with every
+   * part of the held change laid over the live document there.
+   */
+  standing: (copy: FieldRewriteCopy) => Promise<Record<string, unknown>>;
+}
+
+/**
+ * {@link RewriteDocuments}, with `live` the live copy's document, `read` each language's, and
+ * `editorsView` a language's live document as its editors are shown it: the view a held save in
+ * that language reads (`withPendingChange`, which lays the shared part and the language's own
+ * where each is kept apart). A shared field's copies (`translatedIn` null, under `localization`)
+ * are judged in the default language, whose document carries its translated values: the live
+ * copy over that language's live document, and a draft kept under no language as that language's
+ * editors are shown it.
+ */
+export function rewriteDocuments(args: {
+  live: Record<string, unknown>;
+  read: (locale: string) => Promise<Record<string, unknown>>;
+  editorsView: (
+    locale: string | null,
+    live: Record<string, unknown>
+  ) => Promise<Record<string, unknown>>;
+  /** The language a translated field is rewritten in; null for a shared field. */
+  translatedIn: string | null;
+  /** The content's languages, when it has several. */
+  localization: { defaultLocale: string } | undefined;
+}): RewriteDocuments {
+  const read = new Map<string, Promise<Record<string, unknown>>>();
+  const liveIn = (locale: string) => {
+    const document = read.get(locale) ?? args.read(locale);
+    read.set(locale, document);
+    return document;
+  };
+  const sharedIn =
+    args.translatedIn === null ? args.localization?.defaultLocale : undefined;
+  const own = () =>
+    sharedIn === undefined ? Promise.resolve(args.live) : liveIn(sharedIn);
+  return {
+    liveIn,
+    standing: async copy => {
+      if (copy.form === "live") return own();
+      return copy.locale === null
+        ? args.editorsView(sharedIn ?? null, await own())
+        : args.editorsView(copy.locale, await liveIn(copy.locale));
+    },
+  };
+}
+
 /**
  * Whether a rewrite changes a value every language shows, from the copies it moves: always for a
  * field kept on the shared row whole (`container` without a shared structure, or none); for a

@@ -333,7 +333,8 @@ describe("a request out of date after part of it ran", () => {
       tone: "warning",
       title: "It stopped where something had changed",
       lines: [
-        "Something changed since Build agent asked: 3 of the submissions changed after it was asked. It stopped there, and what ran before that stays. Build agent has been told.",
+        // A request of more than one step says each was planned before the first ran.
+        "Something changed since Build agent asked: 3 of the submissions changed after it was asked. It stopped there, and what ran before that stays. Every step was planned against the site as it was before the first one ran, so a step that changes what a later one works on stops it at that later step. Build agent has been told.",
         "Approved by you on phone at 10:51. What ran is in the Activity log. If you still want the rest, ask Build agent to make a new request.",
       ],
     });

@@ -38,18 +38,22 @@ export function queueTargetFrom(
   return raw !== undefined && targets.includes(raw) ? raw : targets[0];
 }
 
-/** The work a URL asked for, or the question the queue exists for. */
+/**
+ * The work a URL asked for, or all of it: the queue opens on every missing and
+ * out-of-date text, as it is designed. A state the queue does not know,
+ * such as an old worklist address's, opens it the same way.
+ */
 export function queueWorkFrom(raw: string | string[] | undefined): QueueWork {
   const value = Array.isArray(raw) ? raw[0] : raw;
-  return TRANSLATION_QUEUE_WORK.find(work => work === value) ?? "missing";
+  return TRANSLATION_QUEUE_WORK.find(work => work === value) ?? "all";
 }
 
-/** The label each filter is offered under, in the order a translator wants them. */
+/** The label each filter is offered under, in the design's order: All first. */
 export const QUEUE_WORK_LABELS: readonly { value: QueueWork; label: string }[] =
   [
+    { value: "all", label: "All" },
     { value: "missing", label: "Missing" },
     { value: "outOfDate", label: "Out of date" },
-    { value: "all", label: "All" },
   ];
 
 /** The document a queue item translates: an entry by its id, or a Single. */

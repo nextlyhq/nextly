@@ -20,6 +20,10 @@ import {
   deviceMemorySession,
   onDeviceMemoryChange,
 } from "@admin/lib/device-memory/device-memory";
+import {
+  type OpenedOutcome,
+  useReportOpened,
+} from "@admin/lib/navigation/opened-document";
 import type { DocumentAddressOf } from "@admin/lib/navigation/useDocumentAddress";
 
 /** Every read of the person's recent items starts with this key. */
@@ -150,8 +154,7 @@ export function useRecentItems({
 }
 
 /** One key per item, so an editor records each item it shows once. */
-function targetKey(target: RecentTarget | null): string | null {
-  if (target === null) return null;
+export function recentTargetKey(target: RecentTarget): string {
   return JSON.stringify([
     target.targetType,
     target.targetSlug,
@@ -160,15 +163,22 @@ function targetKey(target: RecentTarget | null): string | null {
 }
 
 /**
- * Record that the person opened `target`, once per item while the editor
- * stays on it, and read their recent items again. `null` until the editor
- * shows its document, so a page that fails to load records nothing.
+ * Say what became of the document the editor's address names, and, once it is
+ * on screen, record that the person opened it: once per item while the editor
+ * stays on it, then their recent items are read again. `outcome` is
+ * `undefined` until the document's read answers, and a page that fails to
+ * load it records nothing.
  */
-export function useRecordOpen(target: RecentTarget | null): void {
+export function useRecordOpen(
+  target: RecentTarget | null,
+  outcome: OpenedOutcome | undefined
+): void {
   const queryClient = useQueryClient();
-  const key = targetKey(target);
+  const key = target === null ? null : recentTargetKey(target);
+  useReportOpened(key, outcome);
+  const onScreen = typeof outcome === "object";
   useEffect(() => {
-    if (key === null) return;
+    if (key === null || !onScreen) return;
     const [targetType, targetSlug, entryId] = JSON.parse(key) as [
       RecentTarget["targetType"],
       string,
@@ -180,7 +190,7 @@ export function useRecordOpen(target: RecentTarget | null): void {
         ? { targetType, targetSlug, entryId }
         : { targetType, targetSlug }
     );
-  }, [key, queryClient]);
+  }, [key, onScreen, queryClient]);
 }
 
 /**

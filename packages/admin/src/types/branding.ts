@@ -148,6 +148,10 @@ export interface PluginPageMeta {
    * server) defers to the plugin's own `placement`.
    */
   section?: PluginNavSectionMeta;
+  /** `"solo"` for a page drawn on its own, outside the admin's frame. */
+  frame?: "solo";
+  /** Set for a page nobody may frame, at an address of its own for it. */
+  forbidsFraming?: true;
 }
 
 /**
@@ -460,6 +464,14 @@ export interface AdminBranding {
    * not arrived yet, not that the server is in development.
    */
   devReload?: boolean;
+
+  /**
+   * Whether AI is turned off where the site is deployed or in its config,
+   * from the session-gated half alone. Absent means the server did not say,
+   * so the Settings menu draws neither core's AI group nor the line that
+   * takes its place.
+   */
+  aiTurnedOff?: boolean;
 
   /**
    * The collections and Singles a workflow holds that this reader may read,

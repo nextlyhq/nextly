@@ -268,6 +268,7 @@ export const MIGRATION_CASES = {
           indexColumns: () =>
             Promise.resolve(new Map([["posts_code_idx", ["code"]]])),
           indexNames: () => Promise.resolve(new Set(["posts_code_idx"])),
+          uniqueIndexNames: () => Promise.resolve(new Set<string>()),
           foreignKeyColumns: () => Promise.resolve(new Map()),
           keysInto: () => Promise.resolve([]),
           liveNames: table => Promise.resolve([table]),

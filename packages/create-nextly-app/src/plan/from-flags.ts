@@ -21,6 +21,7 @@ import {
   detectAppPackageManager,
   newProjectPackageManager,
 } from "../utils/detect";
+import { onPath } from "../utils/on-path";
 
 import { answerApplies, resolvePlan } from "./resolve";
 import {
@@ -378,23 +379,6 @@ export async function planEnvironment(
     gitAvailable: onPath("git", env),
     insideGitRepository: insideGitRepository(folder),
   };
-}
-
-/** Whether a program by this name is on PATH, without running it. */
-function onPath(
-  name: string,
-  env: Readonly<Record<string, string | undefined>>
-): boolean {
-  const extensions =
-    process.platform === "win32"
-      ? (env.PATHEXT ?? ".EXE;.CMD;.BAT").split(";")
-      : [""];
-  return (env.PATH ?? "")
-    .split(path.delimiter)
-    .filter(Boolean)
-    .some(dir =>
-      extensions.some(extension => existsSync(path.join(dir, name + extension)))
-    );
 }
 
 /** Whether `folder`, which may not exist yet, sits inside a git repository. */

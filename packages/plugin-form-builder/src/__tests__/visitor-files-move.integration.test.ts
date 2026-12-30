@@ -56,7 +56,7 @@ const PLUGIN = "@nextlyhq/plugin-form-builder";
  * The key core records a built media usage record under. Until it is set,
  * every media item reads as in use, so nothing would be deleted.
  */
-const USAGE_RECORDED = "media.usage.recorded:3";
+const USAGE_RECORDED = "media.usage.recorded:4";
 
 /** The largest visitor's file the site takes, so one sent earlier is over it. */
 const MAX_FILE = 2048;

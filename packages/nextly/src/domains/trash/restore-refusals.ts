@@ -228,10 +228,9 @@ function refuseRowNotHeld(
  * Refuses, writing nothing, the restore of an entry that was published, in
  * itself or in a language, and held unpublished edits (a working draft):
  * coming back as a draft, its pending edits would have to be folded into
- * the restored row as an unpublish folds them, which a restore does not do
- * yet. Putting the draft back beside a draft row would let a later publish
- * promote the old edits over newer ones. The entry stays in the trash as it
- * was.
+ * the restored row, which a restore does not do yet. Putting the draft back
+ * beside a draft row would let a later publish promote the old edits over
+ * newer ones. The entry stays in the trash as it was.
  */
 export function refusePublishedWithPendingEdits(
   stored: Pick<TrashedEntry, "tables">,

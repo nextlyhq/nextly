@@ -1,0 +1,24 @@
+---
+title: AGENTS_INSTALL_FAILED
+description: "The package manager could not add `@nextlyhq/plugin-mcp` when `nextly agents setup` ran it, so no coding tool's file was written."
+---
+
+## Cause
+
+The package manager could not add `@nextlyhq/plugin-mcp` when `nextly agents setup` ran it, so no coding tool's file was written.
+
+Before it writes any coding tool's file, `nextly agents setup` adds `@nextlyhq/plugin-mcp` at exactly the project's version of `nextly`, as a development dependency, with the project's package manager. The package manager ended with an error, so no file was written: an MCP file that starts a package the project lacks would start nothing.
+
+## Fix
+
+- Read the package manager's output above the message and fix what it reports (a network error, a registry login, a lockfile conflict).
+- Run `nextly agents setup` again.
+
+## Example
+
+```text
+✗ `pnpm add -D --save-exact @nextlyhq/plugin-mcp@0.0.2-alpha.95` ended with exit code 1, so @nextlyhq/plugin-mcp was not added and no coding tool's file was written.
+  Why:  The package manager's own output, above, says why it failed.
+  Next: Fix what the package manager reported, then run `nextly agents setup` again.
+  Docs: https://nextlyhq.com/docs/cli/errors/agents-install-failed  (AGENTS_INSTALL_FAILED)
+```

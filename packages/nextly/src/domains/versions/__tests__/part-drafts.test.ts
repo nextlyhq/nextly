@@ -630,6 +630,96 @@ describe("one instance of several component types, live in a list", () => {
     ).toEqual({ ...structure, title: null });
   });
 
+  it("lays a live row's text on the waiting row of its kind alone", async () => {
+    const list = { ...lead, repeatable: true };
+    const keys = await partKeysOf([list], {
+      components: (slug: string) => [
+        { type: "text", name: "title" },
+        ...(slug === "hero" ? [{ type: "number", name: "size" }] : []),
+      ],
+    });
+    const waiting = (kind: string) =>
+      combinedDraft(
+        {},
+        { shared: row({ lead: [{ id: I1, _componentType: kind }] }) },
+        { keys, live: { lead: [hero("Hola")] } }
+      ).lead;
+    expect(waiting("hero")).toMatchObject([{ title: "Hola" }]);
+    expect(waiting("cta")).toEqual([
+      { id: I1, _componentType: "cta", title: null },
+    ]);
+  });
+
+  it.each([
+    ["on the document", (level: Record<string, unknown>) => level],
+    ["in another group", (level: Record<string, unknown>) => ({ deep: level })],
+  ])(
+    "shows a plain group %s as the change holds it, over its live text, whatever type key either holds",
+    async (_where, inside) => {
+      const words = [
+        { type: "text", name: "words" },
+        { type: "text", name: "more" },
+        { type: "number", name: "size" },
+      ];
+      const meta = {
+        type: "group",
+        name: "meta",
+        fields: [...words, { type: "group", name: "deep", fields: words }],
+      };
+      const keys = await partKeysOf([meta], { components });
+      const shown = (
+        waiting: Record<string, unknown>,
+        text: Record<string, unknown> | undefined
+      ) =>
+        combinedDraft(
+          {},
+          {
+            shared: row({ meta: inside(waiting) }),
+            ...(text ? { language: row({ meta: inside(text) }) } : {}),
+          },
+          {
+            keys,
+            live: {
+              meta: inside({
+                _componentType: "one",
+                words: "Hola",
+                more: "Mas",
+                size: 1,
+              }),
+            },
+          }
+        ).meta;
+      expect(shown({ _componentType: "two" }, undefined)).toMatchObject(
+        inside({ words: "Hola", more: "Mas" })
+      );
+      expect(
+        shown({ _componentType: "two" }, { words: "Nuevo" })
+      ).toMatchObject(inside({ words: "Nuevo", more: "Mas" }));
+      // A value the change took out of the group stays out of it.
+      const same = shown({ _componentType: "one" }, undefined);
+      expect(JSON.stringify(same)).not.toContain('"size"');
+    }
+  );
+
+  it("lays a live row's text on a plain repeater's row whatever type key either holds", async () => {
+    const lines = {
+      type: "repeater",
+      name: "lines",
+      fields: [{ type: "text", name: "words" }],
+    };
+    const keys = await partKeysOf([lines], { components });
+    const line = (more: Record<string, unknown>) => [{ id: I1, ...more }];
+    const combined = combinedDraft(
+      {},
+      { shared: row({ lines: line({ _componentType: "one" }) }) },
+      {
+        keys,
+        live: { lines: line({ _componentType: "two", words: "Hola" }) },
+      }
+    );
+    expect(combined.lines).toMatchObject([{ words: "Hola" }]);
+  });
+
   // A field offering one field group still names each instance's and matches it by id: a block
   // under another id is a new row, as the save makes it, not the live block filled in.
   it("tells a new block of a field offering one field group by its id", async () => {
@@ -709,10 +799,10 @@ describe("one instance of several component types, live in a list", () => {
       existing: {},
     });
     expect(leadOf(written.get(null)!)).toEqual({ ...structure, size: 2 });
-    // The text kept by the instance it was written for.
+    // The text kept by the instance it was written for, naming its field group.
     expect(written.get("es")).toEqual({
       title: "Uno",
-      lead: { [I1]: { title: "Hola 2" } },
+      lead: { [I1]: { _componentType: "hero", title: "Hola 2" } },
     });
   });
 });

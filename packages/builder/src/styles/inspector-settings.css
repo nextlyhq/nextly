@@ -7,15 +7,14 @@
  */
 
 /*
- * "Find a setting" and "Set here", under the tabs on every tab: the field
- * takes the row, the toggle keeps its words, and both fit at 280px.
+ * "Find a setting" and "Set here", under the block's header while open: the
+ * field takes the row, the toggle keeps its words, and both fit at 280px.
  */
 .nx-settings-search {
   display: flex;
   align-items: center;
   gap: 0.375rem;
   min-width: 0;
-  margin-block: 0.5rem;
 }
 
 .nx-settings-search__field {

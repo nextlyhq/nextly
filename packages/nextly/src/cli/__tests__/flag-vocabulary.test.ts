@@ -147,6 +147,7 @@ describe("the flag vocabulary", () => {
  */
 const WRITES = [
   "add",
+  "agents setup",
   "ai setup",
   "api-keys request",
   "approvals reject",
@@ -163,9 +164,11 @@ const WRITES = [
   "jobs resume",
   "login",
   "logout",
+  "media delete",
   "media make-thumbnails",
   "media move-uploads",
   "media reindex-usage",
+  "media upload",
   "migrate",
   "migrate:baseline",
   "migrate:create",
@@ -173,6 +176,7 @@ const WRITES = [
   "migrate:down",
   "migrate:resolve",
   "permissions:cleanup",
+  "plan run",
   "plugins add",
   "plugins install",
   "plugins uninstall",
@@ -202,6 +206,8 @@ const PREVIEWS = [
   "users:clear-plaintext-passwords",
 ];
 const READS = [
+  // A group: run alone, it prints its help.
+  "agents",
   // A key test sends each provider and role the smallest request that proves
   // it and records what it spent; it changes nothing of the site, so a dry
   // run would be a test that tests nothing.
@@ -217,6 +223,10 @@ const READS = [
   "codemods run",
   "commands",
   "completion",
+  "content",
+  "content describe",
+  "content get",
+  "content list",
   "events",
   "events report",
   "generate:schema",
@@ -228,8 +238,11 @@ const READS = [
   // planned and checked by the run path, which is where a dry run belongs.
   "mcp",
   "media",
+  "media get",
+  "media list",
   "migrate:check",
   "migrate:status",
+  "plan",
   "plugins",
   "plugins info",
   "plugins list",
@@ -244,6 +257,10 @@ const READS = [
   "users",
   "whoami",
   "workflow:stranded",
+  "workflows",
+  "workflows get",
+  "workflows status",
+  "workflows waiting",
 ];
 
 describe("--dry-run and --apply by what a command does", () => {

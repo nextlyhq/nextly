@@ -81,6 +81,12 @@ describe("a group's other words", () => {
     const found = wordsOf(
       searchCommands(document.commands, "files", view?.groupAliases)
     );
-    expect(found[0]).toBe("media orphans");
+    // The group's commands, the one registered by hand and core's media operations under the same
+    // group, come before anything else the word matches, in whatever order among themselves.
+    const group = wordsOf(document.commands).filter(words =>
+      words.startsWith("media ")
+    );
+    expect(group).toContain("media orphans");
+    expect(found.slice(0, group.length).sort()).toEqual([...group].sort());
   });
 });

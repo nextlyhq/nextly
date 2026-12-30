@@ -18,6 +18,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { ReadAccessCaller } from "../../auth/entity-read-access";
+import { grantsNamed } from "../../auth/__tests__/helpers/grants-named";
 
 const readableEntities = vi.fn();
 const registeredSlugsOfKind = vi.fn();
@@ -50,6 +51,7 @@ const apiKey: ReadAccessCaller = {
   userId: "u1",
   authMethod: "api-key",
   permissions: ["read-posts"],
+  grants: grantsNamed(["read-posts"]),
   roles: [],
 };
 
