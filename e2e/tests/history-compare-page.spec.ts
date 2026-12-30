@@ -219,6 +219,8 @@ test.describe("the comparison page", () => {
     // "with": opened from the keyboard, the next version chosen with the
     // arrows and Enter.
     const newer = page.getByRole("combobox", { name: "with", exact: true });
+    // The comparison can be drawn before the versions to choose from are here.
+    await expect(newer).toBeEnabled({ timeout: 30_000 });
     await newer.focus();
     await page.keyboard.press("Enter");
     const options = page.getByRole("listbox").getByRole("option");
