@@ -553,8 +553,8 @@ exports[`each code, as a command ends with it > ADMIN_PASSWORDS_DIFFER 1`] = `
 `;
 
 exports[`each code, as a command ends with it > AGENT_CHANGE_LIMIT_REACHED 1`] = `
-"✗ Limit reached: an agent may change at most 100 items in 10 minutes on a live site. This run would change 12, and 4 are left. Nothing was changed. Try again in 3 minutes (180 seconds), or change fewer items.
-  Why:  One agent may change 100 items in any 10 minutes on a live site. Each item a run changes counts, so one run over 25 entries counts as 25. The limit is built in.
+"✗ Limit reached: an agent may change at most 100 items in 10 minutes on a live site. This run counts as 12, and 4 are left. Nothing was changed. Try again in 3 minutes (180 seconds), or change fewer items.
+  Why:  One agent may change 100 items in any 10 minutes on a live site. Each item a run changes counts, so one run over 25 entries counts as 25, and a plugin's run that doesn't say how many counts as 100. The limit is built in.
   Next: Wait as long as the message says, or change fewer items at once.
   Docs: https://nextlyhq.com/docs/cli/errors/agent-change-limit-reached  (AGENT_CHANGE_LIMIT_REACHED)"
 `;

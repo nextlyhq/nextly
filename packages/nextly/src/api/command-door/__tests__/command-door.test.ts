@@ -1491,7 +1491,7 @@ describe("what an agent may change on a live site", () => {
     const error = await errorOf(refused);
     expect(error.code).toBe("AGENT_CHANGE_LIMIT_REACHED");
     expect(error.message).toBe(
-      `Limit reached: an agent may change at most 100 items in 10 minutes on a live site. This run would change 12, and 4 are left. Nothing was changed. Try again in ${Math.ceil(wait / 60)} minutes (${wait} seconds), or change fewer items.`
+      `Limit reached: an agent may change at most 100 items in 10 minutes on a live site. This run counts as 12, and 4 are left. Nothing was changed. Try again in ${Math.ceil(wait / 60)} minutes (${wait} seconds), or change fewer items.`
     );
     expect(ran).not.toHaveBeenCalled();
     // The refusal took nothing: the four that were left are.
@@ -1519,11 +1519,107 @@ describe("what an agent may change on a live site", () => {
     expect(refused.status).toBe(429);
     expect(refused.headers.get("retry-after")).not.toBeNull();
     expect((await errorOf(refused)).message).toContain(
-      "This run would change 11, and 10 are left."
+      "This run counts as 11, and 10 are left."
     );
     expect(ran).not.toHaveBeenCalled();
     expect((await ask(door, plan(5, 5))).status).toBe(200);
     expect(ran).toHaveBeenCalledTimes(2);
+    expect((await ask(door, body(1))).status).toBe(429);
+  });
+
+  it("never runs a plan of more than 100 at once, though each operation may run and nothing is spent, and names no wait", async () => {
+    const door = await at();
+    const refused = await ask(door, plan(25, 25, 25, 25, 1));
+    expect(refused.status).toBe(429);
+    expect(refused.headers.get("retry-after")).toBeNull();
+    expect(await errorOf(refused)).toMatchObject({
+      code: "AGENT_CHANGE_LIMIT_REACHED",
+      message:
+        "Limit reached: an agent may change at most 100 items in 10 minutes on a live site. This plan counts as 101, so it never fits at once. Nothing was changed. Split it into smaller plans.",
+    });
+    expect(ran).not.toHaveBeenCalled();
+    expect(door.rows.at(-1)).toMatchObject({
+      outcome: "refused",
+      reason: "AGENT_CHANGE_LIMIT_REACHED",
+    });
+    // A dry run says so, before the agent asks for it.
+    const planned = await ask(door, {
+      ...plan(25, 25, 25, 25, 1),
+      dryRun: true,
+    });
+    expect(planned.status).toBe(200);
+    expect(await planned.json()).toMatchObject({
+      wouldBe: "refused",
+      error: { code: "AGENT_CHANGE_LIMIT_REACHED" },
+    });
+
+    // A person's own sign-in, and an agent's 100, run (controls).
+    const asked = await ask(door, plan(25, 25, 25, 25, 1), door.signIn);
+    expect(asked.status).toBe(200);
+    expect((await ask(door, plan(25, 25, 25, 25))).status).toBe(200);
+  });
+
+  it("takes the whole budget for a plugin's change that doesn't say how many it changes", async () => {
+    const plugin = "@acme/nextly-plugin-stock";
+    const silent = writeOperation({
+      id: "stock.sync",
+      command: ["stock", "sync"],
+      permission: { kind: "permission", name: "update-stock" },
+      source: { kind: "plugin", name: plugin },
+      input: z.object({ items: z.number().optional() }),
+      examples: [{ summary: "Sync", input: {} }],
+      plan: (_context: unknown, input: unknown) => {
+        const { items } = input as { items?: number };
+        return Promise.resolve({
+          steps: ["Sync"],
+          triggers: [],
+          target: {},
+          removesForGood: false,
+          ...(items === undefined
+            ? {}
+            : {
+                summary: {
+                  action: "Sync",
+                  count: items,
+                  unit: { one: "post", other: "posts" },
+                },
+              }),
+        });
+      },
+      run: ran,
+    });
+    const withPlugin = () =>
+      doorAt("full", {
+        core: [sweep],
+        siteState: LIVE,
+        plugins: [
+          {
+            name: plugin,
+            owns: { collections: [], permissions: ["update-stock"] },
+            operations: [silent],
+          },
+        ],
+      });
+    for (const input of [{}, { items: 0 }]) {
+      const door = await withPlugin();
+      const sync = { operation: silent.id, input };
+      expect((await ask(door, sync)).status, JSON.stringify(input)).toBe(200);
+      expect((await ask(door, body(1))).status).toBe(429);
+
+      const spent = await withPlugin();
+      expect((await ask(spent, body(1))).status).toBe(200);
+      const refused = await ask(spent, sync);
+      expect(refused.status).toBe(429);
+      expect((await errorOf(refused)).message).toContain(
+        "This run counts as 100, and 99 are left."
+      );
+    }
+    // One that says how many counts as many (the control).
+    const door = await withPlugin();
+    expect(
+      (await ask(door, { operation: silent.id, input: { items: 3 } })).status
+    ).toBe(200);
+    expect((await ask(door, plan(25, 25, 25, 22))).status).toBe(200);
     expect((await ask(door, body(1))).status).toBe(429);
   });
 

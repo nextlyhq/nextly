@@ -969,7 +969,9 @@ for (const dialect of getConfiguredTestDialects()) {
           item(sweep, { items: 5, mark: "three" }),
         ],
       };
-      expect((await send(plan, pass)).status).toBe(202);
+      const planAsked = await send(plan, pass);
+      expect(planAsked.status).toBe(202);
+      const { id: planHeld } = planAsked.body.approval as { id: string };
       expect((await send(plan, pass)).status).toBe(202);
 
       // 45 are taken, so 55 are left.
@@ -997,6 +999,11 @@ for (const dialect of getConfiguredTestDialects()) {
       });
       expect((await sweeps(5)).status).toBe(200);
       expect((await sweeps(1)).status).toBe(429);
+
+      // At its limit, the agent still takes back what it asked for.
+      const taken = await send(item(withdraw, { id: planHeld }), pass);
+      expect(taken.status).toBe(200);
+      expect((await requests.get(planHeld))?.state).toBe("withdrawn");
       // Its person's own sign-in goes on.
       const own = item(sweep, { items: 25, mark: "own" });
       expect((await send(own, tokens.counted)).status).toBe(200);

@@ -7,7 +7,7 @@ description: "A live site couldn't count an agent's changes, because its limit s
 
 A live site couldn't count an agent's changes, because its limit store didn't answer, so the agent's run was refused before anything was changed.
 
-[How much one agent may change](/docs/cli/errors/agent-change-limit-reached) on a live site is counted in the [limit store](/docs/configuration/limit-store) the site selects. When the store doesn't answer, an agent's change is refused rather than made uncounted. People can keep working in the admin.
+[How much one agent may change](/docs/cli/errors/agent-change-limit-reached) on a live site is counted in the [limit store](/docs/configuration/limit-store) the site selects. When the store doesn't answer, an agent's change is refused rather than made uncounted. People can keep working in the admin. With the default in-memory store each server process counts for itself, and `rateLimit.store: "database"` makes them count together.
 
 ## Fix
 

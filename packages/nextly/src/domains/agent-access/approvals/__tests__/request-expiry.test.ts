@@ -210,4 +210,21 @@ describe("an approval request's hour, on a fake clock", () => {
     expect(second.state).toBe("waiting");
     expect((await requests.get(first.id))?.state).toBe("expired");
   });
+
+  it("asks before it makes a new request, never for one that waits, and holds nothing where that refuses", async () => {
+    const asked = vi.fn(() => Promise.resolve());
+    const first = await requests.hold(HOLD, asked);
+    await requests.hold(HOLD, asked);
+    expect(asked).toHaveBeenCalledTimes(1);
+
+    // Decided meanwhile, so asking again makes a new one: asked again.
+    await requests.withdraw(first.id, { familyId: "sign-in-1" });
+    const refusal = new Error("no room");
+    await expect(
+      requests.hold(HOLD, () => Promise.reject(refusal))
+    ).rejects.toBe(refusal);
+    expect(table.rows).toHaveLength(1);
+    expect((await requests.hold(HOLD, asked)).id).not.toBe(first.id);
+    expect(asked).toHaveBeenCalledTimes(2);
+  });
 });

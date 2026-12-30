@@ -33,10 +33,16 @@
  *    holds more than `INLINE_PLAN_ITEMS` operations: they would all run within
  *    the one call, longer than a caller waits for its answer.
  *
+ * A plan that would run now is then counted whole against what one agent may
+ * change on a live site (`./count-changes`), and refused where its items don't
+ * fit; one of more than ever fit at once is refused however long it waits. One
+ * that waits for a person is counted when it is held.
+ *
  * An error about one operation (steps 4 to 6) carries its place in the plan,
  * counting from 0, only in the error's data (`planItems`), never in its
  * message, which stays what that operation alone would answer. A dry run
- * answers a refusal at step 5, 6 or 7 as what a run would do (below).
+ * answers a refusal at step 5, 6 or 7, and a plan that never fits at once, as
+ * what a run would do (below).
  *
  * Then, where any operation needs the approval page, the whole plan is held as
  * ONE approval request, every operation in the order sent, those that alone
@@ -108,13 +114,14 @@ import { respondAccepted, respondAction } from "../response-shapes";
 
 import {
   changesTakenFor,
+  neverAtOnce,
   oneRowPerLimit,
   type TakeChanges,
 } from "./count-changes";
 import { PLAN_OPERATIONS } from "./discovery/document";
 import {
   approvalItemOf,
-  countedToHold,
+  holdCounted,
   DOOR,
   environmentOf,
   failureOf,
@@ -521,8 +528,12 @@ async function stoppedAnswer(
 }
 
 /** A planned operation, as the limit on agents' changes counts it. */
-function runOf({ plan }: PlannedItem): CountedRun {
-  return { level: plan.level, items: plan.summary?.count ?? null };
+function runOf({ op, plan }: PlannedItem): CountedRun {
+  return {
+    operation: op,
+    level: plan.level,
+    items: plan.summary?.count ?? null,
+  };
 }
 
 /**
@@ -577,23 +588,21 @@ async function heldAnswer(
       logContext: { reason: "plan-held-without-requests" },
     });
   }
-  const approvals = deps.approvals();
   const asked: HoldRequest = {
     caller: heldCallerOf(caller.credential),
     door: DOOR,
     environment,
     items: planned.map(approvalItemFor),
   };
-  const uncounted = await countedToHold(
-    approvals,
+  const held = await holdCounted(
+    deps.approvals(),
     asked,
     take,
     planned.map(runOf)
   );
-  if (uncounted !== null)
-    return refusedByLimit(uncounted, planned, context, actor);
-  const request = await approvals.hold(asked);
-  const approval = approvalRequestRef(request, origin);
+  if ("uncounted" in held)
+    return refusedByLimit(held.uncounted, planned, context, actor);
+  const approval = approvalRequestRef(held.request, origin);
   for (const item of planned) {
     await recordPlanItem(
       item.op,
@@ -632,7 +641,7 @@ async function ranAnswer(
   const { caller, access, origin, deps } = context;
   // The whole plan at once, before its first operation runs: one that would
   // run into the limit half way changes nothing instead.
-  const uncounted = await take(planned.map(runOf));
+  const uncounted = await take(planned.map(runOf), "now");
   if (uncounted !== null)
     return refusedByLimit(uncounted, planned, context, actor);
   const dependencies = {
@@ -704,13 +713,21 @@ export async function runPlanAtCommandDoor(
     if (dryRun) return dryRunAnswer(planning.planned, "refused", refused);
     throw refused;
   }
-  if (dryRun) return dryRunAnswer(planning.planned, held ? "held" : "run");
-  const take = changesTakenFor({
+  const counted = {
     caller: context.caller,
     credential: actor.credential,
     environment,
     changes: context.changes,
-  });
+  };
+  if (dryRun) {
+    const never = held
+      ? null
+      : neverAtOnce(counted, planning.planned.map(runOf));
+    return never === null
+      ? dryRunAnswer(planning.planned, held ? "held" : "run")
+      : dryRunAnswer(planning.planned, "refused", never);
+  }
+  const take = changesTakenFor(counted);
   return held
     ? heldAnswer(planning.planned, context, actor, environment, take)
     : ranAnswer(planning.planned, context, actor, environment, list, take);

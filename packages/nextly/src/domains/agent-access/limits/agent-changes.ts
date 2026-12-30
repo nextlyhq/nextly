@@ -3,10 +3,16 @@
  * one agent. Built in: no configuration key and no setting reaches it.
  *
  * - **What counts** is each item a run would change, as its plan names them
- *   (`summary.count`), and one for a run whose plan names none. A run that
- *   changes more than 100 takes a whole budget, so it is possible only when
- *   none of it is spent. A plan of several operations is the sum of its items.
- *   A read is worth nothing, and so is a dry run, which is never counted.
+ *   (`summary.count`), and one for a run of core's whose plan names none, since
+ *   core's own changes of several items name them. A plugin's operation that
+ *   names none, or none it would change, takes the whole 100: nothing else says
+ *   how many it changes. A plan of several operations is the sum of its items.
+ *   A read is worth nothing, and so is a dry run, which is never counted, and a
+ *   run that only takes back what the agent asked for (`TAKES_BACK`), so an
+ *   agent at its limit can still stop its own work.
+ * - **How many at once** is never more than 100 for what runs at once, however
+ *   long an agent waits. What a person approves may change more: it then takes
+ *   the whole 100, so it is asked for only when none of them is spent.
  * - **When** is once the approval rules have let the run go ahead, right
  *   before it does; so a refused run costs nothing, and one that began and
  *   failed keeps its count, since it may have changed something. A run held
@@ -24,7 +30,10 @@
  * @module domains/agent-access/limits/agent-changes
  * @experimental
  */
-import type { RiskLevel } from "../../../operations/definition";
+import type {
+  OperationDefinition,
+  RiskLevel,
+} from "../../../operations/definition";
 import type { LimitRule } from "../../limits/limit-rules";
 import {
   createPluginLimiter,
@@ -87,21 +96,33 @@ export function changesAreCounted(
   );
 }
 
+/**
+ * Core's operations that only take back what the caller asked for: a run of
+ * theirs, or an approval request.
+ */
+const TAKES_BACK: ReadonlySet<string> = new Set([
+  "jobs.cancel",
+  "approvals.reject",
+]);
+
 /** A run, as far as what it is worth is read from it. */
 export interface CountedRun {
+  readonly operation: Pick<OperationDefinition, "id" | "source">;
   readonly level: RiskLevel;
   /** How many items its plan names, or null where it names none. */
   readonly items: number | null;
 }
 
-/** How many items `run` changes. */
-function itemsChanged({ level, items }: CountedRun): number {
+/** How many items `run` counts as. */
+function itemsChanged({ operation, level, items }: CountedRun): number {
   if (level === "read") return 0;
-  // A plan's count comes from the operation's own code, a plugin's included:
-  // one that is no count is read as the least a change can be.
-  return items !== null && Number.isSafeInteger(items) && items >= 0
-    ? items
-    : 1;
+  const named =
+    items !== null && Number.isSafeInteger(items) && items >= 0 ? items : null;
+  if (operation.source.kind === "plugin") {
+    return named === null || named === 0 ? MOST_AGENT_CHANGES : named;
+  }
+  if (TAKES_BACK.has(operation.id)) return 0;
+  return named ?? 1;
 }
 
 /** What `runs`, asked for together, are worth: the sum of what they change. */
@@ -119,12 +140,34 @@ export type AgentChangesVerdict =
       /** Until what was asked for fits. */
       readonly retryAfterMs: number;
     }
+  /** More than one agent may ever change at once. */
+  | { readonly status: "never-fits" }
   | { readonly status: "unavailable" };
+
+/**
+ * When what is counted runs: at once, or once a person approves it.
+ *
+ * @experimental
+ */
+export type RunsWhen = "now" | "once-approved";
+
+/** Whether `changes` that run `when` are more than one agent may ever make so. */
+export function neverFits(changes: number, when: RunsWhen): boolean {
+  return when === "now" && changes > MOST_AGENT_CHANGES;
+}
 
 /** @experimental */
 export interface AgentChangeLimit {
-  /** Takes `changes` for `agent`, all of them or none, before they are made. */
-  take(agent: AgentCredential, changes: number): Promise<AgentChangesVerdict>;
+  /**
+   * Takes `changes` for `agent`, all of them or none, before they are made.
+   * More than 100 that run at once never fit; that many a person approves take
+   * all 100.
+   */
+  take(
+    agent: AgentCredential,
+    changes: number,
+    when?: RunsWhen
+  ): Promise<AgentChangesVerdict>;
   /** Whether this refusal is the first of its 10 minutes for `agent`. */
   firstRefusal(agent: AgentCredential): Promise<boolean>;
 }
@@ -145,8 +188,9 @@ export function createAgentChangeLimit(
     keyUse: "nextly agent change limit keys",
   });
   return {
-    async take(agent, changes) {
+    async take(agent, changes, when = "now") {
       if (changes <= 0) return { status: "admitted" };
+      if (neverFits(changes, when)) return { status: "never-fits" };
       const taken = await limiter.reserve([
         {
           rule: CHANGES,

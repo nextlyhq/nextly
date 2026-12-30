@@ -9,23 +9,27 @@ An agent asked to change more items on a live site than one agent may in 10 minu
 
 One agent may change 100 items in any 10 minutes on a live site:
 
-- **Each item counts.** A run that changes 25 entries counts as 25, and a plan of several operations as all of its items together. A run that changes more than 100 needs all 100 to be free.
-- **What changes nothing counts as nothing:** reads, dry runs and runs that were refused.
-- **A run that waits for a person's approval** counts when it is asked for, and not again when it runs.
+- **Each item counts.** A run that changes 25 entries counts as 25, and a plan of several operations as all of its items together. A plugin's operation that doesn't say how many items it changes counts as 100.
+- **What is refused before it begins counts as nothing,** and so do reads and dry runs. A run that began and then failed, or was stopped at its write, stays counted: it may have changed something.
+- **Stopping its own work is always possible.** Cancelling a background run and withdrawing an approval request count as nothing.
+- **A plan of more than 100 never runs at once,** however long the agent waits: the message says to split it, and names no wait.
+- **A run that waits for a person's approval** counts when it is asked for, and not again when it runs. A person may approve a plan of more than 100 items; asking for one needs all 100 to be free.
 
 The limit is built in, and holds on a live site only: not on a staging site, a preview or your own machine. A person's own sign-in and an ordinary API key aren't held to it.
 
+It is counted in the [limit store](/docs/configuration/limit-store) your site selects. With the default in-memory store, each server process counts for itself, so a site that runs several gives an agent 100 on each. With `rateLimit.store: "database"`, they count together.
+
 ## Fix
 
-- Wait as long as the message says. That is when the whole run fits.
-- Or change fewer items at once: the message says how many are left.
+- Wait as long as the message says, where it says so. That is when the whole run fits.
+- Or change fewer items at once, or split the plan: the message says how many are left.
 - Or run it yourself with your own sign-in.
 
 ## Example
 
 ```text
-✗ Limit reached: an agent may change at most 100 items in 10 minutes on a live site. This run would change 12, and 4 are left. Nothing was changed. Try again in 3 minutes (180 seconds), or change fewer items.
-  Why:  One agent may change 100 items in any 10 minutes on a live site. Each item a run changes counts, so one run over 25 entries counts as 25. The limit is built in.
+✗ Limit reached: an agent may change at most 100 items in 10 minutes on a live site. This run counts as 12, and 4 are left. Nothing was changed. Try again in 3 minutes (180 seconds), or change fewer items.
+  Why:  One agent may change 100 items in any 10 minutes on a live site. Each item a run changes counts, so one run over 25 entries counts as 25, and a plugin's run that doesn't say how many counts as 100. The limit is built in.
   Next: Wait as long as the message says, or change fewer items at once.
   Docs: https://nextlyhq.com/docs/cli/errors/agent-change-limit-reached  (AGENT_CHANGE_LIMIT_REACHED)
 ```

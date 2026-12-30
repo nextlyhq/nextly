@@ -55,7 +55,10 @@ import {
   type ApprovalRequests,
   type HoldRequest,
 } from "../../domains/agent-access/approvals/approval-requests";
-import type { ApprovalItem } from "../../domains/agent-access/approvals/types";
+import type {
+  ApprovalItem,
+  ApprovalRequestRow,
+} from "../../domains/agent-access/approvals/types";
 import type {
   AgentChangeLimit,
   CountedRun,
@@ -378,14 +381,14 @@ function holdAtPage(
   environment: PolicyEnvironment,
   origin: string,
   approvals: () => ApprovalRequests,
-  takesSecret: boolean,
+  op: ListedOperation,
   take: TakeChanges
 ): OnPage {
   return async (question, answer) => {
     if (question.dryRun) return { kind: "run" };
-    if (takesSecret) return null;
+    if ((op.secretInputs ?? []).length > 0) return null;
     if (caller.kind !== "cli" || question.heldPlan === null) return null;
-    const held: HoldRequest = {
+    const asked: HoldRequest = {
       caller: heldCallerOf(caller.credential),
       door: DOOR,
       environment,
@@ -399,29 +402,44 @@ function holdAtPage(
         ),
       ],
     };
-    const uncounted = await countedToHold(approvals(), held, take, [
-      runAsked(question),
+    const held = await holdCounted(approvals(), asked, take, [
+      runAsked(op, question),
     ]);
-    if (uncounted !== null) return { kind: "refuse", error: uncounted };
-    const request = await approvals().hold(held);
-    return { kind: "hold", approval: approvalRequestRef(request, origin) };
+    return "uncounted" in held
+      ? { kind: "refuse", error: held.uncounted }
+      : { kind: "hold", approval: approvalRequestRef(held.request, origin) };
   };
 }
 
 /**
- * Counts what `runs` change before they are held as `held`: null when they may
- * be, and otherwise why not. Asking again for what waits already is not
- * counted again, since it makes no new request.
+ * Holds `asked`, what `runs` change counted right before a new request is
+ * made: the request, or why they may not be counted, with nothing held. Asking
+ * again for what waits already is not counted again, since it makes no new
+ * request.
  *
  * @experimental
  */
-export async function countedToHold(
+export async function holdCounted(
   approvals: ApprovalRequests,
-  held: HoldRequest,
+  asked: HoldRequest,
   take: TakeChanges,
   runs: readonly CountedRun[]
-): Promise<CliError | null> {
-  return (await approvals.waitsAlready(held)) ? null : take(runs);
+): Promise<
+  { readonly request: ApprovalRequestRow } | { readonly uncounted: CliError }
+> {
+  const refused: { by: CliError | null } = { by: null };
+  try {
+    const request = await approvals.hold(asked, async () => {
+      refused.by = await take(runs, "once-approved");
+      if (refused.by !== null) throw refused.by;
+    });
+    return { request };
+  } catch (error) {
+    if (refused.by !== null && error === refused.by) {
+      return { uncounted: refused.by };
+    }
+    throw error;
+  }
 }
 
 /**
@@ -748,10 +766,11 @@ export async function runAtCommandDoor(
                 environment,
                 origin,
                 deps.approvals,
-                (op.secretInputs ?? []).length > 0,
+                op,
                 take
               )
         ),
+        op,
         take
       ),
       ...runDependenciesOf(actor, list, caller, origin, deps),

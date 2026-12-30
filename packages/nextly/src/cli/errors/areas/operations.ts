@@ -62,7 +62,7 @@ export const OPERATION_CODES = defineCodes({
         code: "AGENT_CHANGE_LIMIT_REACHED",
         describe: error => ({
           what: error.publicMessage,
-          why: "One agent may change 100 items in any 10 minutes on a live site. Each item a run changes counts, so one run over 25 entries counts as 25. The limit is built in.",
+          why: "One agent may change 100 items in any 10 minutes on a live site. Each item a run changes counts, so one run over 25 entries counts as 25, and a plugin's run that doesn't say how many counts as 100. The limit is built in.",
           next: "Wait as long as the message says, or change fewer items at once.",
         }),
       },

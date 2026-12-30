@@ -14,8 +14,10 @@ import {
   changesAreCounted,
   changesOf,
   MOST_AGENT_CHANGES,
+  neverFits,
   type AgentChangeLimit,
   type CountedRun,
+  type RunsWhen,
 } from "../../domains/agent-access/limits/agent-changes";
 import type { AgentCredential } from "../../domains/agent-access/limits/counted-as";
 import type { PolicyEnvironment } from "../../domains/agent-access/policy/policy";
@@ -30,12 +32,13 @@ import type {
 import type { CommandDoorCaller } from "./authenticate";
 
 /**
- * Counts what `runs`, asked for together, would change: null when they may go
- * on, and otherwise why not. Counts nothing for a caller, or on a site, the
- * limit isn't for.
+ * Counts what `runs`, asked for together, would change, now or once a person
+ * approves them: null when they may go on, and otherwise why not. Counts
+ * nothing for a caller, or on a site, the limit isn't for.
  */
 export type TakeChanges = (
-  runs: readonly CountedRun[]
+  runs: readonly CountedRun[],
+  when: RunsWhen
 ) => Promise<CliError | null>;
 
 /** What the count needs of a call. */
@@ -62,10 +65,13 @@ export function changesTakenFor(call: CountedCall): TakeChanges {
   if (!changesAreCounted(credential, environment)) {
     return () => Promise.resolve(null);
   }
-  return async runs => {
+  return async (runs, when) => {
     const asked = changesOf(runs);
-    const verdict = await changes.take(credentialOf(caller), asked);
+    const verdict = await changes.take(credentialOf(caller), asked, when);
     if (verdict.status === "admitted") return null;
+    if (verdict.status === "never-fits") {
+      return toCliError(tooManyAtOnce(asked));
+    }
     return toCliError(
       verdict.status === "unavailable"
         ? NextlyError.agentChangesNotCounted()
@@ -84,25 +90,56 @@ export function changesTakenFor(call: CountedCall): TakeChanges {
   };
 }
 
-/** The run a question to the rules is about, as the limit counts it. */
-export function runAsked(question: ApprovalQuestion): CountedRun {
-  return { level: question.level, items: question.plan?.items ?? null };
+/** The refusal of runs that count as `asked`, more than ever fit at once. */
+function tooManyAtOnce(asked: number): NextlyError {
+  return NextlyError.agentChangesNeverFit({
+    most: MOST_AGENT_CHANGES,
+    minutes: AGENT_CHANGES_MINUTES,
+    asked,
+  });
 }
 
 /**
- * `rules`, with a run they let go ahead counted before it does. A dry run goes
+ * Why `runs` could never run at once as `call`'s agent, however long it
+ * waited, or null: what a dry run says of them, which counts nothing.
+ */
+export function neverAtOnce(
+  { credential, environment }: Pick<CountedCall, "credential" | "environment">,
+  runs: readonly CountedRun[]
+): NextlyError | null {
+  const asked = changesOf(runs);
+  return changesAreCounted(credential, environment) && neverFits(asked, "now")
+    ? tooManyAtOnce(asked)
+    : null;
+}
+
+/** The run of `operation` a question to the rules is about, as the limit counts it. */
+export function runAsked(
+  operation: CountedRun["operation"],
+  question: ApprovalQuestion
+): CountedRun {
+  return {
+    operation,
+    level: question.level,
+    items: question.plan?.items ?? null,
+  };
+}
+
+/**
+ * `rules`, with a run of `operation` they let go ahead counted before it does. A dry run goes
  * no further than its plan, so it is never counted; nor is a run they refuse.
  * One they hold was counted before it was held.
  */
 export function countingRuns(
   rules: ApprovalDecider,
+  operation: CountedRun["operation"],
   take: TakeChanges
 ): ApprovalDecider {
   return Object.freeze({
     async decide(question: ApprovalQuestion) {
       const answer = await rules.decide(question);
       if (answer.kind !== "run" || question.dryRun) return answer;
-      const error = await take([runAsked(question)]);
+      const error = await take([runAsked(operation, question)], "now");
       return error === null ? answer : { kind: "refuse" as const, error };
     },
   });

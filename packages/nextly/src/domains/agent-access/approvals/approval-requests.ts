@@ -225,10 +225,16 @@ export class ApprovalRequests {
    * Record a run held for its person's approval, and changes nothing else;
    * or, when the same caller holds the same plan already, that request.
    *
+   * `beforeNew` is asked once, right before a new request is made and never
+   * for one found waiting: what it throws, nothing is held for.
+   *
    * @throws NextlyError (`INVALID_INPUT`) for a request holding nothing, or
    *   holding an operation that hands a secret over beside any other.
    */
-  async hold(input: HoldRequest): Promise<ApprovalRequestRow> {
+  async hold(
+    input: HoldRequest,
+    beforeNew?: () => Promise<void>
+  ): Promise<ApprovalRequestRow> {
     if (input.items.length === 0) {
       throw NextlyError.invalidInput({
         message: "An approval request holds at least one operation.",
@@ -257,6 +263,7 @@ export class ApprovalRequests {
       // inline, and its person gets the Inbox item that stop may have kept
       // from them (recorded once per request, so never a second).
       if (standing !== null) return this.afterHold(standing);
+      if (attempt === 0) await beforeNew?.();
       const now = this.now();
       const id = randomUUID();
       const made = await this.repo.insert({
@@ -284,18 +291,6 @@ export class ApprovalRequests {
       reason: "state",
       message: "The approval request changed while it was made. Ask again.",
     });
-  }
-
-  /**
-   * Whether `held` is waiting already, held by the same caller before, so that
-   * holding it again makes no new request.
-   */
-  async waitsAlready(
-    held: Pick<HoldRequest, "caller" | "items">
-  ): Promise<boolean> {
-    return (
-      (await this.waitingFor(dedupeKeyOf(held.caller, held.items))) !== null
-    );
   }
 
   /**

@@ -749,8 +749,8 @@ export class NextlyError extends Error {
 
   /**
    * An agent asked to change more on a live site than one may in ten minutes.
-   * Says what was asked, what is left and how long until it fits, so the agent
-   * can wait or ask for less.
+   * Says what the run counts as, what is left and how long until it fits, so
+   * the agent can wait or ask for less.
    *
    * @experimental
    */
@@ -766,8 +766,8 @@ export class NextlyError extends Error {
     const { most, minutes, asked, left, retryAfterSeconds: seconds } = opts;
     const run =
       asked > most
-        ? `This run would change ${asked}, which takes all ${most} at once, and`
-        : `This run would change ${asked}, and`;
+        ? `This run counts as ${asked}, which takes all ${most} at once, and`
+        : `This run counts as ${asked}, and`;
     const remaining = left === 0 ? "none" : String(left);
     const wait =
       seconds < 90
@@ -778,6 +778,28 @@ export class NextlyError extends Error {
       publicMessage: `Limit reached: an agent may change at most ${most} items in ${minutes} minutes on a live site. ${run} ${remaining} ${left === 1 ? "is" : "are"} left. Nothing was changed. Try again in ${wait}${left > 0 ? ", or change fewer items" : ""}.`,
       publicData: { retryAfterSeconds: seconds, asked, left },
       logContext: { reason: "agent-change-limit" },
+    });
+  }
+
+  /**
+   * An agent asked for more at once than one may ever change so on a live site.
+   * It names no wait, since none makes it fit: only asking for less does.
+   *
+   * @experimental
+   */
+  static agentChangesNeverFit(opts: {
+    /** The most items, and the minutes it is for. */
+    most: number;
+    minutes: number;
+    /** How many items the plan counts as. */
+    asked: number;
+  }): NextlyError {
+    const { most, minutes, asked } = opts;
+    return new NextlyError({
+      code: "AGENT_CHANGE_LIMIT_REACHED",
+      publicMessage: `Limit reached: an agent may change at most ${most} items in ${minutes} minutes on a live site. This plan counts as ${asked}, so it never fits at once. Nothing was changed. Split it into smaller plans.`,
+      publicData: { asked, most },
+      logContext: { reason: "agent-changes-never-fit" },
     });
   }
 
