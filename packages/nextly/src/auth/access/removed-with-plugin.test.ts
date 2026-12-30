@@ -297,6 +297,34 @@ describe("every way in looks a target up before it is judged", () => {
     ]);
   });
 
+  it("hands the entity reader the kind wherever the asker knows it", () => {
+    // A caller that reads one kind and leaves it unsaid is judged as whatever
+    // the slug names now: a live entity of the other kind holding the slug
+    // would stand in for a departed one. Each of these knows the kind, and
+    // says it. (The version-history methods and the trash know it too; they
+    // are left as they are.)
+    const SAYS_THE_KIND: Record<string, RegExp> = {
+      "api/document-lock.ts":
+        /entityReadFor\(\s*ref\.slug,\s*caller,\s*ref\.scopeKind,?\s*\)/,
+      "api/subject-events.ts":
+        /canReadEntity\(\s*subject\.slug,\s*readerOf\(caller\),\s*subject\.kind,?\s*\)/,
+      "api/workflows.ts":
+        /canReadEntity\(\s*scopeSlug,\s*readAccessCaller\([\s\S]*?\}\),\s*scopeKind,?\s*\)/,
+      "plugins/plugin-versions.ts":
+        /canReadEntity\(\s*ref\.scopeSlug,\s*readAccessCaller\(\{ user, authenticatedScope \}\),\s*ref\.scopeKind,?\s*\)/,
+      "domains/email/sample-records.ts":
+        /entityReadFor\(\s*reads\.collection,\s*caller\.readCaller,\s*"collection",?\s*\)/,
+      "plugins/stored-fields.ts":
+        /entityReadFor\(\s*document\.slug,\s*readAccessCaller\(identity\),\s*document\.kind,?\s*\)/,
+    };
+    const silent = Object.entries(SAYS_THE_KIND)
+      .filter(
+        ([file, call]) => !call.test(readFileSync(join(src, file), "utf8"))
+      )
+      .map(([file]) => file);
+    expect(silent).toEqual([]);
+  });
+
   it("asks a departed plugin's refusal wherever an answer is kept apart from the decision", () => {
     // A way in that keeps today's answer through a named deviation answers
     // without the decision, so it must ask the departed refusal first, or it

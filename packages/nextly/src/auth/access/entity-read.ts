@@ -145,13 +145,19 @@ async function namesASingle(
  * (a deleted document states the kind it belonged to). A read of a
  * collection's content keeps the mark whatever the slug names now; only a
  * read of a Single's, or of whatever the slug is now, can lift it.
+ *
+ * `kind` is the kind of entity the read is of, where the caller knows it but
+ * asks the mark as for whatever the slug is now: it decides only which kind's
+ * departure is read, so a live entity of the other kind holding the slug
+ * never stands in for a departed one. `reading`, where given, decides both.
  */
 export async function closureVerdict(
   slug: string,
   caller: ReadAccessCaller,
   rbac: RBACAccessControlService | undefined,
   reading?: "collection" | "single",
-  snapshot?: ContentRegistrySnapshot
+  snapshot?: ContentRegistrySnapshot,
+  kind?: "collection" | "single"
 ): Promise<{ target: JudgedTarget; refused: false } | { refused: true }> {
   const marked = await closureMark(slug, caller, rbac, reading, snapshot);
   if (marked.refused) return { refused: true };
@@ -166,7 +172,10 @@ export async function closureVerdict(
       marked.target.kind === "single"
         ? marked.target
         : rbac?.getRegisteredTarget(slug),
-      { kind: reading ?? "collection", fallback: reading === undefined }
+      {
+        kind: reading ?? kind ?? "collection",
+        fallback: (reading ?? kind) === undefined,
+      }
     );
   } catch {
     // A registry that cannot be read refuses the read rather than failing it,
@@ -225,9 +234,18 @@ async function closureMark(
 export async function readsEntity(
   slug: string,
   caller: ReadAccessCaller,
-  rbac: RBACAccessControlService | undefined
+  rbac: RBACAccessControlService | undefined,
+  /** The kind the read is of, where the caller knows it (`closureVerdict`). */
+  kind?: "collection" | "single"
 ): Promise<FilteredRead> {
-  const closure = await closureVerdict(slug, caller, rbac);
+  const closure = await closureVerdict(
+    slug,
+    caller,
+    rbac,
+    undefined,
+    undefined,
+    kind
+  );
   if (closure.refused) return readOf(false);
   const { target } = closure;
   return caller.authMethod === "api-key"

@@ -111,9 +111,11 @@ export function readAccessCaller(caller: ReadCaller): ReadAccessCaller {
  */
 export async function canReadEntity(
   slug: string,
-  caller: ReadAccessCaller
+  caller: ReadAccessCaller,
+  /** The kind the read is of, where the caller knows it ({@link entityReadFor}). */
+  kind?: "collection" | "single"
 ): Promise<boolean> {
-  const read = await entityReadFor(slug, caller);
+  const read = await entityReadFor(slug, caller, kind);
   return read.allowed || read.filter !== undefined;
 }
 
@@ -129,12 +131,19 @@ export async function canReadEntity(
  */
 export async function entityReadFor(
   slug: string,
-  caller: ReadAccessCaller
+  caller: ReadAccessCaller,
+  /**
+   * The kind of entity the read is of, where the caller knows it: a
+   * collection and a Single may share a slug, and a departed plugin's entity
+   * of this kind is refused even where a live one of the other kind holds the
+   * slug. Unsaid, the slug is read as whatever it names now.
+   */
+  kind?: "collection" | "single"
 ): Promise<FilteredRead> {
   if (!caller.userId || !slug) return readOf(false);
   // Before the container is up there is no service to read rules from; the
   // reader answers as it does without one, which refuses a signed-in user.
-  const read = await readsEntity(slug, caller, getRBACService());
+  const read = await readsEntity(slug, caller, getRBACService(), kind);
   if (read.filter === undefined) return read;
   const kept = rememberRouteVerdict(
     {

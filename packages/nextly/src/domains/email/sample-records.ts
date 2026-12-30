@@ -140,7 +140,11 @@ async function mayRead(
   if (reads === "users") {
     return canReadSystemResource("users", caller.userId, caller.scope);
   }
-  const read = await entityReadFor(reads.collection, caller.readCaller);
+  const read = await entityReadFor(
+    reads.collection,
+    caller.readCaller,
+    "collection"
+  );
   return read.allowed && (await noFieldReadRules(reads.collection));
 }
 

@@ -283,7 +283,7 @@ async function mayReadDocument(
   caller: ReadAccessCaller,
   authenticated: Awaited<ReturnType<typeof readCaller>>
 ): Promise<boolean> {
-  const read = await entityReadFor(ref.slug, caller);
+  const read = await entityReadFor(ref.slug, caller, ref.scopeKind);
   if (read.allowed) return true;
   if (read.filter === undefined) return false;
   try {

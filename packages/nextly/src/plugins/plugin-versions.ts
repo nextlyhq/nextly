@@ -214,7 +214,8 @@ async function assertReadGates(
   if (
     !(await canReadEntity(
       ref.scopeSlug,
-      readAccessCaller({ user, authenticatedScope })
+      readAccessCaller({ user, authenticatedScope }),
+      ref.scopeKind
     ))
   ) {
     throw NextlyError.notFound({

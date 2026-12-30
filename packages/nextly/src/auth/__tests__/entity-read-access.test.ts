@@ -11,13 +11,29 @@ const {
   registeredAccessSpy,
   actorForUserSpy,
   throwingActorSpy,
+  departures,
 } = vi.hoisted(() => ({
   hasSpy: vi.fn(),
   checkAccessSpy: vi.fn(),
   registeredAccessSpy: vi.fn(),
   actorForUserSpy: vi.fn(),
   throwingActorSpy: vi.fn(),
+  // Which plugin left each kind's entity of a slug; none unless a case says.
+  departures: {} as Partial<Record<"collection" | "single", string>>,
 }));
+
+vi.mock(
+  "../../domains/dynamic-collections/services/removed-from-code-writes",
+  async importOriginal => ({
+    ...(await importOriginal<object>()),
+    departureOf: (kind: "collection" | "single") =>
+      Promise.resolve(
+        departures[kind] === undefined ? "kept" : { plugin: departures[kind] }
+      ),
+    departedPluginOf: (kind: "collection" | "single") =>
+      Promise.resolve(departures[kind] ?? null),
+  })
+);
 
 // A signed-in user's actor: their roles and grants, each lookup that fails
 // counted as holding nothing. Mocked so each case names the grants the
@@ -102,6 +118,8 @@ beforeEach(() => {
 
 afterEach(() => {
   clearDeclaredTargets();
+  delete departures.collection;
+  delete departures.single;
 });
 
 describe("canReadEntity — API key callers", () => {
@@ -508,5 +526,36 @@ describe("authorizationScheduler", () => {
 
   it("refuses a bound that would never let a decision start", () => {
     expect(() => authorizationScheduler(0)).toThrow();
+  });
+});
+
+describe("canReadEntity — the kind the caller reads", () => {
+  // A live collection `settings` is registered; a departed plugin's Single
+  // shares its slug, which registers nothing.
+  beforeEach(() => {
+    vi.clearAllMocks();
+    hasSpy.mockReturnValue(true);
+    registeredAccessSpy.mockImplementation((slug: string) =>
+      slug === "settings" ? {} : undefined
+    );
+    departures.single = "@acme/shop";
+  });
+
+  it("refuses a departed plugin's Single, though a live collection holds its slug", async () => {
+    await expect(
+      canReadEntity("settings", apiKey(["read-settings"]), "single")
+    ).resolves.toBe(false);
+  });
+
+  it("reads the live collection where the read is of the collection", async () => {
+    await expect(
+      canReadEntity("settings", apiKey(["read-settings"]), "collection")
+    ).resolves.toBe(true);
+  });
+
+  it("reads the live entity the slug names where the caller does not say", async () => {
+    await expect(
+      canReadEntity("settings", apiKey(["read-settings"]))
+    ).resolves.toBe(true);
   });
 });
