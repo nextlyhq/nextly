@@ -127,9 +127,7 @@ async function saveDraft(
  * Refuse a collection no draft can wait in, and a field a result can't be written to. Answers whether
  * a change to a live entry there waits as a draft, and which fields inside the field a row needs.
  */
-async function heldPlace(
-  place: ResultPlace
-): Promise<{
+async function heldPlace(place: ResultPlace): Promise<{
   holds: boolean;
   required: ReadonlySet<string>;
   at: Awaited<ReturnType<typeof fieldAt>>;
