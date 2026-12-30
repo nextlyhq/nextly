@@ -35,6 +35,9 @@ import {
   type OperationSecretInput,
 } from "../../operations/definition";
 
+import { readMarkdownFile } from "./markdown-file";
+import { printable } from "./printable";
+
 /** The help line of `--data`, and of each field flag, by its field. */
 export const INPUT_FLAG_HELP = Object.freeze({
   data: "The input, as JSON: an object of its fields",
@@ -546,24 +549,15 @@ function typed(command: Command, attribute: string): unknown {
     : undefined;
 }
 
-/** What is wrong with a file that can't be read, by the system's code for it. */
-const FILE_PROBLEMS: ReadonlyMap<unknown, string> = new Map([
-  ["ENOENT", "doesn't exist"],
-  ["EISDIR", "is a folder"],
-]);
-
-/** The text of the file `path` that `flag` names, without the mark some editors start one with. */
+/** The text of the Markdown file `path` that `flag` names, refused naming the path alone. */
 function textOfFile(command: Command, flag: string, path: string): string {
-  try {
-    return readFileSync(path, "utf8").replace(/^\uFEFF/, "");
-  } catch (error) {
-    const { code } = error as { code?: unknown };
-    throw inputRefused(
-      command,
-      `${flag} names ${path}, which ${FILE_PROBLEMS.get(code) ?? "can't be read"}. Give the path of a text file.`,
-      { file: path }
-    );
-  }
+  const { cwd } = command.optsWithGlobals<{ cwd?: string }>();
+  const file = readMarkdownFile(path, cwd ?? process.cwd());
+  if ("text" in file) return file.text;
+  throw inputRefused(
+    command,
+    `${flag} names ${printable(path)}, which ${file.problem}. Give the path of a Markdown file in the project.`
+  );
 }
 
 /** The values the flags for a collection's or Single's own fields give, by field. */

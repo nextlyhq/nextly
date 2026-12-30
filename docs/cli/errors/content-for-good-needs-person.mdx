@@ -1,24 +1,24 @@
 ---
 title: CONTENT_FOR_GOOD_NEEDS_PERSON
-description: "A run that no person at a terminal on the site's own machine asked for would write over a text for good, so nothing was saved."
+description: "A text would be written over for good by a run that isn't at a terminal on the site's own machine, or that a coding tool makes, so nothing was saved."
 ---
 
 ## Cause
 
-A run that no person at a terminal on the site's own machine asked for would write over a text for good, so nothing was saved.
+A text would be written over for good by a run that isn't at a terminal on the site's own machine, or that a coding tool makes, so nothing was saved.
 
-`--replace-for-good` (`replaceForGood` in the input) writes over a text that couldn't be had back. Only a person at a terminal may ask for that, on the machine the site's database is on. An agent, an API key, a script, a pipe, a CI run and every run with `--site` are refused, whatever the person behind them may do. Nextly tells this by the terminal itself and doesn't guess who is typing: an agent that is given a terminal of its own has the rights of the person whose terminal it is.
+`--replace-for-good` (`replaceForGood` in the input) writes over a text that couldn't be had back. It is taken only at a terminal, on the machine the site's database is on. An API key, a script, a pipe, a CI run and every run with `--site` are refused, whatever the person behind them may do, and so is a run that a coding tool makes and says so, as the known ones do. That is what Nextly can tell: a terminal, not who sits at it. A program that gives no sign of itself, in a terminal of its own, has the rights of the person whose terminal it is.
 
 ## Fix
 
 - Leave the flag out and change parts of the text: `richText: { <field>: { edits: [...] } }` changes only the words it names.
-- Or have a person write over the text in the admin, or run the command themselves at a terminal on the site's own machine.
+- Or write over the text in the admin, or run the command yourself at a terminal on the site's own machine.
 
 ## Example
 
 ```text
-✗ Only a person at a terminal on the site's own machine can write over a text for good (--replace-for-good). Nothing was saved. Change parts of the text with richText and its edits instead, or leave it to a person.
-  Why:  What it says now couldn't be had back, so an agent, an API key, a script and a run through a saved site never write over it.
+✗ A text is written over for good (--replace-for-good) only at a terminal on the site's own machine, where the command line asks first, and never for a coding tool. Nothing was saved. Change parts of the text with richText and its edits instead, or change it in the admin.
+  Why:  What it says now couldn't be had back, so a run with no terminal, one that a coding tool makes, an API key's and one through a saved site never write over it.
   Next: Change parts of the text with `richText` and its `edits`, or have a person write over it in the admin, or at a terminal on the site's own machine.
   Docs: https://nextlyhq.com/docs/cli/errors/content-for-good-needs-person  (CONTENT_FOR_GOOD_NEEDS_PERSON)
 ```

@@ -163,6 +163,17 @@ export const missingLines = ({
     ? []
     : [`Still needed before publishing: ${printable(missing.join(", "))}.`];
 
+/**
+ * When visitors see a draft: once a person publishes it, or at the time of a release that is planned
+ * already and holds the entry.
+ */
+export const whenSeen = ({
+  goesLiveAt,
+}: Pick<SavedOutput, "goesLiveAt">): string =>
+  goesLiveAt === undefined
+    ? "Visitors don't see it until a person publishes it."
+    : `A release planned for ${goesLiveAt.slice(0, 10)} ${goesLiveAt.slice(11, 16)} UTC publishes it: visitors see it from then on, unless somebody changes that.`;
+
 /** What a person reads of a save that is done. */
 export function savedLines(result: SavedOutput): string[] {
   const { saved, locale, changed, missing, lost, removed, adminPath } = result;
@@ -170,7 +181,7 @@ export function savedLines(result: SavedOutput): string[] {
   return [
     ...(saved === "draft"
       ? [
-          `Saved ${result.single ?? result.id} as a draft${language}. Visitors don't see it until a person publishes it.`,
+          `Saved ${result.single ?? result.id} as a draft${language}. ${whenSeen(result)}`,
         ]
       : []),
     ...changeLines({ changed, lost, removed }),

@@ -603,14 +603,22 @@ export interface OperationContext {
    */
   readonly site: OperationSite | null;
   /**
-   * Set where a person at a terminal on this machine asked for the run: only the command line says
-   * so, and only where that terminal could ask them something. Left out for every other run, one
-   * through a site's door, an agent's or a script's among them, so an operation that keeps
-   * something for such a person refuses whoever isn't known to be one.
+   * Set where the run was made at a terminal on this machine that could ask something, with no
+   * coding tool known to make it: only the command line says so. It tells of a terminal, not of who
+   * sits at it. Left out for every other run, one through a site's door or a script's among them,
+   * so an operation that keeps something for a terminal refuses whatever isn't known to be at one.
    *
    * @experimental
    */
   readonly atTerminal?: true;
+  /**
+   * Set where an agent is known to make the run: one with an agent's pass or key, one of the MCP
+   * server, or a command run by a coding tool that says so. Left out where none is known, which
+   * doesn't say that none is there.
+   *
+   * @experimental
+   */
+  readonly byAgent?: true;
   /**
    * The site's background runs, and which of them this person may follow:
    * given only to an operation that declares the `background-run` permission,

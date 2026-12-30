@@ -1100,8 +1100,8 @@ exports[`each code, as a command ends with it > CONFIG_TOOLING_UNAVAILABLE 1`] =
 `;
 
 exports[`each code, as a command ends with it > CONTENT_FOR_GOOD_NEEDS_PERSON 1`] = `
-"✗ Only a person at a terminal on the site's own machine can write over a text for good (--replace-for-good). Nothing was saved. Change parts of the text with richText and its edits instead, or leave it to a person.
-  Why:  What it says now couldn't be had back, so an agent, an API key, a script and a run through a saved site never write over it.
+"✗ A text is written over for good (--replace-for-good) only at a terminal on the site's own machine, where the command line asks first, and never for a coding tool. Nothing was saved. Change parts of the text with richText and its edits instead, or change it in the admin.
+  Why:  What it says now couldn't be had back, so a run with no terminal, one that a coding tool makes, an API key's and one through a saved site never write over it.
   Next: Change parts of the text with \`richText\` and its \`edits\`, or have a person write over it in the admin, or at a terminal on the site's own machine.
   Docs: https://nextlyhq.com/docs/cli/errors/content-for-good-needs-person  (CONTENT_FOR_GOOD_NEEDS_PERSON)"
 `;
@@ -1130,7 +1130,7 @@ exports[`each code, as a command ends with it > CONTENT_SAVE_NOT_ALLOWED 1`] = `
 
 exports[`each code, as a command ends with it > CONTENT_TEXT_NOT_KEPT 1`] = `
 "✗ A text would be written over that couldn't be had back. Nothing was saved.
-  Why:  richText.body: A draft somebody left waiting would be written over here, and its text couldn't be had back. Needs: edits, which change only what they name; to write over it all the same, a person at a terminal on the site's own machine adds --replace-for-good.
+  Why:  richText.body: A draft somebody left waiting would be written over here, and its text couldn't be had back. Needs: edits, which change only what they name; to do it all the same, --replace-for-good, given at a terminal on the site's own machine.
   Next: Change parts of the text with \`richText\` and its \`edits\`, or, at a terminal on the site's own machine, add \`--replace-for-good\` to write over it all the same.
   Docs: https://nextlyhq.com/docs/cli/errors/content-text-not-kept  (CONTENT_TEXT_NOT_KEPT)"
 `;
@@ -2102,7 +2102,7 @@ exports[`each code, as a command ends with it > OPERATION_NEEDS_PERSON 1`] = `
 
 exports[`each code, as a command ends with it > OPERATION_NOT_CONFIRMED 1`] = `
 "✗ \`nextly content update\` was not answered yes, so nothing was changed.
-  Why:  What this run would do can't be undone, so it goes ahead only once a person at the terminal has seen it and answers y. Enter and the end of input are no, and --yes never answers it.
+  Why:  What this run would do can't be undone, so it goes ahead only once it was shown at the terminal and answered y there. Enter and the end of input are no, and --yes never answers it.
   Next: Run the command again and answer y, or add --dry-run to see what it would do without being asked.
   Docs: https://nextlyhq.com/docs/cli/errors/operation-not-confirmed  (OPERATION_NOT_CONFIRMED)"
 `;

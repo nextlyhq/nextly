@@ -5,8 +5,9 @@
  * Every save is a version where versions are kept, one of a change that waits as well. A version
  * counts that stays once the change is saved too, by the save's own retention.
  *
- * Read as trusted code reads it and answered with yes or no alone, so nothing of what is there
- * reaches whoever asked for the change.
+ * Read as trusted code reads it. Where a text stands is answered with yes or no alone, and what is
+ * stored (`stored`) is for finding what a change takes away: nothing of it is shown but a text the
+ * person named.
  *
  * @module operations/core/content/kept-texts
  * @experimental
@@ -71,6 +72,16 @@ export function keptTexts({ source, before, locale }: EntryOfTexts) {
   return {
     /** Whether the entry is a change that waits beside the live one. */
     waits,
+    /** All that is stored of the entry, its waiting change in place. */
+    async stored(): Promise<ContentItem> {
+      const found = await readDocumentIn(
+        document,
+        { overrideAccess: true },
+        locale,
+        { hooksWaived: true, draft: true }
+      );
+      return found ?? {};
+    },
     /** Whether `text`, as the entry has it now, stands anywhere else. */
     async has(text: unknown): Promise<boolean> {
       const said = canonicalJson(text);

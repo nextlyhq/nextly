@@ -92,6 +92,8 @@ export const TEXTS = "cr-texts";
 export const LOOSE = "cr-loose";
 /** A change waits as a draft, and one version alone is kept. */
 export const BRIEF = "cr-brief";
+/** The same, with a text at every depth and a plain one. */
+export const WAITING = "cr-waiting";
 /** Keeps three versions. */
 export const THREE = "cr-three";
 /** In two languages, German read by Ada alone, with two versions kept. */
@@ -371,6 +373,22 @@ const collections = [
     fields: [text({ name: "title" }), richText({ name: "body" })],
   }),
   defineCollection({
+    slug: WAITING,
+    dbName: "cr_waiting",
+    status: true,
+    versions: { drafts: true, maxPerDoc: 1 },
+    fields: [
+      text({ name: "title" }),
+      textarea({ name: "notes" }),
+      richText({ name: "body" }),
+      group({
+        name: "seo",
+        fields: [richText({ name: "intro" }), text({ name: "line" })],
+      }),
+      repeater({ name: "parts", fields: [richText({ name: "words" })] }),
+    ],
+  }),
+  defineCollection({
     slug: THREE,
     dbName: "cr_three",
     status: true,
@@ -444,8 +462,10 @@ export interface Reader {
   readonly caller: RunCaller;
   readonly door: "local" | "site" | "chat";
   readonly site: SiteHandles;
-  /** Whether the request says that a person at a terminal asked. */
+  /** Whether the request says that it was made at a terminal. */
   readonly atTerminal?: boolean;
+  /** Whether the door says that an agent makes the run. */
+  readonly byAgent?: boolean;
 }
 
 /** The site, and how to read it. */
@@ -499,6 +519,7 @@ const READS: [string, string][] = [
   ["read", TEXTS],
   ["read", LOOSE],
   ["read", BRIEF],
+  ["read", WAITING],
   ["read", THREE],
   ["read", TONGUES],
   ["read", LETTERS],
@@ -542,6 +563,7 @@ export async function contentSite(dialect: TestDialect): Promise<ContentSite> {
       ["create", LOOSE],
       ["update", LOOSE],
       ["update", BRIEF],
+      ["update", WAITING],
       ["update", THREE],
       ["update", TONGUES],
       ["create", MANY],
@@ -593,6 +615,7 @@ export async function contentSite(dialect: TestDialect): Promise<ContentSite> {
         },
       } as unknown as Parameters<typeof actorFor>[0])),
       door: "site",
+      byAgent: true,
     }),
     signedIn: async id => ({
       ...(await actorFor({
@@ -631,7 +654,12 @@ export async function contentSite(dialect: TestDialect): Promise<ContentSite> {
       if (key === null || "statusCode" in key) throw new Error("no key");
       return { ...(await actorFor({ kind: "api-key", key })), door: "site" };
     },
-    run: ({ caller, door, site, atTerminal }, operation, input, more = {}) =>
+    run: (
+      { caller, door, site, atTerminal, byAgent },
+      operation,
+      input,
+      more = {}
+    ) =>
       (more.operations ?? operations).run(
         {
           operation,
@@ -640,6 +668,7 @@ export async function contentSite(dialect: TestDialect): Promise<ContentSite> {
           caller,
           ...(more.dryRun === true ? { dryRun: true } : {}),
           ...(atTerminal === undefined ? {} : { atTerminal }),
+          ...(byAgent === undefined ? {} : { byAgent }),
         },
         {
           activity: NO_ROWS,

@@ -398,6 +398,12 @@ export const SAVED_OUTPUT = z.object({
     .string()
     .optional()
     .describe("The revision to make the next change from, as rev"),
+  goesLiveAt: z
+    .string()
+    .optional()
+    .describe(
+      "When a planned release publishes this draft, where one that holds it is planned already"
+    ),
   changed: z.array(z.string()).describe("The fields that are different now"),
   missing: z
     .array(z.string())

@@ -269,6 +269,7 @@ function contextFor(
     ...(request.atTerminal === true && request.door === "local"
       ? { atTerminal: true as const }
       : {}),
+    ...(request.byAgent === true ? { byAgent: true as const } : {}),
   };
   if (access.kind === "project") {
     // Project work reads the project's own files: the configuration file the caller named, where

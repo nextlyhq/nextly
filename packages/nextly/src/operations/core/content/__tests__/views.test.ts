@@ -10,7 +10,13 @@
  * help text that names a field kept from its reader; a value that never reaches the input; and one
  * of two values given for a field, taken without a word.
  */
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import {
+  mkdirSync,
+  mkdtempSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -442,8 +448,11 @@ describe("a collection's own command", () => {
 });
 
 describe("the flags for a collection's own fields", () => {
-  const folder = mkdtempSync(join(tmpdir(), "nextly-field-flags-"));
-  afterAll(() => rmSync(folder, { recursive: true, force: true }));
+  // The project, and a folder beside it.
+  const place = mkdtempSync(join(tmpdir(), "nextly-field-flags-"));
+  const folder = join(place, "project");
+  mkdirSync(folder);
+  afterAll(() => rmSync(place, { recursive: true, force: true }));
 
   const [meals, kitchen] = contentEntities({
     collections: [
@@ -497,7 +506,10 @@ describe("the flags for a collection's own fields", () => {
   /** The program with the commands, and the input of the last run made with it. */
   function program() {
     const root = new Command("nextly").exitOverride();
-    root.configureOutput({ writeErr: () => {}, writeOut: () => {} });
+    root.option("--cwd <path>", "The project").configureOutput({
+      writeErr: () => {},
+      writeOut: () => {},
+    });
     const seen: unknown[] = [];
     addOperationCommands(root, views, () =>
       Promise.resolve((_operation, command) => {
@@ -507,7 +519,7 @@ describe("the flags for a collection's own fields", () => {
     return {
       root,
       run: async (...words: string[]) => {
-        await root.parseAsync(["node", "nextly", ...words]);
+        await root.parseAsync(["node", "nextly", "--cwd", folder, ...words]);
         return seen.pop();
       },
     };
@@ -624,16 +636,6 @@ describe("the flags for a collection's own fields", () => {
       ["--title", "Soup", "--data", '{"fields":["title"]}'],
       /"fields" in --data must be an object/,
     ],
-    [
-      "a file that isn't there",
-      ["--body-file", join(folder, "nowhere.md")],
-      /--body-file names .*nowhere\.md, which doesn't exist/,
-    ],
-    [
-      "a folder",
-      ["--body-file", folder],
-      /--body-file names .*, which is a folder/,
-    ],
   ])("refuse %s", async (_, words, says) => {
     await expect(
       program().run("meals", "create", ...words)
@@ -641,5 +643,66 @@ describe("the flags for a collection's own fields", () => {
       code: "INVALID_INPUT",
       publicMessage: expect.stringMatching(says) as unknown,
     });
+  });
+
+  // Making a link takes a right on Windows that a test run may not have.
+  const onUnix = it.skipIf(process.platform === "win32");
+  onUnix("read no file but a Markdown or text file of the project, and name the path alone", async () => {
+    const at = (...steps: string[]) => join(folder, ...steps);
+    const put = (path: string, text: string | Buffer = "the secret") => {
+      writeFileSync(path, text);
+      return path;
+    };
+    mkdirSync(at(".private"));
+    mkdirSync(at("node_modules"));
+    mkdirSync(at("notes.md"));
+    const outside = put(join(place, "outside.md"));
+    const env = put(at(".env.local"));
+    // A link is judged by where it leads.
+    symlinkSync(outside, at("to-outside.md"));
+    symlinkSync(env, at("to-env.md"));
+    symlinkSync(at("gone"), at("to-nothing.md"));
+    const refused: [string, string][] = [
+      [at("nowhere.md"), "doesn't exist"],
+      [at("to-nothing.md"), "doesn't exist"],
+      [at("notes.md"), "is no file"],
+      [outside, "leads outside the project"],
+      [at("to-outside.md"), "leads outside the project"],
+      [join(folder, "..", "outside.md"), "leads outside the project"],
+      [env, "starts with a dot"],
+      [at("to-env.md"), "starts with a dot"],
+      [put(at(".private", "a.md")), "starts with a dot"],
+      [put(at("node_modules", "a.md")), "isn't read"],
+      [put(at("server.pem")), "is no Markdown or text file"],
+      [put(at("site.db")), "is no Markdown or text file"],
+      [put(at("large.md"), "a".repeat(1_000_001)), "is larger than 1,000,000"],
+      [put(at("latin.md"), Buffer.from([0x63, 0x61, 0x66, 0xe9])), "UTF-8"],
+    ];
+    for (const [path, why] of refused) {
+      const error = await program()
+        .run("meals", "create", "--body-file", path)
+        .then(
+          () => undefined,
+          (thrown: { code: string; publicMessage: string }) => thrown
+        );
+      expect(error?.code, path).toBe("INVALID_INPUT");
+      expect(error?.publicMessage, path).toContain(why);
+      expect(error?.publicMessage, path).toContain("--body-file names ");
+      // Neither what is in it, nor where a link leads.
+      expect(error?.publicMessage, path).not.toContain("the secret");
+      expect(error?.publicMessage.replace(path, ""), path).not.toMatch(
+        /outside\.md|\.env/
+      );
+    }
+    // The control: a link inside the project to a file that may be read, and one at the size.
+    symlinkSync(put(at("real.txt"), "Hot."), at("inside.md"));
+    for (const [path, body] of [
+      [at("inside.md"), "Hot."],
+      [put(at("full.md"), "a".repeat(1_000_000)), "a".repeat(1_000_000)],
+    ]) {
+      expect(await program().run("meals", "create", "--body-file", path)).toEqual(
+        { collection: "meals", fields: { body } }
+      );
+    }
   });
 });

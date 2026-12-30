@@ -31,6 +31,9 @@ export type EntityKind = "collection" | "single";
  * Whether a person may take an action on a collection or Single:
  * - `may`: they hold the permission, and the site has it.
  * - `lacks-permission`: they don't. Never says whether the site has it.
+ * - `some-entries`: they hold the permission for a write, and the collection's own rule narrows it
+ *   to the entries a filter matches, such as their own. A run is let through or refused before it
+ *   knows an entry, so this refuses it, in words of its own.
  * - `not-found`: they hold the permission, and the site has nothing of that
  *   name (`found: null`), or has one of the other kind.
  *
@@ -39,6 +42,7 @@ export type EntityKind = "collection" | "single";
 export type EntityAnswer =
   | { readonly kind: "may" }
   | { readonly kind: "lacks-permission" }
+  | { readonly kind: "some-entries" }
   | { readonly kind: "not-found"; readonly found: EntityKind | null };
 
 /**
@@ -94,10 +98,16 @@ export interface OperationRunRequest {
   /** Return the plan and change nothing. */
   readonly dryRun?: boolean;
   /**
-   * A person at a terminal on this machine asked for it (`OperationContext.atTerminal`): said by
-   * the command line alone, never by a door from what a caller sent.
+   * It was made at a terminal on this machine, by no known coding tool
+   * (`OperationContext.atTerminal`): said by the command line alone, never by a door from what a
+   * caller sent.
    */
   readonly atTerminal?: boolean;
+  /**
+   * An agent is known to make it (`OperationContext.byAgent`): said by the door, from the credential
+   * it resolved or the tool it serves.
+   */
+  readonly byAgent?: boolean;
   /**
    * A plan this run must still match, such as an approved one: when a fresh
    * plan's fingerprint differs, the run changes nothing.

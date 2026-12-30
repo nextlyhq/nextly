@@ -101,7 +101,7 @@ Labels and help texts are shown as they are written, so put nothing confidential
 
 ## `content create`
 
-A new entry, saved as a draft: visitors don't see it until a person publishes it.
+A new entry, saved as a draft: visitors don't see it until a person publishes it, or a [planned release](#a-planned-release) does.
 
 ```bash
 nextly posts create --title "Spring menu" --body-file spring.md
@@ -118,7 +118,7 @@ After a lost answer, look for the entry with `nextly posts list --status draft` 
 
 ## `content update`
 
-A change of an entry or a Single, saved as a draft. What is published stays as it is until a person publishes the change.
+A change of an entry or a Single, saved as a draft. What is published stays as it is until a person publishes the change, or a [planned release](#a-planned-release) does.
 
 ```bash
 nextly posts get <id> --draft --json
@@ -147,6 +147,10 @@ Each `find` is Markdown that stands in the text exactly once, and the edits are 
 
 `--dry-run` checks a change and saves nothing. With `--json`, its `result` is what the run would answer: `changed`, `missing`, `lost`, `removed` and `forGood`, with `saved` as `not yet`.
 
+### A planned release
+
+A release that is planned already and holds the entry publishes its draft at its time, the change you save now with it. The command says so with the time, on a dry run too, and with `--json` the answer has it as `goesLiveAt`. Take the entry out of the release, or move the release, where the change should wait.
+
 ### A flag for each field
 
 `create` and `update` under a collection's or Single's own name take these flags, the same on both:
@@ -158,6 +162,8 @@ Each `find` is Markdown that stands in the text exactly once, and the edits are 
 | Checkbox                                           | `--<field>` for yes; `false` is given in `--data`                 |
 | Rich text                                          | `--<field>-file <path>`: a Markdown file, which is the whole text |
 
+The file is a `.md`, `.markdown`, `.mdx` or `.txt` in the project, in UTF-8 and up to 1 MB. Nothing outside the project is read, nor anything whose name or folder starts with a dot, whichever link leads there.
+
 `servedOn` is `--served-on`. `nextly posts create --help` lists them. Flags and `--data` go together, each field given once. In `--data` alone are:
 
 - lists, groups and links to several collections;
@@ -166,21 +172,25 @@ Each `find` is Markdown that stands in the text exactly once, and the edits are 
 
 ### A text that couldn't be had back
 
-Before a whole text is written over, the command looks whether what it says now stands anywhere else: in the live entry, or in a version that stays after the save. Where it doesn't, the change is refused:
+Before a text goes, the command looks whether what it says now stands anywhere else: in the live entry, or in a version that stays after the save. Where it doesn't, the change is refused:
 
 - in a draft somebody left waiting, whatever the new text is;
-- in any other entry, where the new text loses formatting.
+- in any other entry, where the new Markdown loses formatting, or where the text is cleared, or given as it is stored in place of another;
+- and the same for each text in a row that is removed or a group that is emptied.
+
+This is about rich text, and in a draft left waiting about plain texts of 200 characters or more too. A shorter plain text, a number or a choice is changed without it.
 
 The message names the text. Add `--replace-for-good` to write over it all the same, or change parts of it with `edits`, which never needs that. A dry run names such texts in `forGood` and says that the run needs the flag.
 
-Only a person at a terminal may give that flag, on the machine the site's database is on. An agent, an API key, a script and every run with `--site` are refused, whatever the approval rules allow: they change parts of the text with `edits`, or a person does it in the admin.
+That flag is taken only at a terminal, on the machine the site's database is on. An API key, a script, every run with `--site` and a run that a coding tool makes are refused, whatever the approval rules allow: they change parts of the text with `edits`, or somebody does it in the admin.
 
 Before anything is saved, the command shows each text that would go: its field, and the start of what it says now. Then it asks, and only `y` goes ahead. `--yes` never answers this question: a run given it here ends before anything is read, and says so. A dry run shows the same without asking. Such a run counts as one that removes data for good, so a database stamped as production needs [`--production-database`](/docs/environments) too.
 
 <Callout type="warn">
-  Nextly doesn't guess who is typing. An agent that you give a terminal of its
-  own acts with your rights there, this one included. Let it run commands
-  without one, or keep your coding tool asking you before each command.
+  Nextly can tell a terminal, not who sits at it. The coding tools it knows say
+  that they run the command, and are refused. A program that doesn't say so, in
+  a terminal of its own, acts with your rights there, this one included. Let it
+  run commands without one, or keep it asking you before each command.
 </Callout>
 
 This happens where a collection keeps no versions, or so few that the save removes the last one with the text.
@@ -191,9 +201,9 @@ Nothing is saved, and the message says why:
 
 - **It would be live at once.** An entry can only be saved here where Draft/Published is on for its collection, and a published one only where its changes wait as drafts (`versions: { drafts: true }`). A Single likewise.
 - **Somebody has it open in the admin.** The message names them.
-- **It has changed since your read.** The message gives its revision now, and who changed it where you may know.
+- **It has changed since your read.** The message gives its revision now, and who changed it where you may know. An agent isn't given the revision, so that it reads the entry again. A revision of another language is refused too, and named as that.
 - **A text couldn't be had back.** See [above](#a-text-that-couldnt-be-had-back), which also says who may write over it.
-- **You may not.** Each needs your own create or update permission. Where a collection's update rule allows only some entries, such as a person's own, or only some languages, `update` is refused for all of it: make that change in the admin.
+- **You may not.** Each needs your own create or update permission. Where a collection's update rule allows only some entries, such as a person's own, or only some languages, `update` is refused for all of it, and says so: make that change in the admin.
 - **A value can't be saved as it is**, or its field's rule keeps it from you. Each one is named by its path.
 
 The last ends with code 1, and the others with code 2, since something named puts them right. An approval doesn't change that: neither command ever publishes.

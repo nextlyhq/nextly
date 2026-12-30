@@ -81,6 +81,7 @@ const state = vi.hoisted(() => ({
   /** What the person at the terminal was asked, and what they type. */
   asked: [] as string[],
   types: null as unknown,
+  runBy: "person",
 }));
 
 // The project's configuration is the test's own; a real load reads it from a file.
@@ -114,13 +115,14 @@ vi.mock("../site-questions/terminal-answer", () => ({
   },
 }));
 
-// A run reaches the program's telemetry hook; nothing here is reported. Every run is a person's.
+// A run reaches the program's telemetry hook; nothing here is reported. Every run is a person's but
+// where a test says that a coding tool makes it.
 vi.mock("@nextlyhq/telemetry", () => ({
   init: async () => {},
   capture: () => {},
   shutdown: async () => {},
   classifyError: () => "other",
-  detectAgent: () => ({ run_by: "person" }),
+  detectAgent: () => ({ run_by: state.runBy }),
 }));
 
 // Not in a deploy pipeline, whatever machine runs the test.
@@ -580,7 +582,9 @@ describe.each(getConfiguredTestDialects())(
     });
 
     it("saves a field given as a flag, and a rich text from a Markdown file", async () => {
-      const file = join(state.home, "soup.md");
+      // In the folder the command runs in: a file of another place isn't read.
+      const folder = mkdtempSync(join(process.cwd(), "content-commands-"));
+      const file = join(folder, "soup.md");
       writeFileSync(
         file,
         "## Soup\n\n- hot\n- [the menu](https://example.com/menu)\n"
@@ -593,7 +597,7 @@ describe.each(getConfiguredTestDialects())(
         "From flags",
         "--body-file",
         file
-      );
+      ).finally(() => rmSync(folder, { recursive: true, force: true }));
       expect(made.code, made.errors).toBe(0);
       const { id, _rev: rev } = made.document?.result as {
         id: string;
@@ -668,10 +672,18 @@ describe.each(getConfiguredTestDialects())(
       expect(dry.document?.plan?.steps.join("\n")).toMatch(OLD);
       // `--yes` answers no question here, this one least of all: the run ends before it.
       state.types = "y";
+      // Nor is a coding tool that says it runs the command asked, whatever terminal it has.
+      state.runBy = "agent";
+      const agents = await nextly(whole, true);
+      state.runBy = "person";
+      expect(agents.code).toBe(2);
+      expect(agents.document?.errors).toMatchObject([
+        { code: "CONTENT_FOR_GOOD_NEEDS_PERSON" },
+      ]);
       const ended = await nextly([...whole, "--yes"], true);
       expect(ended.code).toBe(2);
       expect(JSON.stringify(ended.document?.errors)).toContain(
-        "only a person at the terminal answers, never --yes"
+        "is answered at the terminal alone, never by --yes"
       );
       expect(state.asked).toEqual([]);
 

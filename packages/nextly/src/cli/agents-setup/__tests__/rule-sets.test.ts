@@ -27,7 +27,13 @@
 import { z } from "zod";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+import { defineCollection, defineSingle, text } from "../../../config";
 import { CORE_OPERATIONS } from "../../../operations/core";
+import { takenNouns } from "../../../operations/core/content/taken-nouns";
+import {
+  contentEntities,
+  contentViews,
+} from "../../../operations/core/content/views";
 import type { OperationDefinition } from "../../../operations/definition";
 import { assembleOperationList } from "../../../operations/list";
 import {
@@ -93,6 +99,24 @@ function prefixRuleCommand(line: string): string {
     ? ""
     : (JSON.parse(`[${words}]`) as string[]).join(" ");
 }
+
+/** The commands of a project with one collection and one Single. */
+const PROJECT_COMMANDS = contentViews(
+  contentEntities({
+    collections: [
+      defineCollection({
+        slug: "posts",
+        status: true,
+        fields: [text({ name: "title" })],
+      }),
+    ],
+    singles: [
+      defineSingle({ slug: "site-intro", fields: [text({ name: "line" })] }),
+    ],
+  }),
+  CORE_OPERATIONS,
+  takenNouns(CORE_OPERATIONS)
+);
 
 /** A read whose answer shows nothing the site holds. */
 const quietRead = (overrides: Partial<OperationDefinition>) =>
@@ -186,6 +210,31 @@ describe("the rules' sets, from the operation list", () => {
         command.map(word => JSON.stringify(word)).join(", ")
       );
     }
+  });
+
+  it("asks before every command of a collection or Single that saves, under each of its names, and allows none", async () => {
+    const { list } = await setsOf();
+    const sets = ruleSetsOf(list.operations, [], PROJECT_COMMANDS);
+    const own = [
+      "posts create",
+      "posts update",
+      "content posts create",
+      "content posts update",
+      "site-intro update",
+      "content site-intro update",
+    ];
+    const without = ruleSetsOf(list.operations);
+    expect(
+      sets.siteChanges.filter(words => !without.siteChanges.includes(words)).sort()
+    ).toEqual([...own].sort());
+    const { allow, ask } = claudeRules(sets);
+    for (const words of own) {
+      expect(ask.some(rule => rule.includes(` ${words} `)), words).toBe(true);
+    }
+    // Reading them shows what the site holds, so no rule lets that through unasked.
+    expect(allow.join("\n")).not.toMatch(/posts|site-intro/);
+    expect(sets.reads).toEqual(without.reads);
+    expect(sets.riskyTools).toEqual(without.riskyTools);
   });
 
   it("allows no plugin's read that doesn't say what it shows, and one that shows nothing of the site", async () => {

@@ -11,7 +11,8 @@
  * - refused with exit 1 and nothing written: whatever is wrong with the input, all at once, each by
  *   its place as it was given;
  * - an entry that isn't there and one the person may not read are answered alike;
- * - a dry run says what would change, and writes nothing.
+ * - a dry run says what would change, and writes nothing;
+ * - where a release that is planned already publishes the draft, the plan and the answer say when.
  *
  * What separates a correct save from a plausible broken one: one that trusts its own look puts a
  * change live that a hook, or somebody in between, made so.
@@ -23,6 +24,12 @@ import { perLanguageStorageSuite } from "../../../../__tests__/storage-layout";
 import { adapterOf } from "../../../../cli/__tests__/helpers/local-people";
 import { container } from "../../../../di/container";
 import type { DocumentLockService } from "../../../../domains/document-lock";
+import { seedLiveAuthor } from "../../../../domains/releases/__tests__/helpers/live-author";
+import {
+  ANY_EDITABLE_STATE,
+  scheduleAsItStands,
+} from "../../../../domains/releases/__tests__/helpers/release-writes";
+import { ReleasesRepository } from "../../../../domains/releases/releases-repository";
 import { NextlyError } from "../../../../errors/nextly-error";
 import { getConfiguredTestDialects } from "../../../../plugins/test-nextly";
 import type { ApprovalDecider } from "../../../run/approval";
@@ -35,10 +42,10 @@ import {
   BLANK,
   contentSite,
   EAGER,
+  LETTERS,
   made,
   MANY,
   PAPERS,
-  OWN,
   POSTS,
   richTextOf,
   UNOPENED,
@@ -377,6 +384,78 @@ describe.each(getConfiguredTestDialects())("saving content (%s)", dialect => {
     }
   });
 
+  it("doesn't give an agent the revision its change is out of date for, so that it reads again", async () => {
+    const { _rev: rev } = await draftOf(ed, target);
+    await site.t.nextly.update({
+      ...target,
+      data: { title: "Adas", _overwrite: true },
+      user: { id: "ada" },
+    } as never);
+    const current = String((await draftOf(ed, target))._rev);
+    const input = { ...target, rev, fields: { title: "Mine" } };
+    const agent = await site.agentPass("ed");
+    const outcome = await site.run(agent, "content.update", input);
+    expect(endOf(outcome)).toMatchObject({
+      status: "refused",
+      exitCode: 2,
+      code: "STALE_VERSION",
+      says: expect.stringMatching(
+        /Ada changed it at .*\. Read it again with draft/
+      ) as unknown,
+    });
+    const { error } = outcome as { error: NextlyError };
+    expect(error.publicData).toMatchObject({ changedBy: { name: "Ada" } });
+    expect(JSON.stringify([error.publicMessage, error.publicData])).not.toContain(
+      current
+    );
+    // The control: a person is told it.
+    expect(endOf(await site.run(ed, "content.update", input)).says).toContain(
+      `its revision is ${current} now`
+    );
+
+    // The save's own refusal of one that moved in between says no more.
+    const { _rev: now } = await draftOf(ed, target);
+    const approval: ApprovalDecider = {
+      decide: async () => {
+        await site.t.nextly.update({
+          ...target,
+          data: { title: "Between", _overwrite: true },
+        } as never);
+        return { kind: "run" };
+      },
+    };
+    const late = await site.run(
+      agent,
+      "content.update",
+      { ...input, rev: now },
+      { approval }
+    );
+    expect(late).toMatchObject({ status: "refused", exitCode: 2 });
+    const { error: told } = late as { error: NextlyError };
+    const { _rev: after } = await draftOf(ed, target);
+    expect(JSON.stringify([told.publicMessage, told.publicData])).not.toContain(
+      String(after)
+    );
+  });
+
+  it("says of a revision of another language that it is one, not that the entry changed", async () => {
+    const { _rev: german } = await draftOf(ed, { ...target, locale: "de" });
+    expect(german).toMatch(/\.de:/);
+    for (const [, reader] of doors) {
+      const end = endOf(
+        await site.run(reader, "content.update", {
+          ...target,
+          rev: german,
+          fields: { title: "Mine" },
+        })
+      );
+      expect(end).toMatchObject({ exitCode: 2, code: "STALE_VERSION" });
+      expect(end.says).toContain("is of another language (de)");
+      expect(end.says).toContain("Read the entry in en with draft");
+      expect(end.says).not.toContain("changed");
+    }
+  });
+
   it("refuses with exit 2 where somebody has it open, in words for another and for oneself", async () => {
     const locks = container.get<DocumentLockService>("documentLockService");
     const ref = { scopeKind: "collection", slug: PAPERS, entryId: id } as const;
@@ -552,23 +631,33 @@ describe.each(getConfiguredTestDialects())("saving content (%s)", dialect => {
   });
 
   it("answers an entry that isn't there and one she may not read alike", async () => {
-    const adas = await made(site, OWN, { title: "T", author: "ada" });
+    // Ed may change every letter, and read his own alone.
+    const letter = (author: string) =>
+      made(site, LETTERS, { title: "T", author, status: "draft" });
+    const [adas, his] = [await letter("ada"), await letter("ed")];
     const missing = "00000000-0000-4000-8000-000000000000";
-    const ada = site.local("ada");
-    const ends = await Promise.all(
-      [adas, missing].map(async other =>
-        endOf(
-          await site.run(ada, "content.update", {
-            collection: OWN,
-            id: other === adas ? missing.replace(/0$/, "1") : other,
-            rev: "1",
-            fields: { title: "x" },
-          })
-        )
-      )
-    );
-    expect(ends[0]).toEqual(ends[1]);
-    expect(ends[0]).toMatchObject({ exitCode: 1, code: "NOT_FOUND" });
+    const { _rev: rev } = await stored(LETTERS, adas);
+    for (const [, reader] of doors) {
+      const change = (other: string) =>
+        site.run(reader, "content.update", {
+          collection: LETTERS,
+          id: other,
+          rev,
+          fields: { title: "x" },
+        });
+      const ends = [await change(adas), await change(missing)].map(endOf);
+      expect(ends[0]).toEqual(ends[1]);
+      expect(ends[0]).toMatchObject({ exitCode: 1, code: "NOT_FOUND" });
+      expect((await stored(LETTERS, adas)).title).toBe("T");
+    }
+    // The control: with a revision as good, his own is changed.
+    const own = await site.run(ed, "content.update", {
+      collection: LETTERS,
+      id: his,
+      rev: (await stored(LETTERS, his))._rev,
+      fields: { title: "x" },
+    });
+    expect(savedBy(own).changed).toEqual(["title"]);
     // Somebody who may read, and hold no right to save.
     const vi = site.local("vi");
     for (const [operation, input] of [
@@ -606,6 +695,61 @@ describe.each(getConfiguredTestDialects())("saving content (%s)", dialect => {
       "Changed: title, body.",
     ]);
     expect(outcomes[0].plan?.version).toEqual({ ...target, rev });
+  });
+
+  it("says when a release that is planned already publishes the draft", async () => {
+    const releases = new ReleasesRepository(site.t.adapter);
+    const createdBy = await seedLiveAuthor(site.t);
+    const at = new Date(Date.now() + 86_400_000);
+    at.setUTCMilliseconds(0);
+    /** Plans the entry `entryId` to go live in `locale`, or whole. */
+    const plan = async (entryId: string, locale: string | null, when: Date) => {
+      const { id: releaseId } = await releases.createRelease({
+        title: "Not for her to know",
+        createdBy,
+      });
+      await releases.addMember(
+        {
+          releaseId,
+          scopeKind: "collection",
+          scopeSlug: PAPERS,
+          entryId,
+          locale,
+          action: "publish",
+          createdBy,
+        },
+        ANY_EDITABLE_STATE
+      );
+      await scheduleAsItStands(releases, releaseId, when, "UTC");
+    };
+    const change = async (entryId: string, reader: Reader, dryRun = false) => {
+      const of = { collection: PAPERS, id: entryId };
+      const { _rev: rev } = await draftOf(reader, of);
+      const title = `Later ${String(rev)}`;
+      return site.run(
+        reader,
+        "content.update",
+        { ...of, rev, fields: { title } },
+        { dryRun }
+      );
+    };
+    // One of another language alone publishes none of this draft.
+    await plan(id, "de", new Date(at.getTime() - 3_600_000));
+    expect(savedBy(await change(id, ed)).goesLiveAt).toBeUndefined();
+
+    await plan(id, null, at);
+    const time = `${at.toISOString().slice(0, 10)} ${at.toISOString().slice(11, 16)} UTC`;
+    for (const [, reader] of doors) {
+      const dry = await change(id, reader, true);
+      expect(dry.plan?.steps[0]).toContain(`A release planned for ${time}`);
+      expect(dry.result).toMatchObject({ goesLiveAt: at.toISOString() });
+      const result = savedBy(await change(id, reader));
+      expect(result.goesLiveAt).toBe(at.toISOString());
+      expect(savedLines(result)[0]).toBe(
+        `Saved ${id} as a draft. A release planned for ${time} publishes it: visitors see it from then on, unless somebody changes that.`
+      );
+      expect(JSON.stringify([dry, result])).not.toContain("Not for her");
+    }
   });
 
   it("makes the first document of a Single once, however many ask at once", async () => {
