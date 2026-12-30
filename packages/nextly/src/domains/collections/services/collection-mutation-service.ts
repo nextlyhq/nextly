@@ -186,7 +186,10 @@ import {
   validateEntryData,
   type ValidationIssue,
 } from "../../../shared/lib/entry-validation";
-import { applyFieldDefaults } from "../../../shared/lib/field-defaults";
+import {
+  applyConstantDefaults,
+  applyFieldDefaults,
+} from "../../../shared/lib/field-defaults";
 import {
   anyFieldGroupHasAccessRule,
   applyFieldReadAccess,
@@ -10352,24 +10355,22 @@ export class CollectionMutationService extends BaseService {
       params.collectionName
     );
     await this.applyCreateFieldRules(params, readableByDefaults, writeGrants);
-    // The view is defaulted BEFORE it is judged a second time, and both
-    // halves matter.
+    // The view takes the CONSTANT defaults before it is judged a second time,
+    // and both halves matter.
     //
     // Defaulted, because a rule may depend on a sibling the caller omitted
-    // because it has a default, and a view judged without it hides a value
-    // the caller may in fact write.
+    // because it has a constant default, and a view judged without it hides a
+    // value the caller may in fact write.
     //
     // Judged again, because a default of its own is a value like any other:
     // a field the caller may not write still takes its declared default
-    // here, and left in the view a later function default would read it and
-    // carry it into a field they CAN write. The pass below removes the field
-    // it came from and keeps the copy, so the rule is defeated one column
-    // across.
+    // here, and left in the view a function default would read it and carry
+    // it into a field they CAN write.
     //
-    // These fill the view only. The record is filled from it afterwards, so
-    // a default the rules removed here is one the record's own pass will not
-    // put back.
-    applyFieldDefaults(readableByDefaults, fields, fieldFunctions);
+    // Constants only: a function default runs once per write, in the record's
+    // pass below, and reads this judged view, the caller's values and the
+    // constant defaults alone, never another function default's result.
+    applyConstantDefaults(readableByDefaults, fields, fieldFunctions);
     await this.applyCreateFieldRules(params, readableByDefaults, writeGrants);
     // The stored fields carry constant defaults; a function default exists
     // only in the live config, which the registry captured at boot.

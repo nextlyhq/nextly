@@ -1148,7 +1148,7 @@ field the caller can't see.
 
 ### `defaultValue`
 
-Static value or `(data) => value` function. The function form receives the document data being created so you can compute defaults from sibling fields. Each field type's signature accepts the value type appropriate for that field.
+Static value or `(data) => value` function. Each field type's signature accepts the value type appropriate for that field.
 
 Both forms are applied on the server, so a default holds for every write
 path that applies defaults, not only for the admin form. On an ordinary
@@ -1159,16 +1159,56 @@ children's defaults, but LATER: a field group's rows are written in their own
 pass after the entry's hooks have run, so the parent's hooks see such a child as
 absent and cannot read or derive from the value that will be stored. A function
 default is read from the live config, since a
-collection's stored definition cannot hold a function, and it receives the
-data built so far at its own level: the document for a top-level field, the
-group or the row for a nested one. Rows are never invented; `minRows` is a
+collection's stored definition cannot hold a function. Rows are never invented; `minRows` is a
 validation rule, not an instruction to create rows.
 
 A field-group child takes its default the same way, constant or function. Its
 fields are read from a stored definition, which cannot carry a function, so the
-function form is read from the live config exactly as a collection's is. It
-resolves against the instance being built, so a child may compute from a sibling
-that was defaulted before it.
+function form is read from the live config exactly as a collection's is.
+
+#### What a function default reads
+
+A function default runs **once** per write, for a field the caller left absent:
+once for a top-level field, once for a group's child, and once for each
+repeater row or field-group instance. Its `data` is fixed before any function
+default runs, at the field's own level (the document for a top-level field,
+the group or the row for a nested one), and holds:
+
+- the values the caller sent, and
+- every constant default, wherever it is declared,
+
+each judged by the field access rules first: a value the caller may not write,
+whether they sent it or it is a constant default, is absent from `data`. It
+never holds another function default's result, whichever field is declared
+first. So a function default suits a value of its own, such as a generated
+code or a timestamp; it is not the place to build one value from another.
+
+A value built from other fields belongs in a field-level `beforeChange` hook,
+which runs after every default is filled. A hook runs only for a field present
+in the data, so give that field a constant default for its hook to fill in:
+
+```typescript
+import { defineCollection, text } from "nextly";
+
+export default defineCollection({
+  slug: "posts",
+  fields: [
+    text({ name: "title" }),
+    // Runs once, for a post created without a code.
+    text({ name: "code", defaultValue: () => crypto.randomUUID() }),
+    // Built from both, after every default is filled.
+    text({
+      name: "label",
+      defaultValue: "",
+      hooks: {
+        beforeChange: [
+          ({ value, data }) => value || `${data?.title} (${data?.code})`,
+        ],
+      },
+    }),
+  ],
+});
+```
 
 A Single's first read creates its row with the same defaults, top-level and
 nested, with two exceptions: a default on a `fieldGroup` field itself is

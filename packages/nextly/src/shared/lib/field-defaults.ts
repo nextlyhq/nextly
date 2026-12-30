@@ -49,7 +49,8 @@ export type DefaultFunctions = Record<
 const NON_COLUMN_TYPES: ReadonlySet<string> = new Set(fieldGroupFieldTypes);
 
 /**
- * Fill in declared defaults for fields the caller did not supply.
+ * Fill in declared defaults for fields the caller did not supply: every
+ * constant default first, then each function default, called once.
  *
  * Mutates `data` in place, because the same object continues on to hooks,
  * validation, and the insert: returning a copy would leave whichever of those
@@ -58,6 +59,12 @@ const NON_COLUMN_TYPES: ReadonlySet<string> = new Set(fieldGroupFieldTypes);
  * Only an ABSENT key takes its default. An explicit `null` is a decision the
  * caller made — it is how a JSON body says "no value" — and overwriting it
  * would make a field impossible to leave empty.
+ *
+ * A function default reads the caller's values and the constant defaults, and
+ * never another function default's result, whatever order the fields are
+ * declared in: its input is fixed before the first function default runs, and
+ * what each returns is written to `data` alone. A value built from other
+ * fields belongs in a field-level `beforeChange` hook.
  */
 export function applyFieldDefaults(
   data: Record<string, unknown>,
@@ -66,32 +73,106 @@ export function applyFieldDefaults(
   /**
    * What a FUNCTION default reads, when that is not the record being filled.
    *
-   * A function default receives the document built so far, and on a create
-   * that document still holds every value the caller sent, including one a
-   * field rule denies them. The caller passes a filtered view here so a
-   * default cannot read a value its writer was not allowed to send, while the
-   * record being filled keeps that value for the authoritative access pass to
-   * remove. Filtering the record itself instead would delete the value before
-   * the defaults that decide whether it is allowed have run at all.
+   * On a create the record still holds every value the caller sent, including
+   * one a field rule denies them. The caller passes a judged view here so a
+   * default cannot read a value its writer may not store, while the record
+   * being filled keeps that value for the authoritative access pass to remove.
+   * Filtering the record itself instead would delete the value before the pass
+   * that decides it correctly has run.
    *
-   * The view arrives ALREADY DEFAULTED and already judged: its caller fills it
-   * with this same function and then runs the field rules over it, so what it
-   * holds is what this caller may store, defaults included. That is what makes
-   * a default the rules remove from it stay removed here.
+   * The view holds the caller's values and the constant defaults, already
+   * judged: its caller fills it with {@link applyConstantDefaults} and then
+   * runs the field rules over it, so a constant default the rules remove from
+   * it stays removed here. It is only read, never written.
    *
-   * Defaults to the record, which is right wherever there is nothing to hide.
+   * Without one, a function default reads a copy of the record as it stands
+   * once the constants are filled, which is right wherever there is nothing to
+   * hide.
    */
   view?: Record<string, unknown>
 ): void {
-  const readFrom = view ?? data;
+  applyConstantDefaults(data, fields, functions);
+  // Taken after the constants and before any function default runs, and a
+  // copy: a function default's result is written into `data`, and must not
+  // reach another function default's input through a shared container.
+  applyFunctionDefaults(data, fields, functions, view ?? copyTree(data));
+}
+
+/**
+ * Fill in the CONSTANT defaults alone, at every depth, for fields the caller
+ * did not supply: what a function default's view holds before it is judged.
+ * A function default is left for {@link applyFieldDefaults} to call once.
+ */
+export function applyConstantDefaults(
+  data: Record<string, unknown>,
+  fields: readonly ValidatableField[],
+  functions?: DefaultFunctions
+): void {
+  fillEach(data, fields, functions, {
+    fills: declared => typeof declared !== "function",
+    valueOf: declared => declared,
+    within: (target, children, childFunctions) =>
+      applyConstantDefaults(target, children, childFunctions),
+  });
+}
+
+/**
+ * Call each FUNCTION default once, for a field the caller did not supply,
+ * with `readFrom`'s part for its container: the parent's for a field, the
+ * group's for a group's child, the same row's for a repeater row's.
+ */
+function applyFunctionDefaults(
+  data: Record<string, unknown>,
+  fields: readonly ValidatableField[],
+  functions: DefaultFunctions | undefined,
+  readFrom: Record<string, unknown>
+): void {
+  fillEach(data, fields, functions, {
+    fills: declared => typeof declared === "function",
+    valueOf: declared =>
+      (declared as (d: Record<string, unknown>) => unknown)(readFrom),
+    within: (target, children, childFunctions, part) =>
+      applyFunctionDefaults(target, children, childFunctions, viewOf(part)),
+    readFrom,
+  });
+}
+
+/** What one pass over the fields fills, and how it reaches into a container. */
+interface FillPass {
+  /** Whether this pass fills a field whose declared default is `declared`. */
+  fills: (declared: unknown) => boolean;
+  /** The value `declared` gives the field. */
+  valueOf: (declared: unknown) => unknown;
+  /**
+   * The same pass over a container's children, filling `target`; `part` is
+   * the container's counterpart in what the pass reads.
+   */
+  within: (
+    target: Record<string, unknown>,
+    children: readonly ValidatableField[],
+    functions: DefaultFunctions | undefined,
+    part: unknown
+  ) => void;
+  /** What the pass reads, for a container to take its part of. */
+  readFrom?: Record<string, unknown>;
+}
+
+/**
+ * One pass over `fields`: each absent field this pass fills takes its
+ * default, then its group or repeater rows are filled by the same pass.
+ */
+function fillEach(
+  data: Record<string, unknown>,
+  fields: readonly ValidatableField[],
+  functions: DefaultFunctions | undefined,
+  pass: FillPass
+): void {
   for (const field of fields) {
     // A layout container (row, tabs, collapsible) groups fields visually
     // without holding a value: its children are stored on the parent, so they
-    // are filled against the same object.
+    // are filled against the same object, and read from the same view.
     if (!field.name) {
-      if (field.fields) {
-        applyFieldDefaults(data, field.fields, functions, readFrom);
-      }
+      if (field.fields) fillEach(data, field.fields, functions, pass);
       continue;
     }
     if (NON_COLUMN_TYPES.has(field.type)) continue;
@@ -110,29 +191,8 @@ export function applyFieldDefaults(
       ? data[field.name]
       : undefined;
     if (declared !== undefined && supplied === undefined) {
-      // Resolved against the data built so far, so a default may read the
-      // values the caller did supply, and earlier defaults in this same pass.
-      const filled = cloneDefault(
-        typeof declared === "function"
-          ? (declared as (d: Record<string, unknown>) => unknown)(readFrom)
-          : declared
-      );
-      data[field.name] = filled;
-      // The view follows what has been filled, so a later function default
-      // reading an earlier one sees the value the record will actually store
-      // rather than `undefined` from a document that visibly holds it.
-      //
-      // Only a key the view still HOLDS is refreshed. The view was defaulted
-      // and judged before this pass, so a default missing from it is one the
-      // rules removed, and writing the record's copy back would hand a later
-      // default a value this caller may not write. It would then be carried
-      // into a field they can, stored there, and survive the access pass that
-      // removes only the field it came from.
-      if (
-        readFrom !== data &&
-        Object.prototype.hasOwnProperty.call(readFrom, field.name)
-      ) {
-        readFrom[field.name] = filled;
+      if (pass.fills(declared)) {
+        data[field.name] = cloneDefault(pass.valueOf(declared));
       }
     }
 
@@ -141,15 +201,40 @@ export function applyFieldDefaults(
     // Validation recurses into these, so a child's default has to be filled
     // before it runs or a required child fails on an entry the caller could
     // not have satisfied.
+    const part = pass.readFrom?.[field.name];
     if (field.type === "group") {
-      // `view`, not `readFrom`: with no explicit view the recursion must
-      // read the copy it fills, or it would write defaults into the caller's
-      // own nested container.
-      fillGroup(data, field.name, field.fields, own?.fields, view);
+      fillGroup(data, field.name, field.fields, own?.fields, (target, f, fn) =>
+        pass.within(target, f, fn, part)
+      );
     } else if (field.type === "repeater") {
-      fillRepeaterRows(data, field.name, field.fields, own?.fields, view);
+      const rows = Array.isArray(part) ? part : undefined;
+      fillRepeaterRows(
+        data,
+        field.name,
+        field.fields,
+        own?.fields,
+        (target, f, fn, index) => pass.within(target, f, fn, rows?.[index])
+      );
     }
   }
+}
+
+/**
+ * A copy of the record's containers, so writing into the record afterwards
+ * leaves the copy as it was. Plain objects and lists are copied at every
+ * depth; any other value is the record's own, which nothing here writes.
+ */
+function copyTree(value: Record<string, unknown>): Record<string, unknown> {
+  const copy = (inner: unknown): unknown => {
+    if (Array.isArray(inner)) return inner.map(copy);
+    if (isPlainObject(inner)) {
+      return Object.fromEntries(
+        Object.entries(inner).map(([key, item]) => [key, copy(item)])
+      );
+    }
+    return inner;
+  };
+  return copy(value) as Record<string, unknown>;
 }
 
 /**
@@ -186,10 +271,13 @@ function fillGroup(
   name: string,
   fields: readonly ValidatableField[],
   functions: DefaultFunctions | undefined,
-  /** The parent's view; a child reads the view's matching container. */
-  view?: Record<string, unknown>
+  /** The pass, run over the group's children into `target`. */
+  fill: (
+    target: Record<string, unknown>,
+    fields: readonly ValidatableField[],
+    functions: DefaultFunctions | undefined
+  ) => void
 ): void {
-  const childView = viewOf(view, view?.[name]);
   const existing = Object.prototype.hasOwnProperty.call(data, name)
     ? data[name]
     : undefined;
@@ -199,7 +287,7 @@ function fillGroup(
     // A shallow copy per level is enough, because each level down copies again
     // before it writes.
     const filled = { ...existing };
-    applyFieldDefaults(filled, fields, functions, childView);
+    fill(filled, fields, functions);
     data[name] = filled;
     return;
   }
@@ -208,7 +296,7 @@ function fillGroup(
   if (existing !== undefined) return;
 
   const seeded: Record<string, unknown> = {};
-  applyFieldDefaults(seeded, fields, functions, childView);
+  fill(seeded, fields, functions);
   if (Object.keys(seeded).length > 0) data[name] = seeded;
 }
 
@@ -224,10 +312,14 @@ function fillRepeaterRows(
   name: string,
   fields: readonly ValidatableField[],
   functions: DefaultFunctions | undefined,
-  /** The parent's view; each row reads the view's row at the same index. */
-  view?: Record<string, unknown>
+  /** The pass, run over one row's children into `target`; `index` is the row's. */
+  fill: (
+    target: Record<string, unknown>,
+    fields: readonly ValidatableField[],
+    functions: DefaultFunctions | undefined,
+    index: number
+  ) => void
 ): void {
-  const viewRows = Array.isArray(view?.[name]) ? view[name] : undefined;
   const value = data[name];
   if (!Array.isArray(value)) return;
   // Rows are the caller's objects, so each one that gains a default is filled
@@ -236,12 +328,7 @@ function fillRepeaterRows(
   const rows = value.map((row, index) => {
     if (!isPlainObject(row)) return row;
     const filled = { ...row };
-    applyFieldDefaults(
-      filled,
-      fields,
-      functions,
-      viewOf(view, viewRows?.[index])
-    );
+    fill(filled, fields, functions, index);
     changed = true;
     return filled;
   });
@@ -249,23 +336,16 @@ function fillRepeaterRows(
 }
 
 /**
- * A container's counterpart in the view, which has to stay a view.
+ * A container's counterpart in what a function default reads: the group, or
+ * the row at the same index.
  *
- * An EMPTY record, not `undefined`, when the view holds no such container.
- * Undefined is how this module says "no view was given", and the recursion
- * answering that way reads the caller's own container instead: a nested
- * function default then sees the denied sibling the view exists to hide, and
- * carries it into a child the caller may write. The rules remove a whole
- * container when they deny it, which is the only way one goes missing from a
- * view, so empty is the accurate answer rather than a fallback.
+ * An EMPTY record when the view holds no such container. The rules remove a
+ * whole container when they deny it, which is the only way one goes missing
+ * from a judged view, so empty is the accurate answer: reading the caller's
+ * own container instead would hand a nested function default the denied
+ * values the view exists to hide.
  */
-function viewOf(
-  view: Record<string, unknown> | undefined,
-  container: unknown
-): Record<string, unknown> | undefined {
-  if (!view) return undefined;
-  // A fresh object per call. A shared one would be written into by the
-  // caller-side synchronisation a level down.
+function viewOf(container: unknown): Record<string, unknown> {
   return isPlainObject(container) ? container : {};
 }
 

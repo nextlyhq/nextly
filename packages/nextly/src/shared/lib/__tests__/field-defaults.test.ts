@@ -368,6 +368,76 @@ describe("applyFieldDefaults", () => {
 });
 
 /**
+ * What a function default reads: the caller's values and every constant
+ * default, never another function default's result, whatever order the fields
+ * are declared in.
+ */
+describe("what a function default reads", () => {
+  /** Two function defaults, each answering what it read of the other's field. */
+  const peers = {
+    a: field({
+      name: "a",
+      type: "text",
+      defaultValue: (d: Record<string, unknown>) => `a saw ${String(d.b)}`,
+    }),
+    b: field({
+      name: "b",
+      type: "text",
+      defaultValue: (d: Record<string, unknown>) => `b saw ${String(d.a)}`,
+    }),
+  };
+
+  it.each([
+    ["a before b", [peers.a, peers.b]],
+    ["b before a", [peers.b, peers.a]],
+  ])(
+    "reads another function default's field as absent, %s",
+    (_order, fields) => {
+      const data: Record<string, unknown> = {};
+      applyFieldDefaults(data, fields);
+      expect(data).toEqual({ a: "a saw undefined", b: "b saw undefined" });
+    }
+  );
+
+  it("reads a constant default declared after it", () => {
+    const data: Record<string, unknown> = {};
+    applyFieldDefaults(data, [
+      field({
+        name: "copy",
+        type: "text",
+        defaultValue: (d: Record<string, unknown>) => `saw ${String(d.tone)}`,
+      }),
+      field({ name: "tone", type: "text", defaultValue: "calm" }),
+    ]);
+    expect(data).toEqual({ copy: "saw calm", tone: "calm" });
+  });
+
+  it("runs each function default once per pass, and once per repeater row", () => {
+    let calls = 0;
+    const data: Record<string, unknown> = { rows: [{}, {}] };
+    applyFieldDefaults(data, [
+      field({
+        name: "stamp",
+        type: "text",
+        defaultValue: () => (calls += 1),
+      }),
+      field({
+        name: "rows",
+        type: "repeater",
+        fields: [
+          field({
+            name: "rowStamp",
+            type: "text",
+            defaultValue: () => (calls += 1),
+          }),
+        ],
+      }),
+    ]);
+    expect(calls).toBe(3);
+  });
+});
+
+/**
  * The schema hash omits `defaultValue`, so code-first sync needs a separate
  * signal or a changed default never reaches the stored definitions the write
  * path reads.
