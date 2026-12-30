@@ -107,7 +107,8 @@ function* inItem(
     } else if (next === null) {
       yield* goneWith(held, pathOf(place));
     } else if (Array.isArray(next)) {
-      if (Array.isArray(held)) yield* inRows(held, next, inner, place, removeRows);
+      if (Array.isArray(held))
+        yield* inRows(held, next, inner, place, removeRows);
     } else {
       // One item that may be of several field groups is stored as a list of it.
       const one: unknown = Array.isArray(held) ? held[0] : held;
@@ -146,7 +147,8 @@ function* nodesOf(node: unknown): Generator<RichTextNode> {
   if (!isItem(node)) return;
   yield node as unknown as RichTextNode;
   const { children } = node;
-  if (Array.isArray(children)) for (const each of children) yield* nodesOf(each);
+  if (Array.isArray(children))
+    for (const each of children) yield* nodesOf(each);
 }
 
 /** What says nothing by itself. */

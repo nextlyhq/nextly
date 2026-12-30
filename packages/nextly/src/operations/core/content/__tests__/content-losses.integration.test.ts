@@ -678,7 +678,9 @@ describe.each(getConfiguredTestDialects())(
           { body: left },
           () => ({
             richText: {
-              body: { edits: [{ find: "What somebody left.", replace: "New." }] },
+              body: {
+                edits: [{ find: "What somebody left.", replace: "New." }],
+              },
             },
           }),
           'richText["body"]',
@@ -829,7 +831,9 @@ describe.each(getConfiguredTestDialects())(
       await byAda(LOOSE, id, { body: partlyRed("Some ", "red", " words.") });
       expect(
         refusedFor(
-          await update(LOOSE, id, { fields: { body: plain("Some red words.") } })
+          await update(LOOSE, id, {
+            fields: { body: plain("Some red words.") },
+          })
         )
       ).toMatchObject({
         exitCode: 2,
@@ -846,7 +850,11 @@ describe.each(getConfiguredTestDialects())(
       for (const change of [
         { fields: { body: "Else." } },
         // The next one is over the draft that waits then, whose text is of no version that stays.
-        { richText: { body: { edits: [{ find: "Else", replace: "Else, too" }] } } },
+        {
+          richText: {
+            body: { edits: [{ find: "Else", replace: "Else, too" }] },
+          },
+        },
       ]) {
         expect(saved(await update(BRIEF, id, change)).forGood).toEqual([]);
       }

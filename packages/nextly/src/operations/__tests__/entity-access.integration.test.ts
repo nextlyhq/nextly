@@ -551,7 +551,13 @@ describe.each(getConfiguredTestDialects())(
           collection: string
         ) =>
           refusalOf(
-            await run(update.id, { collection }, actor.caller, "site", actor.site)
+            await run(
+              update.id,
+              { collection },
+              actor.caller,
+              "site",
+              actor.site
+            )
           );
         const says = await updates(await signedIn("ed"), OWN);
         expect(says).toMatchObject({
