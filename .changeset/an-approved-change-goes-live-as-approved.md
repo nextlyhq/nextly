@@ -34,3 +34,5 @@ Under a review workflow, an approved entry or Single goes live as it was approve
 On a translated page whose field groups hold text, an approval publishes the language that was saved last. Another approved language is refused until you change something in it, save it and have it approved again; saving it without a change does not help.
 
 On a page without translations, "Choose what to publish…" and "Publish without review…" publish exactly what Publish does: every value of the language the page is open in. The window names the language it publishes, says whether a change goes live, and names the languages whose text stays waiting. `nextly.publish()` with the shared part of such an entry does the same, in the default language or in the one `locale` names.
+
+A Single without translations is published in one language while a change in another language waits, as a collection's entry is: the language you publish goes live, and the other one's text stays waiting.
