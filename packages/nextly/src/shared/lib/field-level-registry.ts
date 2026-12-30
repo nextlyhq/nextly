@@ -72,6 +72,7 @@ export {
   applyFieldWriteAccess,
   fieldWritesRefused,
 } from "./field-level-registry/write-access";
+export type { FieldPlace } from "./field-level-registry/write-access";
 export { applyFieldReadAccess } from "./field-level-registry/read-access";
 export type { ReadAccessRedactions } from "./field-level-registry/read-access";
 export { runFieldHooks } from "./field-level-registry/field-hooks";
