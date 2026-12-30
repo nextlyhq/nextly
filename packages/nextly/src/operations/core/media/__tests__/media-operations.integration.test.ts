@@ -3,7 +3,11 @@
  * with the local storage adapter keeping its files in a folder of the test's own, as an editor
  * who holds the media permissions, an uploader who may read and upload but not edit, and a viewer
  * who may only read:
- * - list pages newest first with a cursor, every item once, and filters by folder;
+ * - list pages newest first with a cursor, every item once, and filters by folder, by its ID or
+ *   its name, naming the folder of each item; a name several folders have is refused with where
+ *   each is;
+ * - a file of a collection of private files is in no list, by its name or without, and an item's
+ *   address is the plain one it was stored with;
  * - get reads one item;
  * - upload stores the file with its folder, alt text, caption and tags in one write, under the
  *   upload's one permission, so the uploader, who may not edit, stores them too;
@@ -41,6 +45,9 @@ import {
 } from "../../../../cli/__tests__/helpers/local-people";
 import { CliError } from "../../../../cli/errors/cli-error";
 import type { GateAnswer } from "../../../../cli/local-owner/setup-only";
+import { defineCollection } from "../../../../config";
+import { MemoryPrivateStorage } from "../../../../domains/files/__tests__/memory-private-storage";
+import { storeFile } from "../../../../domains/files/stored-files";
 import { bootedPendingDeletes } from "../../../../domains/media/booted-pending-deletes";
 import { PENDING_DELETE_WINDOW_MS } from "../../../../domains/media/pending-delete";
 import {
@@ -96,6 +103,9 @@ function filesIn(folder: string): string[] {
     .sort();
 }
 
+/** The collection of private files a site has where a test gives it their storage. */
+const CONTRACTS = "contracts";
+
 /** The gate's answer for a person it settled. */
 function gateOf(id: string, name: string): GateAnswer {
   return {
@@ -123,7 +133,12 @@ function codeOf(outcome: OperationRunOutcome): string | undefined {
  */
 async function install(
   dialect: TestDialect,
-  site: { fileSize?: string; additionalMimeTypes?: string[] } = {}
+  site: {
+    fileSize?: string;
+    additionalMimeTypes?: string[];
+    /** Where the site keeps the files of `contracts`, a collection of private files. */
+    contractsIn?: MemoryPrivateStorage;
+  } = {}
 ) {
   const store = scratchFolder("nextly-media-ops-store-");
   t = await createTestNextly({
@@ -143,7 +158,25 @@ async function install(
         baseUrl: "/uploads",
         collections: { media: true },
       }),
+      ...(site.contractsIn === undefined
+        ? []
+        : [site.contractsIn.plugin([CONTRACTS])]),
     ],
+    collections:
+      site.contractsIn === undefined
+        ? []
+        : [
+            defineCollection({
+              slug: CONTRACTS,
+              files: {
+                visibility: "private",
+                accept: ["application/pdf"],
+                maxSize: 64 * 1024,
+              },
+              access: { read: ({ user }) => user !== null, create: true },
+              fields: [],
+            }),
+          ],
   });
   const n = t;
   await account(n, "ed", "Ed", minute(1));
@@ -327,6 +360,116 @@ describe.each(getConfiguredTestDialects())(
       expect((root.result as Listed).items.map(item => item.id)).toEqual(
         [...inRoot].reverse()
       );
+    });
+
+    it("names each item's folder, and lists a folder by its name in any case", async () => {
+      const { n, list, folderId, vi } = await install(dialect);
+      const { folders } = n.nextly.media;
+      const user = { id: "ed" };
+      // An accent makes another name, whatever the database's collation says.
+      const accented = await folders.create({ name: "Menüs", user });
+      const inMenus = await stored(n, "menu.pdf", folderId);
+      const inAccented = await stored(n, "karte.pdf", accented.id);
+      const loose = await stored(n, "loose.pdf");
+      await uploadedInOrder(n, [loose, inAccented, inMenus]);
+
+      const placed = async (input: Record<string, unknown>) => {
+        const outcome = await local(
+          list,
+          "media.list",
+          { ...input, fields: ["id", "folderId", "folderName"] },
+          vi
+        );
+        expect(outcome).toMatchObject({ status: "done" });
+        return (outcome.result as Listed).items;
+      };
+      const menu = { id: inMenus, folderId, folderName: "Menus" };
+      const karte = {
+        id: inAccented,
+        folderId: accented.id,
+        folderName: "Menüs",
+      };
+      expect(await placed({})).toEqual([
+        menu,
+        karte,
+        { id: loose, folderId: null, folderName: null },
+      ]);
+      for (const folder of [folderId, "Menus", "mENUS"]) {
+        expect(await placed({ folder }), folder).toEqual([menu]);
+      }
+      expect(await placed({ folder: "MENÜS" })).toEqual([karte]);
+
+      // One name in two places: refused with both, and either is listed by its ID.
+      const year = await folders.create({ name: "2025", user });
+      const second = await folders.create({
+        name: "menus",
+        parent: year.id,
+        user,
+      });
+      const shared = await local(list, "media.list", { folder: "Menus" }, vi);
+      expect(shared).toMatchObject({
+        status: "failed",
+        error: {
+          code: "INVALID_INPUT",
+          publicData: {
+            sharedName: {
+              count: 2,
+              choices: [
+                { id: folderId, path: "Menus" },
+                { id: second.id, path: "2025 / menus" },
+              ],
+            },
+          },
+        },
+      });
+      expect(await placed({ folder: folderId })).toEqual([menu]);
+      expect(await placed({ folder: second.id })).toEqual([]);
+
+      const none = await local(list, "media.list", { folder: "Dishes" }, vi);
+      expect(none).toMatchObject({
+        status: "failed",
+        error: { code: "INVALID_INPUT" },
+      });
+    });
+
+    it("holds no private file, and gives an item's plain address", async () => {
+      const contractsIn = new MemoryPrivateStorage();
+      const { n, list, ed } = await install(dialect, { contractsIn });
+      const open = await stored(n, "contract-form.pdf");
+      const kept = await storeFile(
+        CONTRACTS,
+        { bytes: pdfDocument("kept"), filename: "contract-signed.pdf" },
+        { kind: "system", id: "test" }
+      );
+      // The control: the private file is stored, an entry of its own collection.
+      expect(contractsIn.objects.size).toBe(1);
+      expect(
+        await n.nextly.findByID({ collection: CONTRACTS, id: kept.id })
+      ).toMatchObject({ filename: "contract-signed.pdf", fileStatus: "ready" });
+
+      for (const input of [{}, { search: "contract" }, { type: "document" }]) {
+        const outcome = await local(list, "media.list", input, ed);
+        expect(outcome).toMatchObject({
+          status: "done",
+          result: { items: [{ id: open }], meta: { total: 1 } },
+        });
+        const [item] = (outcome.result as { items: { url: string }[] }).items;
+        // No query, where a signature or an expiry would stand.
+        expect(item?.url).toMatch(/^\/uploads\/[^?#]+\.pdf$/);
+        expect(JSON.stringify(outcome.result)).not.toContain("signed");
+      }
+    });
+
+    it("answers an empty library, and an empty folder, with no item and no next page", async () => {
+      const { list, folderId, vi } = await install(dialect);
+      for (const input of [{}, { folder: folderId }, { search: "soup" }]) {
+        const outcome = await local(list, "media.list", input, vi);
+        expect(outcome).toMatchObject({
+          status: "done",
+          exitCode: 0,
+          result: { items: [], meta: { next: null, total: 0 } },
+        });
+      }
     });
 
     it("gets one item", async () => {

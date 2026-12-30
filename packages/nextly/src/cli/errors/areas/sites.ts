@@ -12,8 +12,10 @@
  * @experimental
  */
 
+import type { SharedNamePublicData } from "../../../errors/public-data";
 import { CliError } from "../cli-error";
 import { defineCodes } from "../define";
+import { sharedNameWhy } from "../shared-name";
 
 export const SITE_CODES = defineCodes({
   SITE_NAME_TAKEN: {
@@ -219,9 +221,9 @@ export function siteOperationNotOffered(
 
 /**
  * The site at `url` answered a call with `status` and an error the command
- * line has no code of its own for (`code`, and the site's own `message`,
- * made safe to print), or could not be reached partway through (`status`
- * null).
+ * line has no code of its own for (`code`, and the site's own `message` and
+ * `data`, made safe to print), or could not be reached partway through
+ * (`status` null).
  */
 export function siteCallFailed(
   url: string,
@@ -231,6 +233,7 @@ export function siteCallFailed(
     message: string | null;
     /** Whether the site says the run ended as refused, with nothing changed. */
     runRefused?: boolean;
+    data?: SharedNamePublicData;
   }
 ): CliError {
   const host = siteHost(url);
@@ -242,11 +245,13 @@ export function siteCallFailed(
     why:
       status === null
         ? "The site stopped answering after the run had started, so whether it did anything is not known."
-        : "The site refused the call or failed on it, with an error this command line has no code of its own for.",
+        : (sharedNameWhy(answered.data) ??
+          "The site refused the call or failed on it, with an error this command line has no code of its own for."),
     next:
       status === null
         ? "Check the site's Activity log for the run before running it again."
         : "Do what the site's message says, then run the command again.",
+    data: answered.data,
     context: {
       status,
       code: answered.code,
