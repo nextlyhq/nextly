@@ -15,7 +15,7 @@
  */
 import {
   NextlyError,
-  respondData,
+  respondDoc,
   type PluginRoute,
   type PluginRouteContext,
 } from "@nextlyhq/plugin-sdk";
@@ -121,7 +121,7 @@ export function aiAppsPageRoute(
       const may = await appsMay(ctx, serving);
       const tools = toolsDo(declaredInputs(ctx));
       if (ctx.auth.aiAppPasses === undefined) {
-        return respondData({
+        return respondDoc({
           signIn: "off",
           manages,
           address: shownAddress(addressForKeys(doorPath), allowedHosts),
@@ -129,7 +129,7 @@ export function aiAppsPageRoute(
           tools,
         } satisfies AiAppsFacts);
       }
-      return respondData({
+      return respondDoc({
         signIn: "on",
         manages,
         address: shownAddress(serving.address(), allowedHosts),
