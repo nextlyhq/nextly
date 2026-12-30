@@ -3190,7 +3190,7 @@ describe("an operation's own code going wrong", () => {
           asks: "Publish it?",
         })
       );
-      const { status, exitCode, error } = await list.run(
+      const outcome = await list.run(
         {
           operation: "posts.publish",
           input: { id: "128" },
@@ -3203,7 +3203,12 @@ describe("an operation's own code going wrong", () => {
           ...(confirm === undefined ? {} : { confirm }),
         }
       );
-      return [status, exitCode, codeOf(error), ran.mock.calls.length];
+      return [
+        outcome.status,
+        outcome.exitCode,
+        codeOf(outcome),
+        ran.mock.calls.length,
+      ];
     };
     const no = ["refused", 2, "OPERATION_NOT_CONFIRMED", 0];
     // Nobody to ask, a no, and asking that failed.
