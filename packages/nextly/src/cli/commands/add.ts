@@ -232,7 +232,7 @@ export async function planAdd(
   const declared: Partial<PluginPackageDeclaration> =
     check.reading.kind === "declared" ? check.reading.declaration : {};
   const { parse } = await import("@babel/parser");
-  refuseInstallInTheClear(check, read, registry);
+  await refuseInstallInTheClear(check, read, cwd, registry);
   const plan = pluginAddPlan({
     package: read.name,
     version: read.version,

@@ -17,10 +17,10 @@ import { FIXTURE_REGISTRY } from "../__tests__/fixtures/plugins/registry";
 import {
   NPM_REGISTRY,
   newestInRange,
-  packageAskedFor,
   pluginRegistry,
   publisherOf,
   registryPackageOf,
+  sourceAsked,
   versionToInstall,
   type RegistryFetch,
 } from "./registry-read";
@@ -297,6 +297,28 @@ describe("pluginRegistry", () => {
     });
   });
 
+  it("judges an archive's web address by the credentials the settings hold for it", () => {
+    const registry = pluginRegistry({
+      env: {},
+      cwd: withNpmrc(
+        "//npm.acme.example/:_authToken=t\n//localhost:4873/:_authToken=t"
+      ),
+      home: join(tmpdir(), "nextly-no-npmrc"),
+    });
+    expect(
+      [
+        "http://npm.acme.example/h.tgz",
+        "https://npm.acme.example/h.tgz",
+        "http://files.acme.example/h.tgz",
+        "http://localhost:4873/h.tgz",
+        "http://sam:word@files.acme.example/h.tgz",
+      ].map(registry.inTheClear)
+    ).toEqual([true, false, false, false, true]);
+    expect(registry.addressOf("http://sam:word@files.acme.example/h.tgz")).toBe(
+      "http://files.acme.example/h.tgz"
+    );
+  });
+
   it("matches a credential's path in its own case: a token for /Private/ is not sent to /private/", async () => {
     const project = withNpmrc(
       [
@@ -427,7 +449,7 @@ describe("pluginRegistry", () => {
   });
 });
 
-describe("packageAskedFor", () => {
+describe("sourceAsked", () => {
   it.each([
     ["^1.0.0", "@acme/helper"],
     [">=1 <3 || 4.x", "@acme/helper"],
@@ -439,19 +461,22 @@ describe("packageAskedFor", () => {
     ["npm:other@^1.0.0", "other"],
     ["npm:@other/helper@^1.0.0", "@other/helper"],
     ["npm:@other/helper", "@other/helper"],
+    ["NPM:@other/helper@^1.0.0", "@other/helper"],
+    // An archive by the address it is fetched from.
+    ["http://npm.acme.example/h.tgz", "http://npm.acme.example/h.tgz"],
     // From no registry.
     ["file:../helper", undefined],
     ["link:../helper", undefined],
     ["../helper", undefined],
     ["~/helper", undefined],
     ["helper-1.0.0.tgz", undefined],
-    ["https://files.acme.example/helper-1.0.0.tgz", undefined],
+    ["git+http://git.acme.example/helper.git", undefined],
     ["git+ssh://git@github.com/acme/helper.git#v1", undefined],
     ["github:acme/helper", undefined],
     ["acme/helper#semver:^1.0.0", undefined],
     ["workspace:^", undefined],
   ])("reads %j", (spec, asked) => {
-    expect(packageAskedFor("@acme/helper", spec)).toBe(asked);
+    expect(sourceAsked("@acme/helper", spec)).toBe(asked);
   });
 });
 

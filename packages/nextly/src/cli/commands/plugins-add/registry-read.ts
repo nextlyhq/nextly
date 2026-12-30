@@ -74,17 +74,17 @@ export type RegistryAnswer =
  */
 export interface PluginRegistry {
   /**
-   * The address of the registry `name` is read from, for messages: without
-   * the name and password it may hold.
+   * The address asked for `source`, a package's name or the web address of
+   * its archive, for messages: without the name and password it may hold.
    */
-  addressOf(name: string): string;
+  addressOf(source: string): string;
   /**
-   * Whether `name` comes from a registry whose credentials would travel over
-   * plain http to another machine: it is not asked (`read` answers
-   * `not-https`), nor is a package from it handed to the package manager,
-   * which would send them.
+   * Whether credentials in the settings would travel over plain http to
+   * another machine for `source`, a package's name or the web address of its
+   * archive: its registry is not asked (`read` answers `not-https`), nor is
+   * the package handed to the package manager, which would send them.
    */
-  inTheClear(name: string): boolean;
+  inTheClear(source: string): boolean;
   /** The package `name`, every version of it. */
   read(name: string): Promise<RegistryAnswer>;
   /** How many times `name` was downloaded last week, or undefined where that is not known. */
@@ -279,6 +279,9 @@ function authorizationFor(
   return undefined;
 }
 
+/** A web address, as a dependency's archive may be given by. */
+const WEB_ADDRESS = /^https?:/i;
+
 /** The hosts of a registry on this machine, as an address spells them. */
 const THIS_MACHINE = new Set(["localhost", "127.0.0.1", "[::1]"]);
 
@@ -336,11 +339,13 @@ export function pluginRegistry(
       signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
     });
   };
+  /** The address asked for `source`: its registry's, or the web address it is. */
+  const addressAsked = (source: string) =>
+    WEB_ADDRESS.test(source) ? source : registryFor(settings, source);
   return {
-    addressOf: name => shownRegistry(registryFor(settings, name)),
-    inTheClear: name =>
-      refusedBeforeAsking(settings, registryFor(settings, name))?.kind ===
-      "not-https",
+    addressOf: source => shownRegistry(addressAsked(source)),
+    inTheClear: source =>
+      refusedBeforeAsking(settings, addressAsked(source))?.kind === "not-https",
     async read(name) {
       try {
         const address = registryFor(settings, name);
@@ -383,22 +388,21 @@ export function pluginRegistry(
 }
 
 /** An alias, which installs another package under a dependency's name: `npm:@acme/helper@^1`. */
-const ALIAS = /^npm:((?:@[^/@]+\/)?[^/@]+)(?:@.*)?$/;
+const ALIAS = /^npm:((?:@[^/@]+\/)?[^/@]+)(?:@.*)?$/i;
 
 /**
- * The package a registry is asked for where a manifest names the dependency
- * `name` as `spec`: `name` itself for a version, a range or a tag, and the
- * other package for an alias. Undefined for one that comes from no registry: a
- * file or folder, a web address or a repository, which hold a `:` or a `/` no
- * version, range or tag has, or name an archive.
+ * What the package manager asks for where a manifest names the dependency
+ * `name` as `spec`: a package's name, `name` itself for a version, a range or
+ * a tag and the other package for an alias; or the web address of an archive.
+ * Undefined for a file, a folder or a repository, which no registry's
+ * credentials go to: they hold a `:` or a `/` no version, range or tag has, or
+ * name an archive.
  */
-export function packageAskedFor(
-  name: string,
-  spec: string
-): string | undefined {
+export function sourceAsked(name: string, spec: string): string | undefined {
   const given = spec.trim();
   const alias = ALIAS.exec(given)?.[1];
   if (alias !== undefined) return alias;
+  if (WEB_ADDRESS.test(given)) return given;
   return /[:/\\]|\.(?:tgz|tar|tar\.gz)$/i.test(given) ? undefined : name;
 }
 

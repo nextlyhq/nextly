@@ -23,7 +23,10 @@ import {
   pluginRegistrationEdit,
 } from "../plugins-add/config-registration";
 import type { PluginFitCheck } from "../plugins-add/fit-check";
-import type { PackageManifest } from "../plugins-add/installed-package";
+import {
+  findInstalledPackage,
+  type PackageManifest,
+} from "../plugins-add/installed-package";
 import {
   lineDiff,
   type PluginAddPlan,
@@ -40,8 +43,8 @@ import {
 } from "../plugins-add/registration";
 import {
   newestInRange,
-  packageAskedFor,
   publisherOf,
+  sourceAsked,
   type PluginRegistry,
 } from "../plugins-add/registry-read";
 import {
@@ -55,35 +58,76 @@ import { configFileOf } from "./options";
 import type { ResolvedAddOptions } from "./options";
 import type { ReadPackage } from "./read-package";
 
+/** `value`'s entries whose value is text, or none where it holds no such map. */
+function textEntries(value: unknown): [string, string][] {
+  if (typeof value !== "object" || value === null) return [];
+  return Object.entries(value).filter(
+    (entry): entry is [string, string] => typeof entry[1] === "string"
+  );
+}
+
 /**
- * Refuses the plan where the install would bring a package from a registry
- * whose credentials can't be sent (`PluginRegistry.inTheClear`): a companion
- * the declaration names, or a dependency of the plugin's own, which may come
- * from another registry than the plugin does. The package manager reads the
- * same settings and would send them. A dependency that comes from no registry
- * (`packageAskedFor`) is not judged, and nothing is where nothing is installed
- * (`--skip-install`).
+ * The peers of the plugin the package manager installs of itself: those the
+ * plugin requires and the project has none of. Yarn installs none.
  */
-export function refuseInstallInTheClear(
+async function peersInstalled(
+  manifest: PackageManifest,
+  cwd: string
+): Promise<[string, string][]> {
+  if (detectPackageManager(cwd).manager === "yarn") return [];
+  const meta = (manifest.peerDependenciesMeta ?? {}) as Record<
+    string,
+    { optional?: unknown } | undefined
+  >;
+  const required = textEntries(manifest.peerDependencies).filter(
+    ([name]) => meta[name]?.optional !== true
+  );
+  const installed = await Promise.all(
+    required.map(([name]) => findInstalledPackage(cwd, name))
+  );
+  return required.filter((_, at) => installed[at] === undefined);
+}
+
+/** The plugin's own dependencies, but those its archive carries, which nothing is asked for. */
+function dependenciesFetched(manifest: PackageManifest): [string, string][] {
+  const carried = manifest.bundleDependencies ?? manifest.bundledDependencies;
+  if (carried === true) return [];
+  const names: readonly unknown[] = Array.isArray(carried) ? carried : [];
+  return [
+    ...textEntries(manifest.dependencies),
+    ...textEntries(manifest.optionalDependencies),
+  ].filter(([name]) => !names.includes(name));
+}
+
+/**
+ * Refuses the plan where the install would bring a package for which
+ * credentials would travel over plain http (`PluginRegistry.inTheClear`): a
+ * companion the declaration names, a dependency of the plugin's own, or a peer
+ * the package manager adds. Each may come from another registry than the
+ * plugin does, and the package manager reads the same settings and would send
+ * them. Each is judged by what is asked for it (`sourceAsked`), and nothing is
+ * where nothing is installed (`--skip-install`).
+ */
+export async function refuseInstallInTheClear(
   check: PluginFitCheck,
   read: ReadPackage,
+  cwd: string,
   registry: PluginRegistry
-): void {
+): Promise<void> {
   if (read.install === undefined) return;
-  const { dependencies, optionalDependencies } = read.manifest;
-  const companions =
-    check.reading.kind === "declared"
-      ? check.reading.declaration.companions
-      : undefined;
-  for (const packages of [companions, dependencies, optionalDependencies]) {
-    if (typeof packages !== "object" || packages === null) continue;
-    const refused = Object.entries(packages)
-      .map(([name, spec]) =>
-        typeof spec === "string" ? packageAskedFor(name, spec) : undefined
-      )
-      .find(name => name !== undefined && registry.inTheClear(name));
-    if (refused !== undefined) {
-      throw pluginRegistryNotHttps(refused, registry.addressOf(refused));
+  const brought = [
+    ...textEntries(
+      check.reading.kind === "declared"
+        ? check.reading.declaration.companions
+        : undefined
+    ),
+    ...dependenciesFetched(read.manifest),
+    ...(await peersInstalled(read.manifest, cwd)),
+  ];
+  for (const [name, spec] of brought) {
+    const source = sourceAsked(name, spec);
+    if (source !== undefined && registry.inTheClear(source)) {
+      throw pluginRegistryNotHttps(name, registry.addressOf(source));
     }
   }
 }
