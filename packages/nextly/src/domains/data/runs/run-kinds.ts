@@ -175,6 +175,12 @@ export interface RunStepOutcome<TPosition extends RunJson> {
  */
 export interface RunSteerer {
   id: string;
+  /**
+   * The API key they ask on, by its id: absent for somebody who asks
+   * themselves. A kind whose runs are started on a key can tell one of a
+   * person's keys from another, and from the person.
+   */
+  apiKeyId?: string;
   holds(permission: string): Promise<boolean>;
 }
 

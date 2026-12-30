@@ -51,6 +51,8 @@ export type RunCaller =
   | {
       readonly kind: "person";
       readonly person: RunPerson;
+      /** The API key the request came on, by its id; absent where none was used. */
+      readonly apiKeyId?: string;
       /** Whether they hold `permission`, spelled as stored (`read-posts`). */
       holds(permission: string): Promise<boolean>;
       /** Whether they hold the super-admin role. */

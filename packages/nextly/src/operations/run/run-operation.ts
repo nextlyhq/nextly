@@ -314,6 +314,7 @@ function runsContextOf(
       caller.kind === "person" &&
       record.mayRead(run, {
         id: caller.person.id,
+        ...(caller.apiKeyId === undefined ? {} : { apiKeyId: caller.apiKeyId }),
         holds: permission => caller.holds(permission),
       }),
     follows,
