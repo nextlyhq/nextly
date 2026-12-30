@@ -19,6 +19,7 @@ import { addressableFields } from "../../shared/addressable-fields";
 import { askKeptBack } from "../collections/services/kept-back";
 import { refuseSaveGoingLive } from "../versions/draft-hold";
 import { schemaDraftSplit } from "../versions/draft-split-eligibility";
+import { askSavedVersion } from "../versions/saved-version";
 
 import type {
   AIRunDocument,
@@ -103,13 +104,14 @@ async function saveDraft(
       logContext: { reason: "ai-draft-no-value", ...place },
     });
   }
-  // A context of this save's own, by which what it kept back is told.
+  // A context of this save's own, by which what it kept back and the version it recorded are told.
   const context: Record<string, unknown> = {};
   const keptBack = askKeptBack(context, {
     field,
     shown: save.entry,
     required: save.required,
   });
+  const versionNo = askSavedVersion(context);
   const result = await asCaller(caller, resolved =>
     getService("collectionsHandler").updateEntry(
       {
@@ -127,7 +129,10 @@ async function saveDraft(
     )
   );
   if (!result.success) throw createErrorFromResult(result);
-  return Object.freeze({ keptBack: Object.freeze([...keptBack()]) });
+  return Object.freeze({
+    keptBack: Object.freeze([...keptBack()]),
+    versionNo: versionNo(),
+  });
 }
 
 /**

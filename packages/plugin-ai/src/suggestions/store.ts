@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 
 import type { PluginContext, PluginTransaction } from "@nextlyhq/plugin-sdk";
-import { asc, desc, eq, inArray, lt } from "@nextlyhq/plugin-sdk/db";
+import { asc, desc, eq, inArray, lt, or } from "@nextlyhq/plugin-sdk/db";
 import {
   isUniqueViolation,
   type InferRow,
@@ -11,7 +11,10 @@ import {
 import { updateRunResult } from "../ledger/record";
 import { newRunId } from "../ledger/run-id";
 import { allOf } from "../ledger/totals";
+import type { KeptResult } from "../pipeline/types";
 import { suggestions } from "../schema/tables";
+import { attributionIn } from "../versions/attribution";
+import { recordOrigin, runIsRecorded } from "../versions/record";
 
 type Db = PluginContext["db"];
 
@@ -24,9 +27,8 @@ export type NewSuggestion = Omit<
   "id" | "state" | "openKey" | "createdAt" | "updatedAt"
 >;
 
-/** The state of a suggestion nobody has decided on, and of one a person has put in its field. */
-const WAITING = "waiting";
-const ACCEPTED = "accepted";
+/** The state of every suggestion kept: a decision takes its row away. */
+export const WAITING = "waiting";
 
 /** Tries made to replace a suggestion others keep replacing at the same moment. */
 const KEEP_TRIES = 3;
@@ -83,6 +85,15 @@ export async function keepSuggestion(
   }
 }
 
+/** Takes a suggestion away while it still waits; answers false for one decided meanwhile. */
+async function take(tx: PluginTransaction, id: string): Promise<boolean> {
+  const table = tx.table(suggestions);
+  const removed = await tx
+    .delete(suggestions)
+    .where(allOf(eq(table.id, id), eq(table.state, WAITING)));
+  return removed > 0;
+}
+
 /**
  * Takes a suggestion away while it still waits, and marks its run discarded;
  * one decided meanwhile is left as it is. Answers whether it was taken away.
@@ -91,11 +102,7 @@ async function discard(
   tx: PluginTransaction,
   row: Pick<SuggestionRow, "id" | "runId">
 ): Promise<boolean> {
-  const table = tx.table(suggestions);
-  const removed = await tx
-    .delete(suggestions)
-    .where(allOf(eq(table.id, row.id), eq(table.state, WAITING)));
-  if (removed === 0) return false;
+  if (!(await take(tx, row.id))) return false;
   if (row.runId !== null) await updateRunResult(tx, row.runId, "discarded");
   return true;
 }
@@ -109,32 +116,32 @@ export function dismiss(
 }
 
 /**
- * Marks a waiting suggestion accepted by `reviewerId` and its run's answer
- * kept, and makes the person's save, all in one transaction: a save refused
- * leaves the suggestion waiting, and of two accepts at once the second finds
- * nothing waiting. Answers what the save answered, or null for that second.
+ * Accepts a waiting suggestion as `acceptedBy`: the person's save, the record
+ * of what made the version it recorded, and the run's answer marked kept, in
+ * place of the suggestion and all in one transaction. A save refused leaves
+ * the suggestion waiting, and of two accepts at once the second finds none.
+ * Answers what the save answered, or null for that second.
  */
-export function accept<T>(
+export function accept<T extends { readonly versionNo: number | null }>(
   db: Db,
-  row: Pick<SuggestionRow, "id" | "runId">,
-  reviewerId: string,
+  row: SuggestionRow,
+  acceptedBy: string,
   save: () => Promise<T>
 ): Promise<T | null> {
   return db.transaction(async tx => {
-    const table = tx.table(suggestions);
-    const now = new Date();
-    // First, so a second accept waits here rather than saving too.
-    const marked = await tx
-      .update(suggestions, {
-        state: ACCEPTED,
-        reviewerId,
-        reviewedAt: now,
-        updatedAt: now,
-        openKey: null,
-      })
-      .where(allOf(eq(table.id, row.id), eq(table.state, WAITING)));
-    if (marked === 0) return null;
+    // Taken first, so a second accept waits here rather than saving too.
+    if (!(await take(tx, row.id))) return null;
     const saved = await save();
+    await recordOrigin(tx, {
+      ...attributionIn(row),
+      collection: row.collection,
+      entryId: row.entryId,
+      field: row.field,
+      versionNo: saved.versionNo,
+      via: "accepted",
+      acceptedBy,
+      suggestionId: row.id,
+    });
     if (row.runId !== null) await updateRunResult(tx, row.runId, "kept");
     return saved;
   });
@@ -192,36 +199,49 @@ export async function discardOlder(
   return old.length;
 }
 
-/** Takes away up to `batch` suggestions accepted before `before`. Answers how many. */
-export async function forgetAccepted(
-  db: Db,
-  before: Date,
-  batch: number
-): Promise<number> {
-  const table = db.table(suggestions);
-  const old = await db
-    .select(suggestions)
-    .where(allOf(eq(table.state, ACCEPTED), lt(table.reviewedAt, before)))
-    .limit(batch)
-    .all();
-  if (old.length === 0) return 0;
-  return db.delete(suggestions).where(
-    inArray(
-      table.id,
-      old.map(row => row.id)
-    )
-  );
-}
-
 /**
- * Marks a run discarded whose suggestion was taken away before the run's
- * ledger row was written, and so had no row to mark.
+ * Settles a run whose suggestion was decided on before the run's ledger row
+ * was written, and so had no row to mark: kept where a person accepted it,
+ * discarded otherwise. A draft's run waits for nobody.
  */
 export async function settleRun(
   db: Db,
-  suggestion: { readonly id: string; readonly runId: string }
+  { runId, suggestionId }: KeptResult
 ): Promise<void> {
-  if ((await findSuggestion(db, suggestion.id)) === null) {
-    await updateRunResult(db, suggestion.runId, "discarded");
-  }
+  if (suggestionId === null) return;
+  if ((await findSuggestion(db, suggestionId)) !== null) return;
+  const accepted = await runIsRecorded(db, runId);
+  await updateRunResult(db, runId, accepted ? "kept" : "discarded");
+}
+
+/**
+ * Puts suggestions of a backup back, each in place of the one held here under
+ * its id or waiting for its field, whose run is discarded: all in one
+ * transaction, so none is taken away without the one that replaces it.
+ */
+export async function restoreWaiting(
+  db: Db,
+  rows: readonly Omit<PluginInsert<typeof suggestions>, "openKey">[]
+): Promise<void> {
+  if (rows.length === 0) return;
+  const restored = rows.map(row => ({ ...row, openKey: openKeyOf(row) }));
+  const runs = new Set(restored.map(row => row.runId ?? null));
+  await db.transaction(async tx => {
+    const table = tx.table(suggestions);
+    const ids = restored.flatMap(({ id }) => (id === undefined ? [] : [id]));
+    const byKey = inArray(
+      table.openKey,
+      restored.map(row => row.openKey)
+    );
+    const held = await tx
+      .select(suggestions)
+      .where(or(inArray(table.id, ids), byKey) ?? byKey)
+      .all();
+    for (const row of held) {
+      // The run of a suggestion put back goes on waiting with it.
+      if (runs.has(row.runId)) await take(tx, row.id);
+      else await discard(tx, row);
+    }
+    await tx.insert(suggestions, restored);
+  });
 }

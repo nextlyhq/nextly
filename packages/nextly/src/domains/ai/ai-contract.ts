@@ -414,6 +414,8 @@ export interface AIRunDraftSaved {
    * (`items.price`), or by the name of what holds it where they aren't shown it. Never a value.
    */
   readonly keptBack: readonly string[];
+  /** The version of the entry the save recorded; null where it recorded none. */
+  readonly versionNo: number | null;
 }
 
 /**

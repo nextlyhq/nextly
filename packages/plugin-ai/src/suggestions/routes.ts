@@ -54,7 +54,7 @@ async function shownById(
   const id = ctx.params["id"] ?? "";
   const row =
     id === "" || id.length > 36 ? null : await findSuggestion(ctx.db, id);
-  if (row === null || row.state !== "waiting") throw notThere();
+  if (row === null) throw notThere();
   const [shown] = await shownSuggestions(ctx, row, [row]);
   if (shown === undefined) throw notThere();
   return shown;

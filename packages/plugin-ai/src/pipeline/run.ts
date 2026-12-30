@@ -9,7 +9,7 @@ import {
 import { endRunSpan, startRunSpan } from "./spans";
 import { forgetCachedAnswer } from "./steps/cache";
 import type {
-  KeptSuggestion,
+  KeptResult,
   ModelAnswer,
   PipelineRun,
   PipelineSteps,
@@ -135,7 +135,7 @@ export async function runPipeline(
   let leftOutFields = 0;
   let admitted = false;
   let recorded = false;
-  let suggestion: KeptSuggestion | undefined;
+  let kept: KeptResult | undefined;
 
   // A record that can't be written never fails the run: a run that failed
   // has its own failure for its caller to see, and one that succeeded has
@@ -164,12 +164,12 @@ export async function runPipeline(
       leftOutFields,
       personId: run.request.personId,
       agentId: run.request.agent?.id ?? null,
-      ...(suggestion === undefined ? {} : { suggestion }),
+      ...(kept === undefined ? {} : { kept }),
     };
     try {
-      const kept = await steps.usage(ended);
-      usage = { ...usage, estimatedCostMicroUsd: kept.estimatedCostMicroUsd };
-      if (kept.runId !== null) span.setAttribute(RUN_ID, kept.runId);
+      const row = await steps.usage(ended);
+      usage = { ...usage, estimatedCostMicroUsd: row.estimatedCostMicroUsd };
+      if (row.runId !== null) span.setAttribute(RUN_ID, row.runId);
     } catch {
       span.addEvent("nextly.ai.record_failed");
       span.setAttribute(RECORD_FAILED, true);
@@ -224,7 +224,7 @@ export async function runPipeline(
     if (fresh !== undefined) {
       await steps.cacheKeep(run, prepared, handed, fresh);
     }
-    suggestion = await steps.result(run, handed, raw, {
+    kept = await steps.result(run, handed, raw, {
       provider,
       model: usage.model ?? run.role.model,
     });
@@ -235,10 +235,11 @@ export async function runPipeline(
     // be checked again against the shape, and one that is no longer an
     // object (an answer made into a number) can't be told apart from a new
     // answer.
+    const suggestionId = kept?.suggestionId ?? null;
     return {
       output: raw,
       usage: withLeftOut(usage, leftOutFields),
-      ...(suggestion === undefined ? {} : { suggestionId: suggestion.id }),
+      ...(suggestionId === null ? {} : { suggestionId }),
     };
   } catch (error) {
     if (!recorded) {

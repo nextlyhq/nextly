@@ -1,11 +1,12 @@
 /**
  * The pipeline's part of a result kept as a draft: refused before anything is sent where it can't be
  * kept, told of the entry the draft is saved over, saved once from the answer core checked, and
- * followed by one activity line.
+ * followed by one activity line; with it, the record of what made the version it recorded.
  */
 import type { AIRunDraft } from "nextly/ai-contract";
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 
+import { startSuggestions } from "../../suggestions/started";
 import { gatherData } from "../data";
 import { checkResultTarget, handResult } from "../steps/result";
 import type { PipelineRun, PipelineTask } from "../types";
@@ -20,9 +21,30 @@ import {
 
 const runtime = runtimeOver(() => Promise.reject(new Error("nothing is sent")));
 
+/** What was recorded by the transactions that stood, each made as a database makes one. */
+const recorded: unknown[] = [];
+startSuggestions(runtime, {
+  db: {
+    transaction: async (work: (tx: unknown) => Promise<unknown>) => {
+      const rows: unknown[] = [];
+      const answer = await work({
+        insert: (_table: unknown, row: unknown) => {
+          rows.push(row);
+          return Promise.resolve();
+        },
+      });
+      recorded.push(...rows);
+      return answer;
+    },
+  },
+} as never);
+beforeEach(() => {
+  recorded.length = 0;
+});
+
 function draftOn(entry: Record<string, unknown>) {
   const save = vi.fn<AIRunDraft["save"]>(() =>
-    Promise.resolve({ keptBack: [] })
+    Promise.resolve({ keptBack: [], versionNo: 7 })
   );
   return { entry: { id: "p1", ...entry }, save };
 }
@@ -108,8 +130,21 @@ describe("a result kept as a draft", () => {
     const run = await runOf(drafting, draft);
     const checked = { alt: "A red bicycle." };
     const deps = { runtime, site };
-    await handResult(run, checked, ANSWERED_BY, deps);
+    const kept = await handResult(run, checked, ANSWERED_BY, deps);
+    expect(kept).toMatchObject({ suggestionId: null });
     expect(draft.save).toHaveBeenCalledExactlyOnceWith(checked);
+    expect(recorded).toEqual([
+      expect.objectContaining({
+        collection: "posts",
+        entryId: "p1",
+        field: "title",
+        versionNo: 7,
+        via: "draft",
+        provider: "stub",
+        model: "small",
+        runId: kept?.runId,
+      }),
+    ]);
     expect(site.drafted).toEqual(["@test/media/alt-text"]);
 
     const silent = {
@@ -118,10 +153,10 @@ describe("a result kept as a draft", () => {
     };
     await expect(
       handResult(run, checked, ANSWERED_BY, { runtime, site: silent })
-    ).resolves.toBeUndefined();
+    ).resolves.toBeDefined();
   });
 
-  it("writes no line where the draft is refused", async () => {
+  it("writes no line and no record where the draft is refused", async () => {
     const site = siteWith({});
     const draft = draftOn(POST);
     const refusal = new Error("refused");
@@ -133,5 +168,6 @@ describe("a result kept as a draft", () => {
       })
     ).rejects.toBe(refusal);
     expect(site.drafted).toEqual([]);
+    expect(recorded).toEqual([]);
   });
 });

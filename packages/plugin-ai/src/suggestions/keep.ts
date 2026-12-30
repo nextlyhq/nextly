@@ -1,20 +1,15 @@
 import { NextlyError } from "@nextlyhq/plugin-sdk";
 
 import { newRunId } from "../ledger/run-id";
-import type {
-  AnsweredBy,
-  KeptSuggestion,
-  PipelineRun,
-} from "../pipeline/types";
+import type { AnsweredBy, KeptResult, PipelineRun } from "../pipeline/types";
 import type { AIRuntime } from "../runtime";
+import { attributionOf } from "../versions/attribution";
+import { recordOrigin } from "../versions/record";
 
 import { SUGGESTION_KINDS, writeSuggestionLine } from "./activity";
 import { contentHashOf } from "./hash";
 import { suggestionsOf, type SuggestionSite } from "./started";
 import { keepSuggestion } from "./store";
-
-/** The longest agent name kept, as the table holds it. */
-const AGENT_NAME_MAX = 191;
 
 /** The started site suggestions are kept in, or the refusal of a run asked before it. */
 export function suggestionSiteOf(runtime: AIRuntime): SuggestionSite {
@@ -40,8 +35,8 @@ export async function keepRunSuggestion(
   checked: unknown,
   answeredBy: AnsweredBy,
   runtime: AIRuntime
-): Promise<KeptSuggestion> {
-  const { request, task } = run;
+): Promise<KeptResult> {
+  const { request } = run;
   const place = request.suggestion;
   if (place === undefined) {
     throw NextlyError.internal({
@@ -59,15 +54,7 @@ export async function keepRunSuggestion(
     proposedValue: { value: await place.propose(checked) },
     contentHash: contentHashOf(place.entry[field]),
     readFields: [...place.reads],
-    taskOwner: task.owner,
-    taskName: task.name,
-    taskVersion: task.version,
-    provider: answeredBy.provider,
-    model: answeredBy.model,
-    personId: request.personId,
-    agentId: request.agent?.id ?? null,
-    agentName: request.agent?.name?.slice(0, AGENT_NAME_MAX) ?? null,
-    runId,
+    ...attributionOf(run, answeredBy, runId),
   };
   const id = await keepSuggestion(site.db, site.dialect, suggestion);
   await writeSuggestionLine(
@@ -79,5 +66,39 @@ export async function keepRunSuggestion(
       id,
     }
   ).catch(() => undefined);
-  return { id, runId };
+  return { runId, suggestionId: id };
+}
+
+/**
+ * Saves a run's result as its person's draft, from `checked`, and records what
+ * made the version that save recorded, both in one transaction: no draft of a
+ * run's stands without the record, and a refused one leaves none.
+ */
+export async function keepRunDraft(
+  run: PipelineRun,
+  checked: unknown,
+  answeredBy: AnsweredBy,
+  runtime: AIRuntime
+): Promise<KeptResult> {
+  const { draft, target } = run.request;
+  if (draft === undefined) {
+    throw NextlyError.internal({
+      logContext: { reason: "ai-draft-without-place" },
+    });
+  }
+  const runId = newRunId();
+  await suggestionSiteOf(runtime).db.transaction(async tx => {
+    const { versionNo } = await draft.save(checked);
+    await recordOrigin(tx, {
+      ...attributionOf(run, answeredBy, runId),
+      collection: target?.collection ?? "",
+      entryId: draft.entry.id,
+      field: target?.field ?? "",
+      versionNo,
+      via: "draft",
+      acceptedBy: null,
+      suggestionId: null,
+    });
+  });
+  return { runId, suggestionId: null };
 }

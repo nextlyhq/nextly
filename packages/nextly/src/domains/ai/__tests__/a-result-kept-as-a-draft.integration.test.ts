@@ -55,6 +55,8 @@ let asked: AIProviderRunRequest | undefined;
 let meanwhile: (() => Promise<unknown>) | undefined;
 let saves = true;
 let hookPublishes = false;
+/** What a save of an entry is followed by, once. */
+let savedAfter: ((id: string) => Promise<void>) | undefined;
 
 const usage = {
   model: "stub",
@@ -169,6 +171,13 @@ describeEachDialect("an AI result kept as a draft", dialect => {
               ({ data }: { data?: Doc }) =>
                 hookPublishes ? { ...data, status: "published" } : data,
             ],
+            afterChange: [
+              async ({ data }: { data?: Doc }) => {
+                const next = savedAfter;
+                savedAfter = undefined;
+                await next?.(String(data?.id));
+              },
+            ],
           },
           fields: fields(),
         }),
@@ -196,6 +205,7 @@ describeEachDialect("an AI result kept as a draft", dialect => {
     meanwhile = undefined;
     saves = true;
     hookPublishes = false;
+    savedAfter = undefined;
   });
   afterAll(async () => {
     await t?.destroy();
@@ -276,7 +286,7 @@ describeEachDialect("an AI result kept as a draft", dialect => {
         id,
         field: "title",
       });
-      expect(kept).toEqual({ keptBack: [] });
+      expect(kept).toMatchObject({ keptBack: [] });
       expect(asked?.draft?.entry).toMatchObject({
         id,
         title: "Live",
@@ -298,6 +308,58 @@ describeEachDialect("an AI result kept as a draft", dialect => {
         title: "From AI",
         status: "draft",
       });
+    });
+  });
+
+  describe("names the version its save recorded", () => {
+    /** The entry's versions by number, each with the title it holds. */
+    const titles = async (id: string) =>
+      Object.fromEntries(
+        (await t.adapter.select<Doc>("nextly_versions", {}))
+          .filter(row => row.entryId === id && row.versionNo !== null)
+          .map(row => [
+            String(row.versionNo),
+            (row.snapshot as Doc | null)?.title,
+          ])
+      );
+
+    it.each([
+      ["held beside a live entry", "published"],
+      ["on an entry nobody sees yet", "draft"],
+    ])("%s, and not a later one", async (_place, status) => {
+      const id = await make(POSTS, { title: "Old", status });
+      answer = "From AI";
+      savedAfter = async saved => {
+        await t.nextly.update({
+          collection: POSTS,
+          id: saved,
+          data: { title: "By a hook", _overwrite: true },
+          ...trusted,
+        } as never);
+      };
+      const { draft: kept } = await run({
+        collection: POSTS,
+        id,
+        field: "title",
+      });
+      expect(await titles(id)).toEqual({
+        "1": "Old",
+        "2": "From AI",
+        "3": "By a hook",
+      });
+      expect(kept?.versionNo).toBe(2);
+    });
+
+    it("and none where it changed nothing", async () => {
+      const id = await make(POSTS, { title: "Same", status: "published" });
+      answer = "Same";
+      const { draft: kept } = await run({
+        collection: POSTS,
+        id,
+        field: "title",
+      });
+      expect(Object.keys(await titles(id))).toEqual(["1"]);
+      expect(kept?.versionNo).toBeNull();
     });
   });
 
@@ -326,7 +388,7 @@ describeEachDialect("an AI result kept as a draft", dialect => {
         id,
         field: "seo",
       });
-      expect(kept).toEqual({ keptBack: [] });
+      expect(kept).toMatchObject({ keptBack: [] });
     });
 
     it("a value in a row that is there, saving the rest of the row", async () => {
@@ -338,7 +400,7 @@ describeEachDialect("an AI result kept as a draft", dialect => {
         id,
         field: "items",
       });
-      expect(kept).toEqual({ keptBack: ["items.price"] });
+      expect(kept).toMatchObject({ keptBack: ["items.price"] });
       expect(await draft(POSTS, id)).toMatchObject({
         items: [{ label: "B", price: "1" }],
       });
@@ -359,7 +421,7 @@ describeEachDialect("an AI result kept as a draft", dialect => {
       id,
       field: "items",
     });
-    expect(kept).toEqual({ keptBack: ["items.price"] });
+    expect(kept).toMatchObject({ keptBack: ["items.price"] });
     expect(await draft(POSTS, id)).toMatchObject({
       items: [{ label: "Changed" }, { label: "B", price: "1" }],
     });
@@ -380,7 +442,7 @@ describeEachDialect("an AI result kept as a draft", dialect => {
         id,
         field: "steps",
       });
-      expect(kept).toEqual({ keptBack: ["steps"] });
+      expect(kept).toMatchObject({ keptBack: ["steps"] });
       const after = (await draft(POSTS, id)).steps as Doc[];
       expect(after.map(row => row.label).sort()).toEqual(["Changed", "One"]);
     });
@@ -393,7 +455,7 @@ describeEachDialect("an AI result kept as a draft", dialect => {
         id,
         field: "seo",
       });
-      expect(kept).toEqual({ keptBack: ["seo.locked"] });
+      expect(kept).toMatchObject({ keptBack: ["seo.locked"] });
       expect(await draft(POSTS, id)).toMatchObject({
         seo: { words: "new", locked: "mine" },
       });
@@ -409,7 +471,7 @@ describeEachDialect("an AI result kept as a draft", dialect => {
         id,
         field: "seo",
       });
-      expect(kept).toEqual({ keptBack: [] });
+      expect(kept).toMatchObject({ keptBack: [] });
       const { nested } = (await draft(POSTS, id)).seo as Doc;
       expect(nested).toMatchObject({ veiled: "secret" });
       expect((nested as Doc).open ?? null).toBeNull();

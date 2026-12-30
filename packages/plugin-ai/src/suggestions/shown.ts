@@ -3,24 +3,10 @@ import {
   type PluginRouteContext,
 } from "@nextlyhq/plugin-sdk";
 
+import { madeByOf, type AIMadeBy } from "../versions/attribution";
+
 import { contentHashOf } from "./hash";
 import type { SuggestionRow } from "./store";
-
-/** @experimental What made a suggestion: the task, the model that answered, and who it was made for. */
-export interface AISuggestionMadeBy {
-  readonly task: {
-    readonly owner: string;
-    readonly name: string;
-    readonly version: number | null;
-  };
-  readonly provider: string | null;
-  readonly model: string | null;
-  /** The person the run acted for, by id. */
-  readonly personId: string | null;
-  /** The agent acting for them, where one did. */
-  readonly agent: { readonly id: string; readonly name: string | null } | null;
-  readonly runId: string | null;
-}
 
 /** @experimental A suggestion as a route answers it, beside its field's value now. */
 export interface AISuggestionView {
@@ -34,7 +20,7 @@ export interface AISuggestionView {
   readonly currentHash: string;
   /** `outdated` once the field isn't what it was when the suggestion was made. */
   readonly state: "waiting" | "outdated";
-  readonly madeBy: AISuggestionMadeBy;
+  readonly madeBy: AIMadeBy;
   readonly createdAt: string;
 }
 
@@ -95,19 +81,7 @@ function viewOf(row: SuggestionRow, current: unknown): AISuggestionView {
     current,
     currentHash,
     state: currentHash === row.contentHash ? "waiting" : "outdated",
-    madeBy: {
-      task: {
-        owner: row.taskOwner,
-        name: row.taskName,
-        version: row.taskVersion,
-      },
-      provider: row.provider,
-      model: row.model,
-      personId: row.personId,
-      agent:
-        row.agentId === null ? null : { id: row.agentId, name: row.agentName },
-      runId: row.runId,
-    },
+    madeBy: madeByOf(row),
     createdAt: row.createdAt.toISOString(),
   };
 }
