@@ -673,25 +673,25 @@ describe("checkMove", () => {
   describe("in an entity kept per language", () => {
     const translated = { localized: true };
 
-    // A group holding text keeps one structure in every language and each language's text beside
-    // it, which the move's statements do not carry: moving a text kept for each language into or
-    // out of it is refused, naming the field. Broken, the move carries the structure's values and
-    // leaves every language's text behind.
-    it("refuses a translated field into a group that keeps text inside, naming the field", () => {
-      const checked = checkMove(
-        before,
-        after,
-        { from: ["title"], to: ["meta", "title"] },
-        translated
-      );
-      expect(checked).toMatchObject({
-        ok: false,
-        reason: "translated-container",
+    // A group holding text keeps one structure on the row and each language's text beside it, in
+    // its column in the translations table: a text kept for each language is planned into or out
+    // of it as kept per language, each row's own. Broken, the outermost group decides, and a text
+    // inside it reads as kept once for every language.
+    it("plans a translated field into a group that keeps text inside, kept per language", () => {
+      expect(
+        checkMove(
+          before,
+          after,
+          { from: ["title"], to: ["meta", "title"] },
+          translated
+        )
+      ).toMatchObject({
+        ok: true,
+        move: { languages: "per-language", perLanguage: true },
       });
-      expect(!checked.ok && checked.message).toMatch(/^title cannot be moved/);
     });
 
-    it("refuses a field out of a group that keeps text inside, naming the field", () => {
+    it("plans a translated field out of a group that keeps text inside, kept per language", () => {
       const inside = [
         text("title"),
         group("box", [text("label"), text("note")]),
@@ -701,10 +701,26 @@ describe("checkMove", () => {
         text("label"),
         group("box", [text("note")]),
       ];
+      expect(
+        checkMove(
+          inside,
+          outside,
+          { from: ["box", "label"], to: ["label"] },
+          translated
+        )
+      ).toMatchObject({
+        ok: true,
+        move: { languages: "per-language", perLanguage: true },
+      });
+    });
+
+    // A container keeping such text inside it would move its structure and its text two ways at
+    // once: refused, naming the container on the path that keeps the text.
+    it("refuses a group that keeps text of its own into a group that keeps text inside", () => {
       const checked = checkMove(
-        inside,
-        outside,
-        { from: ["box", "label"], to: ["label"] },
+        [group("inner", [text("label")]), group("box", [text("note")])],
+        [group("box", [text("note"), group("inner", [text("label")])])],
+        { from: ["inner"], to: ["box", "inner"] },
         translated
       );
       expect(checked).toMatchObject({
@@ -712,7 +728,7 @@ describe("checkMove", () => {
         reason: "translated-container",
       });
       expect(!checked.ok && checked.message).toMatch(
-        /^label cannot be moved into or out of box/
+        /^inner cannot be moved into or out of box: box keeps the text inside it for each language/
       );
     });
 
@@ -748,18 +764,27 @@ describe("checkMove", () => {
       expect(checked).toMatchObject({ ok: true });
     });
 
-    it("plans a translated field into a translated group, each language's value moving with it", () => {
-      const translatedAfter = [
+    // A group carrying its own flag keeps its whole value for each language, the earlier storage:
+    // the field inside it is told apart from one whose text the group keeps beside its structure.
+    it("plans a field inside a group carrying its own flag as kept whole by that group", () => {
+      const flaggedBefore = [
         group("meta", [text("summary"), text("title")], { localized: true }),
+      ];
+      const flaggedAfter = [
+        text("title"),
+        group("meta", [text("summary")], { localized: true }),
       ];
       expect(
         checkMove(
-          before,
-          translatedAfter,
-          { from: ["title"], to: ["meta", "title"] },
+          flaggedBefore,
+          flaggedAfter,
+          { from: ["meta", "title"], to: ["title"] },
           translated
         )
-      ).toMatchObject({ ok: true, move: { perLanguage: true } });
+      ).toMatchObject({
+        ok: true,
+        move: { languages: "whole-group", perLanguage: true },
+      });
     });
 
     it("plans a field kept once for every language into a group kept the same way", () => {

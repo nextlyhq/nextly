@@ -61,12 +61,28 @@ export interface FieldMoveRequest {
   to: readonly string[];
 }
 
+/**
+ * How a moved field keeps its values across languages, where it stands:
+ * - `shared`: once for every language, on the entity's own row (or in the structure there);
+ * - `per-language`: each language's own, in the entity's translations table, a field inside a
+ *   group in that group's column there beside the structure on the row;
+ * - `whole-group`: inside a container carrying its own `localized` flag, which keeps its whole
+ *   value for each language, the storage translated groups had before each field's text was split
+ *   out of the structure.
+ */
+export type MoveLanguages = "shared" | "per-language" | "whole-group";
+
 /** A move that keeps every value: the field as it is after, and the two places. */
 export interface PlannedMove {
   field: FieldDefinition;
   from: StoragePlace;
   to: StoragePlace;
-  /** The values are kept for each language, so they move in the language table, each row's own. */
+  /** How the values are kept across languages, where the field stands before the move. */
+  languages: MoveLanguages;
+  /**
+   * The values are kept for each language, so they move in the language table, each row's own:
+   * `languages` other than `shared`, the one answer it is derived from.
+   */
   perLanguage: boolean;
 }
 
@@ -164,13 +180,31 @@ function holderOnPath(
   return undefined;
 }
 
-/** Whether a field's values are kept for each language where it stands. */
-function keptPerLanguage(placed: PlacedField, entity: MoveEntity): boolean {
+/**
+ * How a field keeps its values across languages where it stands, decided from its whole path. A
+ * container on the path carrying its own `localized` flag keeps its whole value one way, the
+ * outermost such one deciding for everything inside it: for each language (`whole-group`), or
+ * once for every language. Otherwise a group keeps one structure on the row and each language's
+ * text beside it (`keepsTranslationsInside`), so the field's own translation decides, as it does
+ * for a field on the row.
+ */
+export function languagesOf(
+  placed: PlacedField,
+  entity: MoveEntity
+): MoveLanguages {
   const localized = entity.localized === true;
-  // Inside a container, the outermost one's storage decides: its whole JSON is kept for each
-  // language, or once for every language; a field inside it has no storage of its own.
-  const holder = placed.containers[0] ?? placed.field;
-  return isFieldLocalized(holder, localized);
+  const flagged = placed.containers.find(
+    container => (container as { localized?: unknown }).localized !== undefined
+  );
+  if (flagged !== undefined) {
+    return isFieldLocalized(flagged, localized) ? "whole-group" : "shared";
+  }
+  return isFieldLocalized(placed.field, localized) ? "per-language" : "shared";
+}
+
+/** Whether a field's values are kept for each language where it stands (`languagesOf`). */
+function keptPerLanguage(placed: PlacedField, entity: MoveEntity): boolean {
+  return languagesOf(placed, entity) !== "shared";
 }
 
 /** What a message calls a field: its label, or its name where it has none. */
@@ -293,13 +327,15 @@ export function checkMove(
     translatedContainerRefusal(from, to, entity) ??
     valuesRefusal(from, to, entity);
   if (refusal) return refusal;
+  const languages = languagesOf(from, entity);
   return {
     ok: true,
     move: {
       field: to.field,
       from: from.place,
       to: to.place,
-      perLanguage: keptPerLanguage(from, entity),
+      languages,
+      perLanguage: languages !== "shared",
     },
   };
 }
@@ -340,21 +376,22 @@ export function definitionRefusal(
 
 /**
  * The refusal of a move into or out of a repeater or group that keeps one structure in every
- * language with each language's text beside it (`keepsTranslationsInside`), of a field whose text
- * is kept there for each language: the move's statements carry the structure's values, so the text
- * each language keeps for the field would be left behind. Asked of the outermost container on
- * either side, which holds the translations. A field kept once for every language (a number, a
- * shared text) is held in the structure itself, so the move carries it, and it goes ahead.
+ * language with each language's text beside it (`keepsTranslationsInside`), of a container that
+ * keeps such text inside it too: moving it would carry its structure's values and its text in two
+ * different ways at once, which a move does not do yet. Asked of the outermost container on either
+ * side, which holds the translations. A field of its own is planned by how it keeps its values
+ * (`languagesOf`): once for every language in the structure, or each language's in the group's
+ * column in the translations table, which the move carries row by row.
  */
 function translatedContainerRefusal(
   from: PlacedField,
   to: PlacedField,
   entity: MoveEntity
 ): MoveCheck | null {
-  // The text the field keeps for each language inside a container, a container's own text inside
-  // it among it: translated text, or a container keeping its text apart.
+  // A container keeping text of its own apart from its structure: a group or repeater holding
+  // translated text, which is moved whole.
   const keepsText = (field: FieldDefinition) =>
-    isFieldLocalized(field, true) || keepsTranslationsInside(field, true);
+    keepsTranslationsInside(field, true);
   if (!keepsText(from.field) && !keepsText(to.field)) return null;
   const localized = entity.localized === true;
   const holder = [from.containers[0], to.containers[0]].find(
