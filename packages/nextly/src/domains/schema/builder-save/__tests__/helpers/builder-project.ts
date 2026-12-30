@@ -7,10 +7,11 @@
  * The test file stands in for the config loader (a `vi.mock`, which only the file itself can
  * hoist), handing the commands `builderProjectConfig()`.
  */
-import { readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { cpSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 
 import { vi } from "vitest";
 
@@ -34,6 +35,7 @@ import type { ServiceContainer } from "../../../../../services";
 import { _resetBootMigrationsGateForTest } from "../../../../../init/boot-migrations-gate";
 import { _resetEnvCache } from "../../../../../shared/lib/env";
 import { setNonInteractive } from "../../../migrate/can-prompt";
+import { parseSqlSections } from "../../../migrate/sql-sections";
 
 /** The three kinds the Schema Builder saves, as the definition file and the registries hold each. */
 export const KINDS = {
@@ -104,6 +106,44 @@ export class BuilderProject {
     vi.stubEnv("NODE_ENV", "development");
     vi.stubEnv("DB_DIALECT", dialect);
     await project.develop(await project.database());
+    return project;
+  }
+
+  /**
+   * A project made from the repository's `template` as a visual project is: the template's
+   * migrations folder copied in as the scaffold copies it, with its older-format snapshot, and
+   * nothing declared in the configuration. `nextly migrate` deploys that folder onto a database
+   * that holds nothing, and the development instance then runs over that database, so the Schema
+   * Builder starts from the template's entities as a fresh site's does.
+   */
+  static async fromTemplate(
+    dialect: TestDialect,
+    template: string
+  ): Promise<BuilderProject> {
+    const project = new BuilderProject(
+      await mkdtemp(join(tmpdir(), "nextly-builder-project-")),
+      dialect,
+      // The layout the template's migration makes its tables in: translatable values per language.
+      true
+    );
+    cpSync(
+      fileURLToPath(
+        new URL(
+          `../../../../../../../../templates/${template}/migrations`,
+          import.meta.url
+        )
+      ),
+      project.migrations(),
+      { recursive: true }
+    );
+    vi.stubEnv("NODE_ENV", "development");
+    vi.stubEnv("DB_DIALECT", dialect);
+    const url = await project.database();
+    const deployed = await project.migrate(url);
+    if (deployed.code !== 0) {
+      throw new Error(`nextly migrate refused the template: ${deployed.said}`);
+    }
+    await project.develop(url);
     return project;
   }
 
@@ -241,26 +281,36 @@ export class BuilderProject {
     fields: readonly Json[],
     answers: Json = {}
   ): Promise<void> {
+    await this.saveFieldsAt(kind, SLUG, fields, answers);
+  }
+
+  /** {@link saveFields} of the entity at `slug`: one the test did not create, a template's say. */
+  async saveFieldsAt(
+    kind: Kind,
+    slug: string,
+    fields: readonly Json[],
+    answers: Json = {}
+  ): Promise<void> {
     const send = (preview: boolean, body: Json): Promise<unknown> => {
       if (kind === "collection") {
         return dispatchCollections(
           {} as ServiceContainer,
           preview ? "previewSchemaChanges" : "applySchemaChanges",
-          { collectionName: SLUG },
+          { collectionName: slug },
           body
         );
       }
       return kind === "single"
         ? dispatchSingles(
             preview ? "previewSingleSchemaChanges" : "applySingleSchemaChanges",
-            { slug: SLUG },
+            { slug },
             body
           )
         : dispatchComponents(
             preview
               ? "previewComponentSchemaChanges"
               : "applyComponentSchemaChanges",
-            { slug: SLUG },
+            { slug },
             body
           );
     };
@@ -317,6 +367,13 @@ export class BuilderProject {
     return readdirSync(this.migrations())
       .filter(name => name.endsWith(".sql"))
       .sort();
+  }
+
+  /** The statements a migration file runs forward, as the runner reads them. */
+  upSql(name: string): string {
+    return parseSqlSections(
+      readFileSync(join(this.migrations(), name), "utf-8")
+    ).upSql;
   }
 
   /** What the newest migration says it changes of the entities' settings. */
@@ -416,31 +473,48 @@ export class BuilderProject {
 
   /** The entity's registry row in `url`, or in the instance's own database: its settings, parsed. */
   async row(kind: Kind, url?: string): Promise<Json> {
+    const found = await this.registryRow(kind, SLUG, url);
+    const settings = [
+      "admin",
+      "description",
+      "status",
+      "localized",
+      "versions",
+      "revalidate",
+      "webhooks",
+      "workflow",
+      "hooks",
+    ];
+    return Object.fromEntries(
+      settings
+        .filter(name => name in found)
+        .map(name => [name, parsed(found[name])])
+    );
+  }
+
+  /** The fields the instance's registry row of the entity at `slug` holds, as the Builder reads them. */
+  async registeredFields(kind: Kind, slug: string): Promise<Json[]> {
+    const fields = parsed((await this.registryRow(kind, slug)).fields);
+    if (!Array.isArray(fields)) throw new Error(`${slug} has no fields`);
+    return fields as Json[];
+  }
+
+  /** The registry row of the entity at `slug` in `url`, or in the instance's own database. */
+  private async registryRow(
+    kind: Kind,
+    slug: string,
+    url?: string
+  ): Promise<Json> {
     const own = url === undefined ? this.instance?.adapter : undefined;
     const adapter = own ?? (await this.connect(url ?? ""));
     const quote = this.dialect === "mysql" ? "`" : '"';
     const q = (name: string) => `${quote}${name}${quote}`;
     try {
       const [found] = await adapter.executeQuery<Json>(
-        `SELECT * FROM ${q(KINDS[kind].registry)} WHERE ${q("slug")} = '${SLUG}'`
+        `SELECT * FROM ${q(KINDS[kind].registry)} WHERE ${q("slug")} = '${slug}'`
       );
-      if (found === undefined) throw new Error(`${kind} is not registered`);
-      const settings = [
-        "admin",
-        "description",
-        "status",
-        "localized",
-        "versions",
-        "revalidate",
-        "webhooks",
-        "workflow",
-        "hooks",
-      ];
-      return Object.fromEntries(
-        settings
-          .filter(name => name in found)
-          .map(name => [name, parsed(found[name])])
-      );
+      if (found === undefined) throw new Error(`${slug} is not registered`);
+      return found;
     } finally {
       if (own === undefined) await adapter.disconnect();
     }
