@@ -150,6 +150,7 @@ one `app/[[...slug]]/page.tsx` optional catch-all:
 
 ```tsx
 // app/[[...slug]]/page.tsx
+import { Suspense } from "react";
 import { createContentRoute, buildMetadata } from "nextly/runtime";
 
 const route = createContentRoute({
@@ -159,8 +160,21 @@ const route = createContentRoute({
 });
 
 export const generateMetadata = route.generateMetadata;
-export default route.ContentPage;
+
+export default function ContentPage(props: {
+  params: Promise<{ slug?: string[] }>;
+}) {
+  return (
+    <Suspense fallback={null}>
+      <route.ContentPage {...props} />
+    </Suspense>
+  );
+}
 ```
+
+The boundary is for Cache Components, which new projects have on: see
+[Under Cache Components](#under-cache-components). Without them, export
+`route.ContentPage` itself as the page.
 
 `createContentRoute` reads **access-enforced** content: the collections' read
 rules decide, so the answer depends on who is asking and the page renders per
