@@ -30,6 +30,7 @@ import {
   type ExtensionSchema,
   getActiveExtensionSchema,
 } from "../domains/schema/extension/build-extension-schema";
+import type { CoreUpdate } from "../domains/schema/migrate/core-in-development";
 import { classifyForMode } from "../domains/schema/pipeline/classifier/modes";
 import {
   canEmitWithoutDrizzleKit,
@@ -47,6 +48,7 @@ import { NextlyError } from "../errors";
 
 import { runBoundedDiagnostic } from "./bounded-diagnostic";
 import { warnOfCodingToolsDriftAtStart } from "./coding-tools-drift";
+import type * as coreWords from "./core-schema-drift";
 import type { DeclaredSingle } from "./underscored-single-columns";
 
 interface AdapterLike {
@@ -830,61 +832,76 @@ async function bringCoreTablesUpToDate(
     import("./core-schema-drift"),
     import("../errors/describe-error"),
   ]);
+  const notUpdated = (missing: coreWords.MissingCore, reason: unknown) =>
+    logger.warn(
+      words.formatCoreTablesNotUpdated(
+        missing,
+        describeError(reason, { context: false })
+      )
+    );
   const bounds = step.startBusyTableBounds();
-  let missing: Awaited<ReturnType<typeof step.readMissingCore>>;
+  let missing: coreWords.MissingCore;
   try {
     missing = await step.readMissingCore(adapter, bounds.totalMs);
   } catch (error) {
     // Not compared: the bounded check asks the same and reports its failure.
     if (!NextlyError.isCode(error, "NEXTLY_TABLE_BUSY")) return "not-compared";
-    logger.warn(
-      words.formatCoreTablesNotUpdated(
-        { tables: [], columns: [], changes: [] },
-        describeError(error, { context: false })
-      )
-    );
+    notUpdated({ tables: [], columns: [], changes: [] }, error);
     return "kept-waiting";
   }
   if (words.coreElementNames(missing).length === 0) return "compared";
 
-  let failure: unknown;
-  try {
-    const update = await args.holdSchemaLock(() =>
-      step.updateCoreTables({
-        adapter,
-        contributions: args.extensionSchema,
-        bounds,
-        logger: {
-          debug: message => logger.debug?.(message),
-          warn: message => logger.warn(message),
-        },
-      })
+  const update = await updateCoreTablesAndSay(args, words, missing, () =>
+    step.updateCoreTables({
+      adapter,
+      contributions: args.extensionSchema,
+      bounds,
+      logger: {
+        debug: message => logger.debug?.(message),
+        warn: message => logger.warn(message),
+      },
+    })
+  );
+  if (update === "left-alone") return "compared";
+  if (
+    update.failure !== undefined ||
+    words.coreElementNames(update.missing).length > 0
+  ) {
+    notUpdated(
+      update.missing,
+      update.failure ?? "the push made no change for it"
     );
-    const added = words.coreElementNames(update.added);
+  }
+  return NextlyError.isCode(update.failure, "NEXTLY_TABLE_BUSY")
+    ? "kept-waiting"
+    : "compared";
+}
+
+/**
+ * Run `update` under the schema lock and say what it added, or that the
+ * tables were left alone. Answers what is still missing and why: after a
+ * failure, all that was `missing` before.
+ */
+async function updateCoreTablesAndSay(
+  { holdSchemaLock, logger }: EnsureFirstRunSetupArgs,
+  words: typeof coreWords,
+  missing: coreWords.MissingCore,
+  update: () => Promise<CoreUpdate>
+): Promise<"left-alone" | Pick<CoreUpdate, "missing" | "failure">> {
+  try {
+    const done = await holdSchemaLock(update);
+    const added = words.coreElementNames(done.added);
     if (added.length > 0) {
       logger.info(
         `[nextly] Brought Nextly's own tables up to date with this version. Added: ${added.join(", ")}.`
       );
     }
-    if (update.leftAlone !== undefined) {
-      logger.warn(
-        words.formatCoreTablesLeftAlone(update.leftAlone, update.missing)
-      );
-      return "compared";
-    }
-    ({ missing, failure } = update);
-  } catch (error) {
-    failure = error;
+    if (done.leftAlone === undefined) return done;
+    logger.warn(words.formatCoreTablesLeftAlone(done.leftAlone, done.missing));
+    return "left-alone";
+  } catch (failure) {
+    return { missing, failure };
   }
-  if (failure !== undefined || words.coreElementNames(missing).length > 0) {
-    const reason = describeError(failure ?? "the push made no change for it", {
-      context: false,
-    });
-    logger.warn(words.formatCoreTablesNotUpdated(missing, reason));
-  }
-  return NextlyError.isCode(failure, "NEXTLY_TABLE_BUSY")
-    ? "kept-waiting"
-    : "compared";
 }
 
 export async function ensureFirstRunSetup(

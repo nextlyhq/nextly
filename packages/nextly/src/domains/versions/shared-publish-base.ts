@@ -16,9 +16,12 @@
  * equal the live row's, not merely the newest published one: a language that
  * is not published yet saves in place, which changes the live shared values
  * with no publish, and the version that save recorded is then the one that
- * matches. A pending change with no base (saved before bases were recorded,
- * or begun when no version matched) compares its own shared values with live
- * instead, which errs towards naming a field rather than reverting one.
+ * matches. Where no version matches (the document was live before it kept
+ * versions, say), a save that begins a change records the live document as a
+ * version first and that is the base (`live-version`). A pending change with
+ * no base (saved before bases were recorded) compares its own shared values
+ * with live instead, which errs towards naming a field rather than reverting
+ * one.
  *
  * @module domains/versions/shared-publish-base
  * @experimental
@@ -194,12 +197,15 @@ async function recentVersions(
 
 /**
  * Pin a pending change's base: the newest version whose shared values equal
- * the live document's. With none (versions captured before this document's
- * shared values last changed, or pruned), any pin the slot held is released,
- * so the change is judged as one without a base rather than against a stale
- * one.
+ * the live document's. With none (the document was live before it kept
+ * versions, its shared values changed after the last one, or it was pruned),
+ * the version `recordLive` makes of the live document. Without that, any pin
+ * the slot held is released, so the change is judged as one without a base
+ * rather than against a stale one.
  *
  * @param live The live document, shaped as a version snapshot is.
+ * @param recordLive Records the live document as a version and answers its
+ *   number; asked only where no kept version holds its shared values.
  */
 export async function recordSharedBase(
   tx: TransactionContext,
@@ -209,6 +215,7 @@ export async function recordSharedBase(
     shared: readonly string[];
     live: Record<string, unknown>;
     views?: SharedViews;
+    recordLive?: () => Promise<number | null>;
   }
 ): Promise<void> {
   const { ref, locale, shared, live, views } = args;
@@ -217,8 +224,9 @@ export async function recordSharedBase(
     row => differingFields(shared, row.values, live, views).length === 0
   );
   const slot = slotOf(locale);
-  if (match) {
-    await baseHolder.pin(tx, { ref, slot, versionNo: match.versionNo });
+  const versionNo = match?.versionNo ?? (await args.recordLive?.()) ?? null;
+  if (versionNo !== null) {
+    await baseHolder.pin(tx, { ref, slot, versionNo });
   } else {
     await baseHolder.release(tx, { ref, slot });
   }

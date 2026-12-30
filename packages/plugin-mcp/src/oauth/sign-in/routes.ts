@@ -31,7 +31,27 @@ import {
 import { addressOf, type SignInServing } from "./serving";
 import { token } from "./token";
 
-/** The routes, under the MCP endpoint's `path`. */
+/**
+ * What the consent page asks first, under the MCP endpoint's `path`: apart
+ * from the others, because the page is there on a site with sign-in off too,
+ * and is told so here.
+ */
+export function consentRequestRoute(
+  path: string,
+  serving: SignInServing
+): PluginRoute {
+  return {
+    mount: "root",
+    method: "GET",
+    path: `${path}/oauth/request`,
+    // Its handler takes only a signed-in person who may connect an app.
+    checksAccess: true,
+    noStore: true,
+    handler: (request, ctx) => consentRequest(request, ctx, serving),
+  };
+}
+
+/** The other routes, under the MCP endpoint's `path`: there with sign-in alone. */
 export function signInRoutes(
   path: string,
   serving: SignInServing
@@ -75,15 +95,6 @@ export function signInRoutes(
       // can't tell addresses apart, so that anyone could keep it used up.
       noStore: true,
       handler: (request, ctx) => authorize(request, ctx, serving),
-    },
-    {
-      ...root,
-      method: "GET",
-      path: `${base}/request`,
-      // Its handler takes only a signed-in person who may connect an app.
-      checksAccess: true,
-      noStore: true,
-      handler: (request, ctx) => consentRequest(request, ctx, serving),
     },
     {
       ...root,

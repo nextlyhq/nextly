@@ -6,7 +6,7 @@
  * routes may mount the same Single in the same language with different bounds,
  * and a key that cannot tell them apart lets the more-trusted one warm the cache
  * and serve its populated restricted rows to the other — which never runs its
- * own bound at all.
+ * own bound at all. So does the depth: it decides how far links are filled in.
  *
  * Only the PUBLIC factory reaches the cache. An enforced read and a granted
  * draft read are both per-visitor and marked dynamic, so neither is cached and
@@ -89,6 +89,20 @@ describe("what a cached Single read is keyed by", () => {
 
     expect(key.join("|")).toContain("authors");
     expect(key.join("|")).toContain("posts");
+  });
+
+  // The depth decides whether a link is an id or its entry.
+  it("separates two routes whose depths differ, and one that names none", async () => {
+    const keys = [
+      await keyFor({ locale: "en" }),
+      await keyFor({ locale: "en", depth: 0 }),
+      await keyFor({ locale: "en", depth: 1 }),
+    ].map(key => JSON.stringify(key));
+
+    expect(new Set(keys).size).toBe(3);
+    expect(JSON.stringify(await keyFor({ locale: "en", depth: 1 }))).toBe(
+      keys[2]
+    );
   });
 
   // The negative control. Two routes stating the same trust in a different

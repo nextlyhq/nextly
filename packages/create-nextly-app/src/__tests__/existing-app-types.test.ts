@@ -278,8 +278,9 @@ describe("the file an existing app's types go to", () => {
   });
 
   // Unreadable by its owner only where the tests run as someone other than
-  // root, whom file modes do not stop.
-  it.skipIf(process.getuid?.() === 0)(
+  // root, whom file modes do not stop, and on a system that has the mode:
+  // Windows has none against reading.
+  it.skipIf(process.getuid?.() === 0 || process.platform === "win32")(
     "is kept, with nothing generated, where it cannot be read",
     async () => {
       await own(TYPES_FILE);

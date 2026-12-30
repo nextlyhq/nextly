@@ -119,7 +119,13 @@ export type { CompanionIntrospectAdapter } from "./companion-probes";
  */
 export function splitLocalizedWrite(
   data: Record<string, unknown>,
-  localizedFields: LocalizedFieldRef[]
+  localizedFields: LocalizedFieldRef[],
+  /**
+   * What the keys of `data` are: the `column`s of a row already shaped for its table (a Single's,
+   * after `keysToSnakeCase`), or the declared `name`s of a field group's instance, whose values
+   * were judged under those names. A key of the other kind names no translated field here.
+   */
+  keyedBy: "column" | "name"
 ): {
   main: Record<string, unknown>;
   companion: Record<string, unknown>;
@@ -131,15 +137,9 @@ export function splitLocalizedWrite(
    */
   sharedStructures: SharedStructureWritten[];
 } {
-  // Match a payload key by EITHER the camelCase field name or the snake_case companion column.
-  // Component writes pass camelCase field names; single/collection writes pass a payload that has
-  // already been `keysToSnakeCase`-converted, so a field like `metaTitle` arrives as `meta_title`.
-  // Recognizing both routes translatable values to the companion in every path.
-  const refByKey = new Map<string, LocalizedFieldRef>();
-  for (const f of localizedFields) {
-    refByKey.set(f.name, f);
-    refByKey.set(f.column, f);
-  }
+  const refByKey = new Map<string, LocalizedFieldRef>(
+    localizedFields.map(ref => [ref[keyedBy], ref])
+  );
   const main: Record<string, unknown> = {};
   const companion: Record<string, unknown> = {};
   const sharedStructures: SharedStructureWritten[] = [];

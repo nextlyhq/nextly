@@ -71,7 +71,7 @@ export function rowsByKey(
   const rows = aliasedTable(sorted, ROWS);
   const columns: Record<string, Column> = getColumns(rows);
   const [name, id] = key;
-  return { rows, columns, on: eq(columns[name]!, id) };
+  return { rows, columns, on: eq(columns[name], id) };
 }
 
 /**
