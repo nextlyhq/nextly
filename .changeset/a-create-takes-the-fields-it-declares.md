@@ -1,11 +1,14 @@
 ---
+"@nextlyhq/plugin-accounts": patch
+"@nextlyhq/plugin-ai": patch
+"@nextlyhq/plugin-commerce": patch
 "nextly": patch
 "create-nextly-app": patch
 "@nextlyhq/admin": patch
 "@nextlyhq/admin-css": patch
-"@nextlyhq/plugin-ai": patch
 "@nextlyhq/blocks-engine": patch
 "@nextlyhq/blocks-react": patch
+"@nextlyhq/plugin-mcp": patch
 "@nextlyhq/ui": patch
 "@nextlyhq/adapter-drizzle": patch
 "@nextlyhq/adapter-postgres": patch
@@ -13,10 +16,7 @@
 "@nextlyhq/adapter-sqlite": patch
 "@nextlyhq/storage-s3": patch
 "@nextlyhq/storage-vercel-blob": patch
-"@nextlyhq/plugin-accounts": patch
-"@nextlyhq/plugin-commerce": patch
 "@nextlyhq/plugin-form-builder": patch
-"@nextlyhq/plugin-mcp": patch
 "@nextlyhq/plugin-page-builder": patch
 "@nextlyhq/plugin-seo": patch
 "@nextlyhq/plugin-sdk": patch
@@ -29,4 +29,4 @@
 "@nextlyhq/module-specifiers": patch
 ---
 
-Core services called inside a plugin's `ctx.db.transaction` read on that transaction's own connection, as plain reads. They see what the transaction has written, and on a pool of one connection (the usual serverless setting) an update, a write check or a held save made inside a plugin's transaction completes. The reads that decide a locked write (whether a save is held, what a publish puts live, the drafts it promotes) read as committed under the row lock.
+A create judges every field by the name its collection declares, and refuses a name that is no field with UNKNOWN_FIELD, naming it, as an update does. In a field group placed directly on an entry or a Single, or directly in another such field group, creates and updates judge every field by its declared name too.

@@ -75,6 +75,12 @@ export interface SeedBuilderCollectionOptions {
    * companion, which has no `_status` since the collection publishes as a document.
    */
   storedPerLanguage?: boolean;
+  /**
+   * Keeps each field's name as given, capitals and all, as a collection or a field group made
+   * before a new name had to start with a small letter, and to differ from every other by more than
+   * a capital, still has them. Lowercased otherwise.
+   */
+  namesAsGiven?: boolean;
 }
 
 /**
@@ -121,7 +127,9 @@ export async function seedBuilderCollection(
   // id/title/slug/timestamps/created_by (and status when hasStatus).
   const userFields = opts.fields
     .map(f =>
-      typeof f.name === "string" ? { ...f, name: f.name.toLowerCase() } : f
+      typeof f.name === "string" && opts.namesAsGiven !== true
+        ? { ...f, name: f.name.toLowerCase() }
+        : f
     )
     .filter(f => typeof f.name !== "string" || !RESERVED_COLLECTION.has(f.name))
     // Tag as a user field so the reconciler can tell user vs plugin provenance.
@@ -299,7 +307,9 @@ export async function seedBuilderComponent(
 
   const userFields = opts.fields
     .map(f =>
-      typeof f.name === "string" ? { ...f, name: f.name.toLowerCase() } : f
+      typeof f.name === "string" && opts.namesAsGiven !== true
+        ? { ...f, name: f.name.toLowerCase() }
+        : f
     )
     .filter(f => typeof f.name !== "string" || !RESERVED.has(f.name))
     .map(f => ({ source: "ui", ...f })) as unknown as FieldConfig[];

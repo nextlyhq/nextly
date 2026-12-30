@@ -151,7 +151,7 @@ describe.each(getConfiguredTestDialects())(
           collection: "targets",
           data: { title: "Target" },
           overrideAccess: true,
-        } as never)) as { item?: Doc } & Doc;
+        } as never)) as unknown as { item?: Doc } & Doc;
         target = String((made.item ?? made).id);
       }, 180_000);
 
@@ -255,7 +255,7 @@ describe.each(getConfiguredTestDialects())(
             data: content,
             locale: "en",
             overrideAccess: true,
-          } as never)) as { item?: Doc } & Doc;
+          } as never)) as unknown as { item?: Doc } & Doc;
           ref = { slug, id: String((made.item ?? made).id) };
         } else {
           await save(ref, content);

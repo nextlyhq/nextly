@@ -1,0 +1,15 @@
+{
+  "title": "Connect an AI app",
+  "pages": [
+    "index",
+    "claude",
+    "claude-code",
+    "codex",
+    "grok-build",
+    "vs-code",
+    "devin-desktop",
+    "antigravity",
+    "gemini-cli",
+    "perplexity"
+  ]
+}
