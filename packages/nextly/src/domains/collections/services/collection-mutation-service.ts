@@ -323,6 +323,7 @@ import {
   reachesFieldGroup,
   unreadBy,
   fieldsBySlug,
+  withDefaultsForReviewer,
   withNewRowDefaults,
   withStoredFieldGroups,
 } from "../../field-groups/field-group-write-access";
@@ -19402,7 +19403,7 @@ export class CollectionMutationService extends BaseService {
     }
     const schemas = await this.heldSchemasOf(tx, ctx);
     if (schemas === null) return document;
-    return withNewRowDefaults({
+    return withDefaultsForReviewer({
       document,
       stored: () => this.liveDocumentOf(tx, ctx),
       fields: ctx.fields as unknown as FieldConfig[],

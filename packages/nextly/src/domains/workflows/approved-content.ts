@@ -24,7 +24,8 @@
  *   takes `""` for one at all: elsewhere its write fails.
  * - A date's spellings, by its instant, and its fraction as the database in use keeps it
  *   (`INSTANT_KEPT`).
- * - A decimal's spellings, by its number: its column keeps the number, and so does JSON.
+ * - A decimal's spellings, by its number: its column keeps the number, and so does JSON. SQLite's
+ *   column keeps a double, so two decimals of one double are one there (`decimalAsStored`).
  * - A link by its id or by its entry, with its collection where it may name several, and a single
  *   link's list by its first: the write keeps the reference (`normalizeRelationshipFields`).
  * - A field group's one instance of several kinds, by itself or in a list, everywhere: it is read
@@ -209,6 +210,36 @@ function dateAsStored(value: unknown, dialect: SupportedDialect): unknown {
   return Number.isNaN(at) ? value : INSTANT_KEPT[dialect](at);
 }
 
+/** Whether a whole number fits the 64 bits SQLite keeps one in, digit by digit. */
+const fitsInteger = (whole: bigint) => BigInt.asIntN(64, whole) === whole;
+
+/**
+ * A decimal by its number, as the database in use keeps it. PostgreSQL and MySQL keep its digits, and
+ * so does JSON. SQLite's column keeps a whole number written as text digit by digit, and any other
+ * decimal as a double, which it writes out with digits of its own (`"0.0009859999999999999"`): two
+ * that are one double are one value there, and two whole numbers are told apart to the last digit.
+ */
+function decimalAsStored(
+  value: unknown,
+  place: Place,
+  dialect: SupportedDialect
+): unknown {
+  const exact = decimalByValue(value);
+  if (dialect !== "sqlite" || !inColumn(place) || exact === value) {
+    // Given back as it is, it is no decimal; a number is given its spelling.
+    return exact;
+  }
+  const whole =
+    typeof value === "string" && /^-?\d+$/.test(value) ? BigInt(value) : null;
+  if (whole !== null && fitsInteger(whole)) return exact;
+  const kept = Number(value);
+  return decimalByValue(
+    Number.isInteger(kept) && fitsInteger(BigInt(kept))
+      ? String(BigInt(kept))
+      : kept
+  );
+}
+
 /** One value that holds no fields of its own, as a column or a container's JSON keeps it. */
 function plainAsStored(
   field: FieldConfig,
@@ -220,7 +251,7 @@ function plainAsStored(
   if (field.type === "relationship" || field.type === "upload") {
     return linkAsStored(field, value);
   }
-  if (isDecimalField(field)) return decimalByValue(value);
+  if (isDecimalField(field)) return decimalAsStored(value, place, dialect);
   return holdsDate(field, place) ? dateAsStored(value, dialect) : value;
 }
 
@@ -366,7 +397,7 @@ export interface ApprovedQuestion {
   exemptFields: readonly string[];
 }
 
-/** How many versions recorded after the approved one are looked through for its shared values. */
+/** How many versions recorded after the approved one are read at once for its shared values. */
 const LATER_VERSIONS = 50;
 
 /**
@@ -374,7 +405,8 @@ const LATER_VERSIONS = 50;
  *
  * The version the approval names, told by the digest. A language is approved as it is shown: its
  * own version with the shared values of the document's newest one, which another language's later
- * save may have recorded, so those are laid over it from each of the versions that follow.
+ * save may have recorded, so those are laid over it from each of the versions that follow, up to
+ * the newest, until one makes that content.
  */
 async function approvedContent(
   db: VersionsDbApi,
@@ -390,15 +422,23 @@ async function approvedContent(
   if (isIt(named.snapshot)) return named.snapshot;
   const { translated } = table;
   if (part === null || translated === null) return undefined;
-  const later = await versions.snapshotsByVersionNo(
-    document,
-    Array.from({ length: LATER_VERSIONS }, (_, i) => approval.versionNo + 1 + i)
-  );
-  return [...later.values()]
-    .map(shared =>
-      withSharedValuesOf(document, named.snapshot, shared, translated)
-    )
-    .find(isIt);
+  const newest = await versions.getMaxVersionNo(document);
+  for (let no = approval.versionNo + 1; no <= newest; no += LATER_VERSIONS) {
+    const later = await versions.snapshotsByVersionNo(
+      document,
+      Array.from({ length: LATER_VERSIONS }, (_, i) => no + i)
+    );
+    for (const shared of later.values()) {
+      const content = withSharedValuesOf(
+        document,
+        named.snapshot,
+        shared,
+        translated
+      );
+      if (isIt(content)) return content;
+    }
+  }
+  return undefined;
 }
 
 /**

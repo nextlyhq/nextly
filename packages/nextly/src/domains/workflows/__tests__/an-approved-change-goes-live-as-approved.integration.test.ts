@@ -113,6 +113,14 @@ const VALUES: Record<string, Value> = {
     seen: page => Number(groupOf(page.card).price),
     approved: () => 7.25,
   },
+  // SQLite keeps it as "0.0009859999999999999".
+  "a decimal a database spells its own way": {
+    live: () => ({ card: card("live") }),
+    change: page => ({ card: { ...groupOf(page.card), price: 0.000986 } }),
+    after: page => ({ card: { ...groupOf(page.card), price: 0.000987 } }),
+    seen: page => Number(groupOf(page.card).price),
+    approved: () => 0.000986,
+  },
   "a new row": {
     live: () => ({ cards: [card("live")] }),
     change: page => ({ cards: [...(page.cards as Doc[]), card("new")] }),
@@ -311,6 +319,8 @@ describeEachDialect("an approved change", dialect => {
         }),
       ],
     };
+    // Every version is kept, however many a language is saved in.
+    const whole = { ...kept, versions: { drafts: true, maxPerDoc: false } };
     t = await createTestNextly({
       dialect,
       localization: { locales: ["en", "es", "fr"], defaultLocale: "en" },
@@ -348,11 +358,11 @@ describeEachDialect("an approved change", dialect => {
         defineCollection({ slug: "topics", fields: [text({ name: "title" })] }),
         defineCollection({ slug: "notes", fields: [text({ name: "title" })] }),
         defineCollection({ slug: "pages", ...kept }),
-        defineCollection({ slug: "posts", localized: true, ...kept }),
+        defineCollection({ slug: "posts", localized: true, ...whole }),
       ],
       singles: [
         defineSingle({ slug: "home", ...kept }),
-        defineSingle({ slug: "about", localized: true, ...kept }),
+        defineSingle({ slug: "about", localized: true, ...whole }),
       ],
     });
     api = await documentRequests(t, await superAdminUser(t, "editor"));
@@ -371,12 +381,21 @@ describeEachDialect("an approved change", dialect => {
   /**
    * A live document of `kind` with `value`'s change saved over it and approved. With `inSpanish`
    * it is live in Spanish too, with texts of its own. With `noVersions` none is kept of it when the
-   * change begins, as of a document written before its type kept versions.
+   * change begins, as of a document written before its type kept versions. `before` runs between the
+   * change and its approval.
    */
   async function approved(
     kind: Kind,
     value: Value,
-    { inSpanish = false, noVersions = false } = {}
+    {
+      inSpanish = false,
+      noVersions = false,
+      before,
+    }: {
+      inSpanish?: boolean;
+      noVersions?: boolean;
+      before?: (saveInSpanish: (body: Doc) => Promise<Doc>) => Promise<void>;
+    } = {}
   ) {
     const scopeSlug = isSingle(kind)
       ? isTranslated(kind)
@@ -451,6 +470,8 @@ describeEachDialect("an approved change", dialect => {
 
     const live = await read(false);
     await api.ok(patch({ title: "new", ...value.change(live, linked) }));
+    const saveInSpanish = (body: Doc) => api.ok(api.save(path, "es", body));
+    await before?.(saveInSpanish);
     const document = {
       scopeKind: isSingle(kind) ? "single" : "collection",
       scopeSlug,
@@ -459,7 +480,6 @@ describeEachDialect("an approved change", dialect => {
     const parts = isTranslated(kind) ? [null, "en"] : [null];
     await submitAndApprove(t, document, parts);
     nextSecond();
-    const saveInSpanish = (body: Doc) => api.ok(api.save(path, "es", body));
     return { live, read, patch, saveInSpanish };
   }
 
@@ -621,6 +641,52 @@ describeEachDialect("an approved change", dialect => {
           expect((await read(false)).title).toBe("new");
         });
       });
+    }
+  );
+
+  // English is approved with the date Spanish saved last, many versions after its own.
+  describe.each(KINDS.filter(isTranslated))(
+    "of a %s saved in Spanish many times before its approval",
+    kind => {
+      const sent = "2026-03-07T04:05:06.200Z";
+      const inTitleAlone: Value = {
+        live: () => ({}),
+        change: () => ({}),
+        after: () => ({ title: "unseen" }),
+        seen: page => page.at,
+        approved: () => sent,
+      };
+      const page = () =>
+        approved(kind, inTitleAlone, {
+          before: async saveInSpanish => {
+            for (let count = 1; count <= 60; count += 1) {
+              await saveInSpanish({ title: `nuevo ${count}` });
+            }
+            await saveInSpanish({ at: sent });
+          },
+        });
+
+      it("is published", async () => {
+        const { patch, read } = await page();
+
+        const answer = await patch({ status: "published" });
+
+        expect(answer.status, JSON.stringify(answer.json)).toBe(200);
+        const live = await read(false);
+        expect(live.title).toBe("new");
+        expect(String(live.at)).toMatch(/^2026-03-07T04:05:06/);
+      }, 120_000);
+
+      it("is refused once the date was changed after the approval", async () => {
+        const { patch, read, saveInSpanish } = await page();
+
+        await saveInSpanish({ at: later(sent) });
+        const answer = await patch({ status: "published" });
+
+        expect(answer.status).toBe(400);
+        const live = await read(false);
+        expect([live.title, live.at]).toEqual(["live", null]);
+      }, 120_000);
     }
   );
 

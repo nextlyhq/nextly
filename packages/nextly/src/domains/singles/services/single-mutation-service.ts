@@ -230,7 +230,7 @@ import {
   keepDeniedInCleanedPart,
   keepDeniedInDraft,
   unreadBy,
-  withNewRowDefaults,
+  withDefaultsForReviewer,
   withStoredFieldGroups,
 } from "../../field-groups/field-group-write-access";
 import { liveFieldGroupReadPass } from "../../field-groups/live-read-access";
@@ -7876,7 +7876,7 @@ export class SingleMutationService extends BaseService {
               singleComponentSchemas !== null &&
               workflowAttachedTo("single", slug) !== undefined
             ) {
-              pending = await withNewRowDefaults({
+              pending = await withDefaultsForReviewer({
                 document: pending,
                 stored: liveDocument,
                 fields: fieldConfigs,

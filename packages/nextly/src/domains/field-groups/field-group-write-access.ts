@@ -45,6 +45,7 @@ import {
   type FieldFunctions,
 } from "../../shared/lib/field-level-registry";
 import { isJsonBacked } from "../../shared/lib/normalize-stored-value";
+import { stripPasswordFieldValues } from "../../shared/lib/password-fields";
 import {
   takePutBackFromPending,
   type PutBackFromLive,
@@ -2258,6 +2259,23 @@ export async function withNewRowDefaults(params: {
     { declaredComponentDecides: true }
   );
   return filled;
+}
+
+/**
+ * `document`, a waiting change, as a reviewer is to be shown it: its new rows with their defaults
+ * ({@link withNewRowDefaults}), and no password, which nothing recorded may hold. A document that
+ * reaches a password field keeps no waiting change today (`evaluateDraftSplitEligibility`), so
+ * there is none to take out; this holds whatever that rule becomes.
+ */
+export async function withDefaultsForReviewer(
+  params: Parameters<typeof withNewRowDefaults>[0]
+): Promise<Record<string, unknown>> {
+  const shown = await withNewRowDefaults(params);
+  stripPasswordFieldValues(shown, params.fields, {
+    fieldsOf: slug => params.fieldGroupFields.get(slug),
+    direct: true,
+  });
+  return shown;
 }
 
 /**

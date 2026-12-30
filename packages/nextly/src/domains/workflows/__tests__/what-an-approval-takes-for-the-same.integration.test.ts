@@ -97,6 +97,8 @@ interface Pair {
   ofSingle?: true;
   /** Asked from `one` to `other` alone. */
   oneWay?: true;
+  /** The databases it is asked on, all of them where absent. */
+  on?: readonly TestDialect[];
   /** Where SQLite alone can be asked: the other databases' write fails for one of the two. */
   sqliteAlone?: Place;
 }
@@ -318,6 +320,37 @@ const PAIRS: Pair[] = [
     same: [],
     different: EVERYWHERE,
   },
+  // On a field group's row SQLite keeps a decimal as a double, but a whole number digit by digit.
+  {
+    what: "two decimals of one double, which SQLite's column keeps",
+    one: { long: "0.1" },
+    other: { long: "0.10000000000000000555" },
+    same: ["row"],
+    different: ["json"],
+    on: ["sqlite"],
+  },
+  {
+    what: "two decimals of one double, in an exact column",
+    one: { long: "0.1" },
+    other: { long: "0.10000000000000000555" },
+    same: [],
+    different: ["row", "json"],
+    on: ["postgresql", "mysql"],
+  },
+  {
+    what: "a long decimal and the next one a double tells apart",
+    one: { long: "98765432109876.71" },
+    other: { long: "98765432109876.73" },
+    same: [],
+    different: ["row", "json"],
+  },
+  {
+    what: "a long whole number and the next one",
+    one: { long: "999999999999999998" },
+    other: { long: "999999999999999999" },
+    same: [],
+    different: ["row", "json"],
+  },
   {
     what: "a link by its id and by its entry",
     one: ({ one }) => ({ link: one.id }),
@@ -362,6 +395,7 @@ const casesOf = (pairs: readonly Pair[], dialect: TestDialect): Case[] =>
   pairs.flatMap(pair =>
     (["entry", "Single"] as const)
       .filter(kind => kind === "entry" || pair.ofSingle)
+      .filter(() => pair.on?.includes(dialect) ?? true)
       .flatMap(kind =>
         EVERYWHERE.filter(
           place =>
@@ -473,6 +507,7 @@ describeEachDialect("an approval compares by what is kept", dialect => {
         upload({ name: "files", relationTo: "media", hasMany: true }),
         number({ name: "amount" }),
         number({ name: "price", dbType: "decimal", precision: 12, scale: 6 }),
+        number({ name: "long", dbType: "decimal", precision: 38, scale: 20 }),
         checkbox({ name: "yes" }),
         date({ name: "day" }),
         json({ name: "payload" }),
