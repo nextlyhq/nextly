@@ -1032,6 +1032,47 @@ function releaseMemberWords(
   return entryIn(slug ? names.collection(slug) : undefined);
 }
 
+/**
+ * The document an agent's call named (`member`), as a target the details link:
+ * "an entry in Blog posts", a Single by its name, or the collection alone.
+ * Undefined where the row names none, and for any other kind of row.
+ */
+export function calledDocumentOf(
+  item: ActivityLogItem,
+  names: Pick<SentenceNames, "collection">
+):
+  | { kind: "entry" | "single" | "collection"; target: SentenceTarget }
+  | undefined {
+  const member = item.facts?.member;
+  if (
+    textFact(item.facts, "tool") === undefined ||
+    member === null ||
+    typeof member !== "object"
+  ) {
+    return undefined;
+  }
+  const named = member as Record<string, unknown>;
+  const slug = textFact(named, "scopeSlug");
+  if (slug === undefined) return undefined;
+  const collection = names.collection(slug);
+  if (textFact(named, "scopeKind") === "single") {
+    return {
+      kind: "single",
+      target: live(collection, false, { kind: "single", slug }),
+    };
+  }
+  const id = textFact(named, "entryId");
+  return id === undefined
+    ? {
+        kind: "collection",
+        target: live(collection, false, { kind: "collection", slug }),
+      }
+    : {
+        kind: "entry",
+        target: live(entryIn(collection), false, { kind: "entry", slug, id }),
+      };
+}
+
 /** "the release" with its stored name, "a release" without: `verb` around it. */
 const aboutRelease = (
   name: SentenceTarget | undefined,

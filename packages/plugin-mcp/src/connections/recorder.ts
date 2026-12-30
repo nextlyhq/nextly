@@ -301,6 +301,17 @@ export const connectionRecorder: ConnectionRecorder = {
   },
 };
 
+/**
+ * The host that published the details of the app a connection is for, which was
+ * checked when it signed in; null for an app added by hand, and for none.
+ */
+export async function appHostOf(
+  ctx: PluginContext,
+  connectionId: string
+): Promise<string | null> {
+  return (await rowOf(ctx, connectionId))?.appHost ?? null;
+}
+
 /** The row of a connection, ended or not; null for none. */
 function rowOf(ctx: PluginContext, connectionId: string) {
   const table = ctx.db.table(connections);

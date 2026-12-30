@@ -104,8 +104,16 @@ export interface CallRefusal {
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null;
 
-/** The rule each tool call in a JSON-RPC body is counted under. */
-function rulesOf(body: unknown): Rule[] {
+/** A tool call as the caller sent it: nothing of it is checked. */
+export interface SentCall {
+  readonly id: unknown;
+  /** The name it calls, or null where that is no text. */
+  readonly name: string | null;
+  readonly input: unknown;
+}
+
+/** The tool calls in a JSON-RPC body, in their order: what counts, and what is recorded. */
+export function callsIn(body: unknown): SentCall[] {
   const messages: unknown[] = Array.isArray(body) ? body : [body];
   return messages.flatMap(message => {
     // A message without an id is a notification, which runs no tool.
@@ -116,12 +124,22 @@ function rulesOf(body: unknown): Rule[] {
     ) {
       return [];
     }
-    const name = isRecord(message.params) ? message.params.name : undefined;
-    return typeof name === "string" && CHANGING_TOOLS.has(name)
-      ? ["endpoint-changes" as const]
-      : ["endpoint-reads" as const];
+    const { name, arguments: input } = isRecord(message.params)
+      ? message.params
+      : {};
+    return [
+      { id: message.id, name: typeof name === "string" ? name : null, input },
+    ];
   });
 }
+
+/** The rule each tool call in a JSON-RPC body is counted under. */
+const rulesOf = (body: unknown): Rule[] =>
+  callsIn(body).map(({ name }) =>
+    name !== null && CHANGING_TOOLS.has(name)
+      ? "endpoint-changes"
+      : "endpoint-reads"
+  );
 
 /** Whom the calls are counted for (see the module comment). */
 function countedAs({ caller, user, agent }: CountedCaller): string {
@@ -134,10 +152,10 @@ function countedAs({ caller, user, agent }: CountedCaller): string {
 }
 
 /** A refusal as every tool words one: a sentence, and core's own error as data. */
-function answerFor(error: NextlyError): CallToolResult {
+function answerFor(error: NextlyError, requestId: string): CallToolResult {
   return {
     content: [{ type: "text", text: error.publicMessage }],
-    structuredContent: { error: error.toResponseJSON(randomUUID()) },
+    structuredContent: { error: error.toResponseJSON(requestId) },
     isError: true,
   };
 }
@@ -148,7 +166,8 @@ const secondsOf = (retryAfterMs: number): number =>
 
 function limitReached(
   refusedBy: readonly string[],
-  retryAfterMs: number
+  retryAfterMs: number,
+  requestId: string
 ): CallRefusal {
   const seconds = secondsOf(retryAfterMs);
   const reached = RULES.filter(each => refusedBy.includes(each))
@@ -161,7 +180,8 @@ function limitReached(
         code: "RATE_LIMITED",
         publicMessage: `Limit reached: this site's MCP endpoint takes at most ${reached} a minute from one credential. Nothing in this request was run. Try again in ${seconds} ${seconds === 1 ? "second" : "seconds"}.`,
         publicData: { retryAfterSeconds: seconds },
-      })
+      }),
+      requestId
     ),
   };
 }
@@ -170,25 +190,29 @@ function limitReached(
  * Nothing could be counted, so nothing is run. Also what a request's calls get
  * where its body couldn't be read to count them, so none runs uncounted.
  */
-export function countUnavailable(): CallRefusal {
+export function countUnavailable(
+  requestId: string = randomUUID()
+): CallRefusal {
   return {
     result: answerFor(
       NextlyError.serviceUnavailable({
         publicMessage:
           "This site can't count calls to its MCP endpoint right now, so nothing in this request was run. Please try again shortly.",
         logContext: { reason: "mcp-call-limit-unavailable" },
-      })
+      }),
+      requestId
     ),
   };
 }
 
-function tooManyAtOnce(): CallRefusal {
+function tooManyAtOnce(requestId: string): CallRefusal {
   return {
     result: answerFor(
       new NextlyError({
         code: "VALIDATION_ERROR",
         publicMessage: `One request may hold at most ${MOST_AT_ONCE} calls. Nothing in this request was run. Send them in several requests.`,
-      })
+      }),
+      requestId
     ),
   };
 }
@@ -211,17 +235,18 @@ export async function waitOfRequests(
 /**
  * Count the tool calls in `body`, the parsed body of a request to the endpoint:
  * null when there was room for them all, or there were none, and otherwise the
- * answer they get instead of running.
+ * answer they get instead of running, which names the request by `requestId`.
  */
 export async function refusalOfCalls(
   body: unknown,
-  caller: CountedCaller
+  caller: CountedCaller,
+  requestId: string = randomUUID()
 ): Promise<CallRefusal | null> {
   const rules = rulesOf(body);
   if (rules.length === 0) return null;
-  if (rules.length > MOST_AT_ONCE) return tooManyAtOnce();
+  if (rules.length > MOST_AT_ONCE) return tooManyAtOnce(requestId);
   const { limits } = caller;
-  if (limits === undefined) return countUnavailable();
+  if (limits === undefined) return countUnavailable(requestId);
 
   const key = countedAs(caller);
   const entries = RULES.map(each => ({
@@ -232,6 +257,6 @@ export async function refusalOfCalls(
   const outcome = await limits.reserve(entries);
   if (outcome.status === "admitted") return null;
   return outcome.status === "refused"
-    ? limitReached(outcome.refusedBy, outcome.retryAfterMs)
-    : countUnavailable();
+    ? limitReached(outcome.refusedBy, outcome.retryAfterMs, requestId)
+    : countUnavailable(requestId);
 }

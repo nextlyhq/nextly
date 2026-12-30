@@ -42,6 +42,7 @@ import {
   tookTooLongText,
   withinLimit,
 } from "../limits/time-limit";
+import { requestIdNow } from "../transport/caller";
 
 import { CHANGING_TOOLS } from "./changing";
 import { withoutPeople } from "./without-people";
@@ -94,7 +95,8 @@ function callFramesOf(error: Error): string[] {
  * for anything else, logged with the id the answer names so an operator can find it.
  */
 function refused(logger: ToolCaller["logger"], error: unknown): CallToolResult {
-  const requestId = randomUUID();
+  // The endpoint's own for this request, so its answer, its refusals and its rows say one ID.
+  const requestId = requestIdNow() ?? randomUUID();
   if (NextlyError.is(error)) {
     return {
       content: [{ type: "text", text: REFUSED_TEXT }],
