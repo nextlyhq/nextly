@@ -371,11 +371,6 @@ export interface OperationPlanDraft {
    */
   readonly removesForGood?: boolean;
   /**
-   * For a run that removes data for good, what does the same work without that, in a sentence. A
-   * refusal of the run for what it removes ends with it, so whoever asked knows what works.
-   */
-  readonly insteadOfRemoving?: string;
-  /**
    * The run in one line, as a person deciding on it reads it: what it does,
    * to how many of what (`count` is what the approval rules weigh against
    * the bulk number), and a detail line.
@@ -601,6 +596,15 @@ export interface OperationContext {
    * door that gives none.
    */
   readonly site: OperationSite | null;
+  /**
+   * Set where a person at a terminal on this machine asked for the run: only the command line says
+   * so, and only where that terminal could ask them something. Left out for every other run, one
+   * through a site's door, an agent's or a script's among them, so an operation that keeps
+   * something for such a person refuses whoever isn't known to be one.
+   *
+   * @experimental
+   */
+  readonly atTerminal?: true;
   /**
    * The site's background runs, and which of them this person may follow:
    * given only to an operation that declares the `background-run` permission,

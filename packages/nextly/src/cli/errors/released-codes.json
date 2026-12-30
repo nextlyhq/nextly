@@ -413,5 +413,6 @@
   "VERSION_REQUIRED": "A change of an entry or a Single doesn't say which revision it was made from, so nothing was saved.",
   "CONTENT_OPEN_IN_ADMIN": "Somebody has the entry or the Single open in the admin, so nothing was saved.",
   "CONTENT_WOULD_GO_LIVE": "A save that may only leave a draft would have changed what visitors see, so nothing was saved.",
+  "CONTENT_FOR_GOOD_NEEDS_PERSON": "A run that no person at a terminal on the site's own machine asked for would write over a text for good, so nothing was saved.",
   "CONTENT_SAVE_NOT_ALLOWED": "The person a command runs as may read the entry or the Single, and not save it, so nothing was saved."
 }

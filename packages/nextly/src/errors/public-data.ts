@@ -402,12 +402,17 @@ export interface RunRefusedPublicData {
 
 /**
  * Why a save that may only leave a draft was refused, beside the refusal's words: somebody has the
- * document open in the admin, the save would change what visitors see, or the caller may not save it.
+ * document open in the admin, the save would change what visitors see, the caller may not save it, or
+ * it would write over a text for good, which only a person at a terminal may ask for.
  *
  * @experimental
  */
 export type DraftRefusalPublicData = {
-  draftRefusal: "open-in-admin" | "would-go-live" | "not-allowed";
+  draftRefusal:
+    | "open-in-admin"
+    | "would-go-live"
+    | "not-allowed"
+    | "for-a-person";
 };
 
 export type PublicData =

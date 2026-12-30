@@ -1099,6 +1099,13 @@ exports[`each code, as a command ends with it > CONFIG_TOOLING_UNAVAILABLE 1`] =
   Docs: https://nextlyhq.com/docs/cli/errors/config-tooling-unavailable  (CONFIG_TOOLING_UNAVAILABLE)"
 `;
 
+exports[`each code, as a command ends with it > CONTENT_FOR_GOOD_NEEDS_PERSON 1`] = `
+"✗ Only a person at a terminal on the site's own machine can write over a text for good (--replace-for-good). Nothing was saved. Change parts of the text with richText and its edits instead, or leave it to a person.
+  Why:  What it says now couldn't be had back, so an agent, an API key, a script and a run through a saved site never write over it.
+  Next: Change parts of the text with \`richText\` and its \`edits\`, or have a person write over it in the admin, or at a terminal on the site's own machine.
+  Docs: https://nextlyhq.com/docs/cli/errors/content-for-good-needs-person  (CONTENT_FOR_GOOD_NEEDS_PERSON)"
+`;
+
 exports[`each code, as a command ends with it > CONTENT_INPUT_NOT_VALID 1`] = `
 "✗ What was given can't be saved as it is. Nothing was saved.
   Why:  fields.title: Must be at most 60 characters.
@@ -1123,8 +1130,8 @@ exports[`each code, as a command ends with it > CONTENT_SAVE_NOT_ALLOWED 1`] = `
 
 exports[`each code, as a command ends with it > CONTENT_TEXT_NOT_KEPT 1`] = `
 "✗ A text would be written over that couldn't be had back. Nothing was saved.
-  Why:  richText.body: A draft somebody left waiting would be written over here, and its text couldn't be had back. Needs: replaceForGood (--replace-for-good) to do it all the same, or edits, which change only what they name.
-  Next: Change parts of the text with \`richText\` and its \`edits\`, or add \`--replace-for-good\` to write over it all the same.
+  Why:  richText.body: A draft somebody left waiting would be written over here, and its text couldn't be had back. Needs: edits, which change only what they name; to write over it all the same, a person at a terminal on the site's own machine adds --replace-for-good.
+  Next: Change parts of the text with \`richText\` and its \`edits\`, or, at a terminal on the site's own machine, add \`--replace-for-good\` to write over it all the same.
   Docs: https://nextlyhq.com/docs/cli/errors/content-text-not-kept  (CONTENT_TEXT_NOT_KEPT)"
 `;
 

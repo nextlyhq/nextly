@@ -8,8 +8,10 @@
  *   changed without;
  * - what is lost is told by its path, its kind and how often, and never of a text she can't read;
  * - a dry run answers what the run answers, asks for the same flag, and writes nothing;
- * - a run asked to write over a text for good counts as one that removes data for good, to the
- *   rules for this machine and for a site, and a change of parts doesn't;
+ * - a run asked to write over a text for good counts as one that removes data for good, and a change
+ *   of parts doesn't;
+ * - only a person at a terminal may ask for it: an agent's pass, an API key, an AI app, a person
+ *   through a saved site's door and a run with no terminal are each refused by the operation itself;
  * - a block's number means the block the read showed: a save in between stops the change;
  * - whatever the collection, a save stays a draft or is refused.
  *
@@ -22,8 +24,6 @@ import { recordStatements } from "../../../../__tests__/helpers/record-statement
 import { perLanguageStorageSuite } from "../../../../__tests__/storage-layout";
 import { adapterOf } from "../../../../cli/__tests__/helpers/local-people";
 import { Nextly } from "../../../../direct-api/nextly";
-import { approvalAnswerOf } from "../../../../domains/agent-access/policy/approval-answer";
-import { decide } from "../../../../domains/agent-access/policy/policy";
 import { NextlyError } from "../../../../errors/nextly-error";
 import {
   getConfiguredTestDialects,
@@ -32,9 +32,10 @@ import {
 import {
   localAndDeployApprovals,
   type ApprovalDecider,
-  type ApprovalQuestion,
 } from "../../../run/approval";
 import type { OperationRunOutcome } from "../../../run/request";
+import { assembleOperationList } from "../../../list";
+import { CORE_OPERATIONS } from "../..";
 import type { ContentItem, SavedOutput } from "../input";
 
 import {
@@ -233,7 +234,7 @@ describe.each(getConfiguredTestDialects())(
         expect(refusal.errors[0].message).toContain(
           "A draft somebody left waiting would be written over here, and its text couldn't be had back."
         );
-        expect(refusal.errors[0].needs).toContain("replaceForGood");
+        expect(refusal.errors[0].needs).toContain("--replace-for-good");
         expect(await stored(BRIEF, id)).toContain("somebody");
 
         const result = saved(
@@ -597,7 +598,7 @@ describe.each(getConfiguredTestDialects())(
         exitCode: 0,
         result: { forGood: ["fields.body"] },
       });
-      expect(dry.plan?.steps.join("\n")).toContain("needs replaceForGood");
+      expect(dry.plan?.steps.join("\n")).toContain("needs --replace-for-good");
       const asked = await update(
         BRIEF,
         id,
@@ -606,7 +607,7 @@ describe.each(getConfiguredTestDialects())(
       );
       expect(asked).toMatchObject({ result: { forGood: ["fields.body"] } });
       expect(asked.plan?.steps.join("\n")).not.toContain(
-        "needs replaceForGood"
+        "needs --replace-for-good"
       );
     });
 
@@ -641,62 +642,89 @@ describe.each(getConfiguredTestDialects())(
           productionDatabase,
         }),
       });
-      // A saved site's, for an agent that may do everything a level allows.
-      const onSite = {
-        approval: {
-          decide: (question: ApprovalQuestion) =>
-            Promise.resolve(
-              approvalAnswerOf(
-                decide({
-                  operation: {
-                    id: question.operation.id,
-                    level: question.level,
-                    effects: question.effects,
-                  },
-                  plan: question.plan,
-                  caller: "agent-pass",
-                  door: "site",
-                  environment: "staging",
-                  aiAccess: "full",
-                  locked: false,
-                }),
-                {
-                  command: question.operation.command,
-                  level: question.level,
-                  setting: "full",
-                }
-              )
-            ),
-        },
-      };
-      for (const [rules, code] of [
-        [onProduction(false), "PRODUCTION_DATABASE_REFUSED"],
-        [onSite, "SAFETY_COPY_NOT_AVAILABLE"],
-      ] as const) {
-        const stopped = await update(BRIEF, id, asked, rules);
-        expect(stopped).toMatchObject({ status: "refused", exitCode: 2 });
-        const { code: told, publicMessage } = stopped.error as NextlyError;
-        expect(told).toBe(code);
-        // Whoever asked, an agent on a site included, is told what works.
-        expect(publicMessage).toMatch(
-          /so nothing was changed\..* change parts of the text with richText and its edits\.$/
-        );
-      }
-      expect((await read(BRIEF, id)).body).toEqual(before);
-
-      // A change of parts takes nothing for good, so neither rule stops it.
-      saved(await update(BRIEF, id, parts, onProduction(false)));
-      saved(
-        await update(
-          BRIEF,
-          id,
-          {
-            richText: { body: { edits: [{ find: "left", replace: "right" }] } },
-          },
-          onSite
-        )
+      const stopped = await update(BRIEF, id, asked, onProduction(false));
+      expect(stopped).toMatchObject({ status: "refused", exitCode: 2 });
+      expect((stopped.error as NextlyError).code).toBe(
+        "PRODUCTION_DATABASE_REFUSED"
       );
+      expect((await read(BRIEF, id)).body).toEqual(before);
+      // A change of parts takes nothing for good, so the rule doesn't stop it.
+      saved(await update(BRIEF, id, parts, onProduction(false)));
       saved(await update(BRIEF, id, asked, onProduction(true)));
+    });
+
+    it("writes over a text for good for a person at a terminal alone, whatever the rules allow", async () => {
+      // The operation on the AI apps' door as well, so that its own rule is asked there.
+      const everywhere = await assembleOperationList({
+        core: CORE_OPERATIONS.map(op =>
+          op.id === "content.update"
+            ? {
+                ...op,
+                doors: [...op.doors, "chat" as const],
+                chatExposed: true,
+              }
+            : op
+        ),
+      });
+      const signedIn = await site.signedIn("ed");
+      const askers: [string, Reader][] = [
+        ["an agent's pass", await site.agentPass("ed")],
+        [
+          "an API key",
+          await site.key("for-good", [
+            ["read", BRIEF],
+            ["update", BRIEF],
+          ]),
+        ],
+        ["an AI app", { ...signedIn, door: "chat" }],
+        ["a person through a saved site's door", signedIn],
+        ["a run here with no terminal", { ...ed, atTerminal: false }],
+      ];
+      // One that says it is at a terminal is not believed through any door but this machine's.
+      const claiming = askers
+        .slice(0, 4)
+        .map(([who, asker]): [string, Reader] => [
+          `${who}, saying otherwise`,
+          { ...asker, atTerminal: true },
+        ]);
+      const asked = { fields: { body: "New." }, replaceForGood: true };
+      for (const [who, asker] of [...askers, ...claiming]) {
+        const id = await waitingWith(
+          { body: plain("Live.") },
+          { body: plain("Left waiting.") },
+          BRIEF
+        );
+        const { _rev: rev, body } = await read(BRIEF, id);
+        const run = (change: object, dryRun = false) =>
+          site.run(
+            asker,
+            "content.update",
+            { collection: BRIEF, id, rev, ...change },
+            // Rules that let every run go ahead: what refuses is the operation.
+            { dryRun, operations: everywhere }
+          );
+        for (const dryRun of [true, false]) {
+          const { status, exitCode, error } = await run(asked, dryRun);
+          expect([status, exitCode], who).toEqual(["refused", 2]);
+          expect(error, who).toMatchObject({
+            code: "FORBIDDEN",
+            publicData: { draftRefusal: "for-a-person" },
+            publicMessage: expect.stringContaining(
+              "richText and its edits instead"
+            ),
+          });
+        }
+        expect((await read(BRIEF, id)).body, who).toEqual(body);
+        // The same asker changes a part of it.
+        const edits = [{ find: "Left", replace: "Still left" }];
+        saved(await run({ richText: { body: { edits } } }));
+      }
+      const id = await waitingWith(
+        { body: plain("Live.") },
+        { body: plain("Left waiting.") },
+        BRIEF
+      );
+      saved(await update(BRIEF, id, asked));
     });
 
     it("takes out the block its number meant when it was read, or none", async () => {

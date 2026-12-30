@@ -12,13 +12,13 @@ A text given whole replaces the one that is there. Where that one stands in no v
 ## Fix
 
 - Change parts of the text instead: `richText: { <field>: { edits: [...] } }` changes only the words it names and keeps the rest as it is.
-- To write over the text all the same, add `--replace-for-good` (`replaceForGood` in the input). `--dry-run` with it shows what would go.
+- To write over the text all the same, add `--replace-for-good` at a terminal on the site's own machine. Only a person there may. `--dry-run` with it shows what would go. On a saved site, do it in the admin.
 
 ## Example
 
 ```text
 ✗ A text would be written over that couldn't be had back. Nothing was saved.
-  Why:  richText.body: A draft somebody left waiting would be written over here, and its text couldn't be had back. Needs: replaceForGood (--replace-for-good) to do it all the same, or edits, which change only what they name.
-  Next: Change parts of the text with `richText` and its `edits`, or add `--replace-for-good` to write over it all the same.
+  Why:  richText.body: A draft somebody left waiting would be written over here, and its text couldn't be had back. Needs: edits, which change only what they name; to write over it all the same, a person at a terminal on the site's own machine adds --replace-for-good.
+  Next: Change parts of the text with `richText` and its `edits`, or, at a terminal on the site's own machine, add `--replace-for-good` to write over it all the same.
   Docs: https://nextlyhq.com/docs/cli/errors/content-text-not-kept  (CONTENT_TEXT_NOT_KEPT)
 ```

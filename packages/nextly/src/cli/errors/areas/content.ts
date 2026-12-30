@@ -1,7 +1,8 @@
 /**
  * Codes for the refusals of a save of content, each before anything is saved: values that can't be
  * saved, a change made from an older revision, an entry somebody has open, one that would go live,
- * a text that couldn't be had back, and a person who may not save.
+ * a text that couldn't be had back, whoever isn't a person asking to write over one, and a person
+ * who may not save.
  *
  * Every one is read from an error the operation or the save throws, by what the error itself
  * carries (its code, its problems, why the draft was refused). So a run on a saved site, which
@@ -84,7 +85,7 @@ export const CONTENT_CODES = defineCodes({
           what: "A text would be written over that couldn't be had back. Nothing was saved.",
           why: problemLines(error),
           problems: problemsIn(error),
-          next: "Change parts of the text with `richText` and its `edits`, or add `--replace-for-good` to write over it all the same.",
+          next: "Change parts of the text with `richText` and its `edits`, or, at a terminal on the site's own machine, add `--replace-for-good` to write over it all the same.",
         }),
       },
     ],
@@ -141,6 +142,20 @@ export const CONTENT_CODES = defineCodes({
         describe: said(
           "These commands save drafts and never publish. Whether a change waits as a draft is the collection's or the Single's own setting.",
           "Make the change in the admin, or keep drafts with `status: true` and `versions: { drafts: true }`."
+        ),
+      },
+    ],
+  },
+  CONTENT_FOR_GOOD_NEEDS_PERSON: {
+    cause:
+      "A run that no person at a terminal on the site's own machine asked for would write over a text for good, so nothing was saved.",
+    from: [
+      {
+        code: "FORBIDDEN",
+        when: refusedFor("for-a-person"),
+        describe: said(
+          "What it says now couldn't be had back, so an agent, an API key, a script and a run through a saved site never write over it.",
+          "Change parts of the text with `richText` and its `edits`, or have a person write over it in the admin, or at a terminal on the site's own machine."
         ),
       },
     ],
