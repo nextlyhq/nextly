@@ -14,6 +14,8 @@ import { dirname, join } from "node:path";
 
 import { z } from "zod";
 
+import { registryAddressFault, shownRegistry } from "../registry-address";
+
 import {
   manifestArgs,
   runManager,
@@ -119,6 +121,14 @@ async function fetchDocument(
   name: string
 ): Promise<DocumentAnswer> {
   const registry = registryFor(projectDir, name).replace(/\/+$/, "");
+  const shown = shownRegistry(registry);
+  const fault = registryAddressFault(registry);
+  if (fault !== undefined) {
+    return {
+      kind: "unreadable",
+      why: `${shown} could not be reached: ${fault}`,
+    };
+  }
   try {
     const response = await fetch(`${registry}/${name.replace("/", "%2f")}`, {
       headers: { accept: "application/json" },
@@ -127,14 +137,14 @@ async function fetchDocument(
     if (!response.ok) {
       return {
         kind: "unreadable",
-        why: `${registry} answered ${String(response.status)} for ${name}`,
+        why: `${shown} answered ${String(response.status)} for ${name}`,
       };
     }
     return { kind: "found", document: await response.json() };
   } catch (error) {
     return {
       kind: "unreadable",
-      why: `${registry} could not be reached: ${error instanceof Error ? error.message : String(error)}`,
+      why: `${shown} could not be reached: ${error instanceof Error ? error.message : String(error)}`,
     };
   }
 }
@@ -150,7 +160,7 @@ async function askRegistry(
   return releases === undefined
     ? {
         kind: "unreadable",
-        why: `${registryFor(projectDir, name)} gave no versions for ${name}`,
+        why: `${shownRegistry(registryFor(projectDir, name))} gave no versions for ${name}`,
       }
     : { kind: "found", releases };
 }
@@ -244,7 +254,7 @@ export async function releasePeersOf(
   return fromDocument === undefined
     ? {
         kind: "unreadable",
-        why: `${registryFor(projectDir, name)} gave no manifest for ${name}@${version}`,
+        why: `${shownRegistry(registryFor(projectDir, name))} gave no manifest for ${name}@${version}`,
       }
     : { kind: "found", peers: fromDocument };
 }

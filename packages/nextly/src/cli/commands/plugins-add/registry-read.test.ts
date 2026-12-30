@@ -1,9 +1,12 @@
 /**
  * Reading a plugin from the package registry before anything is installed:
  * which address is asked, how each answer is read, and which version would be
- * installed. The registry is a stand-in fetch; nothing reaches the network.
+ * installed. The registry is a stand-in fetch, or a server on this machine;
+ * nothing reaches the network.
  */
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { createServer, type RequestListener, type Server } from "node:http";
+import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -44,7 +47,9 @@ const NO_NPMRC = {
 };
 
 const folders: string[] = [];
+const servers: Server[] = [];
 afterEach(() => {
+  for (const server of servers.splice(0)) server.close();
   for (const dir of folders.splice(0))
     rmSync(dir, { recursive: true, force: true });
 });
@@ -230,6 +235,62 @@ describe("pluginRegistry", () => {
           `//other.acme.example/:_authToken=${TOKEN}`
         )
       ).toEqual({ kind: "found", sent: [undefined] });
+    });
+
+    it.each([
+      ["http://", "npm.acme.example", "not-https"],
+      ["https://", "npm.acme.example", "unreachable"],
+      ["http://", "localhost:4873", "unreachable"],
+    ])(
+      "count in the address itself too: %sname:password@%s is not asked, and shown without them",
+      async (scheme, host, kind) => {
+        const npm = answering(200, FIXTURE_REGISTRY["@acme/p"]);
+        const registry = pluginRegistry({
+          env: { npm_config_registry: `${scheme}sam:fixture-word@${host}/` },
+          ...NO_NPMRC,
+          fetch: npm.fetch,
+        });
+        const answer = await registry.read("@acme/p");
+        expect(answer.kind).toBe(kind);
+        expect(npm.asked).toEqual([]);
+        expect(JSON.stringify(answer)).not.toContain("fixture-word");
+        expect(registry.addressOf("@acme/p")).toBe(`${scheme}${host}/`);
+      }
+    );
+
+    it("stay with the registry they are for where it redirects to another", async () => {
+      // The real fetch, between two servers on this machine.
+      const carried: [string, boolean][] = [];
+      const serve = async (name: string, answer: RequestListener) => {
+        const server = createServer((request, response) => {
+          carried.push([name, request.headers.authorization !== undefined]);
+          answer(request, response);
+        });
+        servers.push(server);
+        await new Promise<void>(ready => {
+          server.listen(0, "127.0.0.1", ready);
+        });
+        return `127.0.0.1:${(server.address() as AddressInfo).port}`;
+      };
+      const other = await serve("other", (_request, response) => {
+        response.end(JSON.stringify(FIXTURE_REGISTRY["@acme/p"]));
+      });
+      const own = await serve("own", (request, response) => {
+        response.writeHead(302, { location: `http://${other}${request.url}` });
+        response.end();
+      });
+      const registry = pluginRegistry({
+        env: {},
+        cwd: withNpmrc(
+          `registry=http://${own}/\n//${own}/:_authToken=${TOKEN}`
+        ),
+        home: join(tmpdir(), "nextly-no-npmrc"),
+      });
+      expect((await registry.read("@acme/p")).kind).toBe("found");
+      expect(carried).toEqual([
+        ["own", true],
+        ["other", false],
+      ]);
     });
   });
 

@@ -26,6 +26,12 @@ import valid from "semver/functions/valid.js";
 import maxSatisfying from "semver/ranges/max-satisfying.js";
 import validRange from "semver/ranges/valid.js";
 
+import {
+  holdsCredentials,
+  registryAddressFault,
+  registryUrl,
+  shownRegistry,
+} from "../registry-address";
 import { detectPackageManager } from "../upgrade-packages/package-manager";
 
 import type { PackageManifest } from "./installed-package";
@@ -67,7 +73,10 @@ export type RegistryAnswer =
  * network.
  */
 export interface PluginRegistry {
-  /** The address of the registry `name` is read from, for messages. */
+  /**
+   * The address of the registry `name` is read from, for messages: without
+   * the name and password it may hold.
+   */
   addressOf(name: string): string;
   /** The package `name`, every version of it. */
   read(name: string): Promise<RegistryAnswer>;
@@ -271,9 +280,31 @@ const THIS_MACHINE = new Set(["localhost", "127.0.0.1", "[::1]"]);
  * another machine. A test registry on this machine is asked over http with
  * its credentials.
  */
-function readableOnTheWay(registry: string): boolean {
-  const { protocol, hostname } = new URL(registry);
+function readableOnTheWay({ protocol, hostname }: URL): boolean {
   return protocol === "http:" && !THIS_MACHINE.has(hostname);
+}
+
+/**
+ * Why the registry at `address` is not asked, or undefined where it is: its
+ * credentials, in the settings or in the address itself, would travel over
+ * plain http, or the address can't be asked at all.
+ */
+function refusedBeforeAsking(
+  settings: Record<string, string>,
+  address: string
+): Exclude<RegistryAnswer, { kind: "found" }> | undefined {
+  const url = registryUrl(address);
+  const credentials =
+    url !== undefined &&
+    (holdsCredentials(url) ||
+      authorizationFor(settings, address) !== undefined);
+  // Refused rather than asked without the credentials: a registry that wants
+  // them answers as if it had no such package.
+  if (credentials && readableOnTheWay(url)) return { kind: "not-https" };
+  const fault = registryAddressFault(address);
+  return fault === undefined
+    ? undefined
+    : { kind: "unreachable", reason: fault };
 }
 
 /**
@@ -298,20 +329,13 @@ export function pluginRegistry(
       signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
     });
   };
-  const addressOf = (name: string) => registryFor(settings, name);
   return {
-    addressOf,
+    addressOf: name => shownRegistry(registryFor(settings, name)),
     async read(name) {
       try {
-        const address = addressOf(name);
-        // Refused rather than asked without the credentials: a registry that
-        // wants them answers as if it had no such package.
-        if (
-          authorizationFor(settings, address) !== undefined &&
-          readableOnTheWay(address)
-        ) {
-          return { kind: "not-https" };
-        }
+        const address = registryFor(settings, name);
+        const refused = refusedBeforeAsking(settings, address);
+        if (refused !== undefined) return refused;
         const response = await request(packageAddress(address, name), address);
         if (response.status === 404) return { kind: "missing" };
         if (!response.ok) {
@@ -330,7 +354,7 @@ export function pluginRegistry(
     },
     async weeklyDownloads(name) {
       // Only npm's public registry reports downloads; another one is not asked.
-      if (addressOf(name) !== NPM_REGISTRY) return undefined;
+      if (registryFor(settings, name) !== NPM_REGISTRY) return undefined;
       try {
         const response = await request(
           `${NPM_DOWNLOADS}${name}`,

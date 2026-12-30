@@ -29,4 +29,4 @@
 "nextly": patch
 ---
 
-`nextly plugins add` and `nextly plugins update` send a package registry's credentials only over https, or to a registry on your own machine. A project whose settings name a registry at an `http://` address and hold a token or password for it is now refused with `PLUGIN_REGISTRY_NOT_HTTPS`. Give the registry's address with `https://`, or, if it needs no credentials, take them out of the settings. An `http://` registry with no credentials is read as before.
+`nextly plugins add` and `nextly plugins update` send a package registry's credentials only over https, or to a registry on your own machine. A project whose settings name a registry at an `http://` address and hold a token or password for it is now refused with `PLUGIN_REGISTRY_NOT_HTTPS`. Give the registry's address with `https://`, or, if it needs no credentials, take them out of the settings. An `http://` registry with no credentials is read as before. A name and password written in the address itself count as credentials too, and messages, those of `nextly upgrade` included, name the registry without them.
