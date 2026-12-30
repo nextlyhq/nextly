@@ -81,6 +81,8 @@ export class BuilderProject {
   private instance: TestNextly | undefined;
   private drops: Array<() => Promise<void>> = [];
   private files = 0;
+  /** The address of the database the development instance runs over. */
+  private developedOn = "";
 
   private constructor(
     readonly root: string,
@@ -103,8 +105,30 @@ export class BuilderProject {
     );
     vi.stubEnv("NODE_ENV", "development");
     vi.stubEnv("DB_DIALECT", dialect);
-    await project.develop(await project.database());
+    project.developedOn = await project.database();
+    await project.develop(project.developedOn);
     return project;
+  }
+
+  /**
+   * The database the development instance runs over, which its saves change: `nextly migrate`
+   * there finds what they left to do.
+   */
+  developmentDatabase(): string {
+    return this.developedOn;
+  }
+
+  /** Whether `table` exists in `url`, or in the instance's own database. */
+  async tableExists(table: string, url?: string): Promise<boolean> {
+    const own = url === undefined ? this.instance?.adapter : undefined;
+    const adapter = own ?? (await this.connect(url ?? ""));
+    try {
+      return await (
+        adapter as unknown as { tableExists(name: string): Promise<boolean> }
+      ).tableExists(table);
+    } finally {
+      if (own === undefined) await adapter.disconnect();
+    }
   }
 
   async close(): Promise<void> {

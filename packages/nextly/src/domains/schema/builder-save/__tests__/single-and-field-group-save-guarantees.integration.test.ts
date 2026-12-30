@@ -705,9 +705,10 @@ describe.each(getConfiguredTestDialects())(
             /CREATE TABLE (?:IF NOT EXISTS )?["`]?(\w+)["`]?/i.exec(up)?.[1];
           expect(junction, up).toBeDefined();
           expect(await adapterOf(t).tableExists(junction!)).toBe(true);
-          // Every file recorded applied. The project-wide checks stay with the cases above: a
-          // collection created through the Builder fails `migrate:check` on its own settings.
+          // Every file recorded applied, and nothing left for the migrate commands: the collection
+          // the relationship points at was created through the Builder too.
           expect(await appliedFiles(t)).toEqual(migrationFiles());
+          await nothingLeftToDo(t);
         },
         60_000
       );
