@@ -89,6 +89,43 @@ describe("a list an earlier save left in PostgreSQL's array form", () => {
     expect(asListOfValues(TEXTS, "{}", "postgresql")).toEqual([]);
   });
 
+  it("is the one text it was typed as where it only looks like that form", () => {
+    for (const item of [
+      '{"a":1}',
+      "{a: b}",
+      '{"a", "b"}',
+      '{"a","b" }',
+      '{"a",b}',
+      '{"\\a"}',
+      "{}x",
+      '{"a" "b"}',
+      '{"a"b}',
+      '{"a',
+      '{"a}',
+      "{a b}",
+      "{hello world}",
+      "{a,}",
+      "{,}",
+      "{{a}}",
+      "{a\\}",
+      " {a}",
+      "{a}\n",
+    ]) {
+      expect(asListOfValues(TEXTS, item, "postgresql"), item).toEqual([item]);
+    }
+  });
+
+  it("is read in either form it is written in, by the driver or by PostgreSQL", () => {
+    const items = ["a", "a,b", 'say "a"', "a\\b", "NULL", "", "{x}", "a b"];
+    expect(asListOfValues(TEXTS, literal(items), "postgresql")).toEqual(items);
+    const itself = '{a,"a,b","say \\"a\\"","a\\\\b","NULL","","{x}","a b"}';
+    expect(asListOfValues(TEXTS, itself, "postgresql")).toEqual(items);
+    expect(asListOfValues(TEXTS, '{"a",NULL}', "postgresql")).toEqual([
+      "a",
+      "NULL",
+    ]);
+  });
+
   it("is empty where a JSON column holds an empty object", () => {
     expect(asListOfValues(CHIPS, {}, "postgresql")).toEqual([]);
     expect(asListOfValues(NUMBERS, {}, "postgresql")).toEqual([]);

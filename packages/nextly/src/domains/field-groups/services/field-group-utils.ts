@@ -214,20 +214,23 @@ export function asListOfValues(
   dialect: SupportedDialect
 ): unknown {
   if (!holdsListOfValues(field) || Array.isArray(value)) return value;
+  if (value === undefined || value === null || value === "") return value;
   if (typeof value === "object") {
-    const empty = value !== null && Object.keys(value).length === 0;
+    const empty = Object.keys(value).length === 0;
     return empty && dialect === "postgresql" ? [] : value;
   }
-  if (value === undefined || value === "") return value;
   const read = typeof value === "string" ? parsedValue(value) : value;
   // An empty text is written as JSON too, so it comes back as `""`.
   if (Array.isArray(read) || read === "") return read;
-  if (field.type !== "number") {
-    if (typeof value !== "string") return [JSON.stringify(value)];
-    const items = dialect === "postgresql" ? parsePgTextArray(value) : null;
-    return items ?? [value];
-  }
+  if (field.type !== "number") return bareTextAsList(value, dialect);
   return typeof read === "number" && dialect === "sqlite" ? [read] : value;
+}
+
+/** The texts of a bare value: PostgreSQL's own literal taken apart, any other the one item it is. */
+function bareTextAsList(value: unknown, dialect: SupportedDialect): string[] {
+  if (typeof value !== "string") return [JSON.stringify(value)];
+  const items = dialect === "postgresql" ? parsePgTextArray(value) : null;
+  return items ?? [value];
 }
 
 /**

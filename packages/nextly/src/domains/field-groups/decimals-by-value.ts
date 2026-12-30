@@ -65,25 +65,38 @@ function groupView(
   open: ReadonlySet<string> = new Set()
 ): View | null {
   const slugs = groupsOf(field).filter(slug => !open.has(slug));
-  const rows = new Map<string, Map<string, View>>();
+  /** The view of one field of an instance's own, or null where it is compared as it is. */
+  const ownView = (own: FieldConfig, slug: string): View | null => {
+    if (holdsListOfValues(own)) {
+      return value => asListOfValues(own, value, dialect);
+    }
+    if (isDecimalField(own)) return decimalByValue;
+    return groupView(own, fieldsOf, dialect, new Set([...open, slug]));
+  };
+  const rows = new Map<string, ReadonlyMap<string, View>>();
   for (const slug of slugs) {
-    const inside = new Set([...open, slug]);
     const views = new Map<string, View>();
     for (const own of fieldsOfRow(fieldsOf.get(slug) ?? [])) {
-      const view = holdsListOfValues(own)
-        ? (value: unknown) => asListOfValues(own, value, dialect)
-        : isDecimalField(own)
-          ? decimalByValue
-          : groupView(own, fieldsOf, dialect, inside);
+      const view = ownView(own, slug);
       if (view) views.set(own.name as string, view);
     }
     if (views.size > 0) rows.set(slug, views);
   }
   if (rows.size === 0) return null;
-  const instance: View = value => {
+  const instance = instanceView(rows, slugs[0] ?? "");
+  return value =>
+    Array.isArray(value) ? value.map(instance) : instance(value);
+}
+
+/** One instance through the views of its own field group (`rows`), `only` where it names none. */
+function instanceView(
+  rows: ReadonlyMap<string, ReadonlyMap<string, View>>,
+  only: string
+): View {
+  return value => {
     if (value === null || typeof value !== "object") return value;
     const row = value as Record<string, unknown>;
-    const views = rows.get(readFieldGroupType(row) ?? slugs[0] ?? "");
+    const views = rows.get(readFieldGroupType(row) ?? only);
     if (views === undefined) return value;
     return Object.fromEntries(
       Object.entries(row).map(([key, held]) => [
@@ -92,8 +105,6 @@ function groupView(
       ])
     );
   };
-  return value =>
-    Array.isArray(value) ? value.map(instance) : instance(value);
 }
 
 /**

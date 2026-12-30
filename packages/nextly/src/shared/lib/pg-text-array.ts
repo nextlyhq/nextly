@@ -4,6 +4,24 @@
  * @module shared/lib/pg-text-array
  */
 
+/** The members of a literal's body: each in double quotes with its escapes, or bare. */
+const MEMBERS = /"(?:[^"\\]|\\[\s\S])*"|[^",]+/g;
+
+const quoted = (item: string) => `"${item.replace(/["\\]/g, "\\$&")}"`;
+
+/**
+ * How a list of texts is written as a literal: the `pg` driver quotes every member, PostgreSQL
+ * itself those that are empty, read as NULL, or hold a comma, a brace, a quote, a backslash or
+ * whitespace.
+ */
+const WRITERS: readonly ((item: string) => string)[] = [
+  quoted,
+  item =>
+    item === "" || /^null$/i.test(item) || /[\s{}",\\]/.test(item)
+      ? quoted(item)
+      : item,
+];
+
 /**
  * The texts of a PostgreSQL array literal (`{a,"b c"}`), or null for a value that is none.
  *
@@ -11,46 +29,25 @@
  * carries no parser the `pg` driver knows, and a field group's text list that an earlier save left
  * in a text column in this form. Spread as it stands, the string gives one entry per character.
  *
- * An array is still accepted, because a driver or a double may hand one over already parsed.
+ * A text is a literal only where one of its writers writes the texts read from it as that very
+ * text again. Any other text in braces (`{"a":1}`, `{"a", "b"}`) is one somebody typed. A bare
+ * `NULL` reads as that word: neither a column name nor an item of a text list is ever null.
  *
- * The literal's own rules: members are comma-separated, and a member is
- * double-quoted when it contains a comma, a brace, whitespace or a quote,
- * with backslash escapes inside the quotes. An unquoted `NULL` reads as that
- * word: neither a column name nor an item of a text list is ever null.
+ * An array is still accepted, because a driver or a double may hand one over already parsed.
  */
 export function parsePgTextArray(value: unknown): string[] | null {
   if (Array.isArray(value)) return value.map(String);
-  if (typeof value !== "string") return null;
-  const body = value.trim();
-  if (!body.startsWith("{") || !body.endsWith("}")) return null;
-  const inner = body.slice(1, -1);
-  return inner === "" ? [] : splitPgArrayMembers(inner);
-}
-
-/**
- * The members of an array literal's body, split at commas outside double
- * quotes, with the quotes removed and backslash escapes applied.
- */
-function splitPgArrayMembers(inner: string): string[] {
-  const out: string[] = [];
-  let current = "";
-  let quoted = false;
-  let escaped = false;
-  for (const ch of inner) {
-    if (escaped) {
-      current += ch;
-      escaped = false;
-    } else if (ch === "\\") {
-      escaped = true;
-    } else if (ch === '"') {
-      quoted = !quoted;
-    } else if (ch === "," && !quoted) {
-      out.push(current);
-      current = "";
-    } else {
-      current += ch;
-    }
-  }
-  out.push(current);
-  return out;
+  if (typeof value !== "string" || !/^\{[\s\S]*\}$/.test(value)) return null;
+  const members = value.slice(1, -1).match(MEMBERS) ?? [];
+  const items = members.map(member =>
+    member.startsWith('"')
+      ? member.slice(1, -1).replace(/\\([\s\S])/g, "$1")
+      : member
+  );
+  const written = WRITERS.some(
+    write =>
+      value ===
+      `{${items.map((item, at) => (members[at] === "NULL" ? "NULL" : write(item))).join(",")}}`
+  );
+  return written ? items : null;
 }

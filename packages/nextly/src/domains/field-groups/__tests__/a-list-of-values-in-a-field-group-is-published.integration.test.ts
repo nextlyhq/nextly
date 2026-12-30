@@ -286,6 +286,15 @@ const LEFT: Record<
     { list: TEXTS, kept, stored: '{"x"}', typed: ["x"] },
     // The field held one text before it was set to hold several.
     { list: TEXTS, kept, stored: "hello", typed: ["hello"] },
+    // Texts in braces somebody typed: each stays the one text, and is stored as it was.
+    ...['{"a":1}', "{a: b}", '{"a", "b"}', "{{a}}", "{}x", '{"a"'].map(
+      item => ({
+        list: TEXTS,
+        kept,
+        stored: item,
+        typed: [item],
+      })
+    ),
     { list: TEXTS, kept, stored: "{}", typed: [] },
     { list: CHIPS, kept, stored: "{}", typed: [] },
     { list: NUMBERS, kept, stored: "{}", typed: [] },
