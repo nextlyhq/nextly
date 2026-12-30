@@ -252,6 +252,32 @@ A refusal answers with `isError: true` and the error as `structuredContent.error
 refusal answers with one fixed sentence and `INTERNAL_ERROR`, never the failure's own message;
 the server's log has the detail under the `requestId`.
 
+## How often an agent may call
+
+An agent's calls to the endpoint are counted apart from your site's REST traffic. One credential may
+make 300 reads and 300 changes a minute; both numbers are built in.
+
+- **What counts:** each tool call. Connecting and listing the tools count as nothing.
+- **Who is counted:** an API key by its own id, or the signed-in person where a request came on no
+  key. What an agent calls itself, and the address it calls from, make no difference.
+- **`POST` requests** from a signed-in person, with no key, are held to 1,200 a minute, whatever they
+  ask, refused ones included. Past it, a request answers `429` with `Retry-After`. A `GET` or `DELETE`
+  counts against your site's REST limit instead.
+- **An API key's own limit** ([`apiKeys.rateLimit`](/docs/configuration/nextly-config#apikeys), 1,000
+  requests an hour unless you set it) holds here as everywhere else, and counts every request. Raise
+  it for a site whose agents work through more.
+- **At the limit,** the call isn't run. It answers with `isError: true`, `RATE_LIMITED`, which limit
+  was reached and the seconds until there is room, also as `Retry-After`. The calls of one request
+  are let in together or not at all. Once let in, each runs on its own, and one can fail while the
+  others succeed.
+- **Where it is counted:** in the [limit store](/docs/configuration/limit-store) your site selects.
+  With `rateLimit.store: "database"`, all of your site's servers count together. A store of your own
+  that has only the earlier `RateLimitStore` contract can't hold these counts: they stay in memory,
+  and each server counts on its own. While the store can't be reached, calls are refused with
+  `SERVICE_UNAVAILABLE` rather than run uncounted.
+
+[`nextly mcp`](/docs/cli/mcp) on your own computer has no such limit.
+
 ## One language at a time
 
 A document's languages are reviewed separately, and a key is held to each one. Where a
