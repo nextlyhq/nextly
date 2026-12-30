@@ -179,9 +179,9 @@ export function buildFieldsJoiningTranslationStatements(args: {
   };
   const names = columns.map(c => c.name);
   // A column an earlier pass already seeded has had its copy: the companion is authoritative for
-  // it, a deliberate `null` included — the refresh's COALESCE cannot tell that from an unseeded
-  // cell, so such columns stay out of the copy entirely. Only while that column stands: one this
-  // plan creates, after a save dropped the one the copy filled, holds no copy, and takes one.
+  // it, a deliberate `null` included — the refresh cannot tell that from an unseeded cell, so
+  // such columns stay out of the copy entirely. Only while that column stands: one this plan
+  // creates, after a save dropped the one the copy filled, holds no copy, and takes one.
   const copying = names.filter(
     name => !(args.alreadySeeded?.has(name) && args.companionColumns?.has(name))
   );
@@ -191,15 +191,11 @@ export function buildFieldsJoiningTranslationStatements(args: {
           buildMissingDefaultRowsInsert(ref, copying, {
             status: args.status && (args.companionStatus ?? args.status),
           }),
-          // Existing rows keep their own publishing state: only the values move. And they keep
-          // their own VALUES too (`keepWritten`): the companion column may already hold values
-          // written after an unattended boot seeded it from main — the default language's edit,
-          // made while the main column stood stale beside it. Copying main over it
-          // unconditionally would replace that edit with the stale value; a column born in this
-          // plan holds nothing, and is filled as before.
-          ...buildDefaultLocaleRefreshStatements(ref, copying, {
-            keepWritten: true,
-          }),
+          // Existing rows keep their own publishing state: only the values move. The columns
+          // copied here are the ones no record names, so the main value is the one whose move
+          // this is: it takes the column whole, over whatever a field's earlier life left
+          // there, and the main column stands for nothing once this plan's caller drops it.
+          ...buildDefaultLocaleRefreshStatements(ref, copying),
         ]
       : [];
 

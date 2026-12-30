@@ -734,6 +734,102 @@ describeEachDialect(
       });
     });
 
+    // The record of a start's copy retired, the field removed and its main column with it, the
+    // translations column the removal left behind holding the field's OLD value, and the field
+    // shared again with its value edited: translated once more, the move must give the edited
+    // main value over what the column kept — the move is followed by the main column's drop, so
+    // whatever the copy leaves is all there is. Only a column a copy record names keeps what the
+    // translations table holds; the rest take the main value.
+    it("a collection: a field shared again after removal takes the edited value its main column holds", async () => {
+      const layout = await seedCollection();
+      const transitionStore = await resolveTransitionStore(
+        adapter() as unknown as Parameters<typeof resolveTransitionStore>[0]
+      );
+      expect(await developmentStart(layout)).toBe(true);
+
+      // The field is removed: its main column goes with it, and the reconcile the removal's
+      // reload runs retires the record of the copy, whose main column is gone. The translations
+      // column stays, holding the old value.
+      await query(`ALTER TABLE ${q(layout.main)} DROP COLUMN ${q("subtitle")}`);
+      expect(
+        await reconcileCompanionColumns(
+          adapter() as unknown as Parameters<
+            typeof reconcileCompanionColumns
+          >[0],
+          {
+            builtBy: "collection",
+            slug: "posts",
+            tableName: layout.main,
+            fields: [{ name: "heading", type: "text" }],
+            dialect,
+            status: false,
+            defaultLocale: "en",
+            kind: "collection",
+            transitionStore,
+          }
+        )
+      ).toBe(true);
+      expect(
+        await readI18nSeededFromMain(transitionStore, "collection", "posts")
+      ).toEqual([]);
+      expect(await columnsOf(`${layout.main}_locales`)).toContain("subtitle");
+
+      // Shared again, the author edits the value on the main row.
+      const shared = getColumnDescriptor(
+        { name: "subtitle", type: "text", localized: false } as Parameters<
+          typeof getColumnDescriptor
+        >[0],
+        dialect,
+        "collection"
+      );
+      if (!shared) throw new Error("subtitle has no column");
+      await query(
+        `ALTER TABLE ${q(layout.main)} ADD COLUMN ${q("subtitle")} ${shared.dialectType}`
+      );
+      await query(
+        `UPDATE ${q(layout.main)} SET ${q("subtitle")} = 'Edited' WHERE ${q("id")} = '${layout.row}'`
+      );
+
+      // Translated once more: the apply's move copies the edit into the kept translations
+      // column, and the main column goes after it.
+      const { planJoiningMovesForApply } = await import(
+        "../migration/field-joins-translation"
+      );
+      const planned = await planJoiningMovesForApply({
+        desired: {
+          collections: {
+            posts: {
+              slug: "posts",
+              tableName: layout.main,
+              fields: FIELDS as Parameters<
+                typeof planJoiningMovesForApply
+              >[0]["desired"]["collections"][string]["fields"],
+              localized: true,
+              builderOwned: true,
+            },
+          },
+          singles: {},
+          components: {},
+        },
+        operations: [
+          {
+            type: "drop_column",
+            tableName: layout.main,
+            columnName: "subtitle",
+          },
+        ],
+        db: adapter().getDrizzle(),
+        dialect,
+        defaultLocale: "en",
+      });
+      expect(planned.moved.map(m => m.fieldName)).toEqual(["subtitle"]);
+      for (const statement of planned.statements) await query(statement);
+      await query(`ALTER TABLE ${q(layout.main)} DROP COLUMN ${q("subtitle")}`);
+      expect(await translated("dc_posts_locales", layout.row)).toEqual({
+        en: "Edited",
+      });
+    });
+
     it("a collection: a development start finishes a copy a crash interrupted, and leaves a row that exists alone", async () => {
       const layout = await seedCollection();
       // Spanish has its own heading: a row that exists stays as it is, whatever the main column
