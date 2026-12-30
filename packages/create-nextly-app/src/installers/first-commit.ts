@@ -12,6 +12,8 @@ import path from "node:path";
 import { execa } from "execa";
 import fs from "fs-extra";
 
+import { onPath } from "../utils/on-path";
+
 import { failureReason } from "./project-cli";
 
 /** The first commit's message. */
@@ -76,9 +78,17 @@ function gitEnvironment(inherited: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
 const NO_IDENTITY =
   /tell me who you are|identity unknown|no (?:name|email) was given|unable to auto-detect/i;
 
-/** Why a git step failed, in a sentence for the person. */
-function whyGitFailed(args: readonly string[], error: unknown): string {
-  if ((error as { code?: string }).code === "ENOENT") {
+/**
+ * Why a git step failed, in a sentence for the person. A missing git is no
+ * `ENOENT` on Windows, where the command line answers for it, in the system's
+ * own language: PATH says it there.
+ */
+function whyGitFailed(
+  args: readonly string[],
+  error: unknown,
+  env: NodeJS.ProcessEnv
+): string {
+  if ((error as { code?: string }).code === "ENOENT" || !onPath("git", env)) {
     return "git is not installed";
   }
   const reason = failureReason(error);
@@ -105,7 +115,7 @@ export async function makeFirstCommit(
       await run(args, cwd, env);
     } catch (error) {
       await fs.remove(path.join(cwd, ".git"));
-      return { made: false, why: whyGitFailed(args, error) };
+      return { made: false, why: whyGitFailed(args, error, env) };
     }
   }
   return { made: true };
