@@ -1,7 +1,23 @@
 import { describe, expect, it } from "vitest";
 
-import { keepDeniedAtStored, storedProvenance } from "../denied-change";
+import { readFieldGroupType } from "../../../domains/field-groups/storage/field-group-type-key";
+import {
+  keepDeniedAtStored,
+  type ShapeDefinitions,
+  storedProvenance,
+} from "../denied-change";
 import { takePutBackFromPending } from "../put-back-in-draft";
+
+/** A schema that narrows no field: each holds field groups, of the type an instance names. */
+const ANY_SHAPE: ShapeDefinitions = {
+  judgesInstances: true,
+  oneOfSeveral: () => true,
+  holdsGroups: () => true,
+  groupOf: (_owner, _path, value) =>
+    typeof value === "object" && value !== null && !Array.isArray(value)
+      ? readFieldGroupType(value)
+      : undefined,
+};
 
 type Row = Record<string, unknown>;
 
@@ -21,6 +37,7 @@ const applyRules = (document: unknown): Promise<void> => {
  */
 async function heldOver(live: Row[], pending: Row[], sent: Row[]) {
   const first = await keepDeniedAtStored({
+    definitions: ANY_SHAPE,
     update: { rows: sent },
     stored: { rows: live },
     applyRules,
@@ -42,6 +59,7 @@ async function heldOver(live: Row[], pending: Row[], sent: Row[]) {
     { live: { rows: live }, paths, values }
   );
   const { kept } = await keepDeniedAtStored({
+    definitions: ANY_SHAPE,
     update: draft,
     stored: { rows: pending },
     applyRules,

@@ -56,6 +56,11 @@ const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
  * admin entry before it renders, and no published type names it. `activity-square` is the first
  * of the set's renamed icon names, a key its alias table always holds.
  *
+ * The Markdown parser is bundled into nextly and loaded when a text is read: by no entry a site
+ * imports, and not by the command line's own file, before that. Its packages are nextly's
+ * devDependencies, so a published type that named one would name a package no site has.
+ * `characterReferenceMarkerHexadecimal` is a token name of the parser's own grammar.
+ *
  * @type {readonly { name: string, packageDir: string, specifier: string, marker: string, declarationDirs: readonly string[] }[]}
  */
 export const BOUNDARIES = [
@@ -73,6 +78,13 @@ export const BOUNDARIES = [
     marker: "activity-square",
     declarationDirs: ["packages/admin/dist", "packages/plugin-sdk/dist"],
   },
+  {
+    name: "Markdown parser",
+    packageDir: "packages/nextly",
+    specifier: "mdast-util-from-markdown",
+    marker: "characterReferenceMarkerHexadecimal",
+    declarationDirs: ["packages/nextly/dist"],
+  },
 ];
 
 /**
@@ -84,6 +96,8 @@ export const BOUNDARIES = [
  * carry its ingest address, and none of their types may name it. `telemetry.nextlyhq.com` is the
  * host of the address the sender posts to, a string its own build always holds.
  *
+ * The Markdown parser reads text on the server. Its home is nextly's own build, which holds it.
+ *
  * @type {readonly { name: string, packageDirs: readonly string[], specifier: string, marker: string, markerHome: string }[]}
  */
 export const NEVER_SHIPPED = [
@@ -93,6 +107,13 @@ export const NEVER_SHIPPED = [
     specifier: "@nextlyhq/telemetry",
     marker: "telemetry.nextlyhq.com",
     markerHome: "packages/telemetry/dist",
+  },
+  {
+    name: "Markdown parser",
+    packageDirs: ["packages/admin", "packages/ui", "packages/plugin-sdk"],
+    specifier: "mdast-util-from-markdown",
+    marker: "characterReferenceMarkerHexadecimal",
+    markerHome: "packages/nextly/dist",
   },
 ];
 
@@ -352,6 +373,15 @@ export function publishedEntries(exportsField) {
   return [...new Set(entries)].sort();
 }
 
+/** The dist paths of the files a manifest's `bin` runs, which load as an entry does. */
+export function commandEntries(binField) {
+  const targets =
+    typeof binField === "string" ? [binField] : Object.values(binField ?? {});
+  return targets
+    .map(target => /^(?:\.\/)?dist\/(.+\.m?js)$/.exec(target)?.[1])
+    .filter(Boolean);
+}
+
 /** Every chunk the `entries` load before they render: their static import closure. */
 export function eagerChunks(graph, entries) {
   const seen = new Set();
@@ -420,7 +450,10 @@ export function boundaryProblems(boundary, base = root) {
   const manifest = JSON.parse(
     readFileSync(join(packageDir, "package.json"), "utf8")
   );
-  const entries = publishedEntries(manifest.exports ?? {});
+  const entries = [
+    ...publishedEntries(manifest.exports ?? {}),
+    ...commandEntries(manifest.bin),
+  ];
   if (entries.length === 0)
     return [`${boundary.packageDir} publishes no browser entry under dist/`];
   const missing = entries.filter(entry => !existsSync(join(distDir, entry)));

@@ -481,6 +481,80 @@ describe("snapshot-io", () => {
       );
     });
 
+    // Where an index the file drops before its column was found, for `nextly migrate` to check
+    // that an index of that name stands there; only a file that holds such a drop records it.
+    it("records the indexes the file drops before their column, in name order, and none when it drops none", async () => {
+      const dropping = await writeSnapshot(
+        metaDir,
+        "20260429_154500_001_dropping",
+        { tables: [] },
+        "SELECT 1;",
+        {},
+        undefined,
+        undefined,
+        undefined,
+        "legacy",
+        {},
+        [
+          { table: "dc_posts", index: "p_slug_idx", column: "slug" },
+          { table: "dc_posts", index: "p_code_idx", column: "code" },
+        ]
+      );
+      expect(
+        parseSnapshotFile(await readFile(dropping, "utf-8"), "x")
+          .goingIndexDrops
+      ).toEqual([
+        { table: "dc_posts", index: "p_code_idx", column: "code" },
+        { table: "dc_posts", index: "p_slug_idx", column: "slug" },
+      ]);
+      const none = await writeSnapshot(
+        metaDir,
+        "20260429_154500_002_none",
+        { tables: [] },
+        "SELECT 1;"
+      );
+      expect(JSON.parse(await readFile(none, "utf-8"))).not.toHaveProperty(
+        "goingIndexDrops"
+      );
+    });
+
+    // The same bytes on every machine: sorted by code point, where a locale puts "é" beside "e" and
+    // "Z" after "a".
+    it("records the older unique indexes the file drops, sorted by code point as the other drops are, and none when it drops none", async () => {
+      const at = (index: string) => ({ table: "dc_posts", index, column: "c" });
+      const names = ["é_key", "a_key", "Z_key", "z_key"];
+      const sorted = ["Z_key", "a_key", "z_key", "é_key"].map(at);
+      const path = await writeSnapshot(
+        metaDir,
+        "20260429_154500_003_leftover",
+        { tables: [] },
+        "SELECT 1;",
+        {},
+        undefined,
+        undefined,
+        undefined,
+        "legacy",
+        {},
+        names.map(at),
+        [{ ...at("b_key"), renamedTo: "ref" }, ...names.map(at)]
+      );
+      const read = parseSnapshotFile(await readFile(path, "utf-8"), "x");
+      expect(read.goingIndexDrops).toEqual(sorted);
+      expect(read.leftoverUniqueDrops).toEqual([
+        ...sorted.slice(0, 2),
+        { ...at("b_key"), renamedTo: "ref" },
+        ...sorted.slice(2),
+      ]);
+
+      const none = await writeSnapshot(
+        metaDir,
+        "20260429_154500_004_none",
+        { tables: [] },
+        "SELECT 1;"
+      );
+      expect(await readFile(none, "utf-8")).not.toContain("Drops");
+    });
+
     it("says it records translated fields, with or without a translated table", async () => {
       // Without the statement, a snapshot with no translated table reads the same as one
       // written before snapshots recorded translated fields.
@@ -824,6 +898,53 @@ describe("snapshot-io", () => {
         )
       ).toThrow(/fieldGroupStorage to be "current" when present/);
     });
+
+    it.each([
+      ["not a list", { table: "t", index: "i", column: "c" }],
+      ["an entry without its column", [{ table: "t", index: "i" }]],
+      [
+        "an entry whose index is not a name",
+        [{ table: "t", index: 1, column: "c" }],
+      ],
+    ])(
+      "refuses a record of the indexes a file drops first that is %s",
+      (_, record) => {
+        expect(() =>
+          parseSnapshotFile(
+            JSON.stringify({
+              version: 1,
+              migrationHash: VALID_HASH,
+              snapshot: { tables: [] },
+              goingIndexDrops: record,
+            }),
+            "test.snapshot.json"
+          )
+        ).toThrow(/goingIndexDrops/);
+      }
+    );
+
+    it.each([
+      ["not a list", { table: "t", index: "i", column: "c" }],
+      [
+        "a list with a new name that is not one",
+        [{ table: "t", index: "i", column: "c", renamedTo: 1 }],
+      ],
+    ])(
+      "refuses a record of the older unique indexes a file drops that is %s",
+      (_, record) => {
+        expect(() =>
+          parseSnapshotFile(
+            JSON.stringify({
+              version: 1,
+              migrationHash: VALID_HASH,
+              snapshot: { tables: [] },
+              leftoverUniqueDrops: record,
+            }),
+            "test.snapshot.json"
+          )
+        ).toThrow(/leftoverUniqueDrops/);
+      }
+    );
 
     it("throws on missing migrationHash", () => {
       expect(() =>

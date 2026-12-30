@@ -13,3 +13,7 @@ export const STEP_BUTTON =
 /** A step's quieter action beside it: Skip, Restore, No thanks. */
 export const STEP_GHOST_BUTTON =
   "h-7 shrink-0 rounded-[7px] px-2.5 text-[12.5px] font-medium text-muted-foreground hover:text-foreground";
+
+/** "Later", in place of a button, on a step that waits for something to come. */
+export const STEP_LATER =
+  "inline-flex h-[22px] shrink-0 items-center rounded-[4px] border border-border bg-muted px-2.5 text-xs font-medium text-foreground";

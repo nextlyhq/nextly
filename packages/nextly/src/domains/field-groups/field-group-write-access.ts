@@ -17,12 +17,18 @@ import {
   type AddressableField,
 } from "../../shared/addressable-fields";
 import {
+  instancesAgainstStored,
+  instancesTakenAway,
   isRecord,
   keepDeniedAtStored,
+  namedApart,
   refuseIdlessBesideKept,
   rowId,
+  rowPairing,
+  type ShapeDefinitions,
   storedProvenance,
   type UnreadValues,
+  withoutEmpty,
 } from "../../shared/lib/denied-change";
 import { detachData } from "../../shared/lib/detach";
 import { applyFieldDefaults } from "../../shared/lib/field-defaults";
@@ -43,12 +49,12 @@ import {
   takePutBackFromPending,
   type PutBackFromLive,
 } from "../../shared/lib/put-back-in-draft";
-import { pairRowsById } from "../../shared/lib/row-pairing";
 import { getFieldType } from "../schema/field-types/field-type-registry";
 import { shapeDefinitionsIn } from "../versions/draft-save";
 import { resolveComponentFieldMap } from "../versions/tag-component-types";
 
 import {
+  fieldGroupOfInstance,
   forEachFieldGroupInstance,
   type FieldGroupInstanceVisit,
   nameOf,
@@ -61,7 +67,12 @@ import {
   lookupOncePerFieldGroup,
   type FieldGroupFieldsSource,
 } from "./live-read-access";
-import { instanceHeld, isStoredOne, namesNoInstance } from "./one-instance";
+import {
+  instanceHeld,
+  isAnother,
+  isStoredOne,
+  namesNoInstance,
+} from "./one-instance";
 import {
   instanceKey,
   oneInstanceKey,
@@ -86,6 +97,22 @@ import { readFieldGroupType } from "./storage/field-group-type-key";
  * the stored value back, the one answer a promotion gives the same question.
  * `stored` is the row in the update's representation.
  */
+/**
+ * The field-group instances a save's own pass put back in place of a removal it refused
+ * (`keepDeniedAtStoredOnUpdate`): judged against live before any held change is read, each is put
+ * back as live holds it, so a held change holds it as it held it instead
+ * (`keepDeniedFieldGroupsInDraft`), keeping what that change already edited in it.
+ */
+export interface InstancesPutBack {
+  /** Those stored in their own tables, by id, at any depth. */
+  readonly ids: ReadonlySet<string>;
+  /**
+   * Those held inline, by the path in the update of the field holding each, with whether that field
+   * offers several field groups (where only an instance of the same kind and id is the same one).
+   */
+  readonly inline: ReadonlyMap<string, { readonly several: boolean }>;
+}
+
 export async function keepDeniedAtStoredOnUpdate(params: {
   data: Record<string, unknown>;
   stored: Record<string, unknown>;
@@ -111,7 +138,7 @@ export async function keepDeniedAtStoredOnUpdate(params: {
    */
   storedIn?: StoredFieldGroupsInLanguages;
   /** What the writer may not read of the document they save; see {@link unreadBy}. */
-  unread?: UnreadValues;
+  unread?: UnreadOfSave;
   /**
    * The document the entity's own rules read the update over, where it is not `stored`: the
    * entry the save builds on, the held change over the live document where one is kept, since a
@@ -124,12 +151,14 @@ export async function keepDeniedAtStoredOnUpdate(params: {
   storedPaths: ReadonlySet<string>;
   storedValues: ReadonlyMap<string, unknown>;
   /**
-   * The ids of the stored field-group instances, at any depth, this pass put back in place of a
-   * removal it refused: a held change holds those as it held them (`keepDeniedFieldGroupsInDraft`).
+   * The field-group instances this pass put back in place of a removal it refused: a held change
+   * holds those as it held them (`keepDeniedFieldGroupsInDraft`).
    */
-  putBack: ReadonlySet<string>;
+  putBack: InstancesPutBack;
 }> {
-  const putBack = new Set<string>();
+  const ids = new Set<string>();
+  const inline = new Map<string, { several: boolean }>();
+  const putBack: InstancesPutBack = { ids, inline };
   if (params.access.overrideAccess) {
     return { storedPaths: new Set(), storedValues: new Map(), putBack };
   }
@@ -137,51 +166,33 @@ export async function keepDeniedAtStoredOnUpdate(params: {
   const asSent = { ...params.data };
   // The ids guards of the entity's own fields, asked once every stored instance is put back.
   const guards: IdGuard[] = [];
-  if (anyFieldGroupHasAccessRule("update")) {
-    const fieldGroupFields = await resolveFieldGroupFields(
+  // The field groups the entity reaches, read on the write's own connection at most once, for
+  // every pass below that asks of them: those the read rules were judged by, where they were.
+  let reached: Promise<FieldGroupFieldsBySlug> | undefined =
+    params.unread && Promise.resolve(params.unread.fieldGroupFields);
+  const reachedGroups = () =>
+    (reached ??= resolveFieldGroupFields(
       params.fields,
       params.source,
       params.executor
-    );
-    await keepProtectedStoredInstances({
-      data: params.data,
-      stored: params.stored,
-      putBack,
-      fields: params.fields,
-      fieldGroupFields,
-      access: withGrants(params.access, params.executor),
-      idlessCopies: params.idlessCopies,
-      guardsOut: guards,
-      translations: params.storedIn
-        ? translationsOf(params.storedIn, params.fields, fieldGroupFields)
-        : undefined,
+    ));
+  const { definitions, replacedAsNew } = await shapesOfSave(
+    params,
+    reachedGroups
+  );
+  // Before any pass pairs its rows with the stored ones. In place: the caller holds this object.
+  Object.assign(
+    params.data,
+    namedApart(params.data, params.stored, definitions)
+  );
+  if (anyFieldGroupHasAccessRule("update")) {
+    await keepProtectedOnUpdate(params, await reachedGroups(), {
+      ids,
+      inline,
+      guards,
     });
   }
-  const create =
-    params.idlessCopies !== "keep" && anyFieldGroupHasAccessRule("create");
-  if (create || guards.length > 0) {
-    // The fields the entity's own rules leave in the document as it will be written, its stored
-    // instances put back, as `keepDeniedAtStored` below judges it: one they remove whole is not
-    // written, so nothing in it is refused, and the save and each guard take one verdict.
-    const left = detachData(params.data);
-    await params.ownRules(left, params.entry ?? params.stored);
-    const written = new Set(Object.keys(left));
-    // The create rules' guard first, so a list both kinds of rule judge is named by it.
-    if (create) {
-      await refuseBlankedIdlessInstances({ ...params, data: asSent, written });
-    }
-    for (const guard of guards) guard(written);
-  }
-  // The field groups the entity reaches, read only where the update sends an instance in a list of
-  // one without its id, inside a field group's own fields possibly: nothing else is asked of them.
-  const groups: FieldGroupFieldsBySlug =
-    holdsUnnamedInstance(params.data) && reachesFieldGroup(params.fields)
-      ? await resolveFieldGroupFields(
-          params.fields,
-          params.source,
-          params.executor
-        )
-      : new Map();
+  await askWrittenGuards(params, asSent, guards);
   const { kept, permitted, restoredRows } = await keepDeniedAtStored({
     update: params.data,
     stored: params.stored,
@@ -201,7 +212,11 @@ export async function keepDeniedAtStoredOnUpdate(params: {
     idlessCopies: params.idlessCopies,
     // What the definitions say of each field, a field group's own included, so a field's one
     // instance sent without its id is the stored one at any depth.
-    definitions: shapeDefinitionsIn(params.fields, slug => groups.get(slug)),
+    definitions,
+    // An inline instance put in place of the stored one is created, so nothing of the stored one
+    // is kept in it, a value its create rules deny included, as an instance in its own table is
+    // written. Told by every field group the entity reaches, where any field group has a rule.
+    replacedAsNew,
   });
   // The paths that now hold the row's own value, for the whole-number rule
   // to leave to the row: the write is judged after this, and a legacy
@@ -220,9 +235,109 @@ export async function keepDeniedAtStoredOnUpdate(params: {
   return { storedPaths, storedValues, putBack };
 }
 
+/** What {@link keepDeniedAtStoredOnUpdate} is asked, as the passes it runs take it. */
+type SaveGateParams = Parameters<typeof keepDeniedAtStoredOnUpdate>[0];
+
+/**
+ * {@link keepDeniedAtStoredOnUpdate}'s pass where a field group declares an update rule: each
+ * stored instance an update takes away that holds a value the writer may not change is put back,
+ * those in their own tables (`ids`) and those held inline (`inline`), and each field's guard of
+ * instances sent without ids is collected (`guards`), asked once every instance is put back.
+ */
+async function keepProtectedOnUpdate(
+  params: SaveGateParams,
+  fieldGroupFields: FieldGroupFieldsBySlug,
+  into: {
+    ids: Set<string>;
+    inline: Map<string, { several: boolean }>;
+    guards: IdGuard[];
+  }
+): Promise<void> {
+  await keepProtectedStoredInstances({
+    data: params.data,
+    stored: params.stored,
+    putBack: into.ids,
+    fields: params.fields,
+    fieldGroupFields,
+    access: withGrants(params.access, params.executor),
+    idlessCopies: params.idlessCopies,
+    guardsOut: into.guards,
+    translations: params.storedIn
+      ? translationsOf(params.storedIn, params.fields, fieldGroupFields)
+      : undefined,
+  });
+  await keepProtectedInlineInstances({
+    data: params.data,
+    stored: params.stored,
+    fields: params.fields,
+    fieldGroupFields,
+    access: withGrants(params.access, params.executor),
+    putBack: into.inline,
+  });
+}
+
+/**
+ * The create rules' guard of instances sent without ids (`refuseBlankedIdlessInstances`, on the
+ * update as sent), then each field's id guard, asked of the fields the entity's own rules leave in
+ * the document as it will be written, its stored instances put back, as `keepDeniedAtStored`
+ * judges it: one they remove whole is not written, so nothing in it is refused, and the save and
+ * each guard take one verdict.
+ */
+async function askWrittenGuards(
+  params: SaveGateParams,
+  asSent: Record<string, unknown>,
+  guards: readonly IdGuard[]
+): Promise<void> {
+  const create =
+    params.idlessCopies !== "keep" && anyFieldGroupHasAccessRule("create");
+  if (!create && guards.length === 0) return;
+  const left = detachData(params.data);
+  await params.ownRules(left, params.entry ?? params.stored);
+  const written = new Set(Object.keys(left));
+  // The create rules' guard first, so a list both kinds of rule judge is named by it.
+  if (create) {
+    await refuseBlankedIdlessInstances({ ...params, data: asSent, written });
+  }
+  for (const guard of guards) guard(written);
+}
+
+/**
+ * The definitions a save's walks tell each instance by (`shapeDefinitionsIn`), and those that tell
+ * an instance put in place of a stored one (`replacedAsNew`): the field groups the entity reaches
+ * are read where a field group declares a rule an update asks, where a value may be hidden from
+ * the writer (`unread`), which is kept only in the instance it is hidden in, and where the update
+ * sends an instance in a list of one without its id, inside a field group's own fields possibly.
+ * Otherwise no rule can deny or hide a value inside an instance, and nothing is read.
+ */
+async function shapesOfSave(
+  params: SaveGateParams,
+  reachedGroups: () => Promise<FieldGroupFieldsBySlug>
+): Promise<{
+  definitions: ShapeDefinitions;
+  replacedAsNew: ShapeDefinitions | undefined;
+}> {
+  const asksGroups = fieldGroupRulesAskStored();
+  const reaches = reachesFieldGroup(params.fields);
+  const tellsInstances =
+    asksGroups ||
+    params.unread !== undefined ||
+    holdsUnnamedInstance(params.data);
+  const groups: FieldGroupFieldsBySlug =
+    tellsInstances && reaches ? await reachedGroups() : new Map();
+  const definitions = shapeDefinitionsIn(params.fields, slug =>
+    groups.get(slug)
+  );
+  return {
+    definitions,
+    replacedAsNew: asksGroups && reaches ? definitions : undefined,
+  };
+}
+
 /**
  * Whether `value` holds, at any depth, a list of one whose instance names a field group and no id
  * (`namesNoInstance`): the only value `keepDeniedAtStored`'s definitions name as a stored instance.
+ * It only decides whether the schema is read: the type is a hint here, and the schema, once read,
+ * tells each instance (`fieldGroupOfInstance`).
  */
 function holdsUnnamedInstance(value: unknown): boolean {
   if (Array.isArray(value)) {
@@ -249,7 +364,7 @@ function holdsUnnamedInstance(value: unknown): boolean {
  * judge it, so an installation that hides nothing inside a container, and
  * trusted code, read nothing more.
  */
-export function mayHideInside(
+function mayHideInside(
   entity: { kind: EntityKind; slug: string },
   fields: readonly FieldConfig[],
   overrideAccess: boolean | undefined
@@ -275,8 +390,19 @@ export function judgesStoredValues(
   if (overrideAccess === true) return false;
   return (
     hasFieldAccessRule(entity.kind, entity.slug, "update") ||
-    (anyFieldGroupHasAccessRule("update") && reachesFieldGroup(fields)) ||
+    (fieldGroupRulesAskStored() && reachesFieldGroup(fields)) ||
     mayHideInside(entity, fields, overrideAccess)
+  );
+}
+
+/**
+ * Whether any field group declares a rule an update asks of what is stored: its update rules of
+ * the instances it updates or removes, and its create rules of those it creates, which only the
+ * stored document tells apart. Where one does, an update reads its field groups as stored.
+ */
+function fieldGroupRulesAskStored(): boolean {
+  return (
+    anyFieldGroupHasAccessRule("update") || anyFieldGroupHasAccessRule("create")
   );
 }
 
@@ -354,8 +480,8 @@ export function openStoredDocumentBuilder(
   ): readonly FieldConfig[] | undefined => {
     const declared = field as unknown as FieldConfig;
     if (isFieldGroupField(declared)) {
-      const { single, many } = extractFieldGroupReferences(declared);
-      const slug = many !== undefined ? readFieldGroupType(value) : single;
+      // The field group the write judges the row by (`fieldGroupOfInstance`).
+      const slug = fieldGroupOfInstance(declared, value);
       return slug === undefined ? undefined : fieldGroupFields.get(slug);
     }
     return subFieldsOf(declared);
@@ -420,6 +546,15 @@ export function openStoredDocumentBuilder(
 }
 
 /**
+ * {@link unreadBy}'s answer, with the field groups the entity reaches as they were read for it: the
+ * save tells each instance by the same ones, so a hidden value is kept by the definitions it was
+ * hidden by, and they are read once.
+ */
+export interface UnreadOfSave extends UnreadValues {
+  readonly fieldGroupFields: FieldGroupFieldsBySlug;
+}
+
+/**
  * What a writer may not read of the document they save: `stored`, the document
  * as its editors are shown it, judged by the entity's own read rules and those
  * of the field groups it holds, as a read of it is. `id` is the document's, as
@@ -433,7 +568,7 @@ export async function unreadBy(params: {
   source: FieldGroupFieldsSource | undefined;
   access: FieldGroupWriteAccess;
   executor?: unknown;
-}): Promise<UnreadValues | undefined> {
+}): Promise<UnreadOfSave | undefined> {
   const { entity, id, fields, source, executor } = params;
   if (!mayHideInside(entity, fields, params.access.overrideAccess)) {
     return undefined;
@@ -456,6 +591,7 @@ export async function unreadBy(params: {
     }
   );
   return {
+    fieldGroupFields,
     stored: await params.stored(),
     openStored: openStoredDocumentBuilder(fields, fieldGroupFields),
     applyRules: async document => {
@@ -510,13 +646,20 @@ export async function applyInlineFieldGroupWriteAccess(params: {
 }): Promise<void> {
   const { access, operation } = params;
   if (access.overrideAccess) return;
-  if (!anyFieldGroupHasAccessRule(operation)) return;
+  // An update creates the inline instances its stored document does not hold, so their create
+  // rules are asked too.
+  const creates =
+    params.stored !== undefined && anyFieldGroupHasAccessRule("create");
+  if (!anyFieldGroupHasAccessRule(operation) && !creates) return;
   const fieldGroupFields = await resolveFieldGroupFields(
     params.fields,
     params.source,
     params.executor
   );
   const inlineOnly = params.inlineOnly ?? true;
+  const against = params.stored
+    ? againstStored(params.data, params.stored, params.fields, fieldGroupFields)
+    : undefined;
   await judgeFieldGroupInstances({
     data: params.data,
     fields: params.fields,
@@ -540,12 +683,32 @@ export async function applyInlineFieldGroupWriteAccess(params: {
         }
       : {}),
     // An instance held inline is written whole with its container: a value its rules refuse
-    // keeps the one the stored instance at its place holds.
-    ...(params.stored
-      ? { storedInline: storedAtPlace(params.data, params.stored) }
-      : {}),
+    // keeps the one the stored instance at its place holds. Only the same instance's: one put in
+    // place of another is read as it is sent.
+    against,
+    storedInline: against?.same,
   });
 }
+
+/**
+ * How each instance `data` holds stands against `stored` (`instancesAgainstStored`), by the
+ * definitions of `fields` and the field groups they reach: what an inline instance is judged as.
+ */
+function againstStored(
+  data: Record<string, unknown>,
+  stored: Record<string, unknown>,
+  fields: readonly FieldConfig[],
+  fieldGroupFields: FieldGroupFieldsBySlug
+): InlineStanding {
+  return instancesAgainstStored(
+    data,
+    stored,
+    shapeDefinitionsIn(fields, slug => fieldGroupFields.get(slug))
+  );
+}
+
+/** Which inline instances a write holds as stored, and which in place of a stored one. */
+type InlineStanding = ReturnType<typeof instancesAgainstStored>;
 
 /**
  * The schemas of the field groups `fields` reach, looked up once each, on the
@@ -593,8 +756,9 @@ export interface StoredFieldGroupSource {
  * every other write-path read of them is: an expanded relationship would put a
  * whole related row where an id belongs.
  *
- * Read only where a field group's update rules can judge an instance, so an
- * installation that declares none pays no query.
+ * Read only where a field group's rules can judge an instance against it
+ * (`fieldGroupRulesAskStored`), so an installation that declares none pays no
+ * query.
  */
 export async function withStoredFieldGroups(params: {
   stored: Record<string, unknown>;
@@ -608,7 +772,7 @@ export async function withStoredFieldGroups(params: {
 }): Promise<Record<string, unknown>> {
   if (params.access.overrideAccess) return params.stored;
   if (!params.source) return params.stored;
-  if (!anyFieldGroupHasAccessRule("update")) return params.stored;
+  if (!fieldGroupRulesAskStored()) return params.stored;
   return params.source.populateComponentData({
     entry: { ...params.stored },
     parentTable: params.parentTable,
@@ -679,6 +843,12 @@ export async function applyFieldGroupWriteAccessToDocument(params: {
       params.fields,
       params.fieldGroupFields
     ),
+    against: againstStored(
+      params.document,
+      params.live,
+      params.fields,
+      params.fieldGroupFields
+    ),
   });
 }
 
@@ -703,6 +873,8 @@ export async function keepDeniedInDraft(params: {
     document: Record<string, unknown>,
     entry: Record<string, unknown>
   ) => Promise<void>;
+  /** What the schema says of each field (`shapeDefinitionsIn`), so each instance is told by its field. */
+  definitions: ShapeDefinitions;
   /** Where `replaces` is a waiting change: what the save's first pass put back from live. */
   putBack?: PutBackFromLive;
 }): Promise<void> {
@@ -713,8 +885,14 @@ export async function keepDeniedInDraft(params: {
         .filter(name => Object.hasOwn(document, name))
         .map(name => [name, document[name]])
     );
-  const update = detachData(pick(params.draft));
-  const stored = detachData(pick(params.replaces));
+  // Named against the live document, where the pass before put its rows back, so a waiting
+  // change's row of another kind is never taken for one of them.
+  const apart = (document: Record<string, unknown>) =>
+    params.putBack === undefined
+      ? document
+      : namedApart(document, params.putBack.live, params.definitions);
+  const update = detachData(apart(pick(params.draft)));
+  const stored = detachData(apart(pick(params.replaces)));
   const settled =
     params.putBack && takePutBackFromPending(update, stored, params.putBack);
   const { kept } = await keepDeniedAtStored({
@@ -722,6 +900,7 @@ export async function keepDeniedInDraft(params: {
     stored,
     applyRules: document => params.applyRules(document, params.replaces),
     settled,
+    definitions: params.definitions,
   });
   // A field the rules deny whole is left out of `kept`: it stays as the change it replaces holds
   // it, or absent where that holds none, rather than as the save sent it.
@@ -766,6 +945,9 @@ export async function keepDeniedInCleanedPart(params: {
     update: detachData(cleaned),
     stored: detachData(stored),
     applyRules: document => params.ownRules(document, stored),
+    definitions: shapeDefinitionsIn(params.fields, slug =>
+      params.fieldGroupFields.get(slug)
+    ),
   });
   // A field the rules deny whole stays as it is stored.
   for (const name of names) {
@@ -820,42 +1002,55 @@ export async function keepDeniedFieldGroupsInDraft(params: {
    */
   storedIn?: StoredFieldGroupsInLanguages;
   /**
-   * The stored instances, by id, the update's own pass put back in place of a removal it refused
+   * The instances the update's own pass put back in place of a removal it refused
    * (`keepDeniedAtStoredOnUpdate`): held as the held change holds them, not as the live ones.
    */
-  putBack?: ReadonlySet<string>;
+  putBack?: InstancesPutBack;
 }): Promise<void> {
   if (params.access.overrideAccess) return;
-  if (
-    !anyFieldGroupHasAccessRule("update") &&
-    !anyFieldGroupHasAccessRule("create")
-  ) {
-    return;
-  }
   const pick = (document: Record<string, unknown>) =>
     Object.fromEntries(
       params.names
         .filter(name => Object.prototype.hasOwnProperty.call(document, name))
         .map(name => [name, document[name]])
     );
-  const stored = pick(params.replaces);
+  const replaced = pick(params.replaces);
   // The rows the publish's save writes over: what tells a stored instance from a new one, and
   // what a removal takes. Values are kept at what the change replaces.
-  const live = params.live === undefined ? stored : pick(params.live);
+  const live = params.live === undefined ? replaced : pick(params.live);
+  const definitions = shapeDefinitionsIn(params.fields, slug =>
+    params.fieldGroupFields.get(slug)
+  );
+  const stored = namedApart(replaced, live, definitions);
+  // Named against the change it replaces too, where a row only that change holds is of another kind.
+  const update = namedApart(
+    namedApart(pick(params.draft), live, definitions),
+    stored,
+    definitions
+  );
+  if (
+    !anyFieldGroupHasAccessRule("update") &&
+    !anyFieldGroupHasAccessRule("create")
+  ) {
+    Object.assign(params.draft, update);
+    return;
+  }
   const existing = await storedInstanceKeys(
     live,
     params.fields,
     params.fieldGroupFields
   );
-  const update = pick(params.draft);
-  if (params.putBack !== undefined && params.putBack.size > 0) {
+  if (params.putBack !== undefined && params.putBack.ids.size > 0) {
     heldWherePutBack(update, {
-      putBack: params.putBack,
+      putBack: params.putBack.ids,
       live,
       held: stored,
       fields: params.fields,
       fieldGroupFields: params.fieldGroupFields,
     });
+  }
+  if (params.putBack !== undefined) {
+    inlineHeldWherePutBack(update, stored, params.putBack.inline);
   }
   // A draft that clears a field group, or drops a stored instance from a
   // list, removes it as an ordinary update would, and no save judges an
@@ -884,6 +1079,7 @@ export async function keepDeniedFieldGroupsInDraft(params: {
   const { kept } = await keepDeniedAtStored({
     update,
     stored,
+    definitions,
     applyRules: document =>
       judgeFieldGroupInstances({
         data: document,
@@ -893,13 +1089,18 @@ export async function keepDeniedFieldGroupsInDraft(params: {
         access: params.access,
         inlineOnly: false,
         existing,
+        // An inline instance told against the live document too, as the publish's save tells it.
+        against: againstStored(
+          document,
+          live,
+          params.fields,
+          params.fieldGroupFields
+        ),
       }),
     // An instance the draft puts in place of a field's one instance is held as the publish's
     // field-group save will write it, a new row: nothing of the instance it replaces is kept in
     // it, a value its create rules deny included.
-    replacedAsNew: shapeDefinitionsIn(params.fields, slug =>
-      params.fieldGroupFields.get(slug)
-    ),
+    replacedAsNew: definitions,
     // One live holds is the live instance, kept at live's values, whatever the change it replaces
     // holds there.
     live,
@@ -935,9 +1136,12 @@ async function storedInstanceKeys(
   return keys;
 }
 
+/** What names a stored instance among those of every field group: its own and its id. */
+const kindAndId = (slug: string, id: string) => JSON.stringify([slug, id]);
+
 /**
- * Each instance `document` stores in a table of its own, by its id: what a save of one updates
- * field by field.
+ * Each instance `document` stores in a table of its own, by its field group and id
+ * (`kindAndId`): what a save of one updates field by field.
  */
 async function storedInstancesById(
   document: Record<string, unknown>,
@@ -952,38 +1156,13 @@ async function storedInstancesById(
     reached => {
       const id = rowId(reached.instance);
       if (!reached.inline && id !== undefined) {
-        instances.set(id, reached.instance);
+        instances.set(kindAndId(reached.slug, id), reached.instance);
       }
       return Promise.resolve();
     },
     { declaredComponentDecides: true }
   );
   return instances;
-}
-
-/**
- * Each object `sent` holds, at any depth, with the object `stored` holds at its place: key by key,
- * and in a list by `pairRowsById` (by id, or by place where the stored list carries none), the
- * pairing the save restores a refused value by. An instance held inline is read over the one this
- * finds for it, in its own container, whatever another container holds under its field's name.
- */
-function storedAtPlace(
-  sent: unknown,
-  stored: unknown,
-  found = new WeakMap<object, Record<string, unknown>>()
-): WeakMap<object, Record<string, unknown>> {
-  if (Array.isArray(sent) && Array.isArray(stored)) {
-    for (const [storedAt, sentAt] of pairRowsById(stored, sent).kept) {
-      storedAtPlace(sent[sentAt], stored[storedAt], found);
-    }
-  } else if (isRecord(sent) && isRecord(stored)) {
-    found.set(sent, stored);
-    for (const [name, value] of Object.entries(sent)) {
-      if (Object.hasOwn(stored, name))
-        storedAtPlace(value, stored[name], found);
-    }
-  }
-  return found;
 }
 
 /**
@@ -1041,6 +1220,140 @@ async function keepProtectedStoredInstances(params: {
   for (const guard of guards) guard(written);
 }
 
+/**
+ * Put back, in place, each inline instance an update takes away (`instancesTakenAway`: a field
+ * holding one that the update clears, or puts another instance in place of) that holds a value the
+ * writer may not change, by its field group's update rules: removing it would change that value,
+ * and no save of its own judges an instance stored inline. The inline counterpart of
+ * {@link keepProtectedStoredInstances}: put back as stored, it is updated in place, its denied
+ * values kept. An inline instance is stored in its container's column for the language that column
+ * holds, so the stored document of the write's language is the one that holds it.
+ */
+async function keepProtectedInlineInstances(params: {
+  data: Record<string, unknown>;
+  stored: Record<string, unknown>;
+  fields: readonly FieldConfig[];
+  fieldGroupFields: FieldGroupFieldsBySlug;
+  access: FieldGroupWriteAccess;
+  /** Where each instance is put back is recorded here (`InstancesPutBack`'s `inline`). */
+  putBack: Map<string, { several: boolean }>;
+}): Promise<void> {
+  const definitions = shapeDefinitionsIn(params.fields, slug =>
+    params.fieldGroupFields.get(slug)
+  );
+  const { stored, taken } = instancesTakenAway(
+    params.data,
+    params.stored,
+    definitions
+  );
+  if (taken.length === 0) return;
+  // Each inline instance the stored document holds, by its field group.
+  const slugOf = new WeakMap<object, string>();
+  await forEachFieldGroupInstance(
+    stored,
+    params.fields,
+    params.fieldGroupFields,
+    reached => {
+      if (reached.inline) slugOf.set(reached.instance, reached.slug);
+      return Promise.resolve();
+    },
+    { declaredComponentDecides: true }
+  );
+  for (const place of taken) {
+    const instance = instanceHeld(place.other);
+    const within = place.within;
+    if (!isRecord(instance) || !isRecord(within)) continue;
+    const slug = slugOf.get(instance);
+    if (slug === undefined) continue;
+    // Judged as an inline instance is judged on a write: under no stored row id of its own.
+    if (
+      await holdsProtectedValue(instance, slug, { ...params, inline: true })
+    ) {
+      within[place.key] = detachData(place.other);
+      params.putBack.set(place.path, {
+        several: definitions.oneOfSeveral(place.at.owner, place.at.path),
+      });
+    }
+  }
+}
+
+/**
+ * `update` with each inline instance the update's own pass put back (`InstancesPutBack`'s
+ * `inline`) as the held change holds it, where that change holds the same instance at that place:
+ * the pass judged the removal against live and put back live's, which would undo what the held
+ * change had already edited in it. One the held change does not hold there stays as live holds it.
+ */
+function inlineHeldWherePutBack(
+  update: Record<string, unknown>,
+  held: Record<string, unknown>,
+  putBack: ReadonlyMap<string, { readonly several: boolean }>
+): void {
+  for (const [path, { several }] of putBack) {
+    const place = placeAlong(update, held, path);
+    if (place === undefined) continue;
+    const kept = place.update[place.key];
+    const heldValue = place.held[place.key];
+    const heldOne = instanceHeld(heldValue);
+    if (!isRecord(heldOne)) continue;
+    // Of a field offering several field groups, only an instance of the same kind and id is the
+    // one put back; a field of one field group holds one, whatever id it is held under.
+    if (several && isAnother(heldValue, kept)) continue;
+    place.update[place.key] = Array.isArray(kept)
+      ? [detachData(heldOne)]
+      : detachData(heldOne);
+  }
+}
+
+/**
+ * The record holding the field at `path` (a path `eachReplacedInstance` gives: named fields, and
+ * rows by their place) in `update`, and the one at the same place in `held`, whose rows are paired
+ * with the update's as a save pairs them (`rowPairing`). None where either does not hold it.
+ */
+function placeAlong(
+  update: Record<string, unknown>,
+  held: Record<string, unknown>,
+  path: string
+):
+  | {
+      update: Record<string, unknown>;
+      held: Record<string, unknown>;
+      key: string;
+    }
+  | undefined {
+  const steps = [...path.matchAll(/([^.[\]]+)|\[(\d+)\]/g)].map(match =>
+    match[2] === undefined ? match[1] : Number(match[2])
+  );
+  const key = steps.pop();
+  if (typeof key !== "string") return undefined;
+  let pair: readonly [unknown, unknown] | undefined = [update, held];
+  for (const step of steps) {
+    pair = pair && stepAlong(pair, step);
+  }
+  if (pair === undefined) return undefined;
+  const [inUpdate, inHeld] = pair;
+  return isRecord(inUpdate) && isRecord(inHeld)
+    ? { update: inUpdate, held: inHeld, key }
+    : undefined;
+}
+
+/**
+ * One step of {@link placeAlong}: a named field of both records, or a row of both lists, the held
+ * one paired with the update's as a save pairs them (`rowPairing`). None where either lacks it.
+ */
+function stepAlong(
+  [inUpdate, inHeld]: readonly [unknown, unknown],
+  step: string | number
+): readonly [unknown, unknown] | undefined {
+  if (typeof step === "string") {
+    return isRecord(inUpdate) && isRecord(inHeld)
+      ? [inUpdate[step], inHeld[step]]
+      : undefined;
+  }
+  if (!Array.isArray(inUpdate) || !Array.isArray(inHeld)) return undefined;
+  const at = rowPairing(inUpdate, inHeld)(step);
+  return at === undefined ? undefined : [inUpdate[step], inHeld[at]];
+}
+
 /** A field's refusal of instances sent without ids, asked once the fields `written` are known. */
 type IdGuard = (written: ReadonlySet<string> | undefined) => void;
 
@@ -1058,9 +1371,10 @@ async function keepProtectedInField(
   const sent = params.data[name];
   const storedRows = rowsOf(params.stored[name]);
   if (sent === undefined || storedRows.length === 0) return undefined;
-  const { single, many } = extractFieldGroupReferences(field);
+  const { many } = extractFieldGroupReferences(field);
+  // Each row told by its field, as the write judges it (`fieldGroupOfInstance`).
   const slugOf = (row: Record<string, unknown>) =>
-    many !== undefined ? readFieldGroupType(row) : single;
+    fieldGroupOfInstance(field, row);
   // A field that is not repeatable holds one instance, as an object: a
   // dynamic zone too, whose block is judged by the type it is stored as.
   const holdsOne = (field as { repeatable?: unknown }).repeatable !== true;
@@ -1264,9 +1578,9 @@ function heldWherePutBack(
   for (const field of directFieldGroupFields(documents.fields)) {
     const name = nameOf(field);
     if (name === undefined || !Object.hasOwn(update, name)) continue;
-    const { single, many } = extractFieldGroupReferences(field);
+    // Each row told by its field, as the write judges it (`fieldGroupOfInstance`).
     const slugOf = (row: Record<string, unknown>) =>
-      many !== undefined ? readFieldGroupType(row) : single;
+      fieldGroupOfInstance(field, row);
     const shape = {
       holdsOne: (field as { repeatable?: unknown }).repeatable !== true,
       slugOf,
@@ -1518,6 +1832,11 @@ interface ProtectedInstanceParams {
    * absent where there is one language, or no way to read another.
    */
   translations?: (id: string) => Promise<Record<string, unknown>[]>;
+  /**
+   * Whether the instance is stored inline, in a container: its rules are told no row id of its
+   * own, as a write of it tells them (`standingOf`).
+   */
+  inline?: boolean;
 }
 
 /**
@@ -1586,8 +1905,8 @@ function indexStoredInstance(
 ): void {
   if (typeof row.id !== "string") return;
   found.set(row.id, [...(found.get(row.id) ?? []), row]);
-  const { single, many } = extractFieldGroupReferences(field);
-  const slug = many !== undefined ? readFieldGroupType(row) : single;
+  // Told by its field, as the write judges it (`fieldGroupOfInstance`).
+  const slug = fieldGroupOfInstance(field, row);
   const inner = slug === undefined ? undefined : fieldGroupFields.get(slug);
   if (inner) indexStoredInstances(row, inner, fieldGroupFields, found);
 }
@@ -1668,20 +1987,24 @@ async function holdsProtectedValueHere(
   slug: string,
   params: ProtectedInstanceParams
 ): Promise<boolean> {
-  // Only what it holds: an empty field has no value to change. A copy all
-  // the way down, since the rules below remove from its containers, and the
-  // row itself may be kept and written back.
-  const held = detachData(
-    Object.fromEntries(
-      Object.entries(row).filter(
-        ([, value]) => value !== null && value !== undefined
-      )
-    )
-  );
   const inner = params.fieldGroupFields.get(slug);
   if (fieldGroupJudgesAnUnreadPassword(slug, params.fieldGroupFields)) {
     return true;
   }
+  const inline = params.inline === true;
+  // The rules judge the instance as it is stored, so a rule reading an empty sibling reads it as it
+  // is: one held inline whole; one in its own table without its own empty fields, the columns it
+  // does not hold. A copy all the way down, since the rules remove from its containers, and the
+  // row itself may be kept and written back.
+  const held = detachData(
+    inline
+      ? row
+      : Object.fromEntries(
+          Object.entries(row).filter(
+            ([, value]) => value !== null && value !== undefined
+          )
+        )
+  );
   const probe = detachData(held);
   const { access } = params;
   await applyFieldWriteAccess({
@@ -1692,7 +2015,8 @@ async function holdsProtectedValueHere(
     user: access.user,
     authenticatedScope: access.authenticatedScope,
     overrideAccess: false,
-    id: typeof row.id === "string" ? row.id : undefined,
+    id:
+      params.inline !== true && typeof row.id === "string" ? row.id : undefined,
     grants: access.grants,
     // The instance itself: a value refused here stays as it holds it.
     entry: held,
@@ -1707,7 +2031,11 @@ async function holdsProtectedValueHere(
       inlineOnly: false,
     });
   }
-  return JSON.stringify(probe) !== JSON.stringify(held);
+  // One held inline is compared on what it holds, at every depth, an instance it holds included:
+  // an empty field has no value a removal could change.
+  return inline
+    ? JSON.stringify(withoutEmpty(probe)) !== JSON.stringify(withoutEmpty(held))
+    : JSON.stringify(probe) !== JSON.stringify(held);
 }
 
 /**
@@ -1778,17 +2106,30 @@ function standingOf(
     created: WeakSet<object>;
     replaced: WeakSet<object>;
     identity: WeakMap<object, string>;
-  }
+  },
+  against: InlineStanding | undefined
 ): { isNew: boolean; storedId: string | undefined; asUpdateToo: boolean } {
   const { instance, inline, outer } = reached;
   if (inline) {
+    // Told against the stored document where the write has one: an inline instance it does not
+    // hold at that place as the same instance (`instancesAgainstStored`) is created by the write,
+    // a row or an instance it adds, or one put in place of the stored one.
+    const placed = against !== undefined && !against.same.has(instance);
+    // One the stored document was told nothing of (`known`), held in a container given as JSON
+    // text or in a shape the definitions do not place, has no standing to tell: created, and
+    // judged by its update rules as well, so neither rule is skipped. Strict on purpose.
+    const unknown = against !== undefined && !against.known.has(instance);
     return {
-      isNew: outer !== undefined && seen.created.has(outer),
+      isNew: (outer !== undefined && seen.created.has(outer)) || placed,
       storedId: undefined,
-      // Held in an instance put in place of the stored one: created with it, and judged by its
-      // update rules as well, as the stored instance's values are, so a value set once and then
-      // kept from the writer is not set by replacing an instance where it is empty.
-      asUpdateToo: outer !== undefined && seen.replaced.has(outer),
+      // Held in an instance put in place of the stored one, or put in place of one itself:
+      // created, and judged by its update rules as well, as the stored instance's values are, so
+      // a value set once and then kept from the writer is not set by replacing an instance where
+      // it is empty.
+      asUpdateToo:
+        unknown ||
+        (outer !== undefined && seen.replaced.has(outer)) ||
+        against?.replaced.has(instance) === true,
     };
   }
   const { match, newRow, parent } = rowStanding(
@@ -1938,19 +2279,27 @@ async function judgeFieldGroupInstances(params: {
    * The instances already stored in their own tables
    * (`storedInstanceKeys`). Given, one in its own table that is not among
    * them is new, and judged as a create; an inline one has no row of its own,
-   * and is created with the instance it is held in when that one is new, and
-   * otherwise takes `operation`, the document's.
+   * and is created with the instance it is held in when that one is new.
    */
   existing?: ReadonlyMap<string, string>;
   /**
-   * The stored instances in their own tables, by id (`storedInstancesById`). Given, an update of
-   * one is read over it, as its own save reads it.
+   * The stored instances in their own tables, by field group and id (`storedInstancesById`).
+   * Given, an update of one is read over it, as its own save reads it.
    */
   storedInstances?: ReadonlyMap<string, Record<string, unknown>>;
-  /** The stored instance at each inline instance's place (`storedAtPlace`), which an inline update keeps a refused value from. */
+  /**
+   * The stored instance each inline instance is (`againstStored`'s `same`), which an inline update
+   * keeps a refused value from: none for an instance the write creates or puts in place of another.
+   */
   storedInline?: WeakMap<object, Record<string, unknown>>;
+  /**
+   * How each instance stands against the stored document (`againstStored`). Given, an inline one
+   * the stored document does not hold at its place is created too; absent, an inline one not
+   * created with its outer instance takes `operation`, the document's.
+   */
+  against?: InlineStanding;
 }): Promise<void> {
-  const { access, existing } = params;
+  const { access, existing, against } = params;
   const seen = {
     created: new WeakSet<object>(),
     replaced: new WeakSet<object>(),
@@ -1965,7 +2314,8 @@ async function judgeFieldGroupInstances(params: {
       const { isNew, storedId, asUpdateToo } = standingOf(
         reached,
         existing,
-        seen
+        seen,
+        against
       );
       const heldInline = inline
         ? params.storedInline?.get(instance)
@@ -1974,7 +2324,7 @@ async function judgeFieldGroupInstances(params: {
       const stored =
         storedId === undefined
           ? undefined
-          : params.storedInstances?.get(storedId);
+          : params.storedInstances?.get(kindAndId(slug, storedId));
       const judge = (operation: "create" | "update") =>
         applyFieldWriteAccess({
           kind: "fieldGroup",

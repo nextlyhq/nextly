@@ -63,6 +63,14 @@ export type {
   StepState,
 } from "../components/ui/stepper";
 
+// The approval page's bar and card: re-exported by
+// `@nextlyhq/plugin-sdk/admin` for a plugin page drawn on its own.
+/** @experimental */
+export { ApprovalFrame } from "../components/features/approvals/ApprovalFrame";
+
+/** @experimental */
+export type { ApprovalFrameProps } from "../components/features/approvals/ApprovalFrame";
+
 // The drop area a file is dragged onto or chosen from, as the Media library
 // draws it: re-exported by `@nextlyhq/plugin-sdk/admin` for a plugin screen
 // that reads a file itself, such as an import.

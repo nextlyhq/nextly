@@ -141,7 +141,7 @@ export function getPluginAuthApi(): PluginAuthApi {
  * `aiAppPasses` is there only for a plugin the boot recorded as declaring
  * `capabilities.auth.aiAppPasses` and listed in `auth.aiAppPassPlugins`,
  * read from the same verdict for the same reason: a plugin that booted
- * without it cannot turn it on in `init`.
+ * without it cannot turn it on in `init`. `aiAccess` comes with it.
  *
  * A context built outside a boot holds no verdict (`NO_PLUGIN_GRANTS`), so it
  * holds no grant either. Built per context and cheap: the shared instance is
@@ -156,6 +156,17 @@ export function getPluginAuthApiFor(
   // would be whatever the plugin made it.
   const pluginName = bootNameOf(plugin);
   const prefix = `${pluginAdminSlug(pluginName)}:`;
+  // The site's settings as they are now: resolved and read on each call.
+  const siteSetting = <K extends "aiAccess" | "mayConnectAIApps">(name: K) => {
+    const read = resolvedDeps()[name];
+    if (!read) {
+      throw NextlyError.internal({
+        logContext: { reason: "ai-access-without-site", name },
+      });
+    }
+    return read;
+  };
+  const aiAccess = async () => siteSetting("aiAccess")();
   const aiAppPasses =
     grants.aiAppPasses?.includes(pluginName) === true
       ? createAiAppPasses({
@@ -177,10 +188,12 @@ export function getPluginAuthApiFor(
           // The configured address only: never a request's Host, nor a host
           // platform's production address.
           siteOrigin: () => env.NEXT_PUBLIC_APP_URL ?? null,
+          aiAccess,
+          mayConnect: async userId => siteSetting("mayConnectAIApps")(userId),
         })
       : undefined;
   return {
-    ...(aiAppPasses === undefined ? {} : { aiAppPasses }),
+    ...(aiAppPasses === undefined ? {} : { aiAppPasses, aiAccess }),
     currentUser: request => getPluginAuthApi().currentUser(request),
     verifyCsrf: request => getPluginAuthApi().verifyCsrf(request),
     // Async, so a refusal arrives as a rejected promise like every other

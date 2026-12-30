@@ -606,6 +606,34 @@ describe("counting an entity's rows in each shared table", () => {
     );
   });
 
+  it("counts a collection's pins of its entries and its own pin, and no other entity's of the slug", async () => {
+    // A reader pinned one entry (kind "collection") and the collection's list
+    // (kind "collection-list"); a Single of the same slug has its own pin.
+    // Deleting the collection takes the first two, as `deletePinsOfTarget` does.
+    const dashboardPins = entityRowsOf(posts).find(
+      d => d.kind === "rows" && d.table === "nextly_dashboard_pins"
+    );
+    expect(dashboardPins).toMatchObject({
+      reason: "its readers' dashboard pins",
+    });
+    const stored = [
+      { type: "collection", slug: "posts" },
+      { type: "collection-list", slug: "posts" },
+      { type: "single", slug: "posts" },
+      { type: "collection", slug: "pages" },
+    ];
+    // The condition binds the kinds it accepts, then the slug.
+    const db = connection(["nextly_dashboard_pins"], (_table, params) => {
+      const slug = params.at(-1);
+      const kinds = params.slice(0, -1);
+      return stored.filter(row => row.slug === slug && kinds.includes(row.type))
+        .length;
+    });
+    expect(
+      await countEntityRows([dashboardPins!], { db, dialect: "sqlite" })
+    ).toEqual([{ ...dashboardPins, count: 2 }]);
+  });
+
   it("lists the archive's entry uncounted while rows of the slug have no recorded kind", async () => {
     const db = connection(["nextly_i18n_archive"], (_table, params) =>
       params[0] === "unknown" ? 3 : 1

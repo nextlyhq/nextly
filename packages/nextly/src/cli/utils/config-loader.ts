@@ -30,6 +30,10 @@ import {
   type SanitizedNextlyConfig,
 } from "../../collections/config/define-config";
 import { assertOpensIn } from "../../collections/config/opens-in";
+import {
+  mysqlTransactionIsolationFrom,
+  publishMysqlTransactionIsolation,
+} from "../../database/mysql-transaction-isolation";
 import type { NextlyServiceConfig } from "../../di/register";
 import {
   aiLockSnapshot,
@@ -50,10 +54,6 @@ import {
   currentWithheldScopeFields,
   publishWithheldScopeFields,
 } from "../../domains/schema/pipeline/withheld-scope-fields";
-import {
-  resolvePostgresSchema,
-  setActivePostgresSchema,
-} from "../../domains/schema/services/postgres-schema";
 import { assertBuilderDefinitionsKept } from "../../domains/schema/ui-schema/builder-definitions";
 import { readUiSchema } from "../../domains/schema/ui-schema/loader";
 import { manifestToBuilderEntities } from "../../domains/schema/ui-schema/merge";
@@ -100,11 +100,11 @@ import {
   builderDefinitionProblems,
   configurationProblems,
 } from "../../shared/lib/config-problems";
-import { appDatabaseUrl } from "../../shared/lib/database-url";
 import { consoleLogger } from "../../shared/types";
 import { isValidatedConfig } from "../../shared/types/config";
 
 import { bundleAndRequire } from "./config-bundler";
+import { publishConfiguredPostgresSchema } from "./publish-postgres-schema";
 
 /**
  * What `readBuilderEntities` gives for a definition file it could not read: no entities, and,
@@ -368,6 +368,11 @@ function applyFoldedToBase(
     // beside it, through the same function the DI root uses. Carrying both
     // independently is what let them disagree in the first place.
     email: transformed.email ?? base.email,
+    // The MySQL options as the boot reads them: from the transformed config,
+    // which a plugin's setup() may change. Left at the base, a CLI command's
+    // MySQL transactions would open at another level than the running
+    // server's. Only `mysql`: the rest of the db block stays the base's.
+    db: { ...base.db, mysql: transformed.db?.mysql },
     emailRetention:
       emailRetentionAfterTransform(transformed.email, base.emailRetention) ??
       base.emailRetention,
@@ -1271,42 +1276,6 @@ async function loadConfigInternal(
 }
 
 /**
- * Make the config's PostgreSQL schema the one this CLI process resolves in.
- *
- * The runtime publishes the same value at boot, from the dialect the adapter
- * reports. A CLI command has no adapter yet when it loads the config, so it
- * resolves against the dialect the environment names — the same answer, taken
- * one step earlier.
- *
- * Without this the application ran in `cms` while `migrate`, `migrate:down`
- * and the status commands worked through `public`: a split lock, a split
- * ledger, and DDL applied to a namespace nothing reads.
- */
-function publishConfiguredPostgresSchema(config: {
-  db?: { postgres?: { schema?: string } };
-}): void {
-  const dialect =
-    process.env.DB_DIALECT ??
-    (appDatabaseUrl(process.env)?.url.startsWith("postgres") === true
-      ? "postgresql"
-      : "sqlite");
-  // Published on EVERY load, including one that names no schema.
-  //
-  // Returning early when the key was absent made the value sticky: a process
-  // that loaded a config naming `cms` and then loaded one without the key kept
-  // `cms` active, so the second config's commands read and wrote a schema it
-  // never asked for — its migrations and ledger landing somewhere its own
-  // settings do not describe. The CLI reloads config (watch mode, a second
-  // command in one process), so this is reachable, not theoretical.
-  //
-  // `resolvePostgresSchema` already answers `public` for `undefined`, so the
-  // absent case has a value; it was simply never being published.
-  setActivePostgresSchema(
-    resolvePostgresSchema(config.db?.postgres?.schema, dialect)
-  );
-}
-
-/**
  * Load the Nextly configuration from file.
  *
  * Searches for config files in the following locations (in order):
@@ -1377,6 +1346,12 @@ export async function loadConfig(
   // otherwise interleave with it and put its own set back over this one's.
   const result = await withRegistryLock(async () => {
     const loaded = await loadConfigInternal(options);
+    // Its `db.mysql.transactionIsolation` checked before the config is cached
+    // or installed: a load refused for a value that is neither level must
+    // leave nothing a later call could return without the check.
+    const transactionIsolation = mysqlTransactionIsolationFrom(
+      loaded.config.db?.mysql?.transactionIsolation
+    );
 
     cachedConfig = loaded;
     cachedBuilderPolicy = builderPolicyOf(options);
@@ -1389,6 +1364,11 @@ export async function loadConfig(
     // pipeline both read the active value, so `migrate` cannot end up applying
     // DDL to `public` while the application it is migrating runs in `cms`.
     publishConfiguredPostgresSchema(loaded.config);
+    // Likewise its `db.mysql.transactionIsolation`, for the MySQL adapter each
+    // command opens (`createForTarget`): checked above, and published on every
+    // load, an unset one included, so a later load without it keeps no earlier
+    // value.
+    publishMysqlTransactionIsolation(transactionIsolation);
     return loaded;
   });
 

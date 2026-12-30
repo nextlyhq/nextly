@@ -705,6 +705,15 @@ export function rememberPreference(key: string, value: string): boolean {
 }
 
 /**
+ * Forget the interface preference kept under `key`, one of the admin's own
+ * keys: for a preference moved off the device, so it is never read again.
+ */
+export function forgetPreference(key: string): void {
+  if (!isPreferenceKey(key)) return;
+  removeRaw(key);
+}
+
+/**
  * The preference this tab keeps under `key`, one of the admin's own keys:
  * what this page holds in memory, else the tab's session storage, read only
  * while the site lets the admin remember.

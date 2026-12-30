@@ -45,7 +45,8 @@ export function pluginPageAt(
   // The last page declared at the path, as the route registry keeps it.
   const pages = plugin.pages ?? [];
   for (let at = pages.length - 1; at >= 0; at--) {
-    if (pluginPagePath(slug, pages[at].path) === path) return pages[at];
+    const { path: own, forbidsFraming } = pages[at];
+    if (pluginPagePath(slug, own, forbidsFraming) === path) return pages[at];
   }
   return undefined;
 }

@@ -40,6 +40,8 @@ export function verifiedPluginModule(args: {
   /** The ledger key, for the refusal message. */
   filename: string;
   recordedSha: string | null | undefined;
+  /** The config line that turns on the part shipping it, where that is all it waits for. */
+  until?: string | undefined;
 }): PluginMigration {
   const module = args.migrations.find(m => m.name === args.moduleName);
   if (!module) {
@@ -50,7 +52,9 @@ export function verifiedPluginModule(args: {
       code: "INVALID_INPUT",
       publicMessage:
         `${args.filename} is recorded in the ledger, but plugin "${args.pluginName}" does not currently ship a module named "${args.moduleName}". ` +
-        `Reinstall the version that shipped it before rolling it back.`,
+        (args.until === undefined
+          ? `Reinstall the version that shipped it before rolling it back.`
+          : `It belongs to a part of the plugin that is off. Add this line to nextly.config.ts before rolling it back: ${args.until}`),
       statusCode: 400,
       logContext: {
         reason: "plugin-module-not-shipped",
@@ -78,6 +82,7 @@ export function pluginModuleDown(args: {
   filename: string;
   recordedSha: string | null | undefined;
   dialect: SupportedDialect;
+  until?: string | undefined;
 }): { sql: string; transaction: boolean } {
   const module = verifiedPluginModule({
     pluginName: args.pluginName,
@@ -88,6 +93,7 @@ export function pluginModuleDown(args: {
     moduleName: args.filename.slice(args.filename.lastIndexOf("/") + 1),
     filename: args.filename,
     recordedSha: args.recordedSha,
+    until: args.until,
   });
   return {
     sql: moduleSql(module, args.dialect, "down"),

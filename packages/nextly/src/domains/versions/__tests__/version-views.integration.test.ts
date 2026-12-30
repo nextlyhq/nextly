@@ -30,7 +30,8 @@ import { HistoryDividers } from "../history-dividers";
 import { VISIT_GAP_MS, readLastLookedAt } from "../version-views";
 import { VersionsRepository } from "../versions-repository";
 
-import { untilSomeoneWaitsOnALock } from "./helpers/lock-wait";
+import { grantsNamed } from "../../../auth/__tests__/helpers/grants-named";
+import { untilSomeoneWaitsOnALock } from "../../../plugins/lock-wait";
 
 let current: TestNextly | undefined;
 
@@ -44,6 +45,7 @@ const MARTA = { id: "marta", email: "marta@x.test" };
 const KEY: AuthenticatedScope = {
   actorType: "apiKey",
   permissions: ["read-posts"],
+  grants: grantsNamed(["read-posts"]),
 };
 const SYSTEM: AuthenticatedScope = { actorType: "system", permissions: [] };
 
@@ -250,7 +252,7 @@ async function raceAgainst(
   await lockTaken;
   const marking = refusal(mark());
   try {
-    await untilSomeoneWaitsOnALock(current!.adapter, dialect);
+    await untilSomeoneWaitsOnALock(current!);
   } finally {
     release();
   }

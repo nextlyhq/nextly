@@ -1411,8 +1411,14 @@ export class CollectionEntryService extends BaseService {
    * Rebuild the record of which media items every entry of a collection uses,
    * for `nextly media reindex-usage`. Returns how many entries it read.
    */
-  async rebuildMediaUsage(collectionName: string): Promise<number> {
-    return this.mutationService.rebuildMediaUsage(collectionName);
+  async rebuildMediaUsage(
+    collectionName: string,
+    heldLanguages: readonly string[]
+  ): Promise<number> {
+    return this.mutationService.rebuildMediaUsage(
+      collectionName,
+      heldLanguages
+    );
   }
 
   /**

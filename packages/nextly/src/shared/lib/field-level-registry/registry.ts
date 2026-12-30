@@ -439,16 +439,70 @@ function nestedHasHook(
 export function anyFieldGroupHasAccessRule(
   operation: "create" | "update" | "read"
 ): boolean {
+  return fieldGroupsWithRule(operation).next().done !== true;
+}
+
+/**
+ * Whether a field group's own fields declare a create or update rule, at any depth, that may refuse
+ * a write: one written as `true` refuses nobody.
+ */
+export function fieldGroupMayRefuseWrite(slug: string): boolean {
+  const mayRefuse = (rule: FieldAccessFn | undefined) =>
+    rule !== undefined && literalRules.get(rule) !== true;
+  const holdsOne = (fns: Record<string, FieldFunctions>): boolean =>
+    Object.values(fns).some(
+      ({ access, fields }) =>
+        mayRefuse(access?.create) ||
+        mayRefuse(access?.update) ||
+        (fields !== undefined && holdsOne(fields))
+    );
+  return holdsOne(getFieldFunctions("fieldGroup", slug) ?? {});
+}
+
+/** Each registered field group with a read rule on a field, at any depth, by its slug. */
+export function fieldGroupsWithReadRules(): Map<
+  string,
+  Record<string, FieldFunctions>
+> {
+  return new Map(fieldGroupsWithRule("read"));
+}
+
+/** Each registered field group with an access rule for one operation, at any depth, by its slug. */
+function* fieldGroupsWithRule(
+  operation: "create" | "update" | "read"
+): Generator<[string, Record<string, FieldFunctions>]> {
   const prefix = key("fieldGroup", "");
   for (const [registered, fns] of store()) {
     if (
       registered.startsWith(prefix) &&
       nestedHasAccessCallback(fns, operation)
     ) {
-      return true;
+      yield [registered.slice(prefix.length), fns];
     }
   }
-  return false;
+}
+
+/**
+ * The names a read rule guards, at any depth, in a registered field group other than `slug`; in
+ * every one where it is left out. A rule written `true` keeps nothing back from anyone, so it
+ * guards none; a function does, whatever it would answer.
+ */
+export function namesGuardedInOtherFieldGroups(
+  slug: string | undefined
+): ReadonlySet<string> {
+  const names = new Set<string>();
+  const add = (fns: Record<string, FieldFunctions>) => {
+    for (const [name, { access, fields }] of Object.entries(fns)) {
+      if (access?.read && literalRules.get(access.read) !== true) {
+        names.add(name);
+      }
+      if (fields) add(fields);
+    }
+  };
+  for (const [other, fns] of fieldGroupsWithReadRules()) {
+    if (other !== slug) add(fns);
+  }
+  return names;
 }
 
 function nestedHasAccessCallback(

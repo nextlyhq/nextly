@@ -68,6 +68,10 @@ import {
   importEntry,
 } from "../plugins-add/installed-package";
 import {
+  CREATE_MIGRATION_STEP,
+  migrationOwed,
+} from "../plugins-add/migration-owed";
+import {
   differencesFromPlan,
   envAndFileNextSteps,
   type PluginAddApplied,
@@ -160,6 +164,21 @@ function reachesLessThanDeclared(
 }
 
 /**
+ * Whether `difference` is only that the definition provides a capability its
+ * manifest does not say, where the manifest leaves `provides` out altogether.
+ * Plugin versions published before manifests named `provides` say nothing of
+ * it, so the install lets that silence through; a manifest that does name
+ * `provides` is held to the definition both ways, and the plugin's own
+ * declaration test holds every version to it.
+ */
+function providesUnsaid(
+  difference: PluginDeclarationDifference,
+  declaration: PluginPackageDeclaration
+): boolean {
+  return difference.kind === "provides" && declaration.provides === undefined;
+}
+
+/**
  * How the installed package is registered, the options it asks for, and the
  * plugin those make, with its declaration read again from the installed
  * package and checked against the plugin's own definition: read and checked
@@ -197,7 +216,11 @@ async function planRegistration(
     const differences = comparePluginPackageDeclaration(
       reading.declaration,
       plugin as PluginDefinition
-    ).filter(difference => !reachesLessThanDeclared(difference));
+    ).filter(
+      difference =>
+        !reachesLessThanDeclared(difference) &&
+        !providesUnsaid(difference, reading.declaration)
+    );
     if (differences.length > 0) {
       throw pluginDeclarationDisagrees(
         name,
@@ -329,18 +352,21 @@ async function loadsWithPlugin(
   pluginName: string,
   cwd: string,
   options: ResolvedAddOptions
-): Promise<StepDone> {
+): Promise<PluginDefinition> {
   clearConfigCache();
   try {
     const { config } = await loadConfig({ configPath: options.config, cwd });
-    if (!(config.plugins ?? []).some(each => each.name === pluginName)) {
+    const listed = (config.plugins ?? []).find(
+      each => each.name === pluginName
+    );
+    if (listed === undefined) {
       throw pluginConfigNotEditable(
         `The config loads, and does not register ${pluginName}`,
         [],
         pluginName
       );
     }
-    return { outcome: "done", detail: `the config loads with ${pluginName}` };
+    return listed;
   } finally {
     clearConfigCache();
   }
@@ -542,12 +568,41 @@ export async function installedPackages(
   return found;
 }
 
-/** What to do next once the plugin is added: the env vars and files still the person's, then start the site. */
-function nextSteps(plan: PluginAddPlan): string[] {
+/**
+ * What to do next once the plugin is added, in order: the env vars and files
+ * still the person's, then start the site. Where the build refuses until a
+ * migration file holds the change (`migrationOwed`), that file before a build:
+ * a development start makes the tables itself. A plugin the config holds
+ * switched off shows nothing yet: what is left once it is on comes instead.
+ */
+async function nextSteps(
+  plan: PluginAddPlan,
+  options: ResolvedAddOptions,
+  context: CommandContext,
+  switchedOff: string | undefined
+): Promise<string[]> {
+  const owed = await migrationOwed(options, context.logger);
+  const see = owed
+    ? "Start your dev server (next dev) to see it."
+    : "Start your dev server (next dev) or run your build to see it.";
   return [
     ...envAndFileNextSteps(plan),
-    "Start your dev server (next dev) or run your build to see it.",
+    switchedOff ?? see,
+    ...(owed ? [CREATE_MIGRATION_STEP] : []),
   ];
+}
+
+/** What is left of a plugin added switched off, by whether an install of it finished before. */
+function switchedOffStep(
+  pluginName: string,
+  health: PluginAddApplied["health"]
+): string {
+  const installed = health.some(
+    each => each.check === "recorded-installed" && each.outcome === "passed"
+  );
+  return installed
+    ? "It is switched off here. Switch it on in nextly.config.ts, then start your dev server (next dev) to see it."
+    : `It is switched off here. Once it is on, finish with "nextly plugins install ${pluginName}".`;
 }
 
 /**
@@ -575,6 +630,7 @@ export async function apply(
   const ran = { install: false };
   let registered: Registered | undefined;
   let database: StepDone["outcome"] = "skipped";
+  let switchedOff = false;
   const pluginName = () => registered?.plugin.name ?? name;
   // The env vars and files the plan was made from, applied as they stand then.
   const reading = readPluginPackageDeclaration(planned.read.manifest);
@@ -641,7 +697,17 @@ export async function apply(
       },
       { step: "build", run: () => addBuildStep(pluginName(), cwd) },
       { step: "types", run: () => typesStep(options, context) },
-      { step: "load", run: () => loadsWithPlugin(pluginName(), cwd, options) },
+      {
+        step: "load",
+        run: async () => {
+          const listed = await loadsWithPlugin(pluginName(), cwd, options);
+          switchedOff = listed.enabled === false;
+          return {
+            outcome: "done",
+            detail: `the config loads with ${pluginName()}`,
+          };
+        },
+      },
       {
         step: "database",
         run: async () => {
@@ -688,7 +754,16 @@ export async function apply(
   const applied: PluginAddApplied = {
     ...outcome.applied,
     differences: done ? differencesFromPlan(planned.plan, outcome.applied) : [],
-    next: done ? nextSteps(planned.plan) : [],
+    next: done
+      ? await nextSteps(
+          planned.plan,
+          options,
+          context,
+          switchedOff
+            ? switchedOffStep(pluginName(), outcome.applied.health)
+            : undefined
+        )
+      : [],
     remove: done ? removeCommand(pluginName(), name, cwd) : null,
   };
   return { applied, exitCode: outcome.exitCode, error: outcome.error };

@@ -1,4 +1,3 @@
-// @vitest-environment jsdom
 /**
  * The page module's part for hidden fields filled from the page: each one
  * takes its value from the page it is sent from (a parameter of its address,
@@ -9,6 +8,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { botCheckScriptRoute } from "./bot-check-script";
+import "./page-window.test-setup";
 
 /** The module as the plugin's route serves it. */
 async function servedModule(): Promise<string> {

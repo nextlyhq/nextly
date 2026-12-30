@@ -13,8 +13,8 @@ import { buildAuthRouterDeps } from "../auth/handlers/deps-bridge";
 import { routeAuthRequest } from "../auth/handlers/router";
 import { setSessionStandingBoot } from "../auth/session/session-standing";
 import type { SanitizedNextlyConfig } from "../collections/config/define-config";
-import { outsideTransactionBounds } from "../database/transaction-bounds";
 import { isServicesRegistered, getService } from "../di";
+import { startAlone } from "../di/boot/start-alone";
 // Only the type: the registry itself is loaded by `initializeServicesOnce`,
 // the one place here that registers or shuts the services down.
 import type {
@@ -341,9 +341,10 @@ async function initializeServicesOnce(): Promise<void> {
     const releaseSeeding = holdBootSeeding();
     // Outside this request's transaction bounds, as `getNextly`'s start runs:
     // the steps are the start's, which belongs to no one request, so its
-    // transactions take the start's own bounds whichever request begins it.
+    // transactions take the start's own bounds whichever request begins it,
+    // and what they leave running is held to no request's key.
     // The request's own work after this keeps the request bounds.
-    await outsideTransactionBounds(async () => {
+    await startAlone(async () => {
       try {
         await registerFromThisRequest(registerServices, nextlyConfig);
       } finally {

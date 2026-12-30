@@ -163,7 +163,9 @@ describe("ChecklistOutline", () => {
   it("draws its still bars with valid nesting, so React reports no hydration error", () => {
     // A bar is a block element, and HTML closes a paragraph at one: the
     // server's markup and the browser's tree then differ, and React says so.
-    const { container } = render(<ChecklistOutline steps={3} />);
+    const { container } = render(
+      <ChecklistOutline steps={[{}, { hint: "A hint" }, {}]} />
+    );
     expect(container.querySelectorAll('[data-slot="skeleton"]')).toHaveLength(
       6
     );

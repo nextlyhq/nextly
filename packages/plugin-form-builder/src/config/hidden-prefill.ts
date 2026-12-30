@@ -54,6 +54,20 @@ export function cutPrefillValue(value: string): string {
 }
 
 /**
+ * The value a stored hidden field sends of its own, as text: its stored
+ * value where it has one (text or a number), `undefined` where it has none.
+ * A fixed hidden field always sends it; one filled from the page sends it
+ * where the page filled nothing.
+ */
+export function storedHiddenValue(field: unknown): string | undefined {
+  if (typeof field !== "object" || field === null) return undefined;
+  const { defaultValue } = field as { defaultValue?: unknown };
+  return typeof defaultValue === "string" || typeof defaultValue === "number"
+    ? String(defaultValue)
+    : undefined;
+}
+
+/**
  * The prefill a stored field sets, read as the page and the builder read it;
  * `undefined` for a field that isn't hidden, sets none, or sets one that
  * can't be read (the form's checks refuse that on save:

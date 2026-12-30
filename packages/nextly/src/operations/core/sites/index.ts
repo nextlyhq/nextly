@@ -250,6 +250,7 @@ const sitesListOperation = defineOperation({
   input: LIST_INPUT,
   output: z.object({ items: z.array(SAVED_SITE.partial()) }),
   level: "read",
+  showsSiteData: false,
   effects: PLAIN,
   doors: ["local"],
   permission: PROJECT,

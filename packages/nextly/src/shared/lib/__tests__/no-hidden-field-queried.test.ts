@@ -46,6 +46,18 @@ describe("a query naming a hidden field", () => {
     ).toEqual(["dateField.internal_code"]);
   });
 
+  it("is refused by the column it is kept in, at any depth of its path", () => {
+    const capitals = new Set(["card.Levy", "Toll"]);
+    for (const key of ["card.levy", "card.Levy", "card", "toll"]) {
+      expect(
+        refusedPaths(() =>
+          assertNoHiddenFieldQueried({ sort: [key] }, capitals)
+        ),
+        key
+      ).toEqual([`sort.${key}`]);
+    }
+  });
+
   it("is reported under the argument the caller sorted with, where that is not `sort`", () => {
     // A users read takes one `sortBy`; the read parses it as a sort key. The
     // filter beside it keeps its own position, so a label names one only.

@@ -49,7 +49,7 @@ afterEach(async () => {
 
 describe("create-nextly-app --yes --features page-builder,seo,forms", () => {
   it.each([
-    ["npm", "npx"],
+    ["npm", "npx --no"],
     ["pnpm", "pnpm exec"],
   ] as const)(
     "with %s, adds each feature after the install, in the project",
@@ -93,7 +93,7 @@ describe("create-nextly-app --yes --features page-builder,seo,forms", () => {
       expect(install).toBeGreaterThanOrEqual(0);
       for (const add of adds) {
         expect(add.at).toBeGreaterThan(install);
-        expect(add.cwd).toBe(project);
+        expect(await realpath(add.cwd)).toBe(project);
       }
     }
   );

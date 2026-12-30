@@ -83,6 +83,17 @@ describe("the shape of a tool name", () => {
     expect(() => {
       first.operation = "anything.run";
     }).toThrow(TypeError);
+    // What a row holds is as fixed as the row: an input it leaves out, or
+    // sets itself, can't be offered again.
+    const find = TOOL_TABLE.find(row => row.name === "find_entries");
+    expect(() => (find?.leftOut as string[]).pop()).toThrow(TypeError);
+    expect(() => {
+      (find?.fixed as Record<string, unknown>).richText = undefined;
+    }).toThrow(TypeError);
+    expect(find).toMatchObject({
+      leftOut: ["all"],
+      fixed: { richText: "markdown" },
+    });
     expect(TOOL_TABLE.length).toBe(19);
     expect(TOOL_TABLE[0]?.operation).toBeNull();
   });

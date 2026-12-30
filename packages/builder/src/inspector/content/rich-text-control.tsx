@@ -31,6 +31,7 @@ import { TypingCancel } from "../../store/live-draft";
 import { joinTyping } from "../../store/typing-run";
 import { composingKey } from "../commit-on-enter";
 import { FieldRow } from "../field-row";
+import { HeldHere } from "../held-by-lock";
 import { propLabel } from "../inspector";
 
 import type { ContentControlProps, ContentServices } from "./content-services";
@@ -329,6 +330,10 @@ export function RichTextControl({
   const enterEnds = oneParagraph && takesLineBreaks(prop.schema);
   const label = propLabel(prop.name, prop.schema);
   const write = (value: unknown) => onCommit(prop.name, value);
+  // Held by a lock or the person's role around it: a held fieldset does not
+  // stop typing in a `contenteditable`, so the passage is told itself.
+  const heldHere = React.useContext(HeldHere);
+  const held = disabled || heldHere;
   // Why a write of this prop was refused, where the panel can say.
   const why = React.useContext(PropRefusalContext);
   const refusalOf =
@@ -344,7 +349,7 @@ export function RichTextControl({
         id={id}
         labelledBy={`${id}-label`}
         value={prop.value}
-        disabled={disabled}
+        disabled={held}
         onCommit={write}
         refusalOf={refusalOf}
         services={services}
@@ -355,7 +360,7 @@ export function RichTextControl({
         <FullEditorEntry
           label={label}
           value={prop.value}
-          disabled={disabled}
+          disabled={held}
           onCommit={write}
           refusalOf={refusalOf}
           services={services}

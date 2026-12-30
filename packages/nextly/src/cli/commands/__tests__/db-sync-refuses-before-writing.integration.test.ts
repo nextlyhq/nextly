@@ -267,17 +267,13 @@ describe.each(LOCK_DIALECTS)(
         expect(run.stderr).toContain("nextly migrate");
         // The sync records its own run, as every schema sync does, so the
         // refusal is on file: failed, because the lock was held. That record
-        // is the one row it adds. On SQLite the holder keeps the database
-        // locked for writing, so the record, written best-effort, is refused
-        // as well.
+        // is the one row it adds.
         const after = await state();
         const activity = (of: typeof before) => of.database.rows.activity_log;
         const added = activity(after).filter(
           row => !activity(before).includes(row)
         );
-        expect(added.map(refusedSyncRun)).toEqual(
-          dialect === "sqlite" ? [] : [true]
-        );
+        expect(added.map(refusedSyncRun)).toEqual([true]);
         // Every row the log held is still there: the record is added, never
         // written over an earlier one.
         expect(
