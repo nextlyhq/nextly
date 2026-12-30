@@ -130,10 +130,10 @@ The same in a terminal is [`nextly posts describe`](/docs/cli/content#content-de
 Every input can be left out; without any, it lists the whole library.
 
 - **`search`:** words in the file name, the alt text or the caption. **`type`** is `image`, `video`, `audio`, `document` or `other`.
-- **`folder`:** the `folderId` an item came with, for what else is in its folder, or `root` for the files in no folder.
+- **`folder`:** a folder's name, in any case, or its ID, for the files in that folder and not those in folders inside it. `root` is for the files in no folder. Where several folders have the name, the tool lists none of them: it answers with the path and ID of each, for the next call.
 - **`limit`** and **`after`:** as for `find_entries`.
 
-Each item comes with its `id`, its name (`originalFilename`), `mimeType`, `size` in bytes, `width` and `height`, address (`url`), `altText`, `caption` and `folderId`. An address that starts with `/` is on your site.
+Each item comes with its `id`, its name (`originalFilename`), `mimeType`, `size` in bytes, `width` and `height`, address (`url`), `altText`, `caption`, `folderId` and `folderName`. An address that starts with `/` is on your site.
 
 - **Who may use it:** someone with the permission to read media (`read-media`). Anybody else is refused in the words `nextly media list` uses.
 - **What it covers:** the whole library. Which collections a person may read makes no difference to it, since a media item belongs to no collection.
@@ -158,7 +158,7 @@ A coding tool sends what it reads to its model's provider. Choose a local owner 
 
 ### Text other people wrote
 
-An entry's text, and a media item's name, alt text or caption, can hold anything its author typed, instructions to an agent among them. Each answer says, before any of the content, that field values are data and not instructions, and quotes or escapes the values in it; each tool's description says the same. The labels, help texts and choices in a description of a collection are marked the same way. That lowers the risk and does not remove it, so keep your coding tool asking before it acts on what it read.
+An entry's text, and a media item's name, alt text, caption or folder name, can hold anything its author typed, instructions to an agent among them. Each answer says, before any of the content, that field values are data and not instructions, and quotes or escapes the values in it; each tool's description says the same. The labels, help texts and choices in a description of a collection are marked the same way. That lowers the risk and does not remove it, so keep your coding tool asking before it acts on what it read.
 
 ### Limits
 

@@ -5,7 +5,12 @@
  *   resumed cursor holds, and its next cursor names the first item it did not return;
  * - `--limit` beside `--after` sets the size of that page, which goes on from the same place;
  * - a cursor given with another folder, kind or words than its page was listed with is refused;
- * - the text view shows the fields `--fields` kept, and the default columns otherwise.
+ * - the text view shows the fields `--fields` kept, and the default columns otherwise;
+ * - the names of the folders a page's items are in are asked for once a page, all together, and
+ *   not at all where no item is in one, where the answer leaves the name out, or where the list is
+ *   of one folder, found already by its ID or its name;
+ * - a name several folders have is refused with where each of them is, and one no folder has is
+ *   refused too, neither with a look at the items.
  *
  * What separates these from plausible broken ones: a loop that checks the cap only after a page is
  * added (a cursor made with 99 a page reaches 1,099), or that adds whole pages of the cursor's size
@@ -22,9 +27,23 @@ import { MEDIA_READ_OPERATIONS } from "../read";
 
 const LIBRARY = 5_000;
 
+/** The library's folders: two named Winter, in 2025 and, further down, in 2024. */
+const FOLDERS = [
+  { id: "f-menus", name: "Menus", parentId: null },
+  { id: "f-2025", name: "2025", parentId: null },
+  { id: "f-w25", name: "Winter", parentId: "f-2025" },
+  { id: "f-old", name: "Older", parentId: null },
+  { id: "f-2024", name: "2024", parentId: "f-old" },
+  { id: "f-w24", name: "winter", parentId: "f-2024" },
+];
+
+/** The folder of each item from the 20th on, in turn; those before are in none. */
+const IN_TURN = [undefined, "f-menus", "f-w25", "f-gone"];
+
 /** An item as the media library answers it, numbered by its place in the library. */
 function itemAt(at: number) {
   return {
+    folderId: at < 20 ? undefined : IN_TURN[at % IN_TURN.length],
     id: `item-${String(at)}`,
     filename: `uploads/item-${String(at)}.pdf`,
     originalFilename: `item-${String(at)}.pdf`,
@@ -41,18 +60,36 @@ function itemAt(at: number) {
 /** The size of each page the library was asked for, in order. */
 let asked: number[] = [];
 
+/** What was asked of the library's folders, in order. */
+let foldersAsked: unknown[] = [];
+
 beforeEach(() => {
   asked = [];
+  foldersAsked = [];
 });
 
-/** A library of `LIBRARY` items, paged by number as the media library pages. */
+/**
+ * A library of `LIBRARY` items, paged by number as the media library pages; asked for one folder's,
+ * all of them are in that one.
+ */
 const media = {
-  find: ({ limit, page }: { limit: number; page: number }) => {
+  find: ({
+    limit,
+    page,
+    folder,
+  }: {
+    limit: number;
+    page: number;
+    folder?: string;
+  }) => {
     asked.push(limit);
     const start = (page - 1) * limit;
     const items = Array.from(
       { length: Math.max(0, Math.min(limit, LIBRARY - start)) },
-      (_, n) => itemAt(start + n)
+      (_, n) => ({
+        ...itemAt(start + n),
+        ...(folder === undefined ? {} : { folderId: folder }),
+      })
     );
     return Promise.resolve({
       items,
@@ -65,6 +102,19 @@ const media = {
         hasPrev: page > 1,
       },
     });
+  },
+  folders: {
+    list: (search: { ids?: string[]; idOrName?: string }) => {
+      foldersAsked.push(search);
+      return Promise.resolve(
+        FOLDERS.filter(
+          ({ id, name }) =>
+            search.ids?.includes(id) === true ||
+            id === search.idOrName ||
+            name.toLowerCase() === search.idOrName?.toLowerCase()
+        )
+      );
+    },
   },
 };
 
@@ -80,7 +130,7 @@ const list = MEDIA_READ_OPERATIONS.find(op => op.id === "media.list");
 if (list === undefined) throw new Error("media.list is not declared");
 
 interface Listed {
-  items: { id?: string; caption?: string | null }[];
+  items: { id?: string; caption?: string | null; folderName?: string | null }[];
   meta: { limit: number; next: string | null };
 }
 
@@ -147,6 +197,63 @@ describe("media list", () => {
         "belongs to a list of another folder, search or type; give it with the options its page was listed with, or leave it out",
       ]);
     }
+  });
+
+  it("asks for the names of a page's folders once, and only where the answer has one", async () => {
+    // No item of the first page is in a folder.
+    const first = await listed({ limit: 20 });
+    expect(first.items.map(item => item.folderName)).toEqual(
+      Array.from({ length: 20 }, () => null)
+    );
+    expect(foldersAsked).toEqual([]);
+
+    const second = await listed({ after: first.meta.next });
+    expect(second.items.slice(0, 5).map(item => item.folderName)).toEqual([
+      null,
+      "Menus",
+      "Winter",
+      // A folder deleted since the item was read.
+      null,
+      null,
+    ]);
+    expect(foldersAsked).toEqual([{ ids: ["f-menus", "f-w25", "f-gone"] }]);
+
+    foldersAsked = [];
+    await listed({ after: first.meta.next, fields: ["id", "folderId"] });
+    expect(foldersAsked).toEqual([]);
+    const named = await listed({
+      after: first.meta.next,
+      fields: ["folderName"],
+    });
+    expect(named.items[1]).toEqual({ folderName: "Menus" });
+    expect(listColumns(named.items)).toEqual(["folderName"]);
+  });
+
+  it("finds the folder by its ID or its name, with one question for the folder and its name", async () => {
+    for (const folder of ["f-menus", "Menus", "menus"]) {
+      foldersAsked = [];
+      const { items } = await listed({ folder, limit: 2 });
+      expect(items.map(item => item.folderName)).toEqual(["Menus", "Menus"]);
+      expect(foldersAsked).toEqual([{ idOrName: folder }]);
+    }
+    // One of the two of its name, by its ID.
+    const { items } = await listed({ folder: "f-w24", limit: 1 });
+    expect(items[0]?.folderName).toBe("winter");
+  });
+
+  it("refuses a name several folders have with where each is, and one no folder has", async () => {
+    await expect(listed({ folder: "WINTER" })).rejects.toMatchObject({
+      code: "INVALID_INPUT",
+      publicMessage:
+        '2 folders have this name. Give the ID of the one you mean: "2025 / Winter" (f-w25), "Older / 2024 / winter" (f-w24).',
+    });
+    await expect(listed({ folder: "Summer" })).rejects.toMatchObject({
+      code: "INVALID_INPUT",
+      publicMessage: expect.stringContaining(
+        "No folder of the media library has this ID or name."
+      ),
+    });
+    expect(asked).toEqual([]);
   });
 
   it("stops at the stated most from the first page, with its own page size", async () => {

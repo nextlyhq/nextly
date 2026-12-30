@@ -30,3 +30,5 @@
 ---
 
 A coding tool can look through the media library: `nextly mcp` gains the tool `list_media`, which lists the library's items by words, kind and folder, a page at a time. Each comes with its name, type, size, width and height, address, alt text, caption and folder. It only reads, as the person it works for, and needs the permission to read media (`read-media`).
+
+`nextly media list` takes a folder's name as well as its ID, and gives each item's folder by name (`folderName`). A name that several folders have is refused with the path and ID of each, and a folder that doesn't exist is refused, where the answer was an empty list. In code, `nextly.media.folders.list` finds folders anywhere in the library with `ids` or `idOrName` (experimental).
