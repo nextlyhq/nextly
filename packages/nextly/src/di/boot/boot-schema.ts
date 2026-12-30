@@ -575,6 +575,11 @@ export async function initializeSchemaRegistry(
      * start sets one up (`ensureFirstRunSetup`). Absent, the current names.
      */
     newSiteFieldGroupNaming?: "legacy" | "current";
+    /**
+     * Whether this start adds what an existing database lacks of Nextly's own
+     * tables (`ensureFirstRunSetup`). Absent, it adds nothing.
+     */
+    updateCoreTables?: boolean;
   }
 ): Promise<SchemaRegistry | undefined> {
   if (registry === undefined) return undefined;
@@ -614,6 +619,7 @@ export async function initializeSchemaRegistry(
         // start's check compares for a column an earlier release named with a
         // leading underscore.
         declaredSingles: declared.singles,
+        updateCoreTables: options.updateCoreTables === true,
         ...(options.newSiteFieldGroupNaming === undefined
           ? {}
           : { newSiteFieldGroupNaming: options.newSiteFieldGroupNaming }),

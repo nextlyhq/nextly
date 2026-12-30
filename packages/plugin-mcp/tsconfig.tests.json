@@ -1,7 +1,7 @@
 // Type-checks what `tsconfig.json` leaves out of the engine and of the
-// sign-in code: their tests and fixtures. Vitest strips annotations rather
-// than checking them, so without this a test file's types are in no
-// TypeScript program at all.
+// sign-in and consent code: their tests and fixtures. Vitest strips
+// annotations rather than checking them, so without this a test file's types
+// are in no TypeScript program at all.
 {
   "extends": "./tsconfig.json",
   "compilerOptions": {
@@ -9,6 +9,7 @@
     "rootDir": "."
   },
   "include": [
+    "src/admin/**/*",
     "src/engine/**/*",
     "src/oauth/**/*",
     "src/schema/**/*",

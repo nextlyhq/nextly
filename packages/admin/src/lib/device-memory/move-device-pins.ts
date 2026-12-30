@@ -22,24 +22,13 @@ import {
   recallPreference,
   rememberPreference,
 } from "./device-memory";
-
-/** The kinds the device's pins become on the server, by the key they were kept under. */
-export const DEVICE_PIN_KEYS = {
-  "nextly:sidebar:pinned-collections": "collection-list",
-  "nextly:sidebar:pinned-singles": "single",
-} as const;
-
-/** A key the panel kept its pins under on this device. */
-export type DevicePinKey = keyof typeof DEVICE_PIN_KEYS;
-
-/** Marks this device's pins as moved, so the move runs once. */
-export const DEVICE_PINS_MOVED_KEY = "nextly:sidebar:pins-moved";
-
-/**
- * Marks that pins are left on this device for want of room: a later move
- * sends only as many as fit, and the person has been told once.
- */
-export const DEVICE_PINS_LEFT_KEY = "nextly:sidebar:pins-left";
+import {
+  DEVICE_PIN_KEYS,
+  DEVICE_PINS_LEFT_KEY,
+  DEVICE_PINS_MOVED_KEY,
+  devicePinKeys,
+  type DevicePinKey,
+} from "./device-pins";
 
 /** One pin as the server takes it. */
 export interface MovedPin {
@@ -79,22 +68,23 @@ function devicePins(key: DevicePinKey): string[] {
  * each target however often it is asked. Resolves the same way once the
  * signed-in person changes (another tab signed out, or in as someone else):
  * no pin is sent after it, since the session would save the earlier person's
- * choices to the next person's account, and nothing is marked done.
+ * choices to the next person's account, and nothing is marked done. A caller
+ * that waited for something first gives the `session` it began in.
  */
 export async function moveDevicePinsOnce(
   pin: (target: MovedPin) => Promise<PinAnswer>,
-  room?: number
+  room?: number,
+  session: number = deviceMemorySession()
 ): Promise<"moved" | "left" | "nothing" | "later"> {
   if (recallPreference(DEVICE_PINS_MOVED_KEY) === "1") return "nothing";
-  const keys = Object.keys(DEVICE_PIN_KEYS) as DevicePinKey[];
+  const keys = devicePinKeys();
   const held = keys.flatMap(key =>
     devicePins(key).map(slug => ({
       key,
       target: { targetType: DEVICE_PIN_KEYS[key], targetSlug: slug },
     }))
   );
-  // The session the pins were read in: they are its person's alone.
-  const session = deviceMemorySession();
+  // The pins are the person's alone whose session this is.
   const sameSession = () => deviceMemorySession() === session;
   // The slugs left on the device for want of room, by the key they were kept
   // under. A first move sends every pin, since one already on the server is

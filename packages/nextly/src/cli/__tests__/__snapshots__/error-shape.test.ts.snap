@@ -1129,9 +1129,9 @@ exports[`each code, as a command ends with it > CORE_TABLES_NOT_CREATED 1`] = `
 `;
 
 exports[`each code, as a command ends with it > CORE_TABLES_NOT_RECONCILED 1`] = `
-"✗ Core tables could not be reconciled.
-  Why:  Creating the system tables this version of Nextly adds failed on the existing database; \`--verbose\` shows the statement that failed.
-  Next: Run \`nextly migrate\` to repair the schema before syncing.
+"✗ Nextly's own tables could not be brought up to date, so nothing was synced.
+  Why:  Must be owner of table api_keys. Not up to date: nextly_recent_items; api_keys.for_agent.
+  Next: Fix the cause, then run \`nextly db:sync\` again.
   Docs: https://nextlyhq.com/docs/cli/errors/core-tables-not-reconciled  (CORE_TABLES_NOT_RECONCILED)"
 `;
 

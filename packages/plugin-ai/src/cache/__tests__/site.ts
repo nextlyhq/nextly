@@ -210,6 +210,8 @@ export interface CacheTestSite {
       as?: string;
       hint?: string;
       fresh?: boolean;
+      /** Ask only whether an answer is kept, calling no model. */
+      probe?: boolean;
       /** The post the run is about; the site's own post by default. */
       post?: string;
     }
@@ -433,6 +435,7 @@ async function startOn(
             input: { hint: options.hint ?? "for the gallery" },
             target: { collection: "posts", id: options.post ?? postId },
             ...(options.fresh === undefined ? {} : { fresh: options.fresh }),
+            ...(options.probe === undefined ? {} : { probe: options.probe }),
           })
           .then(
             result => ({ output: result.output, code: null }),

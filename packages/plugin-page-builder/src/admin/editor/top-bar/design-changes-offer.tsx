@@ -257,10 +257,14 @@ export function DesignChangesOffer({
         const drawnWith =
           changedStyles(settled).length === 0
             ? components
-            : await definitionsFor(documents.map(documentFrom), components, {
-                maxNodes: now.limits.maxNodes,
-                locale: now.locale,
-              });
+            : await definitionsFor(
+                documents.map(value => documentFrom(value)),
+                components,
+                {
+                  maxNodes: now.limits.maxNodes,
+                  locale: now.locale,
+                }
+              );
         return {
           ...pageStyleChanges(settled, documents, drawnWith, now.limits),
           mayPublish: now.changes.mayChange,

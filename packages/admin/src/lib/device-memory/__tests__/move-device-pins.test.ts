@@ -15,6 +15,9 @@ import { forgetPerson, resetDeviceMemoryForTests } from "../device-memory";
 import {
   DEVICE_PINS_LEFT_KEY,
   DEVICE_PINS_MOVED_KEY,
+  holdsDevicePins,
+} from "../device-pins";
+import {
   moveDevicePinsOnce,
   type MovedPin,
   type PinAnswer,
@@ -224,5 +227,30 @@ describe("moving the panel's device-kept pins to the server", () => {
     const { pin } = server();
     await expect(moveDevicePinsOnce(pin)).resolves.toBe("nothing");
     expect(pin).not.toHaveBeenCalled();
+  });
+});
+
+describe("whether this device still keeps pins to move", () => {
+  it("is no where none was kept, yes while one kind is, and no again once they are moved", async () => {
+    expect(holdsDevicePins()).toBe(false);
+
+    window.localStorage.setItem(SINGLES, JSON.stringify(["homepage"]));
+    expect(holdsDevicePins()).toBe(true);
+
+    const { pin } = server();
+    await expect(moveDevicePinsOnce(pin)).resolves.toBe("moved");
+    expect(holdsDevicePins()).toBe(false);
+  });
+
+  it("stays yes for pins left over for want of room", async () => {
+    window.localStorage.setItem(COLLECTIONS, JSON.stringify(["posts"]));
+    await expect(moveDevicePinsOnce(async () => "full")).resolves.toBe("left");
+    expect(holdsDevicePins()).toBe(true);
+  });
+
+  it("is no for pins an earlier version kept after the move was marked done", () => {
+    window.localStorage.setItem(DEVICE_PINS_MOVED_KEY, "1");
+    window.localStorage.setItem(SINGLES, JSON.stringify(["homepage"]));
+    expect(holdsDevicePins()).toBe(false);
   });
 });
