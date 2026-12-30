@@ -593,21 +593,30 @@ export function workingDraftsStop(
   at: readonly string[]
 ): string[] {
   const name = at.map(safeKey).join("_");
-  // The subject's working drafts, as the versions repository finds one (`WORKING_DRAFT_SHAPE`),
-  // so the file and the application agree on which rows are working drafts.
+  return stopWhereNot(dialect, quoteIdent(VERSIONS_TABLE, dialect), {
+    guard: `nextly_drafted_${name}`,
+    reason: `publish_or_discard_drafts_of_${name}`,
+    kept: `NOT (${draftHoldsPlace(dialect, at)})`,
+    where: workingDraftsOf(dialect, subject),
+  });
+}
+
+/**
+ * The subject's working drafts, as the versions repository finds one (`WORKING_DRAFT_SHAPE`), so
+ * the file and the application agree on which rows are working drafts.
+ */
+function workingDraftsOf(
+  dialect: SupportedDialect,
+  subject: { kind: "collection" | "single"; slug: string }
+): string {
   const working = [
     { column: "scopeKind", op: "=", value: subject.kind },
     { column: "scopeSlug", op: "=", value: subject.slug },
     ...WORKING_DRAFT_SHAPE,
   ] satisfies readonly VersionsWhereCondition[];
-  return stopWhereNot(dialect, quoteIdent(VERSIONS_TABLE, dialect), {
-    guard: `nextly_drafted_${name}`,
-    reason: `publish_or_discard_drafts_of_${name}`,
-    kept: `NOT (${draftHoldsPlace(dialect, at)})`,
-    where: working
-      .map(condition => versionsConditionSql(condition, dialect))
-      .join(" AND "),
-  });
+  return working
+    .map(condition => versionsConditionSql(condition, dialect))
+    .join(" AND ");
 }
 
 /**
@@ -624,18 +633,11 @@ export function workingDraftsClearStop(
   const cleared = draftClearsAbove(dialect, at);
   if (cleared.length === 0) return [];
   const name = at.map(safeKey).join("_");
-  const working = [
-    { column: "scopeKind", op: "=", value: subject.kind },
-    { column: "scopeSlug", op: "=", value: subject.slug },
-    ...WORKING_DRAFT_SHAPE,
-  ] satisfies readonly VersionsWhereCondition[];
   return stopWhereNot(dialect, quoteIdent(VERSIONS_TABLE, dialect), {
     guard: `nextly_draft_clears_${name}`,
     reason: `publish_or_discard_drafts_of_${name}`,
     kept: `NOT (${cleared.join(" OR ")})`,
-    where: working
-      .map(condition => versionsConditionSql(condition, dialect))
-      .join(" AND "),
+    where: workingDraftsOf(dialect, subject),
   });
 }
 

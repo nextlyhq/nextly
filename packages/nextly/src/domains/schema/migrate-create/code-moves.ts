@@ -245,6 +245,40 @@ function draftsStopsOf(
 }
 
 /**
+ * Where the records of the entity's accepted moves of text kept for each language are kept
+ * (`leftBehindPlaces`): a field group's under each place the config's collections and Singles put it.
+ */
+function placesLeftBehind(
+  run: CodeMovesRun,
+  kind: SettingsEntityKind,
+  entity: MinimalConfigEntity,
+  accepted: AcceptedMoves
+): LeftBehindPlace[] {
+  return leftBehindPlaces({
+    kind,
+    slug: entity.slug,
+    before: accepted.before,
+    after: accepted.after,
+    moves: accepted.moves,
+    localized: storesPerLanguage(entity),
+    owners: run.entities.map(({ kind: entityType, entity: owner }) => ({
+      entityType,
+      entitySlug: owner.slug,
+      fields: owner.fields,
+    })),
+  });
+}
+
+/** Says what the run's moves leave at each field's old path, where it can be read (`leftBehind`). */
+async function sayLeftBehind(
+  run: CodeMovesRun,
+  places: readonly LeftBehindPlace[]
+): Promise<void> {
+  if (places.length === 0 || run.leftBehind === undefined) return;
+  for (const line of await run.leftBehind(places)) run.warn(line);
+}
+
+/**
  * Refuses a move of text kept for each language whose column in the translations table the latest
  * snapshot does not record, as one written before snapshots recorded those columns does not: the
  * generator plans that table's other columns against the record, and would add again a column the
@@ -443,26 +477,9 @@ export async function planCodeMoves(run: CodeMovesRun): Promise<CodeMovesPlan> {
     );
     refuseUnrecordedSources(run, entity, accepted.moves, entityMoves);
     planned.push({ table: entity.tableName, moves: entityMoves });
-    // A field group's records are kept under each place the config's collections and Singles put it.
-    left.push(
-      ...leftBehindPlaces({
-        kind,
-        slug: entity.slug,
-        before: accepted.before,
-        after: accepted.after,
-        moves: accepted.moves,
-        localized: storesPerLanguage(entity),
-        owners: run.entities.map(({ kind: entityType, entity: owner }) => ({
-          entityType,
-          entitySlug: owner.slug,
-          fields: owner.fields,
-        })),
-      })
-    );
+    left.push(...placesLeftBehind(run, kind, entity, accepted));
   }
-  if (left.length > 0 && run.leftBehind !== undefined) {
-    for (const line of await run.leftBehind(left)) run.warn(line);
-  }
+  await sayLeftBehind(run, left);
   // Named whatever the diff shows: a field moved between two groups changes their JSON alone, no
   // column, and the record a later snapshot keeps lets the next run show its moves.
   if (unrecorded.length > 0) {

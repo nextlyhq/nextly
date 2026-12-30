@@ -866,28 +866,40 @@ export function planEntityMoves(given: {
     }
     recordColumns(result, move, request, target);
   }
-  if (perLanguage.length > 0 && args.translations !== undefined) {
-    const placedHere = placeTranslatedMoves(
-      perLanguage,
-      { before: args.before, after: args.after },
-      {
-        ...args.translations,
-        table: args.table,
-        dialect: args.dialect,
-        builtBy: args.builtBy ?? "collection",
-      }
-    );
-    for (const way of ["up", "down"] as const) {
-      result[way].stops.push(...placedHere[way].stops);
-      result[way].first.push(...placedHere[way].first);
-    }
-    result.translationColumns = {
-      added: placedHere.added,
-      dropped: placedHere.dropped,
-      sources: [...new Set(perLanguage.map(move => move.from.column))],
-    };
-  }
+  placePerLanguage(result, perLanguage, args);
   return result;
+}
+
+/**
+ * The save's moves of text kept for each language, placed together in `result` after its other
+ * moves (`placeTranslatedMoves`), with the translations columns they add, drop and read from.
+ * Nothing where there are none, or where the road passes no translations, which refuses them first.
+ */
+function placePerLanguage(
+  result: EntityMoves,
+  perLanguage: readonly PlannedMove[],
+  args: Parameters<typeof planEntityMoves>[0]
+): void {
+  if (perLanguage.length === 0 || args.translations === undefined) return;
+  const placedHere = placeTranslatedMoves(
+    perLanguage,
+    { before: args.before, after: args.after },
+    {
+      ...args.translations,
+      table: args.table,
+      dialect: args.dialect,
+      builtBy: args.builtBy ?? "collection",
+    }
+  );
+  for (const way of ["up", "down"] as const) {
+    result[way].stops.push(...placedHere[way].stops);
+    result[way].first.push(...placedHere[way].first);
+  }
+  result.translationColumns = {
+    added: placedHere.added,
+    dropped: placedHere.dropped,
+    sources: [...new Set(perLanguage.map(move => move.from.column))],
+  };
 }
 
 /**

@@ -252,10 +252,7 @@ function holderOnPath(
  * text beside it (`keepsTranslationsInside`), so the field's own translation decides, as it does
  * for a field on the row.
  */
-export function languagesOf(
-  placed: PlacedField,
-  entity: MoveEntity
-): MoveLanguages {
+function languagesOf(placed: PlacedField, entity: MoveEntity): MoveLanguages {
   const localized = entity.localized === true;
   const flagged = placed.containers.find(
     container => (container as { localized?: unknown }).localized !== undefined
