@@ -186,10 +186,15 @@ export function undoMediaDelete(
   return mediaJson<UndoneMediaDelete>("/deletions/undo", jsonPost({ ids }));
 }
 
-/** Replace an item's file, keeping the item; the item as it now is. */
+/**
+ * Replace an item's file, keeping the item; the item as it now is. `limit` is
+ * the largest file the server says an upload can send, for a too-large
+ * refusal to name.
+ */
 export async function replaceMediaFile(
   mediaId: string,
-  file: File
+  file: File,
+  limit?: number
 ): Promise<Media> {
   const form = new FormData();
   form.append("file", file);
@@ -198,7 +203,7 @@ export async function replaceMediaFile(
     `/${encodeURIComponent(mediaId)}/replace`,
     { method: "POST", body: form }
   ).catch((error: unknown) => {
-    throw withFileReason(error);
+    throw withFileReason(error, limit, file);
   });
   return body.item;
 }

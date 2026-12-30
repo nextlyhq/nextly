@@ -54,6 +54,12 @@ vi.mock("@admin/hooks/queries/useRecentItems", async importOriginal => ({
 vi.mock("@admin/lib/navigation/useDocumentAddress", () => ({
   useDocumentAddress: () => () => "",
 }));
+// The entries found by title, which the list asks for; these cases mount the
+// palette and never search.
+vi.mock("@admin/hooks/queries/useAdminSearch", async importOriginal => ({
+  ...(await importOriginal<object>()),
+  useAdminSearch: () => ({ rows: [], searching: false }),
+}));
 
 import { AdminCommandPalette, CommandPalette } from "./index";
 import { RailSearchButton } from "./PaletteSearchButton";

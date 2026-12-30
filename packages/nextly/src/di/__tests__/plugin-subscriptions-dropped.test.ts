@@ -39,6 +39,11 @@ let file: string;
 let dir: string;
 /** Each run the plugin's rebuild was told of. */
 const told: string[] = [];
+/**
+ * The adapters handed to the starts. Whoever hands one in closes it: a cleared or a failed start
+ * leaves it open, and Windows deletes no file that is.
+ */
+const adapters: Awaited<ReturnType<typeof createAdapter>>[] = [];
 
 beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), "nextly-plugin-subscriptions-"));
@@ -50,6 +55,7 @@ beforeEach(() => {
 
 afterEach(async () => {
   await shutdownServices();
+  for (const adapter of adapters.splice(0)) await adapter.disconnect();
   resetEventBus();
   vi.unstubAllEnvs();
   rmSync(dir, { recursive: true, force: true });
@@ -70,11 +76,13 @@ const rebuilding = {
 } as unknown as PluginDefinition;
 
 async function start(plugins: PluginDefinition[]): Promise<void> {
+  const adapter = await createAdapter({
+    type: "sqlite",
+    url: `file:${file}`,
+  } as Parameters<typeof createAdapter>[0]);
+  adapters.push(adapter);
   await registerServices({
-    adapter: await createAdapter({
-      type: "sqlite",
-      url: `file:${file}`,
-    } as Parameters<typeof createAdapter>[0]),
+    adapter,
     plugins,
   } as unknown as Parameters<typeof registerServices>[0]);
 }

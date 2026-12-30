@@ -7,7 +7,9 @@
  *   access level caps it apart from this, in the door's approval rules).
  * - An API key acts for its maker, held to the key's own grants and never
  *   its maker's: its scope is the one API key authentication made, and the
- *   Direct API is handed it as `actor`, as REST does.
+ *   Direct API is handed it as `actor`, as REST does. A key an admin marked
+ *   as an agent's is an agent's key: the policy's `agent-key` caller, and
+ *   its runs are recorded as an agent's.
  *
  * Whether a caller holds a permission is asked of the site's one access
  * decision, through `readAccessCaller` and `holdsPermissionAnswer`, the
@@ -20,7 +22,10 @@
  */
 import type { DrizzleAdapter } from "@nextlyhq/adapter-drizzle";
 
-import { holdsPermissionAnswer } from "../../auth/access/route-gate-adapters";
+import {
+  callerMayPerform,
+  holdsPermissionAnswer,
+} from "../../auth/access/route-gate-adapters";
 import {
   apiKeyScopeFrom,
   scopeHoldsSuperAdmin,
@@ -31,11 +36,19 @@ import {
   getRBACService,
   readAccessCaller,
 } from "../../auth/entity-read-access";
+import { getService } from "../../di/service-access";
 import { Nextly } from "../../direct-api/nextly";
+import {
+  AGENT_KEY_AGENT,
+  apiKeyCallerKind,
+} from "../../domains/agent-access/caller/agent-key";
 import type { CommandDoorCredentialKind } from "../../domains/command-door/door-level";
 import { NextlyError } from "../../errors/nextly-error";
 import { CORE_OPERATIONS } from "../../operations/core";
-import type { RunPerson } from "../../operations/definition";
+import type {
+  EntityPermissionAction,
+  RunPerson,
+} from "../../operations/definition";
 import {
   assembleOperationList,
   type OperationList,
@@ -45,8 +58,12 @@ import {
   type OperationRunCredential,
 } from "../../operations/run/activity";
 import type { RunCaller, SiteHandles } from "../../operations/run/request";
+import type { PluginDefinition } from "../../plugins/plugin-context";
+import { pluginOperationSources } from "../../plugins/plugin-operations";
 import { isSuperAdminOrRefuse } from "../../services/lib/permissions";
+import { findSlugOwner } from "../../services/lib/resource-slug-guard";
 
+import { apiKeysForRun } from "./api-keys-for-run";
 import type { CommandDoorCaller } from "./authenticate";
 import type { CommandDoorActor } from "./run";
 
@@ -64,14 +81,21 @@ interface Acting {
 function actingOf(caller: CommandDoorCaller): Acting {
   if (caller.kind === "api-key") {
     const { key } = caller;
+    const kind = apiKeyCallerKind(key.forAgent);
     return {
-      kind: "api-key",
+      kind,
       userId: key.userId,
       // The scope API key authentication made the key's own, as REST
       // builds it, super-admin authority included only where it was found.
       scope: apiKeyScopeFrom(key),
       roles: key.roles,
-      credential: { kind: "api-key", id: key.apiKeyId },
+      credential: {
+        kind,
+        id: key.apiKeyId,
+        // An agent's key names no agent and has no session: its runs are
+        // an agent's, acting for the key.
+        ...(kind === "agent-key" ? { agent: AGENT_KEY_AGENT } : {}),
+      },
     };
   }
   const { credential } = caller;
@@ -161,12 +185,44 @@ export function personHolds(
   return holdsAs({ userId });
 }
 
+/**
+ * Whether the user `acting` names may take an action on a collection or Single,
+ * by its slug: its own gate's answer for a person and a key alike, a key on its
+ * own scope. The mark that closes a collection to super-admins and the entity's
+ * code rules are asked, so a caller the entity refuses is refused here. A read
+ * rule that answers with a filter is a yes, for the handle applies it to every
+ * read; a write's is a no, as it names no entry here.
+ */
+function mayPerformAs(
+  acting: Pick<Acting, "userId" | "roles" | "scope">
+): (action: EntityPermissionAction, slug: string) => Promise<boolean> {
+  return (action, slug) =>
+    callerMayPerform(acting.scope, action, slug, {
+      id: acting.userId,
+      ...(acting.roles === undefined ? {} : { roles: acting.roles }),
+    });
+}
+
+/**
+ * Whether the person `userId` may take an action on a collection or Single
+ * now: the question a run of their command-line sign-in or agent pass is asked
+ * (`mayOnEntity` on its caller), for the approval page.
+ *
+ * @experimental
+ */
+export function personMayPerform(
+  userId: string
+): (action: EntityPermissionAction, slug: string) => Promise<boolean> {
+  return mayPerformAs({ userId });
+}
+
 /** The run path's caller for `acting`, asked of the site's access decision. */
 function runCallerOf(
-  adapter: Pick<DrizzleAdapter, "getDrizzle">,
+  adapter: Pick<DrizzleAdapter, "getDrizzle" | "selectOne">,
   acting: Acting,
   person: RunPerson
 ): RunCaller {
+  const mayPerform = mayPerformAs(acting);
   return {
     kind: "person",
     person,
@@ -177,6 +233,16 @@ function runCallerOf(
       acting.scope === undefined
         ? isSuperAdminOrRefuse(acting.userId, adapter.getDrizzle())
         : Promise.resolve(scopeHoldsSuperAdmin(acting.scope)),
+    // The permission first: someone without it is answered before the name is
+    // looked up, so neither the answer nor its time tells which names exist.
+    mayOnEntity: async (action, { kind, slug }) => {
+      if (!(await mayPerform(action, slug))) {
+        return { kind: "lacks-permission" };
+      }
+      // A started site holds every collection and Single it serves in its database.
+      const found = (await findSlugOwner(adapter, slug))?.resourceType ?? null;
+      return found === kind ? { kind: "may" } : { kind: "not-found", found };
+    },
   };
 }
 
@@ -211,7 +277,7 @@ function siteFor(acting: Acting): SiteHandles {
  * @experimental
  */
 export function siteActorFor(
-  adapter: Pick<DrizzleAdapter, "select" | "getDrizzle">
+  adapter: Pick<DrizzleAdapter, "select" | "selectOne" | "getDrizzle">
 ): (
   caller: CommandDoorCaller,
   approval?: OperationRunCredential["approval"]
@@ -222,7 +288,7 @@ export function siteActorFor(
     // A key's refusal names the key, which holds its own grants, not its
     // maker, who may hold more.
     const person =
-      acting.kind === "api-key"
+      acting.scope !== undefined
         ? { id: maker.id, name: `${maker.name}'s API key` }
         : maker;
     return {
@@ -234,24 +300,41 @@ export function siteActorFor(
           ? acting.credential
           : { ...acting.credential, approval }
       ),
+      // The person's keys, for an operation that hands a key over; none for a key's call.
+      apiKeys: apiKeysForRun(acting.userId, { ...acting.credential, approval }),
     };
   };
 }
 
-let assembled: Promise<OperationList> | undefined;
+/** What the list reads of the configuration a site started with: its plugins. */
+interface SitePlugins {
+  readonly plugins?: readonly PluginDefinition[];
+}
+
+/** Each started site's list, by the configuration it started with. */
+const assembled = new WeakMap<SitePlugins, Promise<OperationList>>();
 
 /**
- * The site's operation list, assembled once per process: core's operations.
- * A list that failed to assemble is assembled again on the next call.
+ * The site's operation list: core's operations, then those of each plugin the site started with
+ * and has not turned off, from their declarations. Assembled once for each configuration the site
+ * starts with, so a plugin turned off or removed leaves the list at the next start, and a list
+ * that failed to assemble is assembled again on the next call.
  *
+ * @param config - The configuration the running site started with, unless given.
  * @experimental
  */
-export function siteOperationList(): Promise<OperationList> {
-  assembled ??= assembleOperationList({ core: CORE_OPERATIONS }).catch(
-    (error: unknown) => {
-      assembled = undefined;
-      throw error;
-    }
-  );
-  return assembled;
+export function siteOperationList(
+  config: SitePlugins = getService("config")
+): Promise<OperationList> {
+  const known = assembled.get(config);
+  if (known !== undefined) return known;
+  const list = assembleOperationList({
+    core: CORE_OPERATIONS,
+    plugins: pluginOperationSources(config.plugins ?? []),
+  }).catch((error: unknown) => {
+    assembled.delete(config);
+    throw error;
+  });
+  assembled.set(config, list);
+  return list;
 }

@@ -81,6 +81,10 @@ import { assertNoLegacyFieldGroupKey } from "../../shared/legacy-field-group-key
 import { assertPluginFieldDeclarations } from "../../shared/lib/assert-plugin-field-declarations";
 import { configurationProblems } from "../../shared/lib/config-problems";
 
+import {
+  codedPluginStartError,
+  pluginStartMessage,
+} from "./plugin-start-error";
 import type { NextlyServiceConfig } from "./service-config";
 
 // ============================================================
@@ -338,12 +342,23 @@ export function validateBootContributions(
         problem.crossEntity === true
     )
   ) {
+    const errors = problems.map(({ path, code, message }) => ({
+      path,
+      code,
+      message,
+    }));
     throw NextlyError.validation({
-      errors: problems.map(({ path, code, message }) => ({
-        path,
-        code,
-        message,
-      })),
+      errors,
+      // Each problem in the line a failed start logs ("Nextly failed to
+      // start." and this): no request receives this refusal, so its data is
+      // printed nowhere, and the generic public message alone told a site
+      // that would not start nothing about why.
+      logMessage: [
+        `The configuration has ${errors.length === 1 ? "a problem" : `${errors.length} problems`}:`,
+        ...errors.map(
+          problem => `  ${problem.path}: ${problem.message} (${problem.code})`
+        ),
+      ].join("\n"),
       logContext: { reason: "config-invalid" },
     });
   }
@@ -654,9 +669,17 @@ async function applyPluginConfigTransformers(
     try {
       transformed = plugin.setup(transformed);
     } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
+      // The plugin's own error stays the cause, as a failed `init`'s does
+      // (`plugin-start-error`).
+      const coded = codedPluginStartError(
+        plugin.name,
+        "setup transformer",
+        error
+      );
+      if (coded) throw coded;
       throw new Error(
-        `Plugin "${plugin.name}" setup transformer failed: ${message}`
+        pluginStartMessage(plugin.name, "setup transformer", error),
+        { cause: error }
       );
     }
   }

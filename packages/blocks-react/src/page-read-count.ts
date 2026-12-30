@@ -713,15 +713,17 @@ export async function countPageReads(
       null,
       ...drawWithRegions({
         regions: staged.regions,
-        page: {
-          ...shared,
-          document: args.document,
-          ...(staged.definitions.size === 0
-            ? {}
-            : { definitions: staged.definitions }),
-          ...(staged.page.prepared === null
-            ? {}
-            : { prepared: staged.page.prepared }),
+        content: {
+          page: {
+            ...shared,
+            document: args.document,
+            ...(staged.definitions.size === 0
+              ? {}
+              : { definitions: staged.definitions }),
+            ...(staged.page.prepared === null
+              ? {}
+              : { prepared: staged.page.prepared }),
+          },
         },
         shared,
         siteStyles: undefined,

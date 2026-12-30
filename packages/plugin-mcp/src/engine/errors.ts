@@ -91,7 +91,7 @@ const NEXT_BY_CODE: Readonly<Partial<Record<NextlyErrorCode, string>>> = {
 
 /** What to do next for each status, when the code has no advice of its own. */
 const NEXT_BY_STATUS: Readonly<Record<number, string>> = {
-  400: "Check the input against the tool's input schema, fix what `error.data` names, and call again.",
+  400: "Check the input against the tool's input schema, fix what `error.message` and `error.data` name, and call again.",
   401: "This connection is not signed in. Ask the person to connect this app again, then call again.",
   403: "The person this connection acts for may not do this. Do something the connection allows, or ask a site owner for the access.",
   404: NEXT_BY_CODE.NOT_FOUND ?? "",
@@ -284,30 +284,34 @@ function framesOf(error: Error): string[] {
 }
 
 /**
- * Logs a server-side `NextlyError` the way core's route boundary does, with
- * its log JSON (log message, log context, cause) under the answer's request
- * ID. The door's route never sees an error the adapter has answered, so
- * without this the request ID the answer gives the site owner would match no
- * log entry. Refusals below 500 are expected answers and stay quiet, as they
- * do at core's boundary. Building the log JSON is guarded as well as writing
- * it, since a log context can hold anything.
+ * Logs a server-side `NextlyError` under the answer's request ID, so the ID the
+ * answer gives the site owner matches a log entry: the door's route never sees
+ * an error the adapter has answered. Only what finds the failure: its code, the
+ * reason core's log context names (a string, or nothing), the tool and the
+ * request ID. Never its log message, the rest of its log context or its cause,
+ * which can hold a value from the call or the database: the stdio server's log
+ * is its standard error, which a coding tool saves to log files of its own.
+ * Refusals below 500 are expected answers and stay quiet, as they do at core's
+ * boundary. Reading the reason is guarded as well as writing the line, since a
+ * log context can hold anything.
  */
 function logServerFailure(
   error: NextlyError,
   options: ErrorAnswerOptions
 ): void {
-  let logJson: Record<string, unknown>;
+  let reason: unknown;
   try {
-    logJson = { ...error.toLogJSON(options.requestId) };
+    reason = error.logContext?.reason;
   } catch {
-    logJson = { code: error.code };
+    reason = undefined;
   }
   logSafely(
     options.logger,
     "@nextlyhq/plugin-mcp: a tool failed on the server",
     {
       tool: options.tool,
-      ...logJson,
+      code: error.code,
+      ...(typeof reason === "string" ? { reason } : {}),
       requestId: options.requestId,
     }
   );

@@ -434,3 +434,94 @@ describe("getDefaultValues — multiplicity and declared values", () => {
     ).toEqual({ shipping: "express", isUrgent: true });
   });
 });
+
+// A document read gives the one instance of a field offering several field groups in a list, while
+// its input holds the instance itself. Left in the list, the input knows no type for it: it shows
+// none of its fields, and the next save stores the group empty.
+describe("getDefaultValues — one instance of several field groups, at every depth", () => {
+  const lead = {
+    name: "lead",
+    type: "component",
+    components: ["hero", "card"],
+    componentSchemas: {
+      hero: { fields: [{ name: "heading", type: "text" }] },
+      card: {
+        fields: [
+          { name: "note", type: "text" },
+          {
+            name: "lead",
+            type: "component",
+            components: ["hero"],
+            componentSchemas: {
+              hero: { fields: [{ name: "heading", type: "text" }] },
+            },
+          },
+        ],
+      },
+    },
+  };
+  const hero = { id: "i1", _componentType: "hero", heading: "Hello" };
+  const held = { id: "c1", note: "Note", lead: [hero] };
+  const open = { id: "c1", note: "Note", lead: hero };
+  const inside = [{ name: "note", type: "text" }, lead];
+
+  it.each([
+    ["at the top", lead, [hero], hero],
+    [
+      "in a field group",
+      {
+        name: "at",
+        type: "component",
+        component: "c",
+        componentFields: inside,
+      },
+      held,
+      open,
+    ],
+    [
+      "in a repeatable field group's rows",
+      {
+        name: "at",
+        type: "component",
+        component: "c",
+        componentFields: inside,
+        repeatable: true,
+      },
+      [held, { ...held, id: "c2" }],
+      [open, { ...open, id: "c2" }],
+    ],
+    [
+      "in an instance of several field groups",
+      lead,
+      [{ ...held, _componentType: "card" }],
+      { ...open, _componentType: "card" },
+    ],
+    ["in a group", { name: "at", type: "group", fields: inside }, held, open],
+    [
+      "in a repeater's rows",
+      { name: "at", type: "repeater", fields: inside },
+      [held],
+      [open],
+    ],
+  ])(
+    "gives its input the instance itself, %s",
+    (_where, field, stored, want) => {
+      expect(
+        getDefaultValues([f(field)], { [field.name]: stored })[field.name]
+      ).toEqual(want);
+    }
+  );
+
+  // The controls: a repeatable field keeps its list, and what is stored is left as it was.
+  it("keeps a repeatable field's list, and leaves the document it was given alone", () => {
+    const rows = { ...lead, repeatable: true };
+    expect(getDefaultValues([f(rows)], { lead: [hero] }).lead).toEqual([hero]);
+
+    const document = { at: structuredClone(held) };
+    getDefaultValues(
+      [f({ name: "at", type: "group", fields: inside })],
+      document
+    );
+    expect(document).toEqual({ at: held });
+  });
+});

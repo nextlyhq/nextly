@@ -207,6 +207,33 @@ function styleValue(entry: Record<string, unknown>): Record<string, unknown> {
   return value;
 }
 
+/** A design value's key: its kind and its identity, `<kind>:<identity>`. */
+function designValueKey(kind: string, id: string): string {
+  return `${kind}:${id}`;
+}
+
+/** The kind a shared style's design value is listed under. */
+const STYLE_KIND = "style";
+
+/**
+ * The key a shared style's design value waits under, by the style's id: what
+ * the page's Publish matches the styles a page draws with against.
+ */
+export function sharedStyleKey(id: string): string {
+  return designValueKey(STYLE_KIND, id);
+}
+
+/** The kind a variable's design value is listed under. */
+const VARIABLE_KIND = "token";
+
+/**
+ * The key a variable's design value waits under, by its identity: what the
+ * page's Publish matches the new variables its styles name against.
+ */
+export function variableDesignKey(identity: string): string {
+  return designValueKey(VARIABLE_KIND, identity);
+}
+
 /**
  * Every design value the sections hold, by key: `token:<identity>`,
  * `text:<row>`, `tokens:<setting>`, `font:<face>` and `style:<id>`. The first
@@ -235,7 +262,7 @@ export function designValues(sections: DesignSections): Map<string, unknown> {
   );
   addListed(
     sectionValue(sections.classes),
-    "style",
+    STYLE_KIND,
     styleKey,
     entry => (isPlainRecord(entry) ? styleValue(entry) : undefined),
     first
@@ -248,7 +275,7 @@ function addTokenValues(
   tokens: Record<string, unknown>,
   add: (key: string, value: unknown) => void
 ): void {
-  addListed(tokens.tokens, "token", variableKey, entry => entry, add);
+  addListed(tokens.tokens, VARIABLE_KIND, variableKey, entry => entry, add);
   if (isPlainRecord(tokens.siteText)) {
     for (const [row, value] of Object.entries(tokens.siteText)) {
       add(`text:${row}`, value);
@@ -270,7 +297,7 @@ function addListed(
   if (!Array.isArray(list)) return;
   for (const entry of list) {
     const id = keyOf(entry);
-    if (id !== undefined) add(`${kind}:${id}`, valueOf(entry));
+    if (id !== undefined) add(designValueKey(kind, id), valueOf(entry));
   }
 }
 

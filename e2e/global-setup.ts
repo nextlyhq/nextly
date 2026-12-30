@@ -1,4 +1,4 @@
-import type { FullConfig } from "@playwright/test";
+import { request, type FullConfig } from "@playwright/test";
 
 import { claimFirstFill } from "./support/claim-first-fill";
 import { e2eDatabase } from "./support/e2e-database.mjs";
@@ -6,6 +6,7 @@ import { startFontCatalogue } from "./support/font-catalogue-server.mjs";
 import { removeOwedMigrations } from "./support/owed-migrations.mjs";
 import { dropServerDatabase } from "./support/server-database.mjs";
 import { judgeStrays, STRAYS_ENV } from "./support/usage-strays.mjs";
+import { newContextsSendPageOrigin } from "./tests/support/page-origin";
 import { signIn, STORAGE_STATE } from "./tests/support/session.mjs";
 
 export { STORAGE_STATE } from "./tests/support/session.mjs";
@@ -34,6 +35,12 @@ export { STORAGE_STATE } from "./tests/support/session.mjs";
 async function globalSetup(config: FullConfig): Promise<() => Promise<void>> {
   const baseURL = config.projects[0]?.use?.baseURL;
   if (!baseURL) throw new Error("[e2e] No baseURL configured.");
+  // Every request client this setup makes (`request.newContext`, as
+  // `claimFirstFill` does) sends its writes as the admin's own pages do,
+  // naming the origin they come from, as the test workers' clients do
+  // (`./tests/support/visible`). This process loads no fixture, so it is
+  // said here.
+  newContextsSendPageOrigin(request);
   // The run's database, by the port the server was started on, as the
   // config named it.
   const database = e2eDatabase({ port: Number(new URL(baseURL).port) });

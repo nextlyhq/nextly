@@ -4,7 +4,8 @@
  * A pure, read-only view of what each registered plugin IS and CONTRIBUTES —
  * derived WITHOUT running the plugin (`init` is never called). Reuses the same
  * folds the runtime/CLI boot uses, so introspection matches reality:
- *   - {@link resolvePlugins} for canonical (topo) order + version validation;
+ *   - {@link resolveDeclaredPlugins} for canonical (topo) order, version
+ *     validation and each plugin's optional parts, as the app lists them;
  *   - {@link pluginCollectionSlugs} / `contributes.singles|fieldGroups` for schema;
  *   - {@link collectCustomPermissions} for custom permission slugs (per owner);
  *   - {@link collectPluginRoutes} for route counts (enabled-only, D49);
@@ -18,12 +19,13 @@
 import type { NextlyServiceConfig } from "../di/register";
 
 import { buildPluginAdminMeta } from "./admin-meta";
+import { partStatesOf } from "./part-states";
 import { collectCustomPermissions } from "./permissions/collect-permissions";
 import { pluginCollectionSlugs } from "./plugin-admin-meta";
 import { isLoginCapable, type PluginConsent } from "./plugin-consent";
 import type { PluginDefinition } from "./plugin-context";
 import { collectPrincipalKinds } from "./principals/registry";
-import { resolvePlugins } from "./resolve";
+import { resolveDeclaredPlugins } from "./resolve";
 import { collectPluginRoutes } from "./routes/collect-routes";
 import { DEFAULT_TIMEOUT_SECONDS } from "./runtime/outbound-timeout";
 
@@ -58,6 +60,19 @@ export interface PluginInfo {
   /** Declared-slug → resolved-slug remap applied by the integrator. */
   renamed: Record<string, string>;
   /**
+   * The plugin's optional parts (`whenAllowed`), each on where the app lists
+   * the plugin for it. Everything else here is the plugin as it stands: with a
+   * part that is on, and without one that is off.
+   */
+  parts: {
+    name: string;
+    on: boolean;
+    /** The `nextly.config.ts` line that turns the part on. */
+    configLine?: string;
+    /** For a part that is off: whether it brings migrations, so `nextly migrate` follows the line. */
+    needsMigrate?: boolean;
+  }[];
+  /**
    * What the plugin's manifest declares about its reach, for an operator to
    * read before installing it.
    */
@@ -74,6 +89,11 @@ export interface PluginInfo {
     rawSql: boolean;
     /** Whether it may finish logins, signing in an account it names. */
     completesLogins: boolean;
+    /**
+     * Whether it may ask core for AI-app passes, which act for the people who
+     * consent to them (`capabilities.auth.aiAppPasses`).
+     */
+    issuesAiAppPasses: boolean;
     secrets: string[];
     provides: string[];
     /** Capability → the version range its provider must satisfy. */
@@ -103,6 +123,7 @@ export function manifestSummary(
     // the plugin a login finisher too, and `nextly plugins info` must show
     // the operator what the boot actually grants.
     completesLogins: isLoginCapable(plugin),
+    issuesAiAppPasses: capabilities.auth?.aiAppPasses === true,
     secrets: capabilities.secrets ?? [],
     provides: plugin.provides ?? [],
     requires: plugin.requires ?? {},
@@ -112,7 +133,7 @@ export function manifestSummary(
 
 /**
  * Build the introspection summary for every registered plugin, in resolved
- * (topological) order. Pure. Validates via {@link resolvePlugins} — throws
+ * (topological) order. Pure. Validates via {@link resolveDeclaredPlugins} — throws
  * `PLUGIN_RESOLUTION_ERROR` on an invalid/cyclic/incompatible config, the same
  * fail-fast the boot uses (the caller surfaces it).
  */
@@ -123,7 +144,7 @@ export function collectPluginInfo(
 ): PluginInfo[] {
   // With the app's consent, so a configuration the boot refuses is refused
   // here too rather than listed as if it would start.
-  const resolved = resolvePlugins(plugins, {
+  const { plugins: resolved } = resolveDeclaredPlugins(plugins, {
     coreVersion: opts.coreVersion,
     consent: opts.consent,
   });
@@ -186,6 +207,14 @@ export function collectPluginInfo(
       adminPageCount: meta?.pages?.length ?? 0,
       hasSettings: Boolean(meta?.settings),
       renamed: plugin.renameMap ?? {},
+      parts: partStatesOf(plugin).map(
+        ({ part, on, configLine, leftOutModules }) => ({
+          name: part,
+          on,
+          ...(configLine === undefined ? {} : { configLine }),
+          ...(on ? {} : { needsMigrate: leftOutModules.length > 0 }),
+        })
+      ),
       manifest: manifestSummary(plugin),
     };
   });

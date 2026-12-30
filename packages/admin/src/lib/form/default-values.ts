@@ -36,6 +36,8 @@ import type { FieldConfig } from "nextly/config";
 // — aligned across both stored field-group spellings.
 import { isFieldGroupFieldType } from "nextly/field-group-type";
 
+import { heldInside, unwrapStoredComponent } from "./held-instances";
+
 /**
  * A field's stored value in a document the API returned: under its own name,
  * or under its snake_case column name, which the entry API may use while field
@@ -84,19 +86,6 @@ function coerceStoredChips(value: unknown): unknown[] {
 }
 
 /**
- * Component data arrives as an array even for a non-repeatable component (from
- * `FieldGroupDataService.populateComponentData`), while the form's dynamic-zone
- * mode expects a single object carrying `_componentType`.
- */
-function unwrapStoredComponent(value: unknown, field: FieldConfig): unknown {
-  const isRepeatable = (field as { repeatable?: boolean }).repeatable;
-  if (!isRepeatable && Array.isArray(value) && value.length === 1) {
-    return value[0];
-  }
-  return value;
-}
-
-/**
  * How each field type reconciles what the database returned with what its input
  * expects. A type with no entry takes the stored value unchanged, which is the
  * common case and the right default for a contributed type nobody has taught
@@ -120,7 +109,10 @@ const FROM_STORED: Record<
 /** The value a STORED field takes in the form. */
 function fromStoredValue(field: FieldConfig, existingValue: unknown): unknown {
   const coerce = FROM_STORED[field.type as string];
-  return coerce ? coerce(existingValue, field) : existingValue;
+  return heldInside(
+    field,
+    coerce ? coerce(existingValue, field) : existingValue
+  );
 }
 
 /**

@@ -21,7 +21,7 @@
  * @module collection-list-picker
  */
 import { findNode } from "@nextlyhq/blocks-engine";
-import { Button } from "@nextlyhq/ui";
+import { Button, useIsomorphicLayoutEffect } from "@nextlyhq/ui";
 import * as React from "react";
 
 import type {
@@ -30,12 +30,21 @@ import type {
 } from "../inspector/content/content-services";
 import { radioGroupStep } from "../shared/roving-radios";
 
+import { isTextEntry, startedOnNothing } from "./canvas-escape";
 import {
   planStartingList,
   type ItemSource,
   type StartingLayout,
 } from "./collection-list-item";
+import {
+  deepActiveElement,
+  isFormField,
+  isHTMLElement,
+  isIFrame,
+  isSelect,
+} from "./dom-kind";
 import type { FirstAdd } from "./first-add";
+import { CANVAS_FRAME_BOX_ATTRIBUTE } from "./geometry-dom";
 
 /** The words the two steps use, in one place. */
 const COLLECTION_PICKER_WORDS = {
@@ -164,6 +173,60 @@ export interface CollectionListPickerProps {
   readonly onDone?: () => void;
 }
 
+/**
+ * Whether something takes typed text: a field, a select, a block's text
+ * being edited in place, or a widget that says it is a text box.
+ */
+function takesText(element: Element): boolean {
+  return (
+    isTextEntry(element) ||
+    isSelect(element) ||
+    element.getAttribute("role") === "textbox"
+  );
+}
+
+/** Where focus was as the picker opened, and what that control then held. */
+interface OpenedOn {
+  readonly element: Element | null;
+  readonly held: string | null;
+}
+
+/** What a control holds: a field's value, or any other element's words. */
+function heldBy(element: Element | null): string | null {
+  if (element === null) return null;
+  return isFormField(element) ? element.value : element.textContent;
+}
+
+/**
+ * Whether the picker may take focus from where it is now: from nothing, from
+ * inside itself, from the canvas's frame, or from the control it was opened
+ * from while that control holds what it held then, as the Add panel's search
+ * still does right after Enter added the list. Never from anything else that
+ * takes typed text, the person's own typing included: a field in a panel, a
+ * block's text on the canvas, or that same search typed in since. Their next
+ * keys would go to the picker and the editor instead.
+ */
+function focusIsFree(picker: HTMLElement, openedOn: OpenedOn): boolean {
+  const active = picker.ownerDocument.activeElement;
+  if (
+    startedOnNothing(active) ||
+    (active !== null && picker.contains(active))
+  ) {
+    return true;
+  }
+  if (active === openedOn.element && heldBy(active) === openedOn.held) {
+    return true;
+  }
+  // Where the person types: inside the canvas's frame when focus has gone
+  // into its page, where the editor's document names only the frame.
+  const typing = deepActiveElement(picker.ownerDocument);
+  if (typing !== null && takesText(typing)) return false;
+  return (
+    isIFrame(active) &&
+    active.closest(`[${CANVAS_FRAME_BOX_ATTRIBUTE}]`) !== null
+  );
+}
+
 /** The two steps over a list that has no source yet. */
 export function CollectionListPicker({
   firstAdd,
@@ -177,10 +240,33 @@ export function CollectionListPicker({
   const buttons = React.useRef<(HTMLButtonElement | null)[]>([]);
   const heading = React.useRef<HTMLParagraphElement | null>(null);
 
+  // Where focus was as the picker opened, read before its first step is
+  // focused: the control the list was added from. The picker is drawn over
+  // the canvas in the editor's own document, which `globalThis` names here
+  // because the page's document is a prop of the same name.
+  const openedOn = React.useRef<OpenedOn>({ element: null, held: null });
+  useIsomorphicLayoutEffect(() => {
+    const element = globalThis.document.activeElement;
+    openedOn.current = { element, held: heldBy(element) };
+  }, []);
+
   // Each step starts with its first button focused, so the keyboard carries
-  // on from a pick to the next step.
+  // on from a pick to the next step. Only while focus is still where the
+  // picker found it: the collections may arrive after the person has gone on
+  // to type in a field, and a focus moved from there would send their next
+  // keys to the picker and the editor (Backspace deleting the new list).
   React.useEffect(() => {
-    buttons.current[0]?.focus({ preventScroll: true });
+    const first = buttons.current[0];
+    // The step the button is in, each step being the picker's whole body.
+    const picker = first?.closest(".nx-list-picker");
+    if (
+      first !== undefined &&
+      first !== null &&
+      isHTMLElement(picker) &&
+      focusIsFree(picker, openedOn.current)
+    ) {
+      first.focus({ preventScroll: true });
+    }
   }, [source, listing.kind]);
 
   const skip = (): void => {

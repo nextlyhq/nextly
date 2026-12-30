@@ -346,11 +346,16 @@ export function ComponentRow<TFieldValues extends FieldValues = FieldValues>({
     <Card
       ref={setNodeRef}
       style={style}
+      /* Names the card a structured field draws, for whatever needs to find it. */
+      data-field-card=""
       className={cn(
         // The collapsible header tints itself edge to edge, so without clipping
         // that fill paints square across the card's rounded top corners at any
         // nonzero --radius. Matches the other structured-field cards.
-        "overflow-hidden transition-shadow",
+        // `overflow-clip` rounds the corners as `overflow-hidden` did but makes no scroll container,
+        // so a sticky part inside (the rich-text toolbar) follows the page's scrolling. `flow-root`
+        // keeps the formatting context `overflow-hidden` gave, so margins and floats sit as before.
+        "overflow-clip flow-root transition-shadow",
         isDragging && "opacity-50 ring-2 ring-primary shadow-lg z-10"
       )}
     >

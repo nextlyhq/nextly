@@ -92,6 +92,90 @@ describe.each(getConfiguredTestDialects())(
       SLOW
     );
 
+    it(
+      "records each budget and price save in the activity log: who, and what to",
+      async () => {
+        type Row = {
+          id: string;
+          kind: string;
+          actor_user_id?: string;
+          actorUserId?: string;
+          metadata: unknown;
+        };
+        const auditRows = () =>
+          t.site.adapter.executeQuery<Row>("SELECT * FROM audit_log");
+        // Earlier cases saved budgets too: only this case's rows are read.
+        const earlier = new Set((await auditRows()).map(row => String(row.id)));
+        await setBudgets({
+          site: "20",
+          perPerson: null,
+          tasks: [{ owner: OWNER, name: "describe", limitUsd: 5 }],
+        });
+        // The site's own prices, put back at the end: the cases after this
+        // one price their runs with them.
+        const kept = (await (
+          await t.route("GET", "prices", t.ownerKey)
+        ).json()) as {
+          overrides: {
+            provider: string;
+            model: string;
+            inUsdPerMillion: string;
+            outUsdPerMillion: string;
+          }[];
+        };
+        const priced = await t.route("PUT", "prices", t.ownerKey, {
+          overrides: [
+            {
+              provider: "openai",
+              model: "gpt-unlisted",
+              inUsdPerMillion: 1,
+              outUsdPerMillion: 2,
+            },
+          ],
+        });
+        expect(priced.status).toBe(200);
+
+        const saved = (await auditRows())
+          .filter(row => !earlier.has(String(row.id)))
+          .map(row => ({
+            kind: row.kind,
+            actor: row.actor_user_id ?? row.actorUserId,
+            metadata:
+              typeof row.metadata === "string"
+                ? (JSON.parse(row.metadata) as unknown)
+                : row.metadata,
+          }))
+          .sort((a, b) => a.kind.localeCompare(b.kind));
+        expect(saved).toEqual([
+          {
+            kind: "nextlyhq-plugin-ai.budgets-saved",
+            actor: t.ownerId,
+            metadata: {
+              siteUsd: "20",
+              perPersonUsd: "none",
+              taskBudgets: 1,
+              via: "api",
+            },
+          },
+          {
+            kind: "nextlyhq-plugin-ai.prices-saved",
+            actor: t.ownerId,
+            metadata: { prices: 1, via: "api" },
+          },
+        ]);
+        const restored = await t.route("PUT", "prices", t.ownerKey, {
+          overrides: kept.overrides.map(each => ({
+            provider: each.provider,
+            model: each.model,
+            inUsdPerMillion: each.inUsdPerMillion,
+            outUsdPerMillion: each.outUsdPerMillion,
+          })),
+        });
+        expect(restored.status).toBe(200);
+      },
+      SLOW
+    );
+
     // Each budget at its edge: this month's spend and the run's estimate
     // reaching the limit exactly goes ahead; a micro-dollar less refuses.
     const edges = [

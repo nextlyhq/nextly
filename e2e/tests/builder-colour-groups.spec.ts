@@ -265,7 +265,19 @@ test("colours sit in named groups an author adds to, moves between and removes, 
       .toEqual([
         "Text and surfaces: Background, Text, Surface, Border, Strong border, Primary, Muted text",
       ]);
+    // And saved: the panel shows the move before its save has answered.
+    await expect
+      .poll(
+        async () =>
+          (await storedTokens(page))?.tokens?.find(
+            token => token.name === "color.primary"
+          )?.group
+      )
+      .toBe("Text and surfaces");
   } finally {
+    // The editor goes first. A save of its own still on its way would be refused as made from an
+    // older version, and the open editor would then save its change again over what is put back.
+    await page.goto("about:blank");
     await seed(page, before);
   }
 });

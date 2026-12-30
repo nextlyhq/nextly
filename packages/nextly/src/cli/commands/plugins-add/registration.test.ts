@@ -261,14 +261,14 @@ const SEO: Registration = {
 describe("the options a declaration asks for", () => {
   it("are taken from --option", async () => {
     expect(
-      await settleOptions(PKG, SEO.options, ["siteUrl=https://example.com"])
+      await settleOptions(PKG, SEO, ["siteUrl=https://example.com"])
     ).toEqual({ siteUrl: "https://example.com" });
   });
 
   it("are asked for when not given, where someone can answer", async () => {
     const asked: string[] = [];
     expect(
-      await settleOptions(PKG, SEO.options, [], async name => {
+      await settleOptions(PKG, SEO, [], async name => {
         asked.push(name);
         return "https://example.com";
       })
@@ -277,7 +277,7 @@ describe("the options a declaration asks for", () => {
   });
 
   it("refuse a run that leaves one out with no one to ask", async () => {
-    expect(await codeOf(() => settleOptions(PKG, SEO.options, []))).toBe(
+    expect(await codeOf(() => settleOptions(PKG, SEO, []))).toBe(
       "PLUGIN_OPTION_MISSING"
     );
   });
@@ -297,7 +297,7 @@ describe("the options a declaration asks for", () => {
       "siteUrl=https://b.test",
     ],
   ])("refuse %s", async (_, ...given) => {
-    expect(await codeOf(() => settleOptions(PKG, SEO.options, given))).toBe(
+    expect(await codeOf(() => settleOptions(PKG, SEO, given))).toBe(
       "PLUGIN_OPTION_INVALID"
     );
   });
@@ -309,6 +309,88 @@ describe("the options a declaration asks for", () => {
     expect(entryText({ ...SEO, options: {} }, "seo", {})).toBe("seo()");
     expect(entryText({ ...SEO, call: false, options: {} }, "seo", {})).toBe(
       "seo"
+    );
+  });
+});
+
+/** A registration with a required option and one the plugin can do without. */
+const AI: Registration = {
+  exportName: "ai",
+  localName: "ai",
+  call: true,
+  options: {
+    providers: { description: "The provider to use" },
+    model: { description: "The model to use", required: false },
+  },
+};
+
+describe("an option the plugin can do without", () => {
+  it("is neither asked for nor refused when left out, and has no value", async () => {
+    const asked: string[] = [];
+    const ask = async (name: string) => {
+      asked.push(name);
+      return "openai";
+    };
+    expect(await settleOptions(PKG, AI, ["providers=openai"], ask)).toEqual({
+      providers: "openai",
+    });
+    expect(await settleOptions(PKG, AI, [], ask)).toEqual({
+      providers: "openai",
+    });
+    expect(asked).toEqual(["providers"]);
+  });
+
+  it("is written into the entry when given, and left out of it when not", async () => {
+    const given = await settleOptions(PKG, AI, [
+      "providers=openai",
+      "model=gpt-5",
+    ]);
+    expect(entryText(AI, "ai", given)).toBe(
+      'ai({ providers: "openai", model: "gpt-5" })'
+    );
+    const left = await settleOptions(PKG, AI, ["providers=openai"]);
+    expect(entryText(AI, "ai", left)).toBe('ai({ providers: "openai" })');
+  });
+
+  it("leaves the call with no options when none is given, as the entry is written", async () => {
+    const optional: Registration = {
+      ...AI,
+      options: { model: { description: "The model", required: false } },
+    };
+    const values = await settleOptions(PKG, optional, []);
+    expect(entryText(optional, "ai", values)).toBe("ai()");
+    const calls: unknown[][] = [];
+    await pluginFrom(
+      PKG,
+      {
+        ai: (...args: unknown[]) => {
+          calls.push(args);
+          return definition();
+        },
+      },
+      optional,
+      values
+    );
+    expect(calls).toEqual([[]]);
+  });
+});
+
+describe("the refusal of a required option left out", () => {
+  it("names the plugin and the option, with the exact command and the config line it writes", async () => {
+    const error = await settleOptions(PKG, AI, ["model=gpt-5"]).catch(
+      (caught: unknown) => caught
+    );
+    expect(error).toBeInstanceOf(CliError);
+    const refusal = error as CliError;
+    expect(refusal.code).toBe("PLUGIN_OPTION_MISSING");
+    expect(refusal.what).toBe('"@acme/seo" needs providers to be installed.');
+    expect(refusal.why).toContain("providers: The provider to use.");
+    // The options already given are repeated, so the command runs as shown.
+    expect(refusal.next).toContain(
+      "`nextly plugins add @acme/seo --option model=gpt-5 --option providers=<value>`"
+    );
+    expect(refusal.next).toContain(
+      '`ai({ providers: "<value>", model: "gpt-5" })` into nextly.config.ts'
     );
   });
 });

@@ -199,7 +199,10 @@ test("+ Add color keeps the search and the list's place, and opens the Add color
   await expect(panel.locator(".nx-vars__row")).toHaveCount(30);
   const body = panel.locator(".nx-vars__body").first();
   // Part way down, where the add row is in view.
-  const add = panel.getByRole("button", { name: /^Add color to / }).last();
+  // Read behind its open form too, which hides the panel from the tree.
+  const add = panel
+    .getByRole("button", { name: /^Add color to /, includeHidden: true })
+    .last();
   await add.scrollIntoViewIfNeeded();
   const scrolled = await body.evaluate(
     element => element.scrollTop,
@@ -294,7 +297,9 @@ test("a new colour's code name comes from the name it is added with, and a saved
 
 /**
  * Each element matching `selector` in `scope` whose text is cut: wider than
- * its box, or taller than it, as a clamped or ellipsed text is.
+ * its box, or taller than one that clips it, as a clamped or ellipsed text
+ * is. Letters drawn past a line that clips nothing are whole: a large preview
+ * reaches a pixel or two past its line in a font with tall letters.
  */
 async function cutTexts(
   scope: ReturnType<Page["locator"]>,
@@ -307,7 +312,8 @@ async function cutTexts(
         .filter(
           element =>
             element.scrollWidth > element.clientWidth + 1 ||
-            element.scrollHeight > element.clientHeight + 1
+            (getComputedStyle(element).overflowY !== "visible" &&
+              element.scrollHeight > element.clientHeight + 1)
         )
         .map(element => element.textContent ?? "")
     );

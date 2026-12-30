@@ -43,6 +43,7 @@ import type { LookupFunction } from "node:net";
 import type { InputType, ZlibOptions, BrotliOptions } from "node:zlib";
 
 import { NextlyError } from "../errors/nextly-error";
+import { judgeIpv6 } from "../plugins/runtime/address-rules";
 
 import { ipv4ToInt } from "./get-trusted-client-ip";
 
@@ -789,21 +790,12 @@ function isPublicIpv6(addr: string, allowLoopback: boolean): boolean {
     return isPublicIpv4(mapped, allowLoopback);
   }
 
-  // Hard rejects on exact / prefix matches
-  if (lower === "::" || lower === "::1") return false;
-
-  // Take first hextet for prefix-style checks
-  const firstHextet = lower.split(":")[0] || "";
-  // ULA fc00::/7 — first hextet starts with fc or fd
-  if (firstHextet.startsWith("fc") || firstHextet.startsWith("fd"))
-    return false;
-  // Link-local fe80::/10 — first hextet fe80..febf
-  if (firstHextet.startsWith("fe8") || firstHextet.startsWith("fe9"))
-    return false;
-  if (firstHextet.startsWith("fea") || firstHextet.startsWith("feb"))
-    return false;
-  // Multicast ff00::/8
-  if (firstHextet.startsWith("ff")) return false;
-
-  return true;
+  // Every other IPv6 address is judged by the one list plugins' outbound
+  // requests are judged by, so a webhook or an email attachment can't reach
+  // what a plugin can't. It parses the address to its sixteen bytes and
+  // refuses the unspecified and loopback addresses, unique-local, link-local,
+  // site-local, multicast, documentation and reserved ranges, and judges the
+  // IPv4 inside NAT64, 6to4 and the IPv4-compatible form as that IPv4. A
+  // hand-kept prefix list here once let those through as public.
+  return judgeIpv6(lower).allowed;
 }

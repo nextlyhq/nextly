@@ -26,6 +26,7 @@ import { AsyncResource } from "node:async_hooks";
 
 import { afterEach, describe, expect, it } from "vitest";
 
+import { keptSnapshot } from "../../../__tests__/helpers/kept-snapshot";
 import { defineCollection, text } from "../../../config";
 import { container } from "../../../di/container";
 import { seedPermissionsAndRolePresets } from "../../../init/seed-permissions";
@@ -703,9 +704,10 @@ describe.each(getConfiguredTestDialects())(
         };
 
         // The Publish now commits from another connection once the settle's
-        // transaction has read the first release, which fixes MySQL's snapshot,
-        // and before it locks the later one. Publish now on a due release moves
-        // nothing (`recordPublishNow`), so the settle's revision fence passes.
+        // transaction has read the first release, which fixes the snapshot of a
+        // MySQL one at REPEATABLE READ, and before it locks the later one.
+        // Publish now on a due release moves nothing (`recordPublishNow`), so
+        // the settle's revision fence passes.
         // Bound to this context, outside the settle: called from inside it,
         // the adapter would join it to the settle's own transaction.
         const askNow = AsyncResource.bind(() =>
@@ -736,7 +738,11 @@ describe.each(getConfiguredTestDialects())(
           get(target, prop) {
             if (prop === "transaction") {
               return (work: (tx: ReleasesTxApi) => Promise<unknown>) =>
-                target.transaction(tx => work(askNowBeforeLocking(tx)));
+                app().adapter.transaction(
+                  tx =>
+                    work(askNowBeforeLocking(tx as unknown as ReleasesTxApi)),
+                  keptSnapshot(dialect)
+                );
             }
             const value: unknown = Reflect.get(target, prop, target);
             return typeof value === "function" ? value.bind(target) : value;

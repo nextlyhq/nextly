@@ -56,10 +56,18 @@ const MEASURE = defineFieldGroup({
     decimal("fine", { scale: 10 }),
     decimal("ownRate", { scale: 10, localized: true }),
     decimal("heavy", { min: 1_000_000_000_000_000_000 }),
+    // Bounds whose very number SQLite reads back with digits of its own: 98765432109876.7 as
+    // "98765432109876.703", past it by its digits, and 0.000986 as "0.0009859999999999999", under it.
+    decimal("atMost", { max: 98765432109876.7 }),
+    decimal("atLeast", { scale: 20, min: 0.000986 }),
+    decimal("unit", { scale: 20, max: 1 }),
     number({ name: "pieces" }),
     // Names of two words: a column's name is written otherwise than its field's.
     decimal("unitPrice"),
-    group({ name: "packSize", fields: [decimal("netWeight")] }),
+    group({
+      name: "packSize",
+      fields: [decimal("netWeight"), decimal("unitCap", { scale: 20, max: 1 })],
+    }),
     repeater({ name: "priceSteps", fields: [decimal("stepPrice")] }),
   ],
 });
@@ -200,6 +208,19 @@ describeEachDialect("a decimal in a field group", dialect => {
       (row.packSize as Doc | null)?.netWeight,
       ...((row.priceSteps as Doc[] | null) ?? []).map(step => step.stepPrice),
     ]);
+  /** A value's exact digits as a plain decimal, however it is written (`1.0e+18`, `5.000`). */
+  const digitsOf = (value: unknown): string => {
+    const text = String(value);
+    const plain = /e/i.test(text)
+      ? Number(text).toLocaleString("en-US", {
+          useGrouping: false,
+          maximumFractionDigits: 20,
+        })
+      : text;
+    return plain.includes(".")
+      ? plain.replace(/0+$/, "").replace(/\.$/, "")
+      : plain;
+  };
   /** A value as its digits, however it is written. */
   const digits = (value: unknown) =>
     String(value)
@@ -322,8 +343,18 @@ describeEachDialect("a decimal in a field group", dialect => {
     await expect(save("1000000000000001000")).rejects.toMatchObject({
       publicData: { errors: [expect.objectContaining({ code: "TOO_HIGH" })] },
     });
-    // Nearer to the most allowed than a JavaScript number can tell.
-    await save("1000000000000000000.000001");
+    // Nearer to the most allowed than a JavaScript number can tell. Past it by its digits, so
+    // refused where the column keeps them; SQLite keeps a field group row's decimal as a
+    // floating-point number, where it names, and stores, exactly the maximum.
+    // (What SQLite then stores is read back below, in "judges a text past a maximum".)
+    if (dialect === "sqlite") {
+      await save("1000000000000000000.000001");
+    } else {
+      await expect(save("1000000000000000000.000001")).rejects.toMatchObject({
+        publicData: { errors: [expect.objectContaining({ code: "TOO_HIGH" })] },
+      });
+    }
+    await save("1000000000000000000");
     for (const zero of ["-0", "0", "0.000"]) await save(zero);
     // A minimum beyond what a JavaScript number may hold is checked as well.
     const heavy = (value: unknown) =>
@@ -332,6 +363,118 @@ describeEachDialect("a decimal in a field group", dialect => {
       publicData: { errors: [expect.objectContaining({ code: "TOO_LOW" })] },
     });
     await heavy("1000000000000000000");
+  }, 60_000);
+
+  it("saves a decimal stored exactly at its bound again untouched, and refuses one past it", async () => {
+    // Without drafts, so each save is the stored row and a read gives back what the column holds.
+    const place = await start("entry", false, false);
+    const sent = asRead(await place.read());
+    const save = (more: Doc) =>
+      place.save({ ...sent, whole: { ...(sent.whole as Doc), ...more } });
+    await save({ atMost: 98765432109876.7, atLeast: 0.000986 });
+    const stored = one((await place.read()).whole);
+    // Read back untouched and resent: taken on every database.
+    await place.save({ ...asRead(await place.read()), title: "again" });
+    // SQLite's own spellings of the two bounds' numbers: the same doubles, so at the bounds where
+    // SQLite keeps doubles, and past them by their digits where the column keeps those.
+    const spelled = {
+      atMost: "98765432109876.703",
+      atLeast: "0.0009859999999999999",
+    };
+    if (dialect === "sqlite") {
+      expect(digitsOf(stored.atMost)).toBe(spelled.atMost);
+      expect(digitsOf(stored.atLeast)).toBe(spelled.atLeast);
+      await save(spelled);
+    } else {
+      expect(digitsOf(stored.atMost)).toBe("98765432109876.7");
+      expect(digitsOf(stored.atLeast)).toBe("0.000986");
+      await expect(save({ atMost: spelled.atMost })).rejects.toMatchObject({
+        publicData: { errors: [expect.objectContaining({ code: "TOO_HIGH" })] },
+      });
+      await expect(save({ atLeast: spelled.atLeast })).rejects.toMatchObject({
+        publicData: { errors: [expect.objectContaining({ code: "TOO_LOW" })] },
+      });
+    }
+    // One double past each bound: refused on every database.
+    await expect(save({ atMost: "98765432109876.72" })).rejects.toMatchObject({
+      publicData: { errors: [expect.objectContaining({ code: "TOO_HIGH" })] },
+    });
+    await expect(save({ atLeast: "0.000985999999999" })).rejects.toMatchObject({
+      publicData: { errors: [expect.objectContaining({ code: "TOO_LOW" })] },
+    });
+  }, 60_000);
+
+  it.each(["entry", "single"] as const)(
+    "publishes a held change over a row stored exactly at its bound: %s",
+    async kind => {
+      const place = await start(kind, true, false);
+      const sent = asRead(await place.read());
+      await place.save({
+        ...sent,
+        whole: {
+          ...(sent.whole as Doc),
+          atMost: 98765432109876.7,
+          atLeast: 0.000986,
+        },
+        status: "published",
+      });
+      // A change to the title alone waits, over the row as stored; then it goes live, the row
+      // judged as stored (SQLite reads its decimals back with digits of their own).
+      await place.save({ ...asRead(await place.read()), title: "held" });
+      await place.save({
+        ...asRead(await place.read(true)),
+        status: "published",
+      });
+      const live = await place.read();
+      expect(live.title).toBe("held");
+      expect(Number(one(live.whole).atLeast)).toBe(0.000986);
+      expect(Number(one(live.whole).atMost)).toBe(98765432109876.7);
+    },
+    60_000
+  );
+
+  it("judges a text past a maximum by less than a JavaScript number can tell as the database stores it", async () => {
+    const place = await start("entry", false, false);
+    const sent = asRead(await place.read());
+    const whole = sent.whole as Doc;
+    const past = "1.0000000000000001";
+    // The row's own decimal: SQLite stores it as the double 1, the maximum itself.
+    const own = place.save({ ...sent, whole: { ...whole, unit: past } });
+    if (dialect === "sqlite") {
+      await own;
+      expect(digitsOf(one((await place.read()).whole).unit)).toBe("1");
+    } else {
+      await expect(own).rejects.toMatchObject({
+        publicData: { errors: [expect.objectContaining({ code: "TOO_HIGH" })] },
+      });
+    }
+    // In the row's group, which is JSON and keeps its text on every database: refused, and the
+    // stored value is unchanged.
+    await expect(
+      place.save({
+        ...sent,
+        whole: {
+          ...whole,
+          packSize: { ...(whole.packSize as Doc), unitCap: past },
+        },
+      })
+    ).rejects.toMatchObject({
+      publicData: { errors: [expect.objectContaining({ code: "TOO_HIGH" })] },
+    });
+    expect(
+      (one((await place.read()).whole).packSize as Doc).unitCap ?? null
+    ).toBeNull();
+    // Under every database: exactly at the maximum in the group, taken and stored.
+    await place.save({
+      ...sent,
+      whole: {
+        ...whole,
+        packSize: { ...(whole.packSize as Doc), unitCap: "1" },
+      },
+    });
+    expect(
+      digitsOf((one((await place.read()).whole).packSize as Doc).unitCap)
+    ).toBe("1");
   }, 60_000);
 
   it.each([

@@ -1,13 +1,16 @@
 import { useEffect, useRef } from "react";
 
+import { SETTINGS_NAV } from "@admin/components/layout/sidebar/lib/settings-nav";
 import { pluginSurfaceSection } from "@admin/lib/navigation/section-resolvers";
 import {
   clearDocumentViews,
   registerDocumentViews,
 } from "@admin/lib/plugins/document-view-registry";
+import { hostedSettings } from "@admin/lib/plugins/hosted-settings";
 import {
   arePluginPagesKnown,
   registerPluginPages,
+  registerPluginSettingsPages,
   clearPluginPages,
   pluginPagePath,
   setPluginPagesKnown,
@@ -32,6 +35,8 @@ function registerPluginRoutes(plugin: PluginMetadata, slug: string): string[] {
     component: page.component,
     requiredPermission: page.requiredPermission,
     section: pluginSurfaceSection(page.section, plugin.placement, slug),
+    ...(page.frame === "solo" ? { frame: page.frame } : {}),
+    ...(page.forbidsFraming === true ? { forbidsFraming: true as const } : {}),
   }));
   registerPluginPages(slug, routes);
 
@@ -41,13 +46,15 @@ function registerPluginRoutes(plugin: PluginMetadata, slug: string): string[] {
   // delimiter — `posts:read` style permissions being the common case — which
   // a flat join would render ambiguous. The resolved section is part of it:
   // it decides the rail entry lit while the page is open, so a page that moves
-  // re-resolves the open route as a new one would.
+  // re-resolves the open route as a new one would. So is the frame, which
+  // decides whether the admin's own is drawn around it.
   return routes.map(route =>
     JSON.stringify([
-      pluginPagePath(slug, route.path),
+      pluginPagePath(slug, route.path, route.forbidsFraming),
       route.component,
       route.requiredPermission ?? "",
       route.section ?? "",
+      route.frame ?? "",
     ])
   );
 }
@@ -69,6 +76,41 @@ function registerPluginDocumentViews(plugin: PluginMetadata): string[] {
       view.component,
     ])
   );
+}
+
+/**
+ * Registers the pages plugins host in Settings and returns their signature
+ * entries. Their trail's words are part of it: a group renamed by the plugin
+ * that declares it re-resolves the open page, as a moved page does.
+ */
+function registerHostedSettings(
+  plugins: PluginMetadata[] | undefined
+): string[] {
+  const hosted = hostedSettings(plugins, SETTINGS_NAV);
+  registerPluginSettingsPages(
+    hosted,
+    // Core's AI group is left out: the pages in it but core's own are
+    // plugins', so an address there still says which plugin it needs.
+    SETTINGS_NAV.filter(group => group.otherPagesArePlugins !== true).map(
+      group => group.id
+    )
+  );
+  return [
+    ...hosted.groups.map(group => JSON.stringify(["settings-group", group.id])),
+    ...hosted.withheld.map(id => JSON.stringify(["settings-withheld", id])),
+    ...hosted.disabled.map(each =>
+      JSON.stringify(["settings-disabled", each.group, each.plugin])
+    ),
+    ...hosted.pages.map(page =>
+      JSON.stringify([
+        page.href,
+        page.component,
+        page.requiredPermission ?? "",
+        page.groupLabel,
+        page.label,
+      ])
+    ),
+  ];
 }
 
 /**
@@ -107,6 +149,7 @@ export function usePluginPageRegistration(
       registeredRoutes.push(...registerPluginRoutes(plugin, slug));
       registeredRoutes.push(...registerPluginDocumentViews(plugin));
     }
+    registeredRoutes.push(...registerHostedSettings(plugins));
 
     // Plugin routes register here, in an effect that runs after admin-meta
     // loads — later than `useRouter`'s one-time initial route resolution. On a

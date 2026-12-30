@@ -95,6 +95,12 @@ interface PageFormsInput {
     "collection" | "slug" | "page" | "listPagePath" | "locale"
   >;
   readonly language: RequestLanguage;
+  /**
+   * The address the page is already served at, used as it is: the site
+   * frame's `path`, which names a page written in code, its language prefix
+   * included, so nothing is added to it.
+   */
+  readonly servedAt?: string;
   /** The route's cache scope, which every read it keeps is filed under. */
   readonly cacheScope: string | undefined;
   /** The route's own revalidation window, which a description never outlives. */
@@ -115,6 +121,8 @@ export interface RoutedForms {
  */
 async function returnPathOf(input: PageFormsInput): Promise<string> {
   const { route } = input;
+  // The address a page written in code is served at, as its caller gave it.
+  if (input.servedAt !== undefined) return input.servedAt;
   // The address the route itself formed for the page, its mount included.
   const formed = setRow(input.entry)?.returnTo;
   if (formed !== undefined && route.page === undefined) return formed;

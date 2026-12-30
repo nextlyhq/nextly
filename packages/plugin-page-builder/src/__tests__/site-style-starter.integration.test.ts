@@ -1,22 +1,27 @@
 /**
- * The starter spacing steps, corner sizes and growing heading sizes, against
- * a real instance on every configured dialect, each case on a database of
- * its own that it starts the site on more than once, as a deploy does.
+ * The starter spacing steps, corner sizes, growing heading sizes and widths,
+ * against a real instance on every configured dialect, each case on a
+ * database of its own that it starts the site on more than once, as a deploy
+ * does.
  *
  * What separates a correct release from a plausible broken one:
  * - a new site (a database with no account and no page when it first
  *   starts) has its design record stored with the eight spacing steps under
- *   "Spacing steps", the four radius values and H1 to H3 growing with the
- *   screen, and its sheet writes them beside `space.4`, with H4 to H6 on
- *   their fixed built-in sizes;
+ *   "Spacing steps", the four radius values, H1 to H3 growing with the
+ *   screen, Content width at the built-in 72rem and Reading width, and its
+ *   sheet writes them beside `space.4`, with H4 to H6 on their fixed
+ *   built-in sizes;
  * - a site that already has an account and no design record gets nothing
  *   written when it starts, its sheet keeps the fixed built-in heading
- *   sizes, and a later save of a color stores no starter value;
+ *   sizes and the built-in content width, and a later save of a color stores
+ *   no starter value;
  * - a stored design record is left exactly as it is, row for row, by a start
- *   of the release;
+ *   of the release, with or without a content width of its own, and no
+ *   width is added to it;
  * - a host whose code supplies radius values gets no spacing or radius seed,
- *   one whose code supplies type sizes gets no heading seed, and one whose
- *   code supplies both gets no seed at all.
+ *   one whose code supplies type sizes gets no heading seed, one whose code
+ *   supplies a width gets no widths, and one whose code supplies all of them
+ *   gets no seed at all.
  *
  * @module __tests__/site-style-starter.integration.test
  */
@@ -40,6 +45,7 @@ import { loadSiteStyle } from "../site-style-load";
 import {
   STARTER_DESIGN_VALUES,
   STARTER_HEADING_SIZES,
+  STARTER_WIDTHS,
 } from "../site-style-starter";
 import { SITE_STYLE_SLUG } from "../site-style-storage";
 import { readStoredJson } from "../stored-json";
@@ -54,7 +60,11 @@ import { withoutStarterValues } from "./site-without-starter";
 type Doc = Record<string, unknown> | null;
 
 /** Everything a new site's first record is given, in order. */
-const EVERY_STARTER = [...STARTER_DESIGN_VALUES, ...STARTER_HEADING_SIZES];
+const EVERY_STARTER = [
+  ...STARTER_DESIGN_VALUES,
+  ...STARTER_HEADING_SIZES,
+  ...STARTER_WIDTHS,
+];
 
 /** The CSS custom property a type size writes, with its value. */
 const typeSizeWritten = (level: string, value: string) =>
@@ -160,7 +170,7 @@ describe.each(getConfiguredTestDialects())(
       ).css;
     }
 
-    it("stores a new site's design record with the eight spacing steps, four radius values and growing H1 to H3, beside space.4", async () => {
+    it("stores a new site's design record with the eight spacing steps, four radius values, growing H1 to H3 and two widths, beside space.4", async () => {
       const t = await startOn([pageBuilder()]);
 
       const doc = await recordOnceStored(t);
@@ -184,6 +194,8 @@ describe.each(getConfiguredTestDialects())(
         "font-size.h1",
         "font-size.h2",
         "font-size.h3",
+        "content.width",
+        "content.reading-width",
       ]);
       // Stored with the range they were made across, as Fluid stores them.
       expect(
@@ -209,6 +221,9 @@ describe.each(getConfiguredTestDialects())(
         typeSizeWritten("h5", "1rem"),
         typeSizeWritten("h6", "0.875rem"),
         typeSizeWritten("small", "0.875rem"),
+        // Content width stays the built-in's 72rem; Reading width joins it.
+        "--site-content-width:72rem",
+        "--site-content-reading-width:720px",
       ]) {
         expect(css).toContain(written);
       }
@@ -265,6 +280,9 @@ describe.each(getConfiguredTestDialects())(
       expect(css).toContain(typeSizeWritten("h2", "1.75rem"));
       expect(css).toContain(typeSizeWritten("h3", "1.375rem"));
       expect(css).not.toMatch(/--site-font-size-h[1-3]:clamp\(/);
+      // And the built-in content width, with no width added beside it.
+      expect(css).toContain("--site-content-width:72rem");
+      expect(css).not.toContain("--site-content-reading-width");
       // A first save that leaves the variables out keeps them as they are:
       // none.
       await t.nextly.updateSingle({
@@ -330,6 +348,65 @@ describe.each(getConfiguredTestDialects())(
       expect(await publishedCss(t)).toBe(cssBefore);
     });
 
+    it.each([
+      ["a content width of its own and another width", true],
+      ["no width of its own", false],
+    ])(
+      "leaves the widths of an existing site with %s as they were, and adds none",
+      async (_site, own) => {
+        const first = await startOn([pageBuilder()]);
+        await recordOnceStored(first);
+        await addAccount(first);
+        const widths = own
+          ? [
+              {
+                name: "content.width",
+                kind: "dimension",
+                values: { light: "80rem" },
+              },
+              {
+                name: "content.wide",
+                label: "Wide",
+                kind: "dimension",
+                values: { light: "1600px" },
+              },
+            ]
+          : [];
+        // The record as an earlier release stored it: no starter width in it.
+        await first.nextly.updateSingle({
+          slug: SITE_STYLE_SLUG,
+          data: {
+            tokens: {
+              tokens: [
+                {
+                  name: "color.brand",
+                  kind: "color",
+                  values: { light: "#123456" },
+                },
+                ...widths,
+              ],
+            },
+            _overwrite: true,
+          },
+          overrideAccess: true,
+        } as never);
+        const before = await rawRecord(first);
+        const cssBefore = await publishedCss(first);
+
+        const t = await startOn([pageBuilder()]);
+        await new Promise(resolve => setTimeout(resolve, 500));
+
+        expect(await rawRecord(t)).toEqual(before);
+        const css = await publishedCss(t);
+        expect(css).toBe(cssBefore);
+        expect(css).toContain(
+          `--site-content-width:${own ? "80rem" : "72rem"}`
+        );
+        expect(css.includes("--site-content-wide:1600px")).toBe(own);
+        expect(css).not.toContain("--site-content-reading-width");
+      }
+    );
+
     /** A host's site style that its code supplies, with these values. */
     const codedStyle = (
       tokens: { name: string; values: { light: string } }[]
@@ -356,7 +433,26 @@ describe.each(getConfiguredTestDialects())(
         "font-size.h1",
         "font-size.h2",
         "font-size.h3",
+        "content.width",
+        "content.reading-width",
       ]);
+    });
+
+    it("seeds no widths where the host's code supplies one, and its pages keep the host's", async () => {
+      const host = codedStyle([
+        { name: "content.width", values: { light: "80rem" } },
+      ]);
+      const t = await startOn([pageBuilder({ siteStyle: host })]);
+
+      const doc = await recordOnceStored(t);
+      expect(tokensOf(doc).map(token => token.name)).toEqual(
+        [...STARTER_DESIGN_VALUES, ...STARTER_HEADING_SIZES].map(
+          token => token.name
+        )
+      );
+      const css = await publishedCss(t, host);
+      expect(css).toContain("--site-content-width:80rem");
+      expect(css).not.toContain("--site-content-reading-width");
     });
 
     it("seeds no heading sizes where the host's code supplies type sizes", async () => {
@@ -367,7 +463,7 @@ describe.each(getConfiguredTestDialects())(
 
       const doc = await recordOnceStored(t);
       expect(tokensOf(doc).map(token => token.name)).toEqual(
-        STARTER_DESIGN_VALUES.map(token => token.name)
+        [...STARTER_DESIGN_VALUES, ...STARTER_WIDTHS].map(token => token.name)
       );
       // The host's own H1 is what its pages publish, with no growing H1
       // seeded over it.
@@ -407,11 +503,12 @@ describe.each(getConfiguredTestDialects())(
       expect(css).toContain(typeSizeWritten("h1", grown));
     });
 
-    it("seeds nothing where the host's code supplies radius values and type sizes", async () => {
+    it("seeds nothing where the host's code supplies radius values, type sizes and a width", async () => {
       const t = await startOn([
         coded([
           { name: "radius.card", values: { light: "12px" } },
           { name: "font-size.h1", values: { light: "40px" } },
+          { name: "content.wide", values: { light: "90rem" } },
         ]),
       ]);
 

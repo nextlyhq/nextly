@@ -56,12 +56,18 @@ if [ -z "$NEXTLY_BOUNDED" ]; then
   # name alone proves nothing, so it passes only when every commit in its
   # history holds PNG files alone, read from git's own objects. A history too
   # long to be screenshots, or one git cannot read, is gated.
+  #
+  # The refs are also kept, whole, for the doc-sample decision below: the gates
+  # run in a second copy of this script, and standard input is read once.
+  PUSHED_REFS=""
   if [ ! -t 0 ]; then
     REFS=0
     DELETIONS=0
     SCREENSHOTS=0
     while read -r _local_ref local_sha remote_ref _remote_sha; do
       REFS=$((REFS + 1))
+      PUSHED_REFS="${PUSHED_REFS}${_local_ref} ${local_sha} ${remote_ref} ${_remote_sha}
+"
       case "$local_sha" in
         '' | *[!0]*) ;;
         *) DELETIONS=$((DELETIONS + 1)); continue ;;
@@ -90,6 +96,10 @@ if [ -z "$NEXTLY_BOUNDED" ]; then
       exit 0
     fi
   fi
+  # Handed to the gates' copy of this script, empty when the hook was run by
+  # hand, which `scripts/prepush-checks.mjs` reads as a range it cannot know.
+  NEXTLY_PREPUSH_REFS="$PUSHED_REFS"
+  export NEXTLY_PREPUSH_REFS
   exec node scripts/bounded.mjs sh -e .husky/pre-push "$@"
 fi
 
@@ -156,6 +166,15 @@ pnpm lint:design
 pnpm lint:workspace
 pnpm lint:scripts
 
+# CI's quick offline checks: the drizzle gates and every other check of CI's
+# blocking jobs that fits a few seconds, side by side. Without them a push
+# that fails one passed every gate here and failed in CI an hour later, or
+# turned `dev` red when its pull request merged before CI ran. Before the
+# build, since none of them reads it, so a finding stops the push early.
+# Which of CI's checks run here, and why each other one is left to CI:
+# `scripts/prepush-ci-checks.mjs`, held to CI and to this hook by its test.
+node scripts/prepush-checks.mjs quick
+
 # The build BEFORE lint, for the reason the typecheck below follows it.
 # Every type-aware rule resolves a workspace import through the sibling's
 # `dist`, so lint on an unbuilt tree reports the missing build rather than the
@@ -166,6 +185,11 @@ pnpm lint:scripts
 # One oxlint run over the whole repository: packages, `apps/*` and `e2e`
 # alike, where the per-package lint before it reached only `packages/*`.
 pnpm run build
+# CI's checks that read the build: the doc-sample check, which compiles every
+# published sample against the built packages, when this push changes a docs
+# page, a README or that check's own baseline or script, or when which
+# commits it pushes cannot be worked out.
+node scripts/prepush-checks.mjs built
 pnpm lint
 
 # Types AFTER the build, and over every package rather than the changed ones.

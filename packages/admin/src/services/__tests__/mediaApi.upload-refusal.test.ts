@@ -133,3 +133,130 @@ describe("a Replace the server refuses", () => {
     });
   });
 });
+
+/**
+ * A file too large to upload says so, with the largest size the server works
+ * out, whoever refused it: the host before the server ran (in plain text, as
+ * Vercel answers a body over its limit), the server's own body limit, or the
+ * server's per-file limit. One wording, the dropzone's, for all three.
+ */
+describe("an upload too large for the server or its host", () => {
+  const MB = 1024 * 1024;
+  const big = () => new File(["x"], "photo.jpg", { type: "image/jpeg" });
+
+  it("says the file is too large, with the limit, when the host refuses it in plain text", async () => {
+    answer = {
+      status: 413,
+      responseText: "Request Entity Too Large\n\nFUNCTION_PAYLOAD_TOO_LARGE\n",
+    };
+
+    const refusal = await uploadMedia(
+      big(),
+      undefined,
+      undefined,
+      4 * MB
+    ).catch((e: unknown) => e);
+
+    expect(refusal).toMatchObject({
+      message: "File is too large (max 4 MB)",
+      status: 413,
+      code: "PAYLOAD_TOO_LARGE",
+    });
+  });
+
+  it("says the same when the server refuses the body or the file", async () => {
+    for (const body of [
+      {
+        error: {
+          code: "PAYLOAD_TOO_LARGE",
+          message: "The request is too large.",
+        },
+      },
+      {
+        error: {
+          code: "VALIDATION_ERROR",
+          message: "Validation failed.",
+          data: {
+            errors: [
+              {
+                path: "file",
+                code: "SIZE_EXCEEDED",
+                message: "This file is too large.",
+              },
+            ],
+          },
+        },
+      },
+    ]) {
+      answer = {
+        status: body.error.code === "PAYLOAD_TOO_LARGE" ? 413 : 400,
+        responseText: JSON.stringify(body),
+      };
+      await expect(
+        uploadMedia(big(), undefined, undefined, 4 * MB)
+      ).rejects.toThrow("File is too large (max 4 MB)");
+    }
+  });
+
+  it("names no number for an SVG the server finds too large: its own cap may be smaller", async () => {
+    answer = {
+      status: 400,
+      responseText: JSON.stringify({
+        error: {
+          code: "VALIDATION_ERROR",
+          message: "Validation failed.",
+          data: {
+            errors: [
+              {
+                path: "file",
+                code: "SIZE_EXCEEDED",
+                message: "This file is too large.",
+              },
+            ],
+          },
+        },
+      }),
+    };
+    const svg = new File(["<svg/>"], "logo.svg", { type: "image/svg+xml" });
+
+    await expect(
+      uploadMedia(svg, undefined, undefined, 4 * MB)
+    ).rejects.toThrow(/^File is too large$/);
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(
+        async () =>
+          new Response(answer.responseText, {
+            status: 400,
+            headers: { "Content-Type": "application/json" },
+          })
+      )
+    );
+    await expect(replaceMediaFile("m1", svg, 4 * MB)).rejects.toThrow(
+      /^File is too large$/
+    );
+  });
+
+  it("says it without a number where the limit isn't known", async () => {
+    answer = { status: 413, responseText: "Request Entity Too Large" };
+
+    await expect(uploadMedia(big())).rejects.toThrow(/^File is too large$/);
+  });
+
+  it("says the same for a Replace the host refuses", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(
+        async () =>
+          new Response("Request Entity Too Large", {
+            status: 413,
+            headers: { "Content-Type": "text/plain" },
+          })
+      )
+    );
+
+    await expect(replaceMediaFile("m1", big(), 4 * MB)).rejects.toThrow(
+      "File is too large (max 4 MB)"
+    );
+  });
+});

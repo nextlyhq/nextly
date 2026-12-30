@@ -244,6 +244,22 @@ describe("the summary of a run with no plan", () => {
 });
 
 describe("asking before a run", () => {
+  it("hides a field the operation declares secret in the summary, whatever its name or shape", async () => {
+    // A name and a value no credential rule knows: only the declaration marks it.
+    const operation = writeOperation({
+      secretInputs: [{ field: "phrase", env: "NEXTLY_PHRASE" }],
+    });
+    const deps = fakes("y", { plan: vi.fn(() => Promise.resolve(undefined)) });
+    await askBeforeRun(
+      runOf(operation, { input: { id: "128", phrase: "plain words here" } }),
+      deps
+    );
+    const shown = deps.written.join("\n");
+    expect(shown).toContain("  phrase: [redacted]");
+    expect(shown).not.toContain("plain words");
+    expect(shown).toContain('  id: "128"');
+  });
+
   it("shows the site's plan, then asks, and goes on only on a yes", async () => {
     const yes = fakes("y");
     expect(await askBeforeRun(runOf(PUBLISH), yes)).toEqual({ go: true });

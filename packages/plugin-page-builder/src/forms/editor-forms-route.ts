@@ -164,6 +164,10 @@ const FORM_FIELD_DRAWING = z.object({
   max: z.number().optional(),
   pattern: z.string().max(2000).optional(),
   provider: z.record(z.string(), z.string()).optional(),
+  // The room a provider's script draws in beside a hidden field. The canvas
+  // runs no provider script, so it only draws the room empty; one it cannot
+  // read is left out.
+  scriptRoom: z.boolean().optional().catch(undefined),
   // Why the field may be refused; one that can't be read is left out, and
   // the form's own words stand in.
   refusal: z.string().max(500).optional().catch(undefined),

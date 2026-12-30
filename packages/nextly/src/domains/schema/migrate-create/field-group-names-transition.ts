@@ -242,11 +242,14 @@ function currentTypeColumn(column: string): string {
     : column;
 }
 
-/** `contributions` keyed by each field-group table's current name. */
-export function contributionsUnderCurrentNames(
-  contributions: Readonly<Record<string, ContributedElements>>,
+/**
+ * `contributions` keyed by each field-group table's current name. Generic over what is kept per
+ * table, so the plugin owners record, keyed by table too, is renamed by the same rule.
+ */
+export function contributionsUnderCurrentNames<T = ContributedElements>(
+  contributions: Readonly<Record<string, T>>,
   renames: ReadonlyMap<string, string>
-): Record<string, ContributedElements> {
+): Record<string, T> {
   return Object.fromEntries(
     Object.entries(contributions).map(([table, elements]) => [
       renames.get(table) ?? table,

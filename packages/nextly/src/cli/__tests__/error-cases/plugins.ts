@@ -310,9 +310,14 @@ export const PLUGIN_CASES = {
       "It has no `nextly.plugin` declaration, and its entry exports no plugin definition as it is; a function that makes one is not called to find out"
     ),
   PLUGIN_OPTION_MISSING: () =>
-    pluginOptionMissing(PLUGIN, [
-      { name: "siteUrl", description: "The site's production address" },
-    ]),
+    pluginOptionMissing(
+      PLUGIN,
+      [{ name: "siteUrl", description: "The site's production address" }],
+      {
+        command: `nextly plugins add ${PLUGIN} --option siteUrl=<value>`,
+        entry: 'seoPlugin({ siteUrl: "<value>" })',
+      }
+    ),
   PLUGIN_OPTION_INVALID: () =>
     pluginOptionInvalid(
       PLUGIN,
@@ -331,7 +336,7 @@ export const PLUGIN_CASES = {
   PLUGIN_DISABLED: () =>
     new NextlyError({
       code: "PLUGIN_DISABLED",
-      publicMessage: `The plugin "${PLUGIN}" is disabled in config. Enable it in the config to install or uninstall it.`,
+      publicMessage: `The plugin "${PLUGIN}" is disabled in config. Enable it in the config to uninstall it.`,
     }),
   PLUGIN_UNINSTALL_UNFINISHED: () =>
     thrown(() =>

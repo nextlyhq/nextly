@@ -25,10 +25,10 @@ import {
   readSubjectEvents,
   type SubjectEventsQuery,
 } from "../api/subject-events";
-import { runWithCallerScope } from "../auth/caller-scope";
 import { runAsPrincipal } from "../auth/principal-scope";
+import { withTransactionBounds } from "../database/transaction-bounds";
 import type { NextlyServiceConfig } from "../di/register";
-import { registrationMode } from "../di/registration-mode";
+import { registrationMode, startPurpose } from "../di/registration-mode";
 import type { CollectionRegistryService } from "../domains/collections/services/collection-registry-service";
 import { collectionFields } from "../domains/collections/services/collection-utils";
 import type { StoredReads } from "../domains/collections/services/stored-field-read";
@@ -96,6 +96,7 @@ import type { MediaService } from "../services/media/media-service";
 import type { Logger } from "../services/shared";
 import type { UserService } from "../services/users/user-service";
 import { runInPluginTransaction } from "../shared/lib/plugin-transaction-scope";
+import { runReadsInTransaction } from "../shared/lib/read-transaction-scope";
 import {
   adapterAfterCommit,
   afterCommit as holdUntilCommit,
@@ -162,6 +163,7 @@ import { createPluginFetchFor } from "./plugin-fetch-provider";
 import { createPluginFiles, declaresFiles } from "./plugin-files";
 import { mediaForPlugin } from "./plugin-media";
 import { pluginNoticesOf } from "./plugin-notices";
+import { pluginNotifyOf } from "./plugin-notify";
 import { pluginPublicAddresses } from "./plugin-public-addresses";
 import { createPluginSettings } from "./plugin-settings-provider";
 import { toPluginSingleRecord, wrapSinglesForPlugin } from "./plugin-singles";
@@ -194,6 +196,7 @@ import { resolvePluginSelf } from "./self";
 import { methodFacade } from "./service-facade";
 import {
   resolveServiceOpts,
+  runAsResolved,
   ownCollectionReads,
   withWriteTransactionToken,
   wrapCollectionsForPlugin,
@@ -241,6 +244,9 @@ export type { PluginContext } from "./context/surface";
 
 export type {
   PluginDefinition,
+  PluginAllowedPart,
+  PluginAllowedPartContributions,
+  PluginAllowedParts,
   PluginCapabilities,
 } from "./context/definition";
 
@@ -306,15 +312,13 @@ async function readEventsForPlugin(
   query: SubjectEventsQuery = {},
   opts: ServiceOpts = {}
 ): ReturnType<typeof readSubjectEvents> {
-  const caller = await resolveServiceOpts(opts);
   // Pinned as `services.collections` pins its calls: the person the call names,
   // or none, and the scope it resolved, so the document's hooks judge this
   // caller rather than whichever frame the plugin was running in.
-  return runAsPrincipal(opts.principal ?? null, () =>
-    runWithCallerScope(caller.authenticatedScope, () =>
-      readEventsAs(subject, query, caller)
-    )
-  );
+  return runAsPrincipal(opts.principal ?? null, async () => {
+    const caller = await resolveServiceOpts(opts);
+    return runAsResolved(caller, () => readEventsAs(subject, query, caller));
+  });
 }
 
 /** The read itself, as the caller resolved from the plugin's options. */
@@ -518,21 +522,36 @@ function buildPluginDatabase(
     // On SQLite it also runs marked as a plugin transaction, as `raw`'s does:
     // a service called inside nests as a savepoint, defers what follows its
     // write until the commit, and refuses what a rollback could not undo.
-    // Through the adapter, which keeps the bounds for the calling flow, so
-    // the transactions the core services open inside `work` take them too.
-    withTransactionBounds: (bounds, work) => {
-      const transactions = adapter();
-      return transactions.withTransactionBounds === undefined
-        ? work()
-        : transactions.withTransactionBounds(bounds, work);
-    },
+    // The same scope as `withTransactionBounds` from `nextly`: the bounds
+    // are kept for the calling flow and read as each transaction opens, so
+    // the transactions the core services open inside `work` take them too,
+    // even before the services are registered (the start-up passes), and a
+    // route's or the Direct API's defaults opened inside fill only what the
+    // plugin left out.
+    withTransactionBounds: (bounds, work) =>
+      withTransactionBounds(bounds, work),
     transaction: (fn, options) => {
-      const run = (tx: AdapterTransactionHandles) => fn(handlesOf(tx));
+      // The core services the work calls read on the transaction too
+      // (`runReadsInTransaction`), as plain reads that take no row lock, as
+      // they take none made outside one. On PostgreSQL and MySQL a read from
+      // the pool runs on another connection: blind to what the transaction
+      // wrote, and on a pool of one connection waiting for the connection
+      // the transaction holds until the pool gives up. A check a write makes
+      // under its row lock reads on its transaction already, with the lock.
+      const run = (tx: AdapterTransactionHandles) => {
+        const context = asTransactionContext(tx);
+        const work = () => fn(handlesOf(tx));
+        return context === undefined
+          ? work()
+          : runReadsInTransaction(context, work, "none");
+      };
       const transactions = adapter();
-      // A snapshot: REPEATABLE READ and read-only on PostgreSQL and MySQL
-      // (MySQL's default level already, named so a server configured
-      // otherwise still gives one). SQLite's transactions are serial, so one
-      // is a snapshot already, and nothing is asked of its adapter.
+      // A snapshot: REPEATABLE READ and read-only on PostgreSQL and MySQL,
+      // named on the call, so it holds whatever level the adapter opens its
+      // other transactions at (READ COMMITTED on MySQL unless the site keeps
+      // REPEATABLE READ) and whatever the server is configured for. SQLite's
+      // transactions are serial, so one is a snapshot already, and nothing is
+      // asked of its adapter.
       const adapterOptions: TransactionOptions | undefined =
         options?.isolation === "snapshot" && dialect() !== "sqlite"
           ? { isolationLevel: "repeatable read", readOnly: true }
@@ -1783,6 +1802,7 @@ export function createPluginContext(
     events,
     nextlyVersion: getCoreVersion(),
     startMode: registrationMode(),
+    startPurpose: startPurpose(),
     self,
     config: pluginConfigView(config),
     hooks: pluginHooks,
@@ -1901,6 +1921,10 @@ export function createPluginContext(
     // published under, not the mutable one: a plugin renaming itself in
     // `init` neither loses its own kinds nor takes another plugin's.
     ...pluginNoticesOf(plugin, owner),
+    // Only for a plugin that declares emails to the site's owners, bound to
+    // its boot-time name for the same reason: its events and its limits are
+    // its own, whatever it renames itself to.
+    ...pluginNotifyOf(plugin, owner),
     // Only for a plugin with a collection of files, bound to the collections
     // `self` names, so `ctx.files` reaches exactly the plugin's own.
     ...(declaresFiles(plugin) ? { files: createPluginFiles(self, owner) } : {}),

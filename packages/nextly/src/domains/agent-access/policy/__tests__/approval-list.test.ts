@@ -35,6 +35,8 @@ const EXPECTED_GROUPS: Readonly<Record<string, ApprovalGroup>> = {
   "releases.schedule": "publishing",
   // Things that can't be undone.
   "trash.empty": "cannot-be-undone",
+  // Removes the item and its files, with no media trash to bring them back.
+  "media.delete": "cannot-be-undone",
   "backups.restore": "cannot-be-undone",
   "data.push": "cannot-be-undone",
   "data.copy": "cannot-be-undone",
@@ -46,7 +48,7 @@ const EXPECTED_GROUPS: Readonly<Record<string, ApprovalGroup>> = {
   "roles.create": "people-roles-and-keys",
   "roles.update": "people-roles-and-keys",
   "roles.delete": "people-roles-and-keys",
-  "keys.create": "people-roles-and-keys",
+  "api-keys.request": "people-roles-and-keys",
   "keys.update": "people-roles-and-keys",
   "keys.revoke": "people-roles-and-keys",
   // Data leaving the site, and security.

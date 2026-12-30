@@ -21,6 +21,7 @@ import {
   fieldGroup,
   number,
   password,
+  repeater,
   text,
 } from "../../../config";
 import {
@@ -434,6 +435,9 @@ const HOOKED = "hookedpending";
 const LIMITED = "limitedpending";
 const SEALED_BOX_COMPONENT = "sealedboxlabel";
 const PUBLISHER = "publisher";
+/** Rows of its own and of a field group's, held under ids no text keeps. */
+const ODD_ROWS = "oddrowspending";
+const ODD_BOX = "oddrowsbox";
 
 /** A version snapshot as stored, read back as the document it records. */
 function snapshotOf(stored: unknown): unknown {
@@ -505,6 +509,86 @@ describe.each(getConfiguredTestDialects())(
       // Nothing went live, and the change is kept for someone who may write it.
       expect(await fieldIn(entries, note, "note")).toBe("Live");
       expect(await pendingLocales(id)).toEqual(["en"]);
+    });
+
+    it("keeps the row ids a pending change holds, its field group's rows too, though no text keeps them", async () => {
+      // Saved before such ids were refused, and dropped from live since: the change's own, which
+      // a publish of every language writes as the system's, as a publish of one language does.
+      const lines = () => [
+        repeater({ name: "lines", fields: [text({ name: "caption" })] }),
+      ];
+      const entries = await bootWith(
+        dialect,
+        defineCollection({
+          slug: ODD_ROWS,
+          localized: true,
+          status: true,
+          versions: { drafts: true },
+          fields: [
+            text({ name: "title", localized: true }),
+            ...lines(),
+            fieldGroup({ name: "box", component: ODD_BOX }),
+          ],
+        }),
+        [defineFieldGroup({ slug: ODD_BOX, fields: lines() })]
+      );
+      const content = (words: string) => ({
+        title: words,
+        lines: [{ caption: words }],
+        box: { lines: [{ caption: words }] },
+      });
+      const created = await entries.createEntry(
+        { collectionName: ODD_ROWS, overrideAccess: true, locale: "en" },
+        { ...content("live"), status: "published" }
+      );
+      const id = (created.data as { id: string }).id;
+      const held = await entries.updateEntry(at(id, "en", ODD_ROWS), {
+        ...content("held"),
+        _overwrite: true,
+      });
+      expect(held.success, JSON.stringify(held)).toBe(true);
+      expect(await pendingLocales(id)).toEqual(["en"]);
+      type Rows = {
+        lines: { id?: unknown }[];
+        box: { lines: { id?: unknown }[] };
+      };
+      const [draft] = await current!.adapter.select<{
+        id: string;
+        snapshot: unknown;
+      }>("nextly_versions", {
+        where: {
+          and: [
+            { column: "entryId", op: "=", value: id },
+            { column: "isAutosave", op: "=", value: false },
+            { column: "versionNo", op: "IS NULL" },
+          ],
+        },
+      });
+      const snapshot = (
+        typeof draft?.snapshot === "string"
+          ? JSON.parse(draft.snapshot)
+          : structuredClone(draft?.snapshot)
+      ) as Rows;
+      snapshot.lines[0]!.id = "bell\u0007";
+      snapshot.box.lines[0]!.id = "box\u0007";
+      await current!.adapter.update(
+        "nextly_versions",
+        { snapshot: JSON.stringify(snapshot) },
+        { and: [{ column: "id", op: "=", value: draft!.id }] }
+      );
+
+      const every = await entries.publishAllLocales({
+        collectionName: ODD_ROWS,
+        entryId: id,
+        overrideAccess: true,
+        data: { _overwrite: true },
+      });
+
+      expect(every.success, JSON.stringify(every)).toBe(true);
+      const live = (await entries.getEntry(at(id, "en", ODD_ROWS)))
+        .data as unknown as Rows;
+      expect(live.lines).toEqual([{ id: "bell\u0007", caption: "held" }]);
+      expect(live.box.lines).toEqual([{ id: "box\u0007", caption: "held" }]);
     });
 
     it("records a promoted live language moving from draft, as a publish of that language alone records it", async () => {

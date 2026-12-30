@@ -401,3 +401,22 @@ describe("tableBusyError", () => {
     ).not.toContain("hunter2");
   });
 });
+
+describe("the next step of a change that is no migration file", () => {
+  const next = "Restart the dev server.";
+  const partWay = { kind: "part-way", committed: [1] } as const;
+
+  it("is the one its runner gives where it stopped part-way", () => {
+    const message = tableBusyError(
+      stopWith({ outcome: partWay, resume: next })
+    ).publicMessage;
+    expect(message).toContain(next);
+    expect(message).not.toContain("migrate:resolve");
+  });
+
+  it("stays the file's where the runner gives none", () => {
+    expect(
+      tableBusyError(stopWith({ outcome: partWay })).publicMessage
+    ).toContain("nextly migrate:resolve --applied");
+  });
+});

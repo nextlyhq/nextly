@@ -22,6 +22,8 @@
  */
 
 import type { Door, RiskLevel } from "../../../operations/definition";
+import type { EntityNameProblem } from "../../../operations/run/entity-permission";
+import type { EntityKind } from "../../../operations/run/request";
 import { CliError } from "../cli-error";
 import { defineCodes } from "../define";
 
@@ -139,6 +141,10 @@ export const OPERATION_CODES = defineCodes({
   OPERATION_KEPT_FOR_PERSON: {
     cause:
       "The operation is one a person must do themselves, such as approving in a workflow, and was asked for with an agent pass or an API key, so it was refused before anything was changed.",
+  },
+  OPERATION_PAGE_ONLY: {
+    cause:
+      "The operation runs only once a person approves it on the site's approval page, and was asked to run any other way, so it was refused before anything was changed.",
   },
   APPROVAL_REQUESTS_NEED_SIGN_IN: {
     cause:
@@ -300,6 +306,19 @@ export function operationKeptForPerson(command: readonly string[]): CliError {
 }
 
 /**
+ * A run of `command`, an act that runs only once approved on the approval page, asked to run any
+ * other way: straight through a door, or as a step of a long plan's background run. The approval
+ * page's decision is the one way it runs, on every site.
+ */
+export function operationPageOnly(command: readonly string[]): CliError {
+  return new CliError("OPERATION_PAGE_ONLY", {
+    what: `\`${commandLine(command)}\` runs only once a person approves it on the site's approval page, and this run was not that approval's. Nothing was changed.`,
+    why: "Some acts hand control over, such as making an API key, so they wait for the one yes an agent can't give itself: a person's approval on the approval page, on every site, staging and preview included.",
+    next: "Run it through the site's command door with `--site <name>`, so it is held for the approval page, then approve it there.",
+  });
+}
+
+/**
  * A run of `command`, which reads or withdraws the caller's own approval requests, asked for with
  * no command-line sign-in to hold them to: an API key, or a door that knows no sign-in.
  */
@@ -313,33 +332,124 @@ export function approvalRequestsNeedSignIn(
   });
 }
 
+/**
+ * A run of `command`, which asks for a new API key through an approval request, asked for with
+ * neither a command-line sign-in nor one of its agent passes: an API key, an agent's or not. Under
+ * the approval requests' own code, since only that sign-in and its passes make one.
+ */
+export function apiKeysNeedSignIn(command: readonly string[]): CliError {
+  return new CliError("APPROVAL_REQUESTS_NEED_SIGN_IN", {
+    what: `\`${commandLine(command)}\` asks for a new API key through an approval request, which only a command-line sign-in or one of its agent passes can make, and this call came with neither. Nothing was asked for or made.`,
+    why: "An API key never makes another key: an agent pass asks for one, and its person makes it on the approval page.",
+    next: "Ask with an agent pass from `nextly login <url>`, or make the key yourself in the admin, under API keys.",
+  });
+}
+
 /** What each kind an operation may only be in Nextly's fixed set for declares, as a refusal says it. */
 const UNTRUSTED_KIND_WORDS: Readonly<
-  Record<"background-run" | "own-approval-requests", string>
+  Record<
+    "background-run" | "own-approval-requests" | "entity" | "review-state",
+    string
+  >
 > = {
   "background-run":
     "is judged on the background run it reads or steers (background-run), and only Nextly's own jobs operations may",
   "own-approval-requests":
     "is handed the caller's own approval requests (own-approval-requests), and only Nextly's own approvals operations may",
+  entity:
+    "is judged on the collection or Single its input names (entity), and only Nextly's own content and trash operations may",
+  "review-state":
+    "reads review state as whoever asks (review-state), and only Nextly's own workflows operations may",
 };
 
 /**
  * `command` declares it runs without access checks, is judged on the background run it reads
- * (`background-run`), or is handed the caller's own approval requests (`own-approval-requests`),
- * and is not in Nextly's fixed set for that kind.
+ * (`background-run`), is handed the caller's own approval requests (`own-approval-requests`), is
+ * judged on the collection or Single its input names (`entity`), or reads review state as whoever
+ * asks (`review-state`), and is not in Nextly's fixed set for that kind.
  */
 export function operationNotTrusted(
   command: readonly string[],
-  kind: "maintenance" | "project" | "background-run" | "own-approval-requests"
+  kind:
+    | "maintenance"
+    | "project"
+    | "background-run"
+    | "own-approval-requests"
+    | "entity"
+    | "review-state"
 ): CliError {
   return new CliError("OPERATION_NOT_TRUSTED", {
     what:
-      kind === "background-run" || kind === "own-approval-requests"
+      kind === "background-run" ||
+      kind === "own-approval-requests" ||
+      kind === "entity" ||
+      kind === "review-state"
         ? `\`${commandLine(command)}\` declares that it ${UNTRUSTED_KIND_WORDS[kind]}. Nothing was read or changed.`
         : `\`${commandLine(command)}\` declares that it runs without access checks (${kind}), and only Nextly's own ${kind} operations may. Nothing was read or changed.`,
     why: "Access checks are never off except for Nextly's fixed set of schema upkeep and project operations; any other operation runs as a person, held to their permissions.",
     next: "If a plugin declares this operation, update the plugin or remove it from `plugins` in `nextly.config.ts`.",
     context: { kind },
+  });
+}
+
+/** What is wrong with how an input names a collection or Single, as its refusal says it. */
+const ENTITY_NAME_PROBLEMS: Readonly<Record<EntityNameProblem, string>> = {
+  none: "its input names neither",
+  both: "its input names both",
+  "not-a-slug": "what its input names is not a slug",
+};
+
+/**
+ * A run of `command`, judged on the collection or Single its input names, whose input names no
+ * one of them. Under `INPUT_REFUSED`, like any other input a command refuses. The value given is
+ * not repeated: it can be anything.
+ */
+export function entityNotNamed(
+  command: readonly string[],
+  problem: EntityNameProblem
+): CliError {
+  return new CliError("INPUT_REFUSED", {
+    what: `\`${commandLine(command)}\` works on one collection or one Single, and ${ENTITY_NAME_PROBLEMS[problem]}. Nothing was read or changed.`,
+    why: "The permission the run needs is the one on the collection or Single it names, so it runs only when its input names exactly one, by its slug: lowercase letters, numbers, hyphens and underscores, starting with a letter.",
+    next: "Name one collection or one Single by its slug, and run it again.",
+    context: { problem },
+  });
+}
+
+/** A collection and a Single, as a refusal says what a name is. */
+const ENTITY_KIND_WORDS: Readonly<Record<EntityKind, string>> = {
+  collection: "a collection",
+  single: "a Single",
+};
+
+/**
+ * The site has no collection or Single named `slug`, or has one of the other kind (`found`) than
+ * the input of `command` took it for. Said only to someone who holds the permission on `slug`:
+ * anyone else is told which permission they lack, the same whether it exists or not. What to try
+ * instead of a name the site doesn't have is said in one place, the last `next` here.
+ */
+export function entityNotFound(
+  command: readonly string[],
+  slug: string,
+  found: EntityKind | null
+): CliError {
+  const line = commandLine(command);
+  if (found !== null) {
+    const is = ENTITY_KIND_WORDS[found];
+    const taken =
+      ENTITY_KIND_WORDS[found === "collection" ? "single" : "collection"];
+    return new CliError("INPUT_REFUSED", {
+      what: `\`${line}\` was given \`${slug}\` as ${taken}, and it is ${is}. Nothing was read or changed.`,
+      why: "A collection and a Single are named apart, so a run never works on one taken for the other.",
+      next: `Name \`${slug}\` as ${is}, and run it again.`,
+      context: { slug },
+    });
+  }
+  return new CliError("INPUT_REFUSED", {
+    what: `\`${line}\` found no collection or Single named \`${slug}\`. Nothing was read or changed.`,
+    why: "The name is none of the collections and Singles the site has.",
+    next: "Check the name against the site's collections and Singles, and run it again.",
+    context: { slug },
   });
 }
 

@@ -16,7 +16,10 @@
  * @module components/features/activity-log/activity-sentences
  */
 
-import { AI_ACCESS_LEVEL_LABELS, type AIAccessLevel } from "nextly/ai-contract";
+import {
+  AI_ACCESS_LEVEL_LABELS,
+  AI_APP_CONNECTORS_LABELS,
+} from "nextly/ai-contract";
 
 import type { ActivityLogItem, ActivityLogTarget } from "./activity-log-types";
 
@@ -868,33 +871,83 @@ function operationRunSentence(item: ActivityLogItem): Sentence {
     : phrase("ran an operation", undefined, runOutcomeTail(item.facts));
 }
 
-/** Whether `id` is one of core's AI access levels, as a newer server may write another. */
-function isAIAccessLevel(id: string): id is AIAccessLevel {
-  return Object.hasOwn(AI_ACCESS_LEVEL_LABELS, id);
-}
-
 /**
- * A change of the AI access setting, with the two levels the row keeps:
- * "changed AI access from Off to Drafts". A level this admin does not know
- * is left out rather than shown as its id.
+ * A change of an AI setting, with the two levels or choices the row keeps:
+ * "changed AI access from Off to Drafts", "changed who may connect AI apps
+ * from Built-in roles to Chosen roles". One this admin does not know is left
+ * out rather than shown as its id. And connections someone ended: "revoked 3
+ * connected apps and devices".
  */
 function aiAccessSentence(item: ActivityLogItem): Sentence | undefined {
-  // Core's own names for the levels (`nextly/ai-contract`), never a copy.
-  const level = (key: "from" | "to") => {
+  if (textFact(item.facts, "setting") === "connected-apps-and-devices") {
+    const ended = countFact(item.facts, "ended") ?? 0;
+    return phrase(
+      ended > 1
+        ? `revoked ${counted(ended, "connected app or device", "connected apps and devices")}`
+        : "revoked a connected app or device"
+    );
+  }
+  // Core's own names (`nextly/ai-contract`), never a copy.
+  const connectors = textFact(item.facts, "setting") === "who-may-connect";
+  const labels: Readonly<Record<string, string>> = connectors
+    ? AI_APP_CONNECTORS_LABELS
+    : AI_ACCESS_LEVEL_LABELS;
+  const named = (key: "from" | "to") => {
     const id = textFact(item.facts, key);
-    return id !== undefined && isAIAccessLevel(id)
-      ? AI_ACCESS_LEVEL_LABELS[id]
+    return id !== undefined && Object.hasOwn(labels, id)
+      ? labels[id]
       : undefined;
   };
-  const from = level("from");
-  const to = level("to");
+  const from = named("from");
+  const to = named("to");
   const tail =
     to === undefined
       ? undefined
       : from === undefined
         ? ` to ${to}`
         : ` from ${from} to ${to}`;
-  return phrase("changed", live(item.kind.label, false, undefined), tail);
+  return phrase(
+    "changed",
+    live(
+      connectors ? "who may connect AI apps" : item.kind.label,
+      false,
+      undefined
+    ),
+    tail
+  );
+}
+
+/**
+ * A plugin's email to the site's owners, sent by the System, or an owner
+ * turning one of a plugin's emails off or on: "emailed 2 owners: AI tools:
+ * AI providers changed", "turned off the owners' email AI tools: AI providers
+ * changed". Named by the title the row stored, which is the plugin's label
+ * and the event's label, never the email's own words.
+ */
+function pluginOwnerEmailSentence(item: ActivityLogItem): Sentence | undefined {
+  const name = storedName(item);
+  if (item.what.action === "run") {
+    const recipients = countFact(item.facts, "recipients");
+    const verb =
+      recipients === undefined
+        ? "emailed the owners"
+        : `emailed ${counted(recipients, "owner", "owners")}`;
+    return name ? phrase(`${verb}:`, name) : phrase(verb);
+  }
+  const enabled = item.facts?.enabled;
+  // A row that kept no choice still says what it was about.
+  if (typeof enabled !== "boolean") {
+    return aboutNamed(
+      name,
+      "changed the owners' email",
+      "changed an owners' email"
+    );
+  }
+  return aboutNamed(
+    name,
+    enabled ? "turned on the owners' email" : "turned off the owners' email",
+    enabled ? "turned on an owners' email" : "turned off an owners' email"
+  );
 }
 
 /**
@@ -911,6 +964,7 @@ const AREA_SENTENCES: Readonly<
   "operation-runs": operationRunSentence,
   settings: siteSettingsSentence,
   "ai-access": aiAccessSentence,
+  "plugin-super-admin-emails": pluginOwnerEmailSentence,
 };
 
 /** " after 3 attempts", from the count a job's row keeps; none without one. */
@@ -1084,7 +1138,12 @@ function settingsSentence(
 ): Sentence | undefined {
   // A system run, by its kind. An operation's run is a run too, but not a
   // system one: its area words it.
-  if (item.what.action === "run" && item.kind.id !== "operation-runs") {
+  // A plugin's email to the owners is a run its area words too.
+  if (
+    item.what.action === "run" &&
+    item.kind.id !== "operation-runs" &&
+    item.kind.id !== "plugin-super-admin-emails"
+  ) {
     return runSentence(item);
   }
   if (Object.hasOwn(AREA_SENTENCES, item.kind.id)) {

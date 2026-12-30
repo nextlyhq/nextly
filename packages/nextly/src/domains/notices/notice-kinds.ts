@@ -71,8 +71,6 @@ export interface NoticeRenderContext {
    * kind's unread or open items of one group shown as one row, so the text
    * can say "3 webhook deliveries failed". The row's snapshot is the newest.
    * Absent, as in an email, which is about one item: 1.
-   *
-   * @experimental
    */
   grouped?: number;
 }
@@ -91,12 +89,10 @@ export interface NoticeToJudge<TData> {
  * the site needs fixing, is an alert, listed in "Alerts" and open until the
  * area it came from says the problem is over. No other value exists: a kind
  * that would advertise has no intent to declare.
- *
- * @experimental
  */
 export type NoticeIntent = "activity" | "operational";
 
-/** Every intent, as the registration check reads them. @experimental */
+/** Every intent, as the registration check reads them. */
 const NOTICE_INTENTS: readonly NoticeIntent[] = ["activity", "operational"];
 
 /**
@@ -104,8 +100,6 @@ const NOTICE_INTENTS: readonly NoticeIntent[] = ["activity", "operational"];
  * it off: a critical alert's, or one whose email always goes), an hour after
  * the item if it is still unread (`ifUnread`), or in an `hourly` or `daily`
  * summary.
- *
- * @experimental
  */
 export type NoticeEmailTiming = "immediate" | "ifUnread" | "hourly" | "daily";
 
@@ -124,8 +118,6 @@ type WaitingEmailTiming = Exclude<NoticeEmailTiming, "immediate">;
  * When a kind's email goes: its declared timing, "if unread after 1 hour"
  * where it declares none, or `null` for a kind that is never emailed. The one
  * answer a person's settings show and the email follows.
- *
- * @experimental
  */
 export function noticeEmailTiming(kind: {
   channels?: { email?: unknown; emailTiming?: NoticeEmailTiming };
@@ -137,8 +129,6 @@ export function noticeEmailTiming(kind: {
 /**
  * How a kind reaches people by default: in the app, by email, and when the
  * email goes. Each person may change the first two for themselves.
- *
- * @experimental
  */
 interface NoticeChannels {
   inApp?: boolean;
@@ -178,8 +168,6 @@ type WaitingNoticeChannels =
  * off, or off for some of what it covers (a trigger's email off in some
  * workflows and not others). A person's own Email setting is asked as well;
  * the email goes only when both let it.
- *
- * @experimental
  */
 export type NoticeSiteEmail = "on" | "off" | "partly-off";
 
@@ -189,8 +177,6 @@ export type NoticeSiteEmail = "on" | "off" | "partly-off";
  * to the people its area names who hold it. Either way it narrows, never
  * widens: a person who loses it stops seeing the kind's items, and sees them
  * again if it comes back.
- *
- * @experimental
  */
 export interface NoticeAudience {
   action: string;
@@ -208,8 +194,6 @@ interface NoticeKindFields<TData> {
   /**
    * The kind's name where a person chooses what reaches them and filters
    * their Inbox, such as "Assigned to you".
-   *
-   * @experimental
    */
   label: string;
   /** What a notice of this kind is about, such as `release`. */
@@ -234,7 +218,7 @@ interface NoticeKindFields<TData> {
    * widens: a notice is only ever shown to the person it was written for.
    * Omitted, they always may.
    *
-   * @experimental While a notice is being recorded it is also handed that
+   * While a notice is being recorded it is also handed that
    * notice (`recording`): its subject and snapshot, so a kind whose readers
    * may see only some of its subjects can decide about the one being
    * recorded, and records nothing for a person who may not see it. Asked
@@ -248,10 +232,19 @@ interface NoticeKindFields<TData> {
    * The permission a person must hold to receive this kind and go on seeing
    * it ({@link NoticeAudience}). Omitted, the kind reaches only the people its
    * area names.
+   */
+  audience?: NoticeAudience;
+  /**
+   * A second permission a person must hold, beside {@link audience}, to
+   * receive the kind and go on seeing it, such as the one that opens the
+   * screen its link goes to, so nobody is sent a link they can't open. Asked
+   * wherever the audience is, and like it narrows, never widens. Holders are
+   * found for both at once, a walk of the roles for each permission, never a
+   * question per person. Only with an audience.
    *
    * @experimental
    */
-  audience?: NoticeAudience;
+  alsoHolding?: NoticeAudience;
   /**
    * How the kind reaches people by default. Omitted, in the app and by email,
    * an hour after the item if it is still unread.
@@ -261,26 +254,22 @@ interface NoticeKindFields<TData> {
    * Inbox and counts (still recorded), and email off stops its email to
    * them. The timing is shown to them in words; when the email goes is still
    * decided by the kind's writer.
-   *
-   * @experimental
    */
   channels?: NoticeChannels;
   /**
    * The site-wide switch the kind's area keeps over its email, where it has
    * one ({@link NoticeSiteEmail}), so a person's settings can say when the
-   * site has turned it off. The area applies its own switch where it sends;
-   * this only reports it. Omitted, the kind has none. A critical kind has
-   * none: it always reaches the person one way.
-   *
-   * @experimental
+   * site has turned it off. Where it reads `off`, no email of the kind goes
+   * to anyone (`NoticesService.emailWanted`); an area may also hold its
+   * email back where it queues it. Omitted, the kind has none. A critical
+   * kind may have one: while it reads `off`, the person's In the app is held
+   * on, as it is on a site that sends no email, so it still reaches them.
    */
   siteEmail?: () => Promise<NoticeSiteEmail>;
   /**
    * How items of this kind collapse: a key from the snapshot, such as the
    * webhook's address. A person's unread or open items with one key show as
    * one row with their count. Omitted, or `null` for an item, it stands alone.
-   *
-   * @experimental
    */
   group?: (data: TData) => string | null;
   /**
@@ -309,8 +298,6 @@ interface NoticeKindFields<TData> {
 /**
  * A kind that reports what a person did: listed in "For you", read when
  * opened, and never open or fixed.
- *
- * @experimental
  */
 export interface ActivityNoticeKind<TData = unknown>
   extends NoticeKindFields<TData> {
@@ -391,8 +378,6 @@ interface OperationalNoticeKindFields<TData> extends NoticeKindFields<TData> {
  * A critical alert, core's kinds only: the Inbox button is marked while one
  * is open, a person cannot turn off both its channels, and its email may go
  * at once.
- *
- * @experimental
  */
 export interface CriticalOperationalNoticeKind<TData = unknown>
   extends OperationalNoticeKindFields<TData> {
@@ -403,8 +388,6 @@ export interface CriticalOperationalNoticeKind<TData = unknown>
 /**
  * An alert that is not critical: its email goes at once only when it always
  * goes, since a person can turn it off.
- *
- * @experimental
  */
 export interface WarningOperationalNoticeKind<TData = unknown>
   extends OperationalNoticeKindFields<TData> {
@@ -415,8 +398,6 @@ export interface WarningOperationalNoticeKind<TData = unknown>
 /**
  * A kind that reports a site problem: an alert, open until fixed, critical
  * or not.
- *
- * @experimental
  */
 export type OperationalNoticeKind<TData = unknown> =
   | CriticalOperationalNoticeKind<TData>
@@ -433,12 +414,17 @@ export type NoticeKind<TData = unknown> =
 
 /** What a plugin's kind declares, whatever its intent. */
 interface PluginNoticeKindFields<TData>
-  extends Omit<NoticeKindFields<TData>, "audience" | "channels" | "siteEmail"> {
+  extends Omit<
+    NoticeKindFields<TData>,
+    "audience" | "alsoHolding" | "channels" | "siteEmail"
+  > {
   /**
    * The permission a person must hold to receive the kind. Required of a
    * plugin's kind, so no item of a plugin's reaches someone without it.
    */
   audience: NoticeAudience;
+  /** One permission is all a plugin's kind names. */
+  alsoHolding?: never;
   /** Only core's alerts can be critical: one can't be turned off. */
   critical?: never;
   /**
@@ -462,7 +448,7 @@ interface PluginNoticeKindFields<TData>
   criticalWhen?: never;
 }
 
-/** How a plugin's kind reaches people by default. @experimental */
+/** How a plugin's kind reaches people by default. */
 interface PluginNoticeChannels
   extends Omit<NoticeChannels, "email" | "emailAlwaysReason" | "emailTiming"> {
   /**
@@ -478,8 +464,6 @@ interface PluginNoticeChannels
 /**
  * A plugin's kind that reports what a person did, addressed to the people
  * the plugin names who hold its audience: listed in "For you".
- *
- * @experimental
  */
 export interface PluginActivityNoticeKind<TData = unknown>
   extends PluginNoticeKindFields<TData> {
@@ -491,8 +475,6 @@ export interface PluginActivityNoticeKind<TData = unknown>
 /**
  * A plugin's kind that reports a problem: an alert, addressed to everyone who
  * holds its audience and open until fixed.
- *
- * @experimental
  */
 export interface PluginOperationalNoticeKind<TData = unknown>
   extends PluginNoticeKindFields<TData> {
@@ -504,8 +486,6 @@ export interface PluginOperationalNoticeKind<TData = unknown>
 /**
  * A kind a plugin declares in `contributes.notices`: the declaration core's
  * kinds use, with an audience always and never critical.
- *
- * @experimental
  */
 export type PluginNoticeKindDeclaration<TData = unknown> =
   | PluginActivityNoticeKind<TData>
@@ -516,8 +496,6 @@ export type PluginNoticeKindDeclaration<TData = unknown> =
  * them. Its `render` is a method, which TypeScript compares both ways, so a
  * kind typed for its own snapshot fits the list without a cast; only core
  * renders a listed kind, with the snapshot its schema read.
- *
- * @experimental
  */
 export interface AnyPluginNoticeKind {
   key: string;
@@ -525,6 +503,7 @@ export interface AnyPluginNoticeKind {
   label: string;
   subjectType: string;
   audience: NoticeAudience;
+  alsoHolding?: never;
   critical?: never;
   channels?: PluginNoticeChannels;
   siteEmail?: never;
@@ -539,8 +518,6 @@ export interface AnyPluginNoticeKind {
  * Declare a plugin's kind: the same checks as {@link defineNoticeKind}, typed
  * for what a plugin may declare. The plugin SDK exports it as
  * `defineNoticeKind`.
- *
- * @experimental
  */
 export function definePluginNoticeKind<TData>(
   kind: PluginActivityNoticeKind<TData>
@@ -718,11 +695,9 @@ function basicsProblem(
   if (critical !== undefined && typeof critical !== "boolean") {
     return "critical must be true or false.";
   }
-  // A site switch over a critical alert's email could leave it no way to
-  // reach a person who turned In the app off, so a critical kind has none.
-  if (critical === true && kind.siteEmail !== undefined) {
-    return "a critical alert always reaches people, so it has no site email switch.";
-  }
+  // A critical kind may have a site switch over its email: a person's
+  // settings hold its In the app on while the switch is off, as they do on a
+  // site that sends no email, so it always reaches them one way.
   return null;
 }
 
@@ -796,8 +771,6 @@ function alertOnlyProblem(
  * kinds are checked before core's areas have registered theirs; a test holds
  * every core kind to this list. The areas still to declare kinds are
  * reserved with them.
- *
- * @experimental
  */
 export const CORE_NOTICE_NAMESPACES: readonly string[] = [
   "api-keys",
@@ -830,8 +803,6 @@ const kinds = new Map<string, NoticeKind<unknown>>();
 /**
  * A kind a plugin declared, with the plugin that declared it, by the name it
  * booted under.
- *
- * @experimental
  */
 export interface PluginNoticeKind {
   plugin: string;
@@ -852,8 +823,6 @@ let pluginKinds = new Map<
  * Make the plugins' kinds known, replacing those made known before. Called
  * once the plugins' declarations are checked (`validate-notice-kinds`): there
  * is no other way for a plugin to register a kind.
- *
- * @experimental
  */
 export function publishPluginNoticeKinds(
   declared: readonly PluginNoticeKind[]
@@ -913,8 +882,6 @@ let pluginKindsStage: {
  * the hold, a reload that is then refused would have removed a kind the
  * running plugins still record, or added one no plugin running has. Each
  * settles once; whichever comes second does nothing.
- *
- * @experimental
  */
 export function stagePluginNoticeKinds(): {
   commit: () => void;
@@ -937,8 +904,6 @@ export function stagePluginNoticeKinds(): {
 /**
  * Where a kind comes from, as a person is shown it: the plugin that declared
  * it, by its name and the label the admin's sidebar gives it.
- *
- * @experimental
  */
 export interface NoticeSource {
   plugin: string;
@@ -950,8 +915,6 @@ export interface NoticeSource {
  * core's. The label is the one the alert for a plugin's abandoned events
  * names it by (`pluginLabelOf`), loaded only for a plugin's kind: that module
  * reads the booted plugins and the route's config.
- *
- * @experimental
  */
 export async function noticeKindSource(
   key: string
@@ -974,8 +937,6 @@ function isNoticeKind(
 /**
  * The plugin a registered kind belongs to, or `undefined` for one of core's
  * or a key nothing registered.
- *
- * @experimental
  */
 export function noticeKindPlugin(key: string): string | undefined {
   return pluginKinds.get(key)?.plugin;

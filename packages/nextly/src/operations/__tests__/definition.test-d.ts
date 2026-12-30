@@ -55,10 +55,15 @@ expectTypeOf<OptionalKeys<OperationDefinition>>().toEqualTypeOf<
   | "docs"
   | "printsSecret"
   | "personOnly"
+  | "pageOnly"
+  | "handsOver"
   | "content"
   | "positional"
+  | "retiredFlags"
   | "plan"
   | "text"
+  | "secretInputs"
+  | "showsSiteData"
 >();
 
 // Each effect is required too.

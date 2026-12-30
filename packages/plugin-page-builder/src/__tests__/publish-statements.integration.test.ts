@@ -130,11 +130,33 @@ type Route = "direct" | "rest";
  * The REST save sends the page's per-language title and slug, which those
  * reads follow; the Direct API publish sends neither. Measured on SQLite
  * with that change taken out and put back, and the pins on each dialect.
+ *
+ * One more on each route and dialect (from 79/90, 85/97 and 89/100) since a
+ * save tells whether a visitor can read the entry before it and after it
+ * (nextlyhq/nextly#6290): under the save's row lock the update reads the
+ * page's stored status (`entryUnpublishedOn`), which a published page answers
+ * in that one read.
+ *
+ * One more on each route and dialect since a publish of a shared change keeps
+ * the live text in groups and repeaters (nextlyhq/nextly#6317): the pending
+ * change a publish promotes is read by part, the language's working draft
+ * and, as the write publishes, the shared part's too, so one more version
+ * read ({@link VERSION_READS}).
+ *
+ * On PostgreSQL two more and on MySQL three more since every transaction is
+ * held to its time bounds (nextlyhq/nextly#6372): PostgreSQL sets
+ * `lock_timeout` and `idle_in_transaction_session_timeout` as the publish
+ * transaction's first statements, and MySQL reads `innodb_lock_wait_timeout`,
+ * sets it before the transaction begins and puts it back at its release.
+ * SQLite has neither bound.
+ *
+ * Each measured from Integration's logs at the commits on either side of it,
+ * and named from the statements one publish sends on each side.
  */
 const PINS: Readonly<Record<TestDialect, Readonly<Record<Route, number>>>> = {
-  sqlite: { direct: 79, rest: 90 },
-  postgresql: { direct: 85, rest: 97 },
-  mysql: { direct: 89, rest: 100 },
+  sqlite: { direct: 81, rest: 92 },
+  postgresql: { direct: 89, rest: 101 },
+  mysql: { direct: 94, rest: 105 },
 };
 
 /**
@@ -169,8 +191,11 @@ const COMPONENT_READS = 6;
  * per check, the page's own, and what recording the published version reads.
  * Each working-draft lookup is made once per part, the shared one and the
  * language's, so five of them twice: 12 before drafts were kept by part.
+ * One more since nextlyhq/nextly#6317: the page's pending change, read
+ * before the write, reads the shared part's draft beside the language's
+ * where it read the language's alone (17).
  */
-const VERSION_READS = 17;
+const VERSION_READS = 18;
 
 const heading = (id: string, text: string) => ({
   id,

@@ -63,8 +63,10 @@ export const ADDS: Readonly<
     rows: [{ label: "Add shadow", options: [["shadow", "Shadow"]] }],
     empty: "No shadows yet.",
   },
-  // The site's one content width, built in: nothing to add beside it.
-  content: { rows: [], empty: "" },
+  content: {
+    rows: [{ label: "Add width", options: [["width", "Width"]] }],
+    empty: "No widths yet.",
+  },
   fonts: {
     rows: [
       { label: "Add font", options: [["fontFamily", "Font"]] },

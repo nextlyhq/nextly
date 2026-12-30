@@ -25,6 +25,11 @@ import { NextlyError } from "../errors/nextly-error";
 import { traceDeclaredEntities } from "../shared/lib/declared-entity-trace";
 import { copyPlainValues, isPlainObject } from "../shared/lib/plain-copy";
 
+import {
+  copyOfDefinition,
+  partStatesOf,
+  type PluginPartState,
+} from "./part-states";
 import { setupConfigKeysOf } from "./plugin-config-view";
 import type { PluginDefinition } from "./plugin-context";
 import { resolutionError } from "./resolution-error";
@@ -53,6 +58,14 @@ export interface PluginConsent {
    */
   login?: readonly string[];
   /**
+   * Plugins allowed `capabilities.auth.aiAppPasses`: `ctx.auth.aiAppPasses`,
+   * which issues passes that let AI apps act for the people who connect
+   * them. From `auth.aiAppPassPlugins` in `nextly.config.ts`. Optional so a
+   * consent written before the listing still reads; every consent the boot
+   * holds (`snapshotPluginConsent`) carries it.
+   */
+  aiAppPasses?: readonly string[];
+  /**
    * The loopback and private hosts each plugin's `ctx.fetch` may reach, by
    * plugin name, in each entry's canonical spelling. From
    * `security.pluginPrivateHosts` in `nextly.config.ts`. They add to a plugin
@@ -78,7 +91,10 @@ export const NO_PLUGIN_CONSENT: PluginConsent = snapshotPluginConsent({
  */
 export function pluginConsentFromConfig(config: {
   db?: { rawSqlPlugins?: readonly string[] };
-  auth?: { loginPlugins?: readonly string[] };
+  auth?: {
+    loginPlugins?: readonly string[];
+    aiAppPassPlugins?: readonly string[];
+  };
   security?: {
     pluginPrivateHosts?: Readonly<Record<string, readonly string[]>>;
   };
@@ -86,6 +102,7 @@ export function pluginConsentFromConfig(config: {
   return snapshotPluginConsent({
     rawSql: config.db?.rawSqlPlugins ?? [],
     login: config.auth?.loginPlugins ?? [],
+    aiAppPasses: config.auth?.aiAppPassPlugins ?? [],
     privateHosts: config.security?.pluginPrivateHosts,
   });
 }
@@ -103,6 +120,7 @@ export function snapshotPluginConsent(consent: PluginConsent): PluginConsent {
   return Object.freeze({
     rawSql: Object.freeze([...consent.rawSql]),
     login: Object.freeze([...(consent.login ?? [])]),
+    aiAppPasses: Object.freeze([...(consent.aiAppPasses ?? [])]),
     privateHosts: snapshotPrivateHosts(consent.privateHosts),
   });
 }
@@ -126,6 +144,7 @@ export function bootPluginConsent(config: {
   return snapshotPluginConsent({
     rawSql: consent?.rawSql ?? [],
     login: consent?.login,
+    aiAppPasses: consent?.aiAppPasses,
     privateHosts: consent?.privateHosts ?? config.security?.pluginPrivateHosts,
   });
 }
@@ -267,20 +286,24 @@ const PLUGIN_CODE_KEYS = [
  * app or the boot holds. An accessor is read once, here, so a manifest that
  * answers differently on a later read is judged on what the copy recorded.
  * A definition that is not a plain object keeps its own data and, read
- * through its prototype, its lifecycle methods.
+ * through its prototype, its lifecycle methods. What its resolution recorded
+ * of its optional parts comes with the copy, and an accessor that throws is
+ * refused naming the plugin (`copyOfDefinition`).
  */
 export function copyPluginDefinitions(
   plugins: readonly PluginDefinition[]
 ): PluginDefinition[] {
-  return plugins.map(plugin => {
-    if (isPlainObject(plugin)) return copyPlainValues(plugin);
-    const copy = copyPlainValues({ ...plugin });
-    for (const key of PLUGIN_CODE_KEYS) {
-      const code: unknown = plugin[key];
-      if (typeof code === "function") Object.assign(copy, { [key]: code });
-    }
-    return copy;
-  });
+  return plugins.map(plugin =>
+    copyOfDefinition(plugin, () => {
+      if (isPlainObject(plugin)) return copyPlainValues(plugin);
+      const copy = copyPlainValues({ ...plugin });
+      for (const key of PLUGIN_CODE_KEYS) {
+        const code: unknown = plugin[key];
+        if (typeof code === "function") Object.assign(copy, { [key]: code });
+      }
+      return copy;
+    })
+  );
 }
 
 /**
@@ -302,6 +325,8 @@ export interface PreSetupPlugin {
    * by reference, a primitive by value) under its path.
    */
   readonly code: readonly (readonly [string, unknown])[];
+  /** What became of its optional parts (`partStatesOf`). */
+  readonly parts: readonly PluginPartState[];
 }
 
 /**
@@ -326,6 +351,7 @@ export function recordPreSetupPlugins(
             .map(rule => rule.capability)
         ),
         code: pluginCode(plugin),
+        parts: partStatesOf(plugin),
       })
     )
   );
@@ -449,6 +475,12 @@ export function setupTransformerInput<C extends object>(
   if (isPlainObject(auth) && Array.isArray(auth.loginPlugins)) {
     auth.loginPlugins = Object.freeze([...(auth.loginPlugins as unknown[])]);
   }
+  // The AI-app pass listing likewise, in the same block.
+  if (isPlainObject(auth) && Array.isArray(auth.aiAppPassPlugins)) {
+    auth.aiAppPassPlugins = Object.freeze([
+      ...(auth.aiAppPassPlugins as unknown[]),
+    ]);
+  }
   // The owner's private hosts arrive frozen too. The grant is read from the
   // consent taken before any transformer ran, so editing them changes
   // nothing; frozen, an edit in place fails the transformer and the start
@@ -485,12 +517,20 @@ export interface PluginGrants {
   readonly rawSql: readonly string[];
   /** Plugins that may finish logins (`AUTH_LOGIN_RULE`). */
   readonly login: readonly string[];
+  /**
+   * Plugins given `ctx.auth.aiAppPasses` (`AI_APP_PASSES_RULE`): those whose
+   * manifest declared `capabilities.auth.aiAppPasses` when the list was
+   * resolved, which the app lists in `auth.aiAppPassPlugins`. Optional so a
+   * verdict built before it still reads, holding none.
+   */
+  readonly aiAppPasses?: readonly string[];
 }
 
 /** Nothing granted: what a context built outside a boot receives. */
 export const NO_PLUGIN_GRANTS: PluginGrants = Object.freeze({
   rawSql: Object.freeze([]),
   login: Object.freeze([]),
+  aiAppPasses: Object.freeze([]),
 });
 
 /**
@@ -512,13 +552,19 @@ export function decidePluginGrants(
   return Object.freeze({
     rawSql: granted(RAW_SQL_RULE),
     login: granted(AUTH_LOGIN_RULE),
+    aiAppPasses: granted(AI_APP_PASSES_RULE),
   });
 }
 
+/** The `PluginConsent` keys that list plugins by name. */
+export type ConsentKey = "rawSql" | "login" | "aiAppPasses";
+
 /** One capability that needs the app's consent. */
-interface ConsentRule {
+export interface ConsentRule {
   /** The manifest key, as an author writes it. */
   capability: string;
+  /** Where `capabilities` holds it, as the group and the key in it. */
+  manifestPath: readonly [group: string, key: string];
   /** What holding it gives the plugin, for the refusal. */
   grants: string;
   /** Whether a plugin's manifest declares the capability. */
@@ -533,11 +579,12 @@ interface ConsentRule {
    * The `PluginConsent` key the listing is carried under: one of the
    * name lists, never the owner's private hosts, which grant per plugin.
    */
-  consentKey: "rawSql" | "login";
+  consentKey: ConsentKey;
 }
 
 const RAW_SQL_RULE: ConsentRule = {
   capability: "capabilities.db.rawSql",
+  manifestPath: ["db", "rawSql"],
   grants: "the live database handle at ctx.db.raw, which reaches every table",
   declares: plugin => plugin.capabilities?.db?.rawSql === true,
   listed: consent => consent.rawSql,
@@ -571,6 +618,7 @@ export function isLoginCapable(plugin: PluginDefinition): boolean {
  */
 const AUTH_LOGIN_RULE: ConsentRule = {
   capability: "capabilities.auth.login or a determineUser auth hook",
+  manifestPath: ["auth", "login"],
   grants:
     "the ability to finish logins with ctx.auth.completeLogin, signing in whichever account it names",
   declares: isLoginCapable,
@@ -581,7 +629,30 @@ const AUTH_LOGIN_RULE: ConsentRule = {
   consentKey: "login",
 };
 
-const CONSENT_RULES: readonly ConsentRule[] = [RAW_SQL_RULE, AUTH_LOGIN_RULE];
+/**
+ * Issuing AI-app passes lets an AI app act for each person who connects it,
+ * with that person's roles, so a plugin holds it only when the app lists it,
+ * as it does for logins: a plugin update cannot add the reach quietly.
+ */
+const AI_APP_PASSES_RULE: ConsentRule = {
+  capability: "capabilities.auth.aiAppPasses",
+  manifestPath: ["auth", "aiAppPasses"],
+  grants:
+    "ctx.auth.aiAppPasses, which issues passes that let AI apps act for the people who connect them",
+  declares: plugin => plugin.capabilities?.auth?.aiAppPasses === true,
+  listed: consent => consent.aiAppPasses ?? [],
+  configLine: names =>
+    `auth: { aiAppPassPlugins: [${names.map(name => JSON.stringify(name)).join(", ")}] }`,
+  configKey: "auth.aiAppPassPlugins",
+  consentKey: "aiAppPasses",
+};
+
+/** Every capability that needs the app's consent, one rule each. */
+export const CONSENT_RULES: readonly ConsentRule[] = [
+  RAW_SQL_RULE,
+  AUTH_LOGIN_RULE,
+  AI_APP_PASSES_RULE,
+];
 
 /**
  * The name each resolved plugin copy carried when the boot decided its

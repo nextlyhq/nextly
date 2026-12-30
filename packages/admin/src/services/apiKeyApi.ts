@@ -45,6 +45,11 @@ export interface ApiKeyMeta {
   /** ISO 8601 timestamp, or null when the key has never been used. */
   lastUsedAt: string | null;
   isActive: boolean;
+  /**
+   * Whether an admin marked the key as an agent's: its calls are recorded as
+   * an agent's and follow the rules agents follow.
+   */
+  forAgent: boolean;
   createdAt: string;
   updatedAt: string;
   /** The key's owner, or null once their account no longer exists. */
@@ -68,6 +73,8 @@ export interface CreateApiKeyPayload {
   /** Required when tokenType is "role-based"; must be absent otherwise. */
   roleId?: string;
   expiresIn: ApiKeyExpiresIn;
+  /** Mark the key as an agent's. Omitted, an ordinary key. */
+  forAgent?: boolean;
 }
 
 export interface UpdateApiKeyPayload {
@@ -75,6 +82,8 @@ export interface UpdateApiKeyPayload {
   name?: string;
   /** Omit to leave unchanged. Pass null to explicitly clear. */
   description?: string | null;
+  /** Mark the key as an agent's, or take the mark off. Omit to leave it. */
+  forAgent?: boolean;
 }
 
 export interface ApiKeyListMeta {
@@ -168,7 +177,7 @@ export async function createApiKey(
 }
 
 /**
- * Update the name or description of an existing API key.
+ * Update the name, description or agent mark of an existing API key.
  *
  * Token type, role, and duration are immutable — revoke and recreate
  * to change them. Session-only.

@@ -1,12 +1,22 @@
 import { describe, expect, it } from "vitest";
 
+import type { TranslationUnit } from "../pipeline/document-units";
+import { unitProvenancePath, type UnitAddress } from "../pipeline/unit-address";
+
 import {
   byQueueOrder,
   classifyQueueFields,
   decodeQueueCursor,
+  defaultTextOf,
+  draftedUnitRecord,
   encodeQueueCursor,
+  fieldsHeldToUnits,
+  hasNestedTexts,
+  queueUnitsOf,
+  queueUnitState,
   readableInRead,
   standsAfter,
+  unitLabel,
   type QueueCursor,
 } from "./translation-queue-service";
 
@@ -474,5 +484,349 @@ describe("the queue's field classification", () => {
       labelOf: name => (name === "metaTitle" ? "Meta title" : name),
     });
     expect(fields[0].label).toBe("Meta title");
+  });
+});
+
+describe("a translation unit's state in the queue", () => {
+  it("is missing where it holds nothing and the default language holds text", () => {
+    expect(queueUnitState({ value: "" }, "Hello", "missing")).toBe("missing");
+    expect(queueUnitState({ value: null }, "Hello", "all")).toBe("missing");
+  });
+
+  it("is no work where the default language holds nothing either", () => {
+    expect(queueUnitState({ value: "" }, "", "all")).toBeNull();
+    expect(queueUnitState({ value: undefined }, undefined, "all")).toBeNull();
+  });
+
+  it("is out of date where its record says so, whatever it holds", () => {
+    expect(
+      queueUnitState({ value: "Hallo", outOfDate: true }, "Hello", "outOfDate")
+    ).toBe("outOfDate");
+  });
+
+  it("is kept only under the work asked for", () => {
+    expect(queueUnitState({ value: "" }, "Hello", "outOfDate")).toBeNull();
+    expect(
+      queueUnitState({ value: "x", outOfDate: true }, "Hello", "missing")
+    ).toBeNull();
+  });
+
+  it("is not missing where a draft stands in for its field", () => {
+    expect(queueUnitState({ value: "" }, "Hello", "all", true)).toBeNull();
+  });
+});
+
+describe("a unit's default-language text", () => {
+  const address: UnitAddress = [{ field: "seo" }, { field: "description" }];
+
+  it("is read at the unit's place in the default language's value", () => {
+    expect(
+      defaultTextOf(
+        { seo: { en: { description: "How", headline: "H" }, de: {} } },
+        "en",
+        address
+      )
+    ).toBe("How");
+  });
+
+  it("is nothing where the read left the default language out", () => {
+    expect(defaultTextOf({ seo: { de: {} } }, "en", address)).toBeUndefined();
+  });
+
+  it("is nothing where the read withheld the text inside the value", () => {
+    // The group is there and the text is not: the read left it out.
+    expect(
+      defaultTextOf({ seo: { en: { headline: "H" } } }, "en", address)
+    ).toBeUndefined();
+  });
+});
+
+describe("a unit's label", () => {
+  const fields = [
+    {
+      name: "seo",
+      label: "SEO",
+      type: "group",
+      fields: [{ name: "description", label: "Description" }],
+    },
+    { name: "steps", type: "repeater", fields: [{ name: "label" }] },
+  ];
+
+  it("joins the labels on the way down", () => {
+    expect(
+      unitLabel(fields, [{ field: "seo" }, { field: "description" }])
+    ).toBe("SEO › Description");
+  });
+
+  it("passes over a row and shows a field with no label by its name", () => {
+    expect(
+      unitLabel(fields, [{ field: "steps" }, { row: "r1" }, { field: "label" }])
+    ).toBe("steps › label");
+  });
+});
+
+describe("whether a kind's texts nest", () => {
+  it("is so for a group, a repeater, a component or a blocks field", () => {
+    for (const type of ["group", "repeater", "component", "json"]) {
+      expect(hasNestedTexts([{ name: "x", type }])).toBe(true);
+    }
+  });
+
+  it("is not so for top-level texts alone", () => {
+    expect(
+      hasNestedTexts([
+        { name: "title", type: "text" },
+        { name: "body", type: "richText" },
+      ])
+    ).toBe(false);
+    expect(hasNestedTexts(undefined)).toBe(false);
+  });
+});
+
+describe("the queue's fields held to their units", () => {
+  const schema = [
+    { name: "title", type: "text" },
+    { name: "steps", type: "repeater", fields: [{ name: "label" }] },
+  ];
+
+  it("keeps a top-level text's field as the per-field classification answered it", () => {
+    const title = {
+      name: "title",
+      label: "Title",
+      state: "mayBeOutOfDate" as const,
+    };
+    expect(fieldsHeldToUnits([title], schema, new Map(), new Set())).toEqual([
+      title,
+    ]);
+  });
+
+  it("keeps a nested field only maybe out of date, which no record names a text for", () => {
+    const steps = {
+      name: "steps",
+      label: "Steps",
+      state: "mayBeOutOfDate" as const,
+    };
+    expect(
+      fieldsHeldToUnits([steps], schema, new Map(), new Set(["steps"]))
+    ).toEqual([steps]);
+  });
+
+  it("drops such a field where it holds no text the caller may read", () => {
+    const steps = {
+      name: "steps",
+      label: "Steps",
+      state: "mayBeOutOfDate" as const,
+    };
+    expect(fieldsHeldToUnits([steps], schema, new Map(), new Set())).toEqual(
+      []
+    );
+  });
+
+  it("drops a nested field whose readable texts hold no work", () => {
+    expect(
+      fieldsHeldToUnits(
+        [
+          {
+            name: "steps",
+            label: "Steps",
+            state: "outOfDate",
+            origin: "person",
+            sourceLocale: "en",
+          },
+        ],
+        schema,
+        new Map(),
+        new Set()
+      )
+    ).toEqual([]);
+  });
+
+  it("gives a nested field its texts' state, and no record of its own", () => {
+    expect(
+      fieldsHeldToUnits(
+        [
+          {
+            name: "steps",
+            label: "Steps",
+            state: "outOfDate",
+            origin: "person",
+          },
+        ],
+        schema,
+        new Map([["steps", ["outOfDate", "missing"] as const]]),
+        new Set(["steps"])
+      )
+    ).toEqual([{ name: "steps", label: "Steps", state: "missing" }]);
+  });
+});
+
+describe("a text a held draft stands in for", () => {
+  const address: UnitAddress = [{ field: "seo" }, { field: "description" }];
+  const schema = [
+    {
+      name: "seo",
+      type: "group",
+      fields: [{ name: "description", label: "Description" }],
+    },
+  ];
+  // The live German text, written and current by its own record.
+  const unit = (outOfDate: boolean): TranslationUnit => ({
+    address,
+    key: "seo.description",
+    path: "seo.description",
+    value: "Wie",
+    canEdit: true,
+    origin: "person",
+    outOfDate,
+    suggestion: null,
+  });
+  const unitsWith = (
+    live: TranslationUnit,
+    drafted: Parameters<typeof queueUnitsOf>[0]["drafted"]
+  ) =>
+    queueUnitsOf({
+      units: [live],
+      work: "all",
+      defaultLocale: "en",
+      perLanguage: {
+        seo: { en: { description: "How" }, de: { description: live.value } },
+      },
+      fields: schema,
+      drafted,
+    });
+  const textPath = unitProvenancePath(address);
+
+  // A held draft is read for a caller who may update the German, who need not
+  // be one who may read the languages it is judged against.
+  const unitsReading = (
+    perLanguage: Parameters<typeof queueUnitsOf>[0]["perLanguage"],
+    drafted: Parameters<typeof queueUnitsOf>[0]["drafted"]
+  ) =>
+    queueUnitsOf({
+      units: [unit(false)],
+      work: "outOfDate",
+      defaultLocale: "en",
+      perLanguage,
+      fields: schema,
+      drafted,
+    }).units;
+  const draftFromFrench = {
+    seo: {
+      texts: {
+        [textPath]: { origin: "machine", sourceLocale: "fr", outOfDate: true },
+      },
+    },
+  };
+
+  it("is no work where the caller may not read it in the language the draft was made from", () => {
+    expect(
+      unitsReading(
+        { seo: { en: { description: "How" }, de: { description: "Wie" } } },
+        draftFromFrench
+      )
+    ).toEqual([]);
+    // Nor where that language's read keeps the group but withholds the text.
+    expect(
+      unitsReading(
+        {
+          seo: {
+            en: { description: "How" },
+            de: { description: "Wie" },
+            fr: {},
+          },
+        },
+        draftFromFrench
+      )
+    ).toEqual([]);
+  });
+
+  it("is out of date where the caller may read it in the default language and the one the draft was made from", () => {
+    expect(
+      unitsReading(
+        {
+          seo: {
+            en: { description: "How" },
+            de: { description: "Wie" },
+            fr: { description: "Comment" },
+          },
+        },
+        draftFromFrench
+      )
+    ).toEqual([
+      {
+        path: "seo.description",
+        label: "seo › Description",
+        state: "outOfDate",
+        origin: "machine",
+      },
+    ]);
+  });
+
+  it("is no work where the caller may not read it in the default language", () => {
+    expect(
+      unitsReading(
+        { seo: { de: { description: "Wie" } } },
+        {
+          seo: { texts: { [textPath]: { origin: "person", outOfDate: true } } },
+        }
+      )
+    ).toEqual([]);
+  });
+
+  it("holds a text to its field's source language where its own record names none", () => {
+    expect(
+      unitsReading(
+        { seo: { en: { description: "How" }, de: { description: "Wie" } } },
+        {
+          seo: {
+            sourceLocale: "fr",
+            texts: { [textPath]: { origin: "person", outOfDate: true } },
+          },
+        }
+      )
+    ).toEqual([]);
+  });
+
+  it("is out of date where the draft's record of it says so, though the live text is current", () => {
+    const { units, byField } = unitsWith(unit(false), {
+      seo: { texts: { [textPath]: { origin: "machine", outOfDate: true } } },
+    });
+    expect(units).toEqual([
+      {
+        path: "seo.description",
+        label: "seo › Description",
+        state: "outOfDate",
+        origin: "machine",
+      },
+    ]);
+    // So the field the same draft marks out of date keeps its place.
+    expect(
+      fieldsHeldToUnits(
+        [{ name: "seo", label: "seo", state: "outOfDate" }],
+        schema,
+        byField,
+        new Set(["seo"])
+      )
+    ).toEqual([{ name: "seo", label: "seo", state: "outOfDate" }]);
+  });
+
+  it("is no work where the draft's record says it is current, though the live text is not", () => {
+    expect(
+      unitsWith(unit(true), {
+        seo: { texts: { [textPath]: { origin: "person", outOfDate: false } } },
+      }).units
+    ).toEqual([]);
+  });
+
+  it("takes the field's own record where the draft records the field whole", () => {
+    expect(
+      draftedUnitRecord({ origin: "person", outOfDate: true }, address)
+    ).toEqual({ origin: "person", outOfDate: true });
+  });
+
+  it("has no answer where the draft records its texts and not this one", () => {
+    expect(draftedUnitRecord({ texts: {} }, address)).toEqual({});
+    // A draft whose record the caller may not see stands in, and tells nothing.
+    expect(unitsWith(unit(true), { seo: {} }).units).toEqual([]);
   });
 });

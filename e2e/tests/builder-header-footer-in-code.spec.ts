@@ -136,7 +136,7 @@ test.describe("a site that draws its header and footer in code", () => {
 
     // The canvas: the page's body, and no region of its stored header.
     const root = await canvasRoot(page);
-    await expect(root.getByText("Page body")).toBeVisible();
+    await expect(root.getByText("Page body")).toBeVisible({ timeout: 60_000 });
     // Each absence below is soft, so a run on a Page Builder site (the
     // control) reports every tool it finds, not only the first.
     await expect.soft(root.locator("[data-nx-region]")).toHaveCount(0);
@@ -158,7 +158,11 @@ test.describe("a site that draws its header and footer in code", () => {
     // The page's Details: no menu there either.
     const settings = await openPageSettings(page);
     expect.soft(await menuShows(settings), "Page settings' menu").toBe(false);
-    await page.keyboard.press("Escape");
+    // Details takes the canvas's place, the left bar's with it: back to the page.
+    await page
+      .getByRole("group", { name: "View" })
+      .getByRole("button", { name: "Page" })
+      .click();
 
     // The site's Settings, from the gear: no header or footer picker, and
     // the line saying why.

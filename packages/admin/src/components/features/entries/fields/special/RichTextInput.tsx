@@ -366,7 +366,12 @@ export function RichTextInput<TFieldValues extends FieldValues = FieldValues>({
             field, and reaches assistive technology as a toolbar with a dozen
             unusable buttons. The other structured inputs already drop their
             controls this way; this one greyed them instead. */}
-        {isEditable ? <RichTextToolbar features={field.features} /> : null}
+        {isEditable ? (
+          <RichTextToolbar
+            features={field.features}
+            selectionAnchor={editorAnchor}
+          />
+        ) : null}
 
         {/* Main editor area */}
         <div className="relative" ref={setEditorAnchor}>

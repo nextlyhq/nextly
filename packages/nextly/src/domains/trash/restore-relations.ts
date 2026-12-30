@@ -25,16 +25,39 @@ import type {
 import { toColumn } from "../i18n/runtime/companion-schema-build";
 import { usesJunctionTable } from "../schema/field-rules";
 import { fieldsStoredOnRow } from "../schema/services/field-column-descriptor";
+import type { SupportedDialect } from "../schema/services/runtime-schema-generator";
 
 import type { CapturedField } from "./capture-entry";
 import { singleRelationTarget } from "./capture-incoming";
 import { keptColumn } from "./kept-values";
 import { idsPresent, relationTargetsOf } from "./put-back-references";
 
-/** A relation column of a kept row: the field it stores, and its target. */
+/**
+ * A relation column of a kept row: the field it stores, its target, and
+ * whether the field must hold a value (its column then takes no empty one, so
+ * a restore never holds it back to write later).
+ */
 interface RelationColumn {
   field: string;
   slug: string;
+  required: boolean;
+}
+
+/**
+ * The names of the fields on a row that must hold a value: read through the
+ * same walk the row's columns are built from (`fieldsStoredOnRow`), so a
+ * required field inside a group with no name, stored on the row, counts.
+ */
+export function requiredFieldsOf(
+  fields: readonly { name?: unknown; required?: unknown }[]
+): ReadonlySet<string> {
+  return new Set(
+    fieldsStoredOnRow(fields).flatMap(field =>
+      field.required === true && typeof field.name === "string"
+        ? [field.name]
+        : []
+    )
+  );
 }
 
 /**
@@ -56,15 +79,21 @@ export function relationColumnsOf(
   }[]
 ): RelationColumns {
   const columns: RelationColumns = new Map();
+  // Each table's own fields say which of its relations are required: a field
+  // group's table by the group's definition, not the collection's.
   const add = (table: string, fields: readonly CapturedField[]) => {
     const targets = relationTargetsOf(fields);
     if (targets.size === 0) return;
+    const required = requiredFieldsOf(fields);
     // The entity's own row keys a field by its name; its rows per language
     // by the companion column the name is stored in (`mainPage` in
     // `main_page`), so each table gets the keys its rows hold.
     const keyed = (key: (field: string) => string) =>
       new Map(
-        [...targets].map(([field, slug]) => [key(field), { field, slug }])
+        [...targets].map(([field, slug]) => [
+          key(field),
+          { field, slug, required: required.has(field) },
+        ])
       );
     columns.set(
       table,
@@ -87,20 +116,32 @@ export function targetSlugsOf(columns: RelationColumns): string[] {
 }
 
 /** One id a column holds, as text; undefined for nothing or not one id. */
-function idHeld(value: unknown): string | undefined {
+export function idHeld(value: unknown): string | undefined {
   if (typeof value === "string" && value !== "") return value;
   if (typeof value === "number") return `${value}`;
   return undefined;
 }
 
-/** The key of a target id, by its collection. */
-function targetKey(slug: string, id: string): string {
-  return `${slug}\u0000${id}`;
+/** An id as the database compares it: the same key for every spelling it takes for one. */
+export type IdFold = (id: string) => string;
+
+/**
+ * How `dialect` compares ids: MySQL compares text without case (its default
+ * collation), so an id a relation holds in other case names the same entry
+ * there; PostgreSQL and SQLite compare ids as written.
+ */
+export function idFolding(dialect: SupportedDialect): IdFold {
+  return dialect === "mysql" ? id => id.toLowerCase() : id => id;
+}
+
+/** The key of a target id, by its collection, as the database compares the id. */
+export function targetKey(slug: string, id: string, fold: IdFold): string {
+  return `${slug}\u0000${fold(id)}`;
 }
 
 /** The ids the kept rows hold in relation columns, by target collection. */
 function targetIdsHeld(
-  stored: TrashedEntry,
+  stored: Pick<TrashedEntry, "tables">,
   columns: RelationColumns
 ): Map<string, Set<string>> {
   const asked = new Map<string, Set<string>>();
@@ -125,27 +166,36 @@ function targetIdsHeld(
 /**
  * The targets the kept rows name that are gone now, each by
  * {@link targetKey}: asked of each target's table in bounded statements,
- * a table this process does not hold reading as holding nothing. The entry
- * being restored (`restoring`) is never gone: it is asked before its own row
- * is back, and a relation of it to itself is put back with it.
+ * a table this process does not hold reading as holding nothing. An entry
+ * being restored (`restoring`: the trashed entry, and every entry deleted
+ * with it) is never gone: it is asked before all of them are back, and a
+ * relation to one of them is put back with them.
  */
 export async function goneTargets(
   tx: TransactionContext,
-  stored: TrashedEntry,
+  stored: Pick<TrashedEntry, "tables">,
   columns: RelationColumns,
   targetTables: ReadonlyMap<string, string | undefined>,
-  restoring: { slug: string; id: string }
+  restoring: readonly { slug: string; id: string }[],
+  fold: IdFold
 ): Promise<Set<string>> {
-  const asked = targetIdsHeld(stored, columns);
-  asked.get(restoring.slug)?.delete(restoring.id);
+  const back = new Set(
+    restoring.map(entry => targetKey(entry.slug, entry.id, fold))
+  );
   const gone = new Set<string>();
-  for (const [slug, ids] of asked) {
+  for (const [slug, held] of targetIdsHeld(stored, columns)) {
+    const ids = [...held].filter(id => !back.has(targetKey(slug, id, fold)));
+    if (ids.length === 0) continue;
     const table = targetTables.get(slug);
-    const present =
+    // As the database spells them; compared as it compares them.
+    const present = new Set(
       table === undefined
-        ? new Set<string>()
-        : await idsPresent(tx, table, [...ids]);
-    for (const id of ids) if (!present.has(id)) gone.add(targetKey(slug, id));
+        ? []
+        : [...(await idsPresent(tx, table, ids))].map(fold)
+    );
+    for (const id of ids) {
+      if (!present.has(fold(id))) gone.add(targetKey(slug, id, fold));
+    }
   }
   return gone;
 }
@@ -158,14 +208,15 @@ export function clearGone(
   table: string,
   row: Record<string, unknown>,
   columns: RelationColumns,
-  gone: ReadonlySet<string>
+  gone: ReadonlySet<string>,
+  fold: IdFold
 ): string[] {
   const targets = columns.get(table);
   if (targets === undefined) return [];
   const cleared: string[] = [];
   for (const [column, { field, slug }] of targets) {
     const id = idHeld(row[column]);
-    if (id !== undefined && gone.has(targetKey(slug, id))) {
+    if (id !== undefined && gone.has(targetKey(slug, id, fold))) {
       row[column] = null;
       // Named by its field, whichever table's column held it.
       cleared.push(field);

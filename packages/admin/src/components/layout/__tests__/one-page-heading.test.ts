@@ -33,6 +33,8 @@ const ALLOWED: Record<string, string> = {
     "a full-page maintenance state, outside the admin's page frame",
   "components/shared/status-page/index.tsx":
     "a full-page status state, outside the admin's page frame",
+  "components/features/approvals/ApprovalScreen.tsx":
+    "the approval page, drawn alone outside the admin's page frame; its heading is the request, and it takes focus after an answer",
   "pages/index.tsx": "a placeholder no route renders",
   "pages/dashboard/index.tsx":
     "the dashboard's own error state; the dashboard draws its own header",

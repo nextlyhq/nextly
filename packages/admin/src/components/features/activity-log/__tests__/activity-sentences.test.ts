@@ -8,7 +8,10 @@ import { fileURLToPath } from "node:url";
 
 import { beforeAll, describe, expect, it } from "vitest";
 
-import { AI_ACCESS_LEVEL_LABELS } from "nextly/ai-contract";
+import {
+  AI_ACCESS_LEVEL_LABELS,
+  AI_APP_CONNECTORS_LABELS,
+} from "nextly/ai-contract";
 
 import type { ActivityLogTarget } from "../activity-log-types";
 import { sentenceOf, sentenceText, type Sentence } from "../activity-sentences";
@@ -255,6 +258,44 @@ describe("a phrase for every kind core declares", () => {
     );
   });
 
+  it("says a plugin's email to the owners, and an owner turning one off or on", () => {
+    const row = (
+      action: "run" | "update",
+      facts: Record<string, unknown>,
+      label?: string
+    ) =>
+      said(
+        sentenceOf(
+          item({
+            type: { id: "settings", label: "Settings" },
+            kind: {
+              id: "plugin-super-admin-emails",
+              label: "Plugin emails to owners",
+            },
+            what: { action },
+            target: {
+              kind: "settings",
+              slug: "plugin-super-admin-emails",
+              ...(label === undefined ? {} : { label }),
+            },
+            facts,
+          }),
+          names
+        )
+      );
+    const title = "AI tools: AI providers changed";
+    expect(row("run", { plugin: "@acme/ai", recipients: 2 }, title)).toBe(
+      `emailed 2 owners: ${title}`
+    );
+    expect(row("run", { recipients: 1 }, title)).toBe(
+      `emailed 1 owner: ${title}`
+    );
+    expect(row("update", { enabled: false }, title)).toBe(
+      `turned off the owners' email ${title}`
+    );
+    expect(row("update", { enabled: true })).toBe("turned on an owners' email");
+  });
+
   it("names every AI access level by core's own label", () => {
     const levels = Object.entries(AI_ACCESS_LEVEL_LABELS);
     expect(levels.length).toBeGreaterThan(3);
@@ -273,6 +314,51 @@ describe("a phrase for every kind core declares", () => {
         `changed AI access from ${label} to ${label}`
       );
     }
+  });
+
+  it.each([
+    [1, "revoked a connected app or device"],
+    [3, "revoked 3 connected apps and devices"],
+  ])("says that %i connections were ended", (ended, words) => {
+    const sentence = sentenceOf(
+      item({
+        type: { id: "agents", label: "Agents and AI access" },
+        kind: { id: "ai-access", label: "AI access" },
+        what: { action: "update" },
+        target: { kind: "settings", slug: "ai-access" },
+        facts: { setting: "connected-apps-and-devices", ended },
+      }),
+      names
+    );
+    expect(said(sentence)).toBe(words);
+  });
+
+  it("says a change of who may connect AI apps by core's own labels, an unknown choice left out", () => {
+    const changed = (from: string, to: string) =>
+      said(
+        sentenceOf(
+          item({
+            type: { id: "agents", label: "Agents and AI access" },
+            kind: { id: "ai-access", label: "AI access" },
+            what: { action: "update" },
+            target: { kind: "settings", slug: "ai-access" },
+            facts: { setting: "who-may-connect", from, to },
+          }),
+          names
+        )
+      );
+    const labels = Object.entries(AI_APP_CONNECTORS_LABELS);
+    expect(labels.length).toBe(3);
+    for (const [id, label] of labels) {
+      expect(changed(id, id), id).toBe(
+        `changed who may connect AI apps from ${label} to ${label}`
+      );
+    }
+    expect(changed("unreadable", "super-admins")).toBe(
+      "changed who may connect AI apps to Super admins only"
+    );
+    // A level's id is no choice, though the two share an area.
+    expect(changed("off", "full")).toBe("changed who may connect AI apps");
   });
 
   it("says a change of AI access with the two levels, by their names", () => {

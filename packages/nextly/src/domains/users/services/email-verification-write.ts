@@ -12,7 +12,7 @@
  * @module domains/users/services/email-verification-write
  */
 import type { SupportedDialect } from "@nextlyhq/adapter-drizzle/types";
-import { and, isNotNull, isNull } from "drizzle-orm";
+import { and, count, isNotNull, isNull, type AnyColumn } from "drizzle-orm";
 
 import { getDialectTables } from "../../../database/index";
 import { affectedRowCount } from "../../../shared/lib/affected-row-count";
@@ -67,6 +67,35 @@ export async function markUnrecordedVerifications(
   const result = await (db as UpdateCapable)
     .update(users)
     .set({ emailVerifiedVia: "legacy" satisfies EmailVerifiedVia })
-    .where(and(isNotNull(users.emailVerified), isNull(users.emailVerifiedVia)));
+    .where(unrecorded(users));
   return affectedRowCount(result, dialect);
+}
+
+/** The rows `markUnrecordedVerifications` marks: verified, with no record of how. */
+function unrecorded(users: {
+  emailVerified: AnyColumn;
+  emailVerifiedVia: AnyColumn;
+}) {
+  return and(isNotNull(users.emailVerified), isNull(users.emailVerifiedVia));
+}
+
+/** How many addresses `markUnrecordedVerifications` would mark. */
+export async function countUnrecordedVerifications(
+  db: unknown,
+  dialect: SupportedDialect
+): Promise<number> {
+  const { users } = getDialectTables(dialect);
+  const [found] = await (
+    db as {
+      select(fields: unknown): {
+        from(table: unknown): {
+          where(condition: unknown): Promise<Array<{ rows: unknown }>>;
+        };
+      };
+    }
+  )
+    .select({ rows: count() })
+    .from(users)
+    .where(unrecorded(users));
+  return Number(found?.rows ?? 0);
 }

@@ -8,7 +8,10 @@ import { createRequire } from "node:module";
 import { describe, expect, it } from "vitest";
 
 const require = createRequire(import.meta.url);
-const { rqbCallbackFilterLines } = require("./drizzle-v1-legacy-rules.cjs");
+const {
+  positionalClient,
+  rqbCallbackFilterLines,
+} = require("./drizzle-v1-legacy-rules.cjs");
 
 describe("the RQB callback-filter rule", () => {
   it.each([
@@ -90,5 +93,32 @@ describe("the RQB callback-filter rule", () => {
     ].join("\n");
 
     expect(rqbCallbackFilterLines(text)).toEqual([1, 4]);
+  });
+});
+
+describe("the positional-constructor rule", () => {
+  it("refuses a client variable passed positionally, which v1 connects to the wrong database", () => {
+    for (const arg of ["client", "someClient", "pool", "sqlite"])
+      expect(positionalClient(arg), arg).toBe(true);
+  });
+
+  it("allows the object form, a string, no argument and a url or dsn variable", () => {
+    for (const arg of [
+      "{",
+      '"',
+      "'",
+      "`",
+      ")",
+      "databaseUrl",
+      "connectionString",
+      "dsn",
+    ])
+      expect(positionalClient(arg), arg).toBe(false);
+  });
+
+  it("allows an inline callback, the only constructor a proxy driver has", () => {
+    // drizzle-orm/mysql-proxy 1.0.0-rc.4: drizzle(callback: RemoteCallback, config?).
+    for (const arg of ["async", "function"])
+      expect(positionalClient(arg), arg).toBe(false);
   });
 });

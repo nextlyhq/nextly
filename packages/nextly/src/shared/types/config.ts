@@ -181,6 +181,42 @@ export interface DatabaseConfig {
   };
 
   /**
+   * @experimental MySQL-only options.
+   */
+  mysql?: {
+    /**
+     * The isolation level each transaction Nextly opens on MySQL runs at:
+     * `"read committed"` (the default), as on PostgreSQL, or
+     * `"repeatable read"`, InnoDB's own default.
+     *
+     * At READ COMMITTED each plain read sees what other connections have
+     * committed by the time it runs, which is how Nextly's code is written
+     * and tested. At REPEATABLE READ every plain read of a transaction
+     * answers from one snapshot taken at its first read. A transaction that
+     * names its own level keeps it either way, as does a plugin's
+     * `ctx.db.transaction(fn, { isolation: "snapshot" })`.
+     *
+     * READ COMMITTED needs row-based binary logging. On a server whose binary
+     * log is on with `binlog_format=STATEMENT`, the adapter keeps REPEATABLE
+     * READ whatever this says. Where the server's sessions start with
+     * autocommit off, it sets no level whatever this says, so transactions run
+     * at the session's own, InnoDB's REPEATABLE READ by default. Nextly prints
+     * a warning naming the server setting for either, at start and in each CLI
+     * command.
+     *
+     * Applies to the adapter Nextly builds from the environment, at start and
+     * in every CLI command that loads the config; `initDatabase()` and the service dispatcher's
+     * fallback, which have no config, build theirs at the default. An adapter the application builds and passes in
+     * keeps its own `transactionIsolation` option. PostgreSQL and SQLite
+     * ignore it with a warning, so a config shared across dialects does not
+     * have to branch; a value that is neither level is refused at start.
+     *
+     * @default "read committed"
+     */
+    transactionIsolation?: "read committed" | "repeatable read";
+  };
+
+  /**
    * Directory for generated Drizzle schema files.
    * Each collection generates a separate schema file.
    *
@@ -248,6 +284,32 @@ export interface DatabaseConfig {
    * ```
    */
   rawSqlPlugins?: readonly string[];
+
+  /**
+   * @experimental The bounds every transaction opened through REST, the
+   * admin, plugin routes and the Direct API is held to, in milliseconds; 0
+   * turns one off. PostgreSQL enforces both, per
+   * transaction. MySQL bounds the lock wait (`innodb_lock_wait_timeout`, in
+   * whole seconds) and has no idle bound; SQLite runs as without them.
+   *
+   * - `idleMs`: the database ends a transaction no statement has run on for
+   *   this long, and rolls it back, so a save whose process stopped part way
+   *   never keeps holding its collection's locks. The save answers "cancelled,
+   *   nothing was saved". Only time between statements counts.
+   * - `lockWaitMs`: a statement waiting for another save's lock fails after
+   *   this long, answered busy with a retry hint. Keep it longer than
+   *   `idleMs`, so a save queued behind a stopped one goes through once the
+   *   database ends that one.
+   *
+   * The CLI's `nextly migrate` and `nextly db:sync` keep their own paths and
+   * are not held to them.
+   *
+   * @default { idleMs: 30000, lockWaitMs: 40000 }
+   */
+  transactionBounds?: {
+    idleMs?: number;
+    lockWaitMs?: number;
+  };
 }
 
 // ============================================================
@@ -551,6 +613,13 @@ export interface SecurityConfig {
     json?: string | number;
     multipart?: string | number;
     fileSize?: string | number;
+    /**
+     * The largest request body the host lets through, which the admin states
+     * and checks before an upload, lowering `fileSize` where it is smaller.
+     * On Vercel (where `VERCEL=1` is set) it is 4.5 MB without this; set it
+     * for a plan or a proxy with another limit.
+     */
+    requestBody?: string | number;
     fileCount?: number;
     fieldCount?: number;
     fieldSize?: string | number;
@@ -1013,6 +1082,27 @@ export interface AuthConfig {
   loginPlugins?: readonly string[];
 
   /**
+   * @experimental Plugins allowed to issue AI-app passes, by name.
+   *
+   * A plugin that declares `capabilities.auth.aiAppPasses` opens a door for
+   * AI apps with `ctx.auth.aiAppPasses`: each pass it begins lets an AI app
+   * act for the person who connects it, with that person's roles. Declaring
+   * it is not enough: the app lists the plugin here too, and an enabled
+   * plugin that declares it without being listed refuses the boot, naming
+   * the line to add.
+   *
+   * Not a sandbox, as for `loginPlugins`: the listing keeps the grant in the
+   * app's code review, so a plugin update cannot add it quietly.
+   *
+   * @default []
+   * @example
+   * ```ts
+   * auth: { aiAppPassPlugins: ["@nextlyhq/plugin-mcp"] }
+   * ```
+   */
+  aiAppPassPlugins?: readonly string[];
+
+  /**
    * Your own password hasher, for every account password: creating an
    * account, setting, changing and resetting one, an invite, the first
    * password, and every sign-in. Without one, core hashes with bcrypt.
@@ -1055,6 +1145,12 @@ export interface SanitizedAuthConfig {
    * sanitization always fills it, defaulting to `[]`.
    */
   loginPlugins?: readonly string[];
+  /**
+   * @experimental Plugins allowed to issue AI-app passes
+   * (`auth.aiAppPassPlugins`). Optional here so a consumer's existing `auth`
+   * object stays assignable; sanitization always fills it, defaulting to `[]`.
+   */
+  aiAppPassPlugins?: readonly string[];
   /** The app's password hasher (`auth.passwordHasher`), when it brings one. */
   passwordHasher?: PasswordHasher;
 }
@@ -1067,6 +1163,7 @@ export const DEFAULT_AUTH_CONFIG: SanitizedAuthConfig = {
   allowRegistration: false,
   minPasswordLength: 8,
   loginPlugins: [],
+  aiAppPassPlugins: [],
 };
 
 // ============================================================
@@ -1328,7 +1425,11 @@ export interface SanitizedNextlyConfig {
   typescript: Required<TypeScriptConfig>;
 
   /** Database configuration with defaults applied. */
-  db: Required<DatabaseConfig>;
+  // Every setting filled, except the transaction bounds and the MySQL
+  // options: a type a consumer may build by hand stays as it was before they
+  // were added, and `sanitizeConfig` still fills them.
+  db: Required<Omit<DatabaseConfig, "transactionBounds" | "mysql">> &
+    Pick<DatabaseConfig, "transactionBounds" | "mysql">;
 
   /**
    * Rate limiting configuration.
@@ -1454,6 +1555,9 @@ export const DEFAULT_DB_CONFIG: Required<DatabaseConfig> = {
   // Likewise: `db.postgres.schema` reads as undefined rather than throwing,
   // and undefined is what "public" means here.
   postgres: {},
+  // Likewise for `db.mysql.transactionIsolation`, where undefined is the
+  // adapter's own default, READ COMMITTED.
+  mysql: {},
   schemasDir: "./src/db/schemas/collections",
   // Read from its own module, which `withNextly` reads without this one.
   migrationsDir: DEFAULT_MIGRATIONS_DIR,
@@ -1463,6 +1567,9 @@ export const DEFAULT_DB_CONFIG: Required<DatabaseConfig> = {
   // migration; it bounds only how long a run that died keeps the lock.
   migrateLockTtlSeconds: 120,
   rawSqlPlugins: [],
+  // An empty object: each bound absent takes its default in
+  // `database/transaction-bounds`, which is the one place the defaults live.
+  transactionBounds: {},
 };
 
 /**
@@ -1893,6 +2000,14 @@ export function sanitizeConfig(config: NextlyConfig): SanitizedNextlyConfig {
           ? { schema: config.db.postgres.schema }
           : {}),
       },
+      mysql: {
+        // Left undefined when unset, as `postgres.schema` is, so "the operator
+        // said nothing" stays apart from a chosen level, which the warning on
+        // the other dialects depends on.
+        ...(config.db?.mysql?.transactionIsolation !== undefined
+          ? { transactionIsolation: config.db.mysql.transactionIsolation }
+          : {}),
+      },
       schemasDir: config.db?.schemasDir ?? DEFAULT_DB_CONFIG.schemasDir,
       migrationsDir:
         config.db?.migrationsDir ?? DEFAULT_DB_CONFIG.migrationsDir,
@@ -1907,6 +2022,8 @@ export function sanitizeConfig(config: NextlyConfig): SanitizedNextlyConfig {
       // grants from here, and plugin code that could add a name to this list
       // would grant itself on the next read.
       rawSqlPlugins: Object.freeze([...(config.db?.rawSqlPlugins ?? [])]),
+      // As the app set it; the defaults are filled where the bounds are read.
+      transactionBounds: { ...config.db?.transactionBounds },
     },
     rateLimit,
     apiKeys,
@@ -1928,6 +2045,10 @@ export function sanitizeConfig(config: NextlyConfig): SanitizedNextlyConfig {
       // the app's login grants from here, and plugin code that could add a
       // name to this list would grant itself on the next read.
       loginPlugins: Object.freeze([...(config.auth?.loginPlugins ?? [])]),
+      // The AI-app pass listing, copied and frozen for the same reason.
+      aiAppPassPlugins: Object.freeze([
+        ...(config.auth?.aiAppPassPlugins ?? []),
+      ]),
       // Passed through as given: its contract is asserted where the services
       // register it, the one place every start path meets.
       ...(config.auth?.passwordHasher

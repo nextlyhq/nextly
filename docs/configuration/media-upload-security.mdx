@@ -48,10 +48,16 @@ export default defineConfig({
     limits: {
       // Per-file cap applied to ALL upload paths (default: "10mb").
       fileSize: "20mb",
+      // The largest request body the host lets through (see below).
+      requestBody: "50mb",
     },
   },
 });
 ```
+
+### The limit the admin shows
+
+The admin states the largest file an upload can send and refuses a larger one before sending it. That number is the server's: `fileSize`, lowered to what the host lets a request carry. A host can refuse a larger request before Nextly runs at all: on Vercel (where `VERCEL=1` is set) that is about 4.5 MB, used without any setting. Set `requestBody` for a plan or a proxy with another limit; it replaces Vercel's. If a host still refuses an upload as too large, the admin says "File is too large" with the limit, rather than an unexpected answer.
 
 `text/html`, `application/javascript`, `application/xhtml+xml`, and `text/ecmascript` are **unconditionally blocked** even if explicitly listed in `allowedMimeTypes` — they get stripped at boot with a `console.warn`. The same applies to extensions: `.html`, `.js`, `.php`, `.exe`, etc. are blocked at the extension layer regardless of claimed MIME, so renaming `evil.html` to `evil.png` with `Content-Type: image/png` doesn't help an attacker.
 

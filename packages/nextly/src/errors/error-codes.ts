@@ -52,6 +52,11 @@ export const NEXTLY_ERROR_STATUS = {
   // FORBIDDEN: the person asking may hold every permission, and the switch,
   // which the message names, is what keeps agents out.
   AGENT_PASS_AI_ACCESS_OFF: 403,
+  // An API key an admin marked as an agent's, used while the site's AI
+  // access is Off, or while `NEXTLY_AI=off` or the config's `ai: "off"`
+  // holds it there. Separate from FORBIDDEN: the key may hold every
+  // permission, and the switch, which the message names, keeps agents out.
+  AGENT_KEY_AI_ACCESS_OFF: 403,
   // A run through the site's command door or the AI apps' door refused by
   // the approval policy while the site's AI access is Off, or held there by
   // `NEXTLY_AI=off` or the config's `ai: "off"`: Off shuts those doors to
@@ -89,6 +94,16 @@ export const NEXTLY_ERROR_STATUS = {
   // ENTITY_REMOVED_FROM_CODE gives: retrying cannot change it, and
   // `nextly migrate` does.
   ENTITY_NOT_MIGRATED: 409,
+  // An API key an agent asked for, on a database `nextly migrate` has not
+  // yet given the agent mark every such key carries: refused before anything
+  // is made, naming `nextly migrate`. 409 as ENTITY_NOT_MIGRATED: the
+  // database is behind the code, and migrating it is the fix.
+  API_KEY_AGENT_MARK_NOT_MIGRATED: 409,
+  // An API key whose row was written but could not be read back, and then
+  // could not be revoked either: it may be live, and nothing can show its
+  // secret again, so the person is told to find it in API keys and revoke it.
+  // 500: the site failed, not the request.
+  API_KEY_UNCONFIRMED: 500,
   // A restore or an emptying of a collection whose `restore-<collection>` or
   // `empty-<collection>` a review workflow's step made first: that row is the
   // workflow's, with its grants, so the trash will not take it for its own.

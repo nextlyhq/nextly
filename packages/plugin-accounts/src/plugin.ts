@@ -15,7 +15,7 @@ import {
 import { accountsLimitRules } from "./core/limit-rules";
 import type { AccountsCore } from "./core/ports";
 import { accountsError } from "./errors";
-import { ACCOUNTS_EVENTS } from "./flows/deps";
+import { ACCOUNTS_EVENTS, isDurableEvent } from "./flows/deps";
 import { primedPasswordPacer, type PasswordPacer } from "./flows/pacer";
 import { reportEveryAccountDeleted } from "./flows/uninstall";
 import { linkArrivalHandler } from "./http/link-arrival";
@@ -45,6 +45,7 @@ import {
 } from "./wiring/jobs";
 import {
   accountPrincipals,
+  accountsEvents,
   flowDepsFor,
   sendQueuedEmail,
   sweepAll,
@@ -155,7 +156,12 @@ export function buildAccounts(
         })),
       },
       emailTemplates: accountsEmailTemplates(),
-      events: ACCOUNTS_EVENTS.map(name => ({ name })),
+      // Each event the flows emit; an account deleted is also durable, so
+      // core hands it to every `onDurable` subscriber at least once.
+      events: ACCOUNTS_EVENTS.map(name => ({
+        name,
+        ...(isDurableEvent(name) ? { durable: true } : {}),
+      })),
       // The send puts an email's secrets back from their refs with the
       // secrets helper the flows minted them with, on the site's pages; the
       // same send runs the jobs queued before secrets were queued by ref.
@@ -198,9 +204,7 @@ export function buildAccounts(
       if (keepData) return;
       await reportEveryAccountDeleted({
         db: databaseFor(ctx),
-        events: {
-          emit: (name, payload) => ctx.events.emit(name, payload),
-        },
+        events: accountsEvents(ctx),
         principals: accountPrincipals(ctx),
       });
     },

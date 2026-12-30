@@ -21,6 +21,10 @@ export type DbErrorKind =
   // SQLite database file another process holds. The statement or transaction
   // that waited never ran; work committed before it stays committed.
   | "busy"
+  // The database ended a transaction left idle past its bound
+  // (`idle_in_transaction_session_timeout`, PostgreSQL's 25P03): the work
+  // holding it stopped going on, so nothing of the transaction was kept.
+  | "transaction-ended"
   | "timeout"
   | "connection-lost"
   | "unique-violation"
@@ -175,18 +179,56 @@ export function toDbError(
  * implementation of a question this module already answers.
  */
 /**
+ * The codes a statement fails with when it waited for another transaction's
+ * lock past its lock-wait bound and never ran: PostgreSQL's
+ * lock_not_available (55P03, `lock_timeout`), and MySQL's
+ * ER_LOCK_WAIT_TIMEOUT by number and by name (`innodb_lock_wait_timeout`).
+ * No dialect uses any of them for something else, so they are read without
+ * one. Busy, as a request that waited for a connection is: the holder was
+ * working, and trying again shortly is the remedy.
+ */
+const LOCK_WAIT_CODES: ReadonlySet<string> = new Set([
+  "55P03",
+  "1205",
+  "ER_LOCK_WAIT_TIMEOUT",
+]);
+
+/**
  * Whether a driver code says the database was busy: the adapters' own code
  * for a request that waited out `pool.connectionTimeoutMs`, the same on
- * every dialect, or SQLITE_BUSY and its extended codes, another process
- * holding the SQLite file past `busyTimeout`. Neither depends on the dialect,
- * which is what lets {@link isDatabaseBusy} answer without one.
+ * every dialect; SQLITE_BUSY and its extended codes, another process
+ * holding the SQLite file past `busyTimeout`; or a lock wait past its bound
+ * (`LOCK_WAIT_CODES`). None depends on the dialect, which is what lets
+ * {@link isDatabaseBusy} answer without one, on every path a raw driver
+ * error reaches (a Single's write included).
  */
 function isBusyCode(code: string | undefined): boolean {
   if (code === undefined) return false;
+  const upper = code.toUpperCase();
   return (
     code === POOL_WAIT_TIMEOUT_CODE ||
-    code.toUpperCase().startsWith("SQLITE_BUSY")
+    upper.startsWith("SQLITE_BUSY") ||
+    LOCK_WAIT_CODES.has(upper)
   );
+}
+
+/**
+ * PostgreSQL's idle_in_transaction_session_timeout (25P03): the database
+ * ended a transaction no statement had run on past its idle bound, and
+ * rolled it back. Only PostgreSQL has the bound, and no dialect uses the code
+ * for something else.
+ */
+const TRANSACTION_ENDED_CODE = "25P03";
+
+/**
+ * Whether an error is the database ending a transaction left idle past its
+ * bound, however it arrives: a DbError of kind "transaction-ended", or the
+ * raw error an adapter, driver or Drizzle threw. For the boundaries that
+ * answer with whatever the work threw, as {@link isDatabaseBusy} is.
+ */
+export function isTransactionEndedByDatabase(error: unknown): boolean {
+  if (isDbError(error)) return error.kind === "transaction-ended";
+  return safeCode(error)?.toUpperCase() === TRANSACTION_ENDED_CODE;
 }
 
 /**
@@ -293,6 +335,9 @@ function mapPostgresCodeToKind(code?: string): DbErrorKind {
   if (c === "40P01") return "deadlock";
   if (c === "40001") return "serialization-failure";
   if (c === "57014") return "timeout"; // query_canceled (often statement_timeout)
+  // lock_not_available (55P03) is read before this, as busy (`isBusyCode`).
+  // idle_in_transaction_session_timeout ended the session.
+  if (c === TRANSACTION_ENDED_CODE) return "transaction-ended";
   if (c === "23505") return "unique-violation";
   if (c === "23503") return "fk-violation";
   if (c === "23502") return "not-null-violation";
@@ -345,7 +390,8 @@ function mapMySqlCodeToKind(code?: string): DbErrorKind {
   const c = code.toUpperCase();
   // Numeric variants sometimes come through as strings
   if (c === "1213" || c === "ER_LOCK_DEADLOCK") return "deadlock";
-  if (c === "1205" || c === "ER_LOCK_WAIT_TIMEOUT") return "timeout";
+  // innodb_lock_wait_timeout running out (1205) is read before this, as
+  // busy (`isBusyCode`).
   if (MYSQL_DUPLICATES.has(c)) return "unique-violation";
   if (c === "23000") return "constraint"; // Integrity constraint violation (generic SQLSTATE)
   if (c === "1064" || c === "ER_PARSE_ERROR") return "syntax";

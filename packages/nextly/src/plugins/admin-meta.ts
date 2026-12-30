@@ -13,6 +13,8 @@ import type {
   HeaderButtonId,
   PluginAdminContributions,
   PluginAdminPage,
+  PluginSettingsGroup,
+  PluginSettingsPage,
   PluginListFilterDeclaration,
   PluginMenuItem,
   PluginPanelGroup,
@@ -201,6 +203,29 @@ export interface PluginAdminMeta {
   panel?: { groups: PluginPanelGroup[] };
   /** Custom admin pages — present only for enabled plugins. */
   pages?: PluginAdminPage[];
+  /**
+   * @experimental The groups of the admin's Settings menu the plugin hosts
+   * pages in — present only for an enabled plugin that declares any.
+   */
+  settingsGroups?: PluginSettingsGroup[];
+  /**
+   * @experimental The pages the plugin hosts in the admin's Settings, each
+   * with the fields the admin draws it from — present only for an enabled
+   * plugin that declares any, and, as a reader is sent them, only the pages
+   * that reader may open (`offerSettingsPages`).
+   */
+  settingsPages?: PluginSettingsPage[];
+  /**
+   * @experimental The ids of the Settings groups the plugin declares, enabled
+   * or not, so the admin can say an address under one belongs to a plugin
+   * that is turned off rather than one that isn't installed.
+   */
+  settingsGroupIds?: string[];
+  /**
+   * @experimental The ids of the plugin's Settings groups holding pages this
+   * reader may not open, set as a reader is sent the meta.
+   */
+  settingsGroupsWithheld?: string[];
   /**
    * Settings UI — present only for enabled plugins. `permission` is the one a
    * change to the plugin's settings needs, which the settings page asks for:
@@ -625,6 +650,10 @@ export function buildPluginAdminMeta(
     }
 
     const admin = plugin.contributes?.admin;
+    // Every group's id, enabled or not: the admin tells a disabled plugin's
+    // address from that of one that isn't installed.
+    const groupIds = (admin?.settingsGroups ?? []).map(group => group.id);
+    if (groupIds.length > 0) meta.settingsGroupIds = groupIds;
     if (isEnabled && admin) {
       // Checked against what the plugin registers and owns. What is left out
       // is left out in silence: this runs on every request, and start-up has
@@ -647,6 +676,28 @@ export function buildPluginAdminMeta(
         meta.pages = admin.pages.map(page => ({
           ...page,
           section: resolvedPagePlace(plugin, page, hostOverride).place,
+        }));
+      }
+      // Copied field by field, as boot checked them, so nothing else a
+      // JavaScript config hung on an entry reaches the public answer.
+      if (admin.settingsGroups && admin.settingsGroups.length > 0) {
+        meta.settingsGroups = admin.settingsGroups.map(group => ({
+          id: group.id,
+          label: group.label,
+          ...(group.after === undefined ? {} : { after: group.after }),
+        }));
+      }
+      if (admin.settingsPages && admin.settingsPages.length > 0) {
+        meta.settingsPages = admin.settingsPages.map(page => ({
+          group: page.group,
+          path: page.path,
+          label: page.label,
+          component: page.component,
+          ...(page.icon === undefined ? {} : { icon: page.icon }),
+          ...(page.order === undefined ? {} : { order: page.order }),
+          ...(page.requiredPermission === undefined
+            ? {}
+            : { requiredPermission: page.requiredPermission }),
         }));
       }
       // With the permission the request gate asks for, from the same function,

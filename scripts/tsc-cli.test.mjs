@@ -1,13 +1,19 @@
 // How tsc-cli reads the compiler's output, on output whose answer is known, and
 // how it tells a compiler that answered from one that could not be asked.
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { describe, expect, it } from "vitest";
 
-import { checkerArgs, compile, diagnosticsIn, tscMajor } from "./tsc-cli.mjs";
+import {
+  checkerArgs,
+  compile,
+  diagnosticsIn,
+  listedFiles,
+  tscMajor,
+} from "./tsc-cli.mjs";
 
 describe("the checkers a compiler is given", () => {
   it("gives TypeScript 7 and later this machine's number", () => {
@@ -95,6 +101,46 @@ describe("asking the installed compiler", () => {
     } finally {
       if (previous === undefined) delete process.env.NEXTLY_TSC;
       else process.env.NEXTLY_TSC = previous;
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("a test outside nextly's compiler project", () => {
+  it("is refused before any compiler starts", () => {
+    // A stand-in compiler that leaves a mark when it runs: the refusal must
+    // come before it, not after a run that already took the memory.
+    const dir = mkdtempSync(join(tmpdir(), "tsc-cli-"));
+    const previous = {
+      NEXTLY_TSC: process.env.NEXTLY_TSC,
+      NEXTLY_COMPILER_TESTS: process.env.NEXTLY_COMPILER_TESTS,
+    };
+    const mark = join(dir, "ran");
+    try {
+      writeFileSync(
+        join(dir, "marking-tsc.mjs"),
+        answersVersion(7) +
+          `process.getBuiltinModule("node:fs").writeFileSync(${JSON.stringify(mark)}, "");\nprocess.exit(2);\n`
+      );
+      process.env.NEXTLY_TSC = join(dir, "marking-tsc.mjs");
+      process.env.NEXTLY_COMPILER_TESTS = "refused";
+      expect(() => compile(["a.ts"], dir)).toThrow(/compiler project/);
+      expect(() => listedFiles(join(dir, "tsconfig.json"))).toThrow(
+        /compiler project/
+      );
+      expect(existsSync(mark)).toBe(false);
+
+      // In the compiler project, and wherever the variable is unset, it runs.
+      process.env.NEXTLY_COMPILER_TESTS = "one-at-a-time";
+      expect(() => compile(["a.ts"], dir)).toThrow(
+        /failed with no diagnostics/
+      );
+      expect(existsSync(mark)).toBe(true);
+    } finally {
+      for (const [name, value] of Object.entries(previous)) {
+        if (value === undefined) delete process.env[name];
+        else process.env[name] = value;
+      }
       rmSync(dir, { recursive: true, force: true });
     }
   });

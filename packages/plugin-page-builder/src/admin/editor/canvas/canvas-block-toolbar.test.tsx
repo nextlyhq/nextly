@@ -12,12 +12,13 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { PatternCapabilityResponse } from "../../../library-contract";
 
 let read: Partial<PatternCapabilityResponse> | undefined;
+let failed: Error | null = null;
 const asked = vi.fn();
 const refetch = vi.fn();
 vi.mock("../../builder-route-read", () => ({
   useBuilderRoute: (route: { path: string }) => {
     asked(route.path);
-    return { data: read, pending: read === undefined, error: null, refetch };
+    return { data: read, pending: read === undefined, error: failed, refetch };
   },
 }));
 
@@ -43,6 +44,7 @@ afterEach(() => {
   toolbar.mockClear();
   refetch.mockClear();
   write.mockReset();
+  failed = null;
 });
 
 const editor = {} as ComponentProps<typeof CanvasBlockToolbar>["editor"];
@@ -60,6 +62,25 @@ it.each([
     editor,
     hidden: true,
     customWordColours: offered,
+  });
+});
+
+it("is told no once a read fails, though it keeps the yes before it, and yes again once a read succeeds", () => {
+  read = { mayUseCustomWordColours: true };
+  const page = render(<CanvasBlockToolbar editor={editor} hidden />);
+  expect(toolbar.mock.calls.at(-1)?.[0]).toMatchObject({
+    customWordColours: true,
+  });
+  // The read after the switch was turned off failed; its last answer stays.
+  failed = new Error("Network error");
+  page.rerender(<CanvasBlockToolbar editor={editor} hidden />);
+  expect(toolbar.mock.calls.at(-1)?.[0]).toMatchObject({
+    customWordColours: false,
+  });
+  failed = null;
+  page.rerender(<CanvasBlockToolbar editor={editor} hidden />);
+  expect(toolbar.mock.calls.at(-1)?.[0]).toMatchObject({
+    customWordColours: true,
   });
 });
 

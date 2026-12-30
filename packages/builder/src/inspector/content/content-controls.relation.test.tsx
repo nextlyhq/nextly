@@ -261,3 +261,62 @@ describe("the relation control", () => {
     expect(findEntries).toHaveBeenCalledTimes(1);
   });
 });
+
+describe("typing in the relation search without a pause", () => {
+  it("keeps every key typed faster than React can draw between keys", () => {
+    // Keys arriving faster than the scheduler gets a turn: each one is drawn
+    // at once, and nothing the search schedules for later may pile up across
+    // them. Work left waiting after each key's drawing counted, to React, as
+    // an update nested in the one before; past fifty in a row it refused the
+    // next key's update ("Maximum update depth exceeded") and the field put
+    // the previous text back.
+    register();
+    mount({}, { findEntries: postsService() });
+    const field = search() as HTMLInputElement;
+    fireEvent.focus(field);
+    const typed =
+      "a post about the summer sale of 2026, its products, and every item in its newsletter";
+    const setValue = Object.getOwnPropertyDescriptor(
+      HTMLInputElement.prototype,
+      "value"
+    )?.set;
+    const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+    const reported: unknown[] = [];
+    const consoleLines: string[] = [];
+    const onError = (event: ErrorEvent) => {
+      reported.push(event.error);
+      event.preventDefault();
+    };
+    window.addEventListener("error", onError);
+    const actEnvironment = (
+      globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }
+    ).IS_REACT_ACT_ENVIRONMENT;
+    // Outside `act`, as a browser delivers keys: each event is handled and
+    // drawn on its own, and nothing scheduled for later runs in between.
+    (
+      globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }
+    ).IS_REACT_ACT_ENVIRONMENT = false;
+    try {
+      for (let at = 1; at <= typed.length; at += 1) {
+        setValue?.call(field, typed.slice(0, at));
+        field.dispatchEvent(new Event("input", { bubbles: true }));
+      }
+    } finally {
+      (
+        globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }
+      ).IS_REACT_ACT_ENVIRONMENT = actEnvironment;
+      window.removeEventListener("error", onError);
+      // Read before the spy is restored, which forgets its calls.
+      consoleLines.push(
+        ...errors.mock.calls.map(call => call.map(String).join(" "))
+      );
+      errors.mockRestore();
+    }
+    // A refused update reported anywhere fails this, the console included.
+    expect(
+      consoleLines.filter(line => /Maximum update depth|#185/.test(line))
+    ).toEqual([]);
+    expect(reported.map(String)).toEqual([]);
+    expect(field.value).toBe(typed);
+  });
+});

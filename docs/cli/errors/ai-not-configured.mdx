@@ -1,0 +1,25 @@
+---
+title: AI_NOT_CONFIGURED
+description: "`nextly ai test` ran on a site with no AI: no package provides it, or AI is turned off for the site."
+---
+
+## Cause
+
+`nextly ai test` ran on a site with no AI: no package provides it, or AI is turned off for the site.
+
+`nextly ai test` tests the keys of the package that provides AI. With no such package in the config's plugins, or with AI turned off by `NEXTLY_AI=off` or `ai: "off"`, there is nothing to test.
+
+## Fix
+
+- Add AI with `nextly plugins add @nextlyhq/plugin-ai`, then set up a provider as [AI](/docs/ai) describes.
+- If AI is turned off, remove `NEXTLY_AI=off` or `ai: "off"`.
+- Run `nextly ai test` again.
+
+## Example
+
+```text
+✗ AI isn't set up on this site, so there are no keys to test.
+  Why:  AI is added to a site by a package that provides it, `@nextlyhq/plugin-ai`, listed in the plugins of its Nextly config. This site lists none, so there is nothing to test.
+  Next: Add it with `nextly plugins add @nextlyhq/plugin-ai`, then run `nextly ai test` again.
+  Docs: https://nextlyhq.com/docs/cli/errors/ai-not-configured  (AI_NOT_CONFIGURED)
+```

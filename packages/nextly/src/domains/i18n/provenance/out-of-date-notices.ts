@@ -42,7 +42,7 @@ import type { RequestActor } from "../../../auth/request-actor";
 import { getService } from "../../../di";
 import { container } from "../../../di/container";
 import { getNextlyLogger } from "../../../observability/logger";
-import { loadNextModule, requireNextApi } from "../../../runtime/next-api";
+import { keepAliveAfterResponse } from "../../../runtime/keep-alive-after-response";
 import { TRANSLATION_PROVENANCE_TABLE } from "../../../schemas/translation-provenance";
 import { noticeReader } from "../../../services/lib/document-notices";
 import { noticesReadyFor } from "../../../services/lib/notices-ready";
@@ -267,25 +267,6 @@ async function settleWaitingAtMost(batch: Batch): Promise<void> {
       kind: "translation-notice-slow",
       message: "Telling translators goes on after the change returned.",
     });
-  }
-}
-
-/**
- * Hand `work` to Next.js's `after()`, so a serverless host keeps the invocation for it once the
- * response is sent. Without Next, or outside a request (where `after()` throws), it runs on as it
- * is: nothing here may fail the change.
- */
-function keepAliveAfterResponse(work: Promise<void>): void {
-  try {
-    const next = loadNextModule("next/server");
-    if (next === null) return;
-    requireNextApi<(callback: () => Promise<void>) => void>(
-      next,
-      "next/server",
-      "after"
-    )(() => work);
-  } catch {
-    // No request to extend: the settlement runs on in this process.
   }
 }
 

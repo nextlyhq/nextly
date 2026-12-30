@@ -31,6 +31,11 @@ import {
 import { block, clickBlock, selection } from "./canvas/editor-driver";
 import { gotoAdmin } from "./support/admin";
 import { openPanelSection } from "./support/builder-chrome";
+import {
+  entryWrite,
+  publishFromBar,
+  writesEntry,
+} from "./support/entry-writes";
 import { storedPageNodes, storedWords } from "./support/stored-page";
 import { test } from "./support/test";
 
@@ -153,24 +158,11 @@ function wordsSaid(
   }, action);
 }
 
-/** Whether a request writes this page, and not something under its path. */
-const isPageWrite = (request: Request, id: string): boolean =>
-  new URL(request.url()).pathname.endsWith(`/entries/${id}`) &&
-  ["PATCH", "PUT"].includes(request.method());
-
-/** The write of this page, once it is stored. */
-function pageWrite(page: Page, id: string) {
-  return page.waitForResponse(
-    response => isPageWrite(response.request(), id) && response.ok(),
-    { timeout: 30_000 }
-  );
-}
-
 /** Every write of this page from now on. */
 function writesOf(page: Page, id: string): Request[] {
   const writes: Request[] = [];
   page.on("request", request => {
-    if (isPageWrite(request, id)) writes.push(request);
+    if (writesEntry(request, id)) writes.push(request);
   });
   return writes;
 }
@@ -300,7 +292,7 @@ test.describe("a value still being typed in the panel", () => {
 
     // A label, which its field writes when it is left.
     const label = await typeInLabel(page, " here");
-    let written = pageWrite(page, id);
+    let written = entryWrite(page, id, { timeout: 30_000 });
     await page.keyboard.press("Control+s");
     await written;
     await expect(label).toBeFocused();
@@ -309,7 +301,7 @@ test.describe("a value still being typed in the panel", () => {
 
     // A Heading's text, which its field writes as it is typed.
     const text = await typeInHeading(page, " kept");
-    written = pageWrite(page, id);
+    written = entryWrite(page, id, { timeout: 30_000 });
     await page.keyboard.press("Control+s");
     await written;
     await expect(text).toBeFocused();
@@ -342,9 +334,7 @@ test.describe("a value still being typed in the panel", () => {
       await expect(bar.getByText("Modified")).toHaveCount(0);
 
       // Publish, pressed from the field, publishes what it shows.
-      const published = pageWrite(page, id);
-      await page.locator('[data-topbar="end"] [data-action="publish"]').click();
-      await published;
+      await publishFromBar(page, id);
       const words = await publishedWords(page, id);
       expect(field === "label" ? words.label : words.heading).toBe(
         field === "label" ? "Names" : "Typed headings"
@@ -567,7 +557,7 @@ test.describe("a value still being typed in the panel", () => {
     await typeInHeading(page, "s");
     expect(await words.jsonValue()).toEqual(["Save"]);
 
-    const written = pageWrite(page, id);
+    const written = entryWrite(page, id, { timeout: 30_000 });
     await page.keyboard.press("Control+s");
     await written;
     expect(await savedWords(page, id)).toEqual({

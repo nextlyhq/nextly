@@ -1,6 +1,7 @@
 import type { FolderRegister } from "../plugin-builder";
 
 import { settingsArchiveTable } from "./archive";
+import { BUDGET_AUDIT_KIND_DECLARATIONS } from "./audit";
 import { budgetNoticeKind } from "./notices";
 import { budgetRoutes } from "./routes";
 
@@ -16,5 +17,6 @@ export const registerBudgets: FolderRegister = (builder, runtime) => {
     routes: budgetRoutes(runtime),
     notices: [budgetNoticeKind(runtime)],
     archive: { tables: { settings: settingsArchiveTable } },
+    audit: { kinds: BUDGET_AUDIT_KIND_DECLARATIONS },
   });
 };

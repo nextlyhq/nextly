@@ -1,0 +1,25 @@
+---
+title: AI_KEY_MISSING
+description: "A key test found no key for an AI provider that needs one: its variable isn't set where the site runs, and no key is saved in the AI settings."
+---
+
+## Cause
+
+A key test found no key for an AI provider that needs one: its variable isn't set where the site runs, and no key is saved in the AI settings.
+
+A provider's key is read from its environment variable first (`OPENAI_API_KEY`, or the one `apiKeyEnv` names), then from a key saved in **Settings › AI**. A provider that needs a key and has neither can't be asked anything.
+
+## Fix
+
+- Set the variable the message names where the site runs: in `.env` on your machine, in the host's settings when deployed.
+- Or save a key in **Settings › AI**, unless the config sets `storedKeys: false`.
+- Run `nextly ai test` again.
+
+## Example
+
+```text
+✗ No key is set for "openai". Set OPENAI_API_KEY where the site runs, or save one in Settings › AI.
+  Why:  Each provider's key is read from its environment variable first, then from a key saved in the AI settings. Neither holds one, so nothing could be sent to the provider.
+  Next: Set the variable the message names where the site runs, or save a key in Settings › AI, then test again with `nextly ai test`.
+  Docs: https://nextlyhq.com/docs/cli/errors/ai-key-missing  (AI_KEY_MISSING)
+```

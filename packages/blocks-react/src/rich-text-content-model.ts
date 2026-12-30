@@ -13,6 +13,7 @@ import {
 
 import { url } from "./blocks/props";
 import { isRenderable } from "./rich-text-buttons";
+import { drawsVideo } from "./rich-text-media";
 
 /**
  * The types this renderer draws as something a `<p>` may not contain.
@@ -52,6 +53,7 @@ const BLOCK_LEVEL_NODES = [
   "collapsible-content",
   "image",
   "gallery",
+  "video",
   "button-link",
   "button-group",
 ] as const;
@@ -71,21 +73,33 @@ const INTERACTIVE_NODES: ReadonlySet<string> = new Set([
   "button-group",
 ]);
 
-/** Whether anything drawn inside a container is itself interactive. */
+/**
+ * Whether anything drawn inside a container is itself interactive: one of the
+ * types above, or a video that draws its player. An `<iframe>` is interactive
+ * content an `<a>` may not hold either, so a link around a playing video draws
+ * its children alone, as around a button; a video the provider table refuses
+ * draws nothing, so it leaves the link standing.
+ */
 // Exported for its depth test only: the package entries export `RichText`
 // alone, so this is not published.
 export function holdsInteractive(
   nodes: readonly RichTextNode[] | undefined
 ): boolean {
-  return anyDescendant(nodes, node => INTERACTIVE_NODES.has(node.type));
+  return anyDescendant(
+    nodes,
+    node =>
+      INTERACTIVE_NODES.has(node.type) ||
+      (node.type === "video" && drawsVideo(node))
+  );
 }
 
 /**
  * Whether this passage DRAWS an interactive element: a link whose destination
- * survives `url()`, or a button the row would render. Asked with the same
- * decisions the views make, so a link the renderer turns back into text
- * makes nothing interactive. What a block's content model reads; the anchor
- * nesting guard above keeps the coarser type scan.
+ * survives `url()`, a button the row would render, or a video whose player the
+ * provider table recognises. Asked with the same decisions the views make, so a
+ * link the renderer turns back into text, or a video it draws as nothing, makes
+ * nothing interactive. What a block's content model reads; the anchor nesting
+ * guard above keeps the coarser type scan for links and buttons.
  */
 export function drawsInteractive(
   nodes: readonly RichTextNode[] | undefined
@@ -98,6 +112,9 @@ export function drawsInteractive(
         return isFollowedLink(node) && url(node.url) !== undefined;
       case "button-link":
         return isRenderable(node);
+      // A player frame, drawn only where the provider table names the video.
+      case "video":
+        return drawsVideo(node);
       case "button-group":
         return (
           Array.isArray(node.buttons) &&

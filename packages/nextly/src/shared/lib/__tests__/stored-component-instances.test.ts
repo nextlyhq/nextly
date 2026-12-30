@@ -78,6 +78,8 @@ describe("a stored component instance going live", () => {
         mode: "update",
         write: NOT_AN_ENTRY_WRITE,
         judgeComponentInstances: true,
+        // Judging stored rows names the database they are on.
+        dialect: "postgresql",
         componentFields: slug =>
           slug === "hero"
             ? ([
@@ -155,14 +157,34 @@ describe("a stored component instance going live", () => {
     ] as ValidatableField[];
     const strict = [
       { name: "heading", type: "text", required: true },
+      { name: "note", type: "text" },
     ] as ValidatableField[];
-    const data = { box: { hero: { heading: "" } } };
+    // Holding a value, so its required field applies wherever it is judged.
+    const data = { box: { hero: { heading: "", note: "n" } } };
 
     expect(
       await judge(data, boxed, strict, { judgeContainedComponents: false })
     ).toEqual([]);
     // CONTROL: an ordinary write judges it.
     expect(await judge(data, boxed, strict, {})).toEqual([
+      expect.objectContaining({ path: "box.hero.heading", code: "REQUIRED" }),
+    ]);
+  });
+
+  // Held in a group, one nobody filled in asks for nothing; one sent with an id names an instance.
+  it("spares an untouched instance in a group its required field, but not one sent with an id", async () => {
+    const boxed = [
+      { name: "box", type: "group", fields: [hero] },
+    ] as ValidatableField[];
+    const own = [
+      { name: "heading", type: "text", required: true },
+    ] as ValidatableField[];
+    expect(
+      await judge({ box: { hero: { heading: "" } } }, boxed, own, {})
+    ).toEqual([]);
+    expect(
+      await judge({ box: { hero: { id: "a", heading: "" } } }, boxed, own, {})
+    ).toEqual([
       expect.objectContaining({ path: "box.hero.heading", code: "REQUIRED" }),
     ]);
   });

@@ -64,6 +64,7 @@ import {
   turnedIntoComponent,
 } from "./index";
 import {
+  heldInMaxWidth,
   hideOnScreenSize,
   LAYERS_ROW_WORDS,
   MENU_WORDS,
@@ -78,6 +79,7 @@ import {
   styleCannotBeWornHere,
   styleNoLongerOffered,
   styleShownInstead,
+  WIDTH_WORDS,
 } from "./words";
 
 /** The groups of words the glossary sets, by name. */
@@ -104,6 +106,7 @@ const GROUPS = {
   STYLE_PROPERTY_WORDS,
   VARIABLE_WORDS,
   VERB_WORDS,
+  WIDTH_WORDS,
 };
 
 /** Every text the glossary's words and its phrase builders produce. */
@@ -112,6 +115,7 @@ function glossaryTexts(): string[] {
     ...Object.values(GROUPS).flatMap(group => Object.values(group)),
     BOX_DESCRIPTION,
     changeForThis("Box"),
+    heldInMaxWidth("Reading width"),
     connectedTo("Title"),
     connectToAField("Title"),
     disconnectNamed("Title"),
@@ -426,10 +430,11 @@ describe("the glossary", () => {
       browseAll: "Browse all blocks and sections →",
     });
     // The link to the page a visitor is on, and the link to the part of the
-    // site that page is in, each a style group of the Menu block.
+    // site that page is in, each a style group of the Menu block, named so
+    // the two read apart.
     expect(MENU_WORDS).toMatchObject({
-      currentLink: "Current link",
-      currentPageLink: "Current page link",
+      currentPage: "Current page",
+      currentSection: "Current section",
     });
     expect(BOX_DESCRIPTION).toBe("An empty box that holds other blocks.");
     expect(CHOICE_WORDS).toEqual({

@@ -1,25 +1,32 @@
 /**
  * A plugin's Inbox kinds, as the SDK types them: `defineNoticeKind`, the
- * `NoticeKind` it returns, `contributes.notices`, and `ctx.notices`.
+ * `NoticeKind` it returns, `AnyNoticeKind`, `contributes.notices`, and
+ * `ctx.notices`.
  *
  * What these pin: an intent is `activity` or `operational` and nothing else,
  * so `promotional` doesn't compile; a plugin's kind can't set `critical`,
  * names an audience always, emails only `ifUnread` and never `"always"`, and
  * has none of `check`, `quietRepeat` or `criticalWhen`; `resolve` is only an
- * alert's; and `ctx.notices.record` takes people for a For-you item and none
- * for an alert. Each is an assertion the checker evaluates, so a declaration
+ * alert's; an alert's record may say what its repeat does (`replace` or
+ * `reopen`, never `keep`) and a For-you item's may not; and
+ * `ctx.notices.record` takes people for a For-you item and none
+ * for an alert. A kind annotated `NoticeKind<TData>`, as the docs write one,
+ * is a real kind that `contributes.notices` takes, and `AnyNoticeKind` is the
+ * type of that list. Each is an assertion the checker evaluates, so a declaration
  * that widened any of them fails here rather than at a plugin author's start.
  */
 import { z } from "nextly/zod";
 import { expectTypeOf } from "vitest";
 
 import {
+  type AnyNoticeKind,
   defineNoticeKind,
   definePlugin,
   type NoticeEmailTiming,
   type NoticeIntent,
   type NoticeKind,
   type PluginContext,
+  type PluginContributions,
   type PluginTransaction,
 } from "@nextlyhq/plugin-sdk";
 
@@ -62,6 +69,46 @@ definePlugin({
   nextly: "*",
   contributes: { notices: [paid, failing] },
 });
+
+// A kind annotated as the docs annotate one: `NoticeKind<TData>` holds what
+// `defineNoticeKind` returns, the snapshot still typed inside `render`, and
+// the annotated kind is one `contributes.notices` takes. The annotation is
+// checked by the assignment, so a `NoticeKind` that stopped carrying its
+// snapshot to `render` fails here.
+const refunded: NoticeKind<{ number: string; amount: number }> =
+  defineNoticeKind({
+    key: "acme-billing.invoice-refunded",
+    intent: "activity",
+    label: "Invoice refunded",
+    subjectType: "invoice",
+    data: z.object({ number: z.string(), amount: z.number() }),
+    render: data => ({
+      title: `Invoice ${data.number} was refunded ${data.amount.toFixed(2)}`,
+    }),
+    audience: { action: "read", resource: "invoices" },
+  });
+expectTypeOf(refunded.render)
+  .parameter(0)
+  .toEqualTypeOf<{ number: string; amount: number }>();
+definePlugin({
+  name: "@acme/refunds",
+  version: "1.0.0",
+  nextly: "*",
+  contributes: { notices: [refunded] },
+});
+
+// `AnyNoticeKind` is what `contributes.notices` lists, so a helper can take or
+// return any kind without its snapshot: each kind above fits it, annotated or
+// not, and a declaration no kind may make does not.
+expectTypeOf<NonNullable<PluginContributions["notices"]>>().toEqualTypeOf<
+  AnyNoticeKind[]
+>();
+expectTypeOf(paid).toExtend<AnyNoticeKind>();
+expectTypeOf(failing).toExtend<AnyNoticeKind>();
+expectTypeOf(refunded).toExtend<AnyNoticeKind>();
+expectTypeOf<
+  Omit<typeof paid, "critical"> & { critical: true }
+>().not.toExtend<AnyNoticeKind>();
 
 // What a declaration may say, as object types, so each refusal is pinned to
 // the one field that differs from a declaration that compiles.
@@ -204,6 +251,27 @@ if (notices !== undefined) {
     (
       kind: typeof failing,
       input: AlertInput & { to: string[] }
+    ) => Promise<unknown>
+  >();
+  // An alert may say what its repeat does, `replace` or `reopen` and nothing
+  // else, so a standing condition can open its fixed alert again; a For-you
+  // item has no fixed state to open, and can't say it at all.
+  expectTypeOf<RecordFailing>().toExtend<
+    (
+      kind: typeof failing,
+      input: AlertInput & { onRepeat: "reopen" }
+    ) => Promise<unknown>
+  >();
+  expectTypeOf<RecordFailing>().not.toExtend<
+    (
+      kind: typeof failing,
+      input: AlertInput & { onRepeat: "keep" }
+    ) => Promise<unknown>
+  >();
+  expectTypeOf<RecordPaid>().not.toExtend<
+    (
+      kind: typeof paid,
+      input: ForYouInput<{ number: string }> & { onRepeat: "reopen" }
     ) => Promise<unknown>
   >();
   // Only an alert is fixed: `resolve` takes an alert's kind and refuses a

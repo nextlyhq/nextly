@@ -58,6 +58,8 @@ const UNREACHABLE_FIRST_SEGMENTS: Readonly<Record<string, string>> = {
     "`/plugins` is the namespace mount's own prefix, matched before the built-in router, so a root route there is shadowed by the namespaced pass",
   "admin-meta":
     "the admin metadata endpoints answer from the verb wrappers, and the GET branch claims the whole subtree, so the fallback this route waits for is never reached",
+  "admin-search":
+    "the admin's search of entries and Singles by title answers a GET on `/admin-search` from the verb wrappers, before the gate and the fallback this route waits for",
   "dev-reload":
     "the development reload stream answers from the GET wrapper before the fallback exists",
   _dev: "the development endpoints answer from the GET, POST and DELETE wrappers before the fallback exists",

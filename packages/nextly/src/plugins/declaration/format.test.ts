@@ -452,6 +452,55 @@ describe("a declaration in format 1", () => {
     expect(reading).toMatchObject({ kind: "invalid", of: "registration" });
   });
 
+  // `required: false` is kept by both readers, so the install sees it: the
+  // site's reader would otherwise read past it as an unknown key and treat
+  // the option as required, and the author's check would refuse it.
+  it.each<[string, "ignore" | "refuse"]>([
+    ["the site's reader", "ignore"],
+    ["the author's check", "refuse"],
+  ])("%s reads an option the plugin can do without", (_, unknownKeys) => {
+    const plugin = {
+      export: "ai",
+      call: true,
+      options: {
+        providers: { description: "The provider" },
+        model: { description: "The model", required: false },
+      },
+    };
+    expect(
+      readPluginPackageDeclaration(
+        { nextly: { ...BASE, plugin } },
+        { unknownKeys }
+      )
+    ).toEqual({ kind: "declared", declaration: { ...BASE, plugin } });
+  });
+
+  it("reads an option the plugin can do without in today's registration block too", () => {
+    const plugin = {
+      export: "ai",
+      call: true,
+      options: { model: { description: "The model", required: false } },
+    };
+    expect(readPluginPackageDeclaration({ nextly: { plugin } })).toEqual({
+      kind: "registration",
+      registration: plugin,
+    });
+  });
+
+  it("refuses an option whose required is not true or false", () => {
+    const reading = readStrictly({
+      plugin: {
+        export: "ai",
+        call: true,
+        options: { model: { description: "The model", required: "no" } },
+      },
+    });
+    expect(reading.kind).toBe("invalid");
+    expect(reading.kind === "invalid" ? reading.problems : []).toEqual([
+      expect.stringMatching(/^nextly\.plugin\.options\.model\.required: /),
+    ]);
+  });
+
   it("reads an option that says it is not secret", () => {
     const fields = {
       plugin: {
@@ -561,6 +610,34 @@ describe("that the plugin sends email", () => {
   });
 });
 
+describe("the emails the plugin may send the site's owners", () => {
+  const email = {
+    event: "providers-changed",
+    label: "AI providers changed",
+    why: "Content may go to a new provider.",
+  };
+
+  it("is read in format 1 under access, and a declaration without it is read as before", () => {
+    expect(read({ access: { superAdminEmails: [email] } })).toEqual({
+      kind: "declared",
+      declaration: { ...BASE, access: { superAdminEmails: [email] } },
+    });
+  });
+
+  it.each<[string, unknown]>([
+    ["an event with capitals", [{ ...email, event: "Changed" }]],
+    ["no reason", [{ event: "e", label: "L" }]],
+    ["an empty label", [{ ...email, label: " " }]],
+    ["an event twice", [email, email]],
+    [
+      "six of them",
+      Array.from({ length: 6 }, (_, at) => ({ ...email, event: `e-${at}` })),
+    ],
+  ])("refuses %s", (_name, superAdminEmails) => {
+    expect(read({ access: { superAdminEmails } }).kind).toBe("invalid");
+  });
+});
+
 describe("where the plugin shows in the admin", () => {
   /**
    * Added after format 1 as an optional key, so it keeps the format: a
@@ -613,6 +690,7 @@ describe("the declaration's JSON Schema", () => {
         "format",
         "plugin",
         "plugins",
+        "provides",
         "sendsEmail",
         "singles",
         "steps",

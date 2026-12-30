@@ -2,7 +2,8 @@
  * The words a form shows its visitors that the form's author did not write:
  * a dropdown's empty first choice, the required marks, the messages a send
  * comes back to, an "Other" choice's words and the reasons an answer is
- * refused. Each follows the page's language.
+ * refused, a file too large for its field among them. Each follows the
+ * page's language.
  *
  * The plugin ships them in English, Spanish, French, German, Portuguese,
  * Italian and Dutch. Where a browser says the same thing in its own form
@@ -37,6 +38,13 @@ export interface VisitorWords {
   readonly closed: string;
   /** When a send could not be taken for any other reason. */
   readonly error: string;
+  /**
+   * Beside a form whose spam check couldn't finish (its script blocked or
+   * failed, the check erred, or no answer came), so nothing was sent.
+   */
+  readonly botCheckFailed: string;
+  /** The button beside that message, which runs the check again. */
+  readonly botCheckRetry: string;
   /** Beside a refused field that has no reason of its own to give. */
   readonly refused: string;
   /** An "Other" choice's words, where the author wrote none. */
@@ -61,6 +69,11 @@ export interface VisitorWords {
   readonly hintAtLeast: string;
   readonly hintAtMost: string;
   readonly hintExactly: string;
+  /**
+   * A file larger than its field takes, refused: by the server, and by the
+   * page's script before it is sent. Names the field's limit as `{size}`.
+   */
+  readonly fileTooLarge: string;
 }
 
 /**
@@ -108,6 +121,9 @@ export const BUILT_IN_VISITOR_WORDS: Readonly<Record<string, VisitorWords>> = {
     invalid: "Some answers weren't accepted. Please check them and send again.",
     closed: "This form isn't taking answers right now.",
     error: "Something went wrong. Please try again.",
+    botCheckFailed:
+      "The spam check couldn't finish, so nothing was sent. Try again.",
+    botCheckRetry: "Try again",
     refused: "Please check this answer.",
     other: "Other",
     otherPlaceholder: "Please say",
@@ -121,6 +137,7 @@ export const BUILT_IN_VISITOR_WORDS: Readonly<Record<string, VisitorWords>> = {
     hintAtLeast: "Choose at least {min}.",
     hintAtMost: "Choose up to {max}.",
     hintExactly: "Choose {min}.",
+    fileTooLarge: "This file is too large. Please choose one up to {size}.",
   },
   es: {
     submit: "Enviar",
@@ -132,6 +149,9 @@ export const BUILT_IN_VISITOR_WORDS: Readonly<Record<string, VisitorWords>> = {
       "Algunas respuestas no se han aceptado. Revísalas y vuelve a enviarlas.",
     closed: "Este formulario no acepta respuestas en este momento.",
     error: "Algo ha fallado. Vuelve a intentarlo.",
+    botCheckFailed:
+      "La comprobación antispam no ha podido terminar, así que no se ha enviado nada. Vuelve a intentarlo.",
+    botCheckRetry: "Reintentar",
     refused: "Revisa esta respuesta.",
     other: "Otro",
     otherPlaceholder: "Especifica",
@@ -145,6 +165,8 @@ export const BUILT_IN_VISITOR_WORDS: Readonly<Record<string, VisitorWords>> = {
     hintAtLeast: "Elige al menos {min}.",
     hintAtMost: "Elige hasta {max}.",
     hintExactly: "Elige {min}.",
+    fileTooLarge:
+      "Este archivo es demasiado grande. Selecciona uno de hasta {size}.",
   },
   fr: {
     submit: "Envoyer",
@@ -156,6 +178,9 @@ export const BUILT_IN_VISITOR_WORDS: Readonly<Record<string, VisitorWords>> = {
       "Certaines réponses n'ont pas été acceptées. Veuillez les vérifier et renvoyer le formulaire.",
     closed: "Ce formulaire n'accepte pas de réponses pour le moment.",
     error: "Une erreur s'est produite. Veuillez réessayer.",
+    botCheckFailed:
+      "La vérification anti-spam n'a pas pu aboutir, rien n'a donc été envoyé. Veuillez réessayer.",
+    botCheckRetry: "Réessayer",
     refused: "Veuillez vérifier cette réponse.",
     other: "Autre",
     otherPlaceholder: "Veuillez préciser",
@@ -169,6 +194,8 @@ export const BUILT_IN_VISITOR_WORDS: Readonly<Record<string, VisitorWords>> = {
     hintAtLeast: "Choisissez-en au moins {min}.",
     hintAtMost: "Choisissez-en jusqu'à {max}.",
     hintExactly: "Choisissez-en {min}.",
+    fileTooLarge:
+      "Ce fichier est trop volumineux. Veuillez choisir un fichier de {size} maximum.",
   },
   de: {
     submit: "Senden",
@@ -180,6 +207,9 @@ export const BUILT_IN_VISITOR_WORDS: Readonly<Record<string, VisitorWords>> = {
       "Einige Antworten wurden nicht angenommen. Prüfe sie und sende das Formular erneut.",
     closed: "Dieses Formular nimmt derzeit keine Antworten an.",
     error: "Etwas ist schiefgelaufen. Versuche es noch einmal.",
+    botCheckFailed:
+      "Die Spam-Prüfung konnte nicht abgeschlossen werden, daher wurde nichts gesendet. Versuche es noch einmal.",
+    botCheckRetry: "Erneut versuchen",
     refused: "Prüfe diese Antwort.",
     other: "Andere",
     otherPlaceholder: "Bitte angeben",
@@ -193,6 +223,7 @@ export const BUILT_IN_VISITOR_WORDS: Readonly<Record<string, VisitorWords>> = {
     hintAtLeast: "Mindestens {min} auswählen.",
     hintAtMost: "Bis zu {max} auswählen.",
     hintExactly: "Genau {min} auswählen.",
+    fileTooLarge: "Diese Datei ist zu groß. Wähle eine Datei bis {size} aus.",
   },
   pt: {
     submit: "Enviar",
@@ -204,6 +235,9 @@ export const BUILT_IN_VISITOR_WORDS: Readonly<Record<string, VisitorWords>> = {
       "Algumas respostas não foram aceitas. Verifique-as e envie novamente.",
     closed: "Este formulário não está aceitando respostas no momento.",
     error: "Algo deu errado. Tente novamente.",
+    botCheckFailed:
+      "A verificação antispam não pôde ser concluída, por isso nada foi enviado. Tente novamente.",
+    botCheckRetry: "Tentar novamente",
     refused: "Verifique esta resposta.",
     other: "Outro",
     otherPlaceholder: "Especifique",
@@ -217,6 +251,8 @@ export const BUILT_IN_VISITOR_WORDS: Readonly<Record<string, VisitorWords>> = {
     hintAtLeast: "Escolha pelo menos {min}.",
     hintAtMost: "Escolha até {max}.",
     hintExactly: "Escolha {min}.",
+    fileTooLarge:
+      "Este arquivo é muito grande. Selecione um arquivo de até {size}.",
   },
   it: {
     submit: "Invia",
@@ -228,6 +264,9 @@ export const BUILT_IN_VISITOR_WORDS: Readonly<Record<string, VisitorWords>> = {
       "Alcune risposte non sono state accettate. Controllale e invia di nuovo.",
     closed: "Questo modulo non accetta risposte al momento.",
     error: "Si è verificato un errore. Riprova.",
+    botCheckFailed:
+      "Il controllo antispam non è stato completato, quindi non è stato inviato nulla. Riprova.",
+    botCheckRetry: "Riprova",
     refused: "Controlla questa risposta.",
     other: "Altro",
     otherPlaceholder: "Specifica",
@@ -241,6 +280,8 @@ export const BUILT_IN_VISITOR_WORDS: Readonly<Record<string, VisitorWords>> = {
     hintAtLeast: "Scegli almeno {min}.",
     hintAtMost: "Scegli fino a {max}.",
     hintExactly: "Scegli {min}.",
+    fileTooLarge:
+      "Questo file è troppo grande. Seleziona un file fino a {size}.",
   },
   nl: {
     submit: "Verzenden",
@@ -252,6 +293,9 @@ export const BUILT_IN_VISITOR_WORDS: Readonly<Record<string, VisitorWords>> = {
       "Sommige antwoorden zijn niet geaccepteerd. Controleer ze en verstuur het opnieuw.",
     closed: "Dit formulier neemt op dit moment geen antwoorden aan.",
     error: "Er is iets misgegaan. Probeer het opnieuw.",
+    botCheckFailed:
+      "De spamcontrole kon niet worden voltooid, dus er is niets verzonden. Probeer het opnieuw.",
+    botCheckRetry: "Opnieuw proberen",
     refused: "Controleer dit antwoord.",
     other: "Anders",
     otherPlaceholder: "Vul in",
@@ -265,6 +309,7 @@ export const BUILT_IN_VISITOR_WORDS: Readonly<Record<string, VisitorWords>> = {
     hintAtLeast: "Kies er minstens {min}.",
     hintAtMost: "Kies er maximaal {max}.",
     hintExactly: "Kies er {min}.",
+    fileTooLarge: "Dit bestand is te groot. Selecteer een bestand tot {size}.",
   },
 };
 

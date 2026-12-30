@@ -6,7 +6,8 @@
  * 3.26.6 and later no longer fetch that key over a plain connection unless
  * `allowPublicKeyRetrieval` is set, so a fresh account's first plain login is
  * refused with `PUBLIC_KEY_RETRIEVAL_NOT_ALLOWED` (the CLI reports it as
- * `DATABASE_UNREACHABLE`). The suites, and the code they test, connect without
+ * `DATABASE_LOGIN_REFUSED_UNENCRYPTED`, naming TLS and `allowPublicKeyRetrieval`).
+ * The suites, and the code they test, connect without
  * TLS.
  *
  * So the account logs in once over TLS here, which puts it in the server's

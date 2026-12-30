@@ -1,8 +1,9 @@
 /**
  * The layout's part in what the admin offers for each collection and Single:
- * it asks the server's answer again when the schema changes elsewhere, and it
- * hands a content route's entity to the guard, which decides the route from
- * that answer rather than from a permission slug.
+ * it asks the server's answer again when the schema changes elsewhere, telling
+ * the editor once that they can keep working, and it hands a content
+ * route's entity to the guard, which decides the route from that answer rather
+ * than from a permission slug.
  *
  * Heavy neighbours (branding, plugin registry, restart overlay, toaster, the
  * private-route chrome) are stubbed to passthroughs: what is under test is
@@ -15,6 +16,12 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { CURRENT_USER_CAPABILITIES_KEY } from "@admin/hooks/current-user-access";
 
 const mockRoute = vi.fn();
+// The toast a schema change raises, watched: the rest of the UI package is the real one.
+const toastInfo = vi.hoisted(() => vi.fn());
+vi.mock("@nextlyhq/ui", async importOriginal => ({
+  ...(await importOriginal<typeof import("@nextlyhq/ui")>()),
+  toast: { info: toastInfo },
+}));
 vi.mock("@admin/hooks/useRouter", () => ({
   useRouter: () => mockRoute(),
 }));
@@ -127,6 +134,21 @@ describe("RootLayout and what the user may do with content", () => {
     );
   });
 
+  it("tells the editor once, for a burst of schema changes, that they can keep working", async () => {
+    toastInfo.mockClear();
+    renderAt({ routeType: "public" });
+
+    window.dispatchEvent(new Event("nextly:schema-updated"));
+    window.dispatchEvent(new Event("nextly:schema-updated"));
+
+    await waitFor(() => expect(toastInfo).toHaveBeenCalledTimes(2));
+    for (const [message, options] of toastInfo.mock.calls) {
+      expect(message).toContain("you can keep working");
+      // One toast: the second replaces the first under the same id.
+      expect(options).toMatchObject({ id: "schema-updated" });
+    }
+  });
+
   it("hands a content route's entity to the guard", () => {
     const entityAccess = { slug: "posts", action: "read" };
     renderAt({
@@ -139,5 +161,21 @@ describe("RootLayout and what the user may do with content", () => {
     expect(guardProps).toHaveBeenCalledWith(
       expect.objectContaining({ entity: entityAccess })
     );
+  });
+});
+
+describe("RootLayout and an owners-only route", () => {
+  it("guards a route that asks for an owner and names no grant, telling the guard so", () => {
+    renderAt({ routeType: "private", superAdminOnly: true });
+    expect(guardProps).toHaveBeenCalledWith(
+      expect.objectContaining({ superAdminOnly: true })
+    );
+  });
+
+  it("leaves a route asking neither unguarded, as before", () => {
+    // The control: the guard above is there for the owner rule, not for
+    // every private route.
+    renderAt({ routeType: "private" });
+    expect(guardProps).not.toHaveBeenCalled();
   });
 });

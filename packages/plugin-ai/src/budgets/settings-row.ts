@@ -1,11 +1,12 @@
-import type { PluginContext } from "@nextlyhq/plugin-sdk";
+// The database, or a transaction on it: the same reads and writes either way.
 import { eq } from "@nextlyhq/plugin-sdk/db";
+import type { PluginTransaction } from "@nextlyhq/plugin-sdk/schema";
 
 import { settings } from "../schema/tables";
 
 /** The value saved in the AI settings under `key`, or undefined when none is. */
 export async function readSetting(
-  db: PluginContext["db"],
+  db: PluginTransaction,
   key: string
 ): Promise<unknown> {
   const table = db.table(settings);
@@ -20,7 +21,7 @@ export async function readSetting(
  * loses to the unique key replaces the row the other added, so neither fails.
  */
 export async function writeSetting(
-  db: PluginContext["db"],
+  db: PluginTransaction,
   key: string,
   value: unknown,
   updatedBy: string | null

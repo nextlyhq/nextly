@@ -79,27 +79,32 @@ const THING_GROUPS: ReadonlySet<string> = new Set(["repair", "setup"]);
  * (`nextly agent list` runs `nextly agents list`). A core group not written
  * here is refused, so a new group cannot ship in the singular or without the
  * alias people will type.
+ *
+ * @internal
  */
-const CORE_GROUP_SINGULARS: Readonly<Record<string, string>> = Object.freeze({
-  agents: "agent",
-  approvals: "approval",
-  backups: "backup",
-  events: "event",
-  jobs: "job",
-  keys: "key",
-  migrations: "migration",
-  plugins: "plugin",
-  releases: "release",
-  roles: "role",
-  sites: "site",
-  translations: "translation",
-  types: "type",
-  users: "user",
-  versions: "version",
-  webhooks: "webhook",
-  widgets: "widget",
-  workflows: "workflow",
-});
+export const CORE_GROUP_SINGULARS: Readonly<Record<string, string>> =
+  Object.freeze({
+    agents: "agent",
+    // An agent's own requests for keys a person makes on the approval page.
+    "api-keys": "api-key",
+    approvals: "approval",
+    backups: "backup",
+    events: "event",
+    jobs: "job",
+    keys: "key",
+    migrations: "migration",
+    plugins: "plugin",
+    releases: "release",
+    roles: "role",
+    sites: "site",
+    translations: "translation",
+    types: "type",
+    users: "user",
+    versions: "version",
+    webhooks: "webhook",
+    widgets: "widget",
+    workflows: "workflow",
+  });
 
 const STANDALONE: ReadonlySet<string> = new Set([
   ...TOP_LEVEL_VERBS,
@@ -205,8 +210,9 @@ const NEXTLY_PACKAGE = /^@nextlyhq\/[a-z0-9-]{1,60}$/;
  * - a plugin's command as the plugin's package name where it is one of
  *   Nextly's own (`@nextlyhq/plugin-seo`), and as `plugin command` otherwise,
  *   since the name of a private plugin can identify its owner;
- * - a content command, whose words hold a collection's or Single's slug, by
- *   its generic shape: `content` and its verb (`content create`);
+ * - a content command, whose words hold a collection's or Single's slug
+ *   (`posts list`, `content posts list`), by its generic shape: `content` and
+ *   its verb (`content list`);
  * - any other command by its words (`schema pull`).
  *
  * An operation that does not say where it comes from is read as core's.
@@ -214,9 +220,10 @@ const NEXTLY_PACKAGE = /^@nextlyhq\/[a-z0-9-]{1,60}$/;
  * @experimental
  */
 export function usageNameOf(
-  op: Pick<OperationDefinition, "command"> & {
-    readonly source?: OperationSource;
-  }
+  op: Pick<OperationDefinition, "command"> &
+    Partial<Pick<OperationDefinition, "id">> & {
+      readonly source?: OperationSource;
+    }
 ): string {
   if (op.source?.kind === "plugin") {
     return NEXTLY_PACKAGE.test(op.source.name)
@@ -225,7 +232,10 @@ export function usageNameOf(
   }
   const [group] = op.command;
   const verb = op.command.at(-1);
-  if (group === "content" && op.command.length > 1 && verb !== undefined) {
+  // By its ID too: a collection's own command leads with the slug.
+  const ofContent =
+    group === "content" || op.id?.startsWith("content.") === true;
+  if (ofContent && op.command.length > 1 && verb !== undefined) {
     return `content ${verb}`;
   }
   return op.command.join(" ");

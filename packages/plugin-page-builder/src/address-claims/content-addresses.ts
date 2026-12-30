@@ -8,6 +8,8 @@
  *
  * @module address-claims/content-addresses
  */
+import { NextlyError } from "@nextlyhq/plugin-sdk";
+
 import { pathOf, servedAddress, type ServedAddress } from "./claim-key";
 import {
   committedAddresses,
@@ -132,6 +134,12 @@ export interface ContentAddressSetup {
    */
   readonly startup?: () => Promise<unknown> | null;
   /**
+   * Why the listing may not answer once the passes it joined have ended: a
+   * build whose passes could not settle the claims in two tries, so what it
+   * would list is not the store they leave. Null where it may.
+   */
+  readonly startupRefusal?: () => string | null;
+  /**
    * Whether the site's own code serves `/` (`siteHomePage: "code"`): a root
    * a page still holds from before then serves nothing, so the page is
    * neither redirected there nor linked to it.
@@ -222,6 +230,15 @@ export function contentAddressService(
     addresses: async (locale, { limit, page = 1 }) => {
       // The passes never reject, so joining one only waits for it.
       await setup.startup?.();
+      // A build prerenders nothing from claims its passes could not settle:
+      // an address not settled would answer not found once deployed.
+      const refusal = setup.startupRefusal?.() ?? null;
+      if (refusal !== null) {
+        throw NextlyError.conflict({
+          message: refusal,
+          logContext: { refusal: "address-claims-unsettled-in-build" },
+        });
+      }
       const { addresses, total } = await committedAddresses(
         setup.claims,
         locale ?? setup.defaultLocale(),

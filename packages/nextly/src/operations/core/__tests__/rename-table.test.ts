@@ -27,6 +27,7 @@ const RENAME_TABLE: readonly {
   // New commands: their names are the ones they start with.
   { today: "commands", becomes: "commands", operation: "commands.list" },
   { today: "info", becomes: "info", operation: "info" },
+  { today: "completion", becomes: "completion", operation: "completion" },
   ...["add", "list", "remove"].map(verb => ({
     today: `sites ${verb}`,
     becomes: `sites ${verb}`,
@@ -49,12 +50,44 @@ const RENAME_TABLE: readonly {
     becomes: `approvals ${verb}`,
     operation: `approvals.${verb}`,
   })),
+  // New with the operation list, on a site's door alone: an agent asks for a
+  // key, so it has no older name to answer to.
+  {
+    today: "api-keys request",
+    becomes: "api-keys request",
+    operation: "api-keys.request",
+  },
   // New with the list, so its name today is the name it keeps.
   {
     today: "plugins search",
     becomes: "plugins search",
     operation: "plugins.search",
   },
+  // Kept under the names they have today, now run from the list.
+  ...["list", "info"].map(verb => ({
+    today: `plugins ${verb}`,
+    becomes: `plugins ${verb}`,
+    operation: `plugins.${verb}`,
+  })),
+  // New with the operation list, beside the media upkeep commands registered by hand: each is
+  // its own name, with no older one to answer to.
+  ...["list", "get", "upload", "delete"].map(verb => ({
+    today: `media ${verb}`,
+    becomes: `media ${verb}`,
+    operation: `media.${verb}`,
+  })),
+  { today: "upgrade", becomes: "upgrade", operation: "upgrade" },
+  // New with the list, with no older name to answer to.
+  ...["list", "get", "describe"].map(verb => ({
+    today: `content ${verb}`,
+    becomes: `content ${verb}`,
+    operation: `content.${verb}`,
+  })),
+  ...["get", "status", "waiting"].map(verb => ({
+    today: `workflows ${verb}`,
+    becomes: `workflows ${verb}`,
+    operation: `workflows.${verb}`,
+  })),
 ];
 
 /** The command `words` names under `program`, by name only, never by an alias. */

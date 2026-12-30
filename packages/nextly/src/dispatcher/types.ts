@@ -32,6 +32,9 @@ export type ServiceType =
   | "usageData"
   // The site's AI access setting; its handler owns its auth (@experimental).
   | "aiAccess"
+  // The emails plugins may send the site's owners; its handler owns its auth
+  // (@experimental).
+  | "pluginSuperAdminEmails"
   // Whether the site is held, for the admin's held banner; its handler owns
   // its auth (@experimental).
   | "environment"

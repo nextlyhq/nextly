@@ -165,16 +165,38 @@ async function saveChanges(
 /**
  * What General compares its draft with and shows: the save's own answer
  * until the read it was given over has been read again, then the read.
+ *
+ * Read again means a new answer, or, where `fetching` is given, a read that
+ * began after the save and has finished: a read that comes back equal to the
+ * one before can keep the very same object, and what it holds is still what
+ * is stored now, which someone else may have changed since the save. A read
+ * that `failed` says nothing of what is stored and keeps the answer from
+ * before the save, so the save's own stays until a read succeeds.
  */
-function useSaved<T>(read: T | undefined) {
+function useSaved<T>(read: T | undefined, fetching = false, failed = false) {
   const [answer, setAnswer] = useState<{
     saved: T;
     over: T | undefined;
+    /** No read was in flight since the save: the next one is a new one. */
+    idle: boolean;
+    /** A read began after the save. */
+    asked: boolean;
   } | null>(null);
-  const current = answer !== null && answer.over === read ? answer.saved : read;
+  // Set while drawing, React's way of keeping state that follows a prop: it
+  // draws again at once, before anything is shown.
+  if (answer !== null && !answer.idle && !fetching) {
+    setAnswer({ ...answer, idle: true });
+  } else if (answer !== null && answer.idle && !answer.asked && fetching) {
+    setAnswer({ ...answer, asked: true });
+  }
+  const readAgain = answer !== null && answer.asked && !fetching && !failed;
+  if (readAgain) setAnswer(null);
+  const current =
+    answer !== null && !readAgain && answer.over === read ? answer.saved : read;
   return {
     current,
-    answered: (saved: T): void => setAnswer({ saved, over: read }),
+    answered: (saved: T): void =>
+      setAnswer({ saved, over: read, idle: !fetching, asked: false }),
   };
 }
 
@@ -286,7 +308,11 @@ export function GeneralTab({
  */
 function useWordColoursChoice() {
   const read = useSavedWordColours();
-  const { current, answered } = useSaved(read.data);
+  const { current, answered } = useSaved(
+    read.data,
+    read.fetching,
+    read.error !== null
+  );
   return {
     saved: current?.customWordColours,
     answered,

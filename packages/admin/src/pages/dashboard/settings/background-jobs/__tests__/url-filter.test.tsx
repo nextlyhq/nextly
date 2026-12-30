@@ -55,6 +55,7 @@ function job(overrides: Partial<JobListItem> = {}): JobListItem {
     sweep: false,
     cancelRequestedAt: null,
     personActions: [],
+    stuckSince: null,
     createdAt: "2026-09-02T11:00:00.000Z",
     updatedAt: "2026-09-02T11:30:00.000Z",
     ...overrides,

@@ -55,6 +55,7 @@ import type { DrizzleAdapter } from "@nextlyhq/adapter-drizzle";
 import { passwordCredentialDeps } from "../auth/credentials/credential-deps";
 import type { CredentialDeps } from "../auth/credentials/verify-credentials";
 import { readSessionRoles } from "../auth/session/read-session-roles";
+import { boundedSurface } from "../database/transaction-bounds";
 import { container } from "../di/container";
 import { isServicesRegistered } from "../di/service-access";
 import { onAIUsage } from "../domains/ai/ai-usage-events";
@@ -106,6 +107,7 @@ import {
   createApiKeysNamespace,
   createFilesNamespace,
   createContentEventsNamespace,
+  createFieldsNamespace,
   createTrashNamespace,
   createJobsNamespace,
   createNoticesNamespace,
@@ -130,6 +132,7 @@ import {
   type ApiKeysNamespace,
   type FilesNamespace,
   type ContentEventsNamespace,
+  type FieldsNamespace,
   type TrashNamespace,
   type TrashRestoreArgs,
   type JobsNamespace,
@@ -356,6 +359,8 @@ export class Nextly implements NextlyContext {
   public readonly files: FilesNamespace;
   /** @experimental Deleted entries: list, restore, empty. */
   public readonly trash: TrashNamespace;
+  /** @experimental What a collection or a Single is made of, as the caller may know it. */
+  public readonly fields: FieldsNamespace;
 
   /**
    * Create a new Nextly instance.
@@ -466,14 +471,24 @@ export class Nextly implements NextlyContext {
       createTrashNamespace(this),
       this.defaultConfig
     );
+    // Not handed the defaults: trust changes nothing of what it answers.
+    this.fields = withLanguagesPinned(createFieldsNamespace(this));
     this.principals = createNextlyPrincipals();
     this.files = withLanguagesPinned(createFilesNamespace());
 
     // The instance its callers reach: only the collection and Single
     // operations may be made as a plugin-defined person, and every other
     // method and namespace refuses `principal` rather than ignore it and run
-    // as the server.
-    return guardPrincipalOperations(this);
+    // as the server. And every call made through it, from a route, a server
+    // action or a script, opens its transactions held to the site's
+    // transaction bounds, so a save whose process stops part way never keeps
+    // its collection's locks (`database/transaction-bounds`).
+    // The instance's settings are not a namespace and are handed out as
+    // they are, as the principal guard leaves them.
+    return boundedSurface(
+      guardPrincipalOperations(this),
+      new Set(["defaultConfig"])
+    );
   }
 
   /**
@@ -1345,6 +1360,7 @@ export const nextly = {
     embed: async args => (await requireNextlyOnceStarted()).ai.embed(args),
     checkBulkJob: async (args?) =>
       (await requireNextlyOnceStarted()).ai.checkBulkJob(args),
+    test: async (args?) => (await requireNextlyOnceStarted()).ai.test(args),
     onUsage: listener => onAIUsage(listener),
   } satisfies AINamespace,
 
@@ -1404,6 +1420,11 @@ export const nextly = {
     empty: async args => (await requireNextlyOnceStarted()).trash.empty(args),
   } satisfies TrashNamespace,
 
+  fields: {
+    describe: async args =>
+      (await requireNextlyOnceStarted()).fields.describe(args),
+  } satisfies FieldsNamespace,
+
   // Checked against the namespace's own type, so a method added there and
   // not delegated here is a compile error rather than a gap a caller finds.
   releases: {
@@ -1460,6 +1481,8 @@ export const nextly = {
   workflows: {
     reviewState: async args =>
       (await requireNextlyOnceStarted()).workflows.reviewState(args),
+    definitionOf: async args =>
+      (await requireNextlyOnceStarted()).workflows.definitionOf(args),
     takeStep: async args =>
       (await requireNextlyOnceStarted()).workflows.takeStep(args),
     assign: async args =>

@@ -1,0 +1,26 @@
+---
+title: DATABASE_LOGIN_REFUSED_UNENCRYPTED
+description: "The MySQL server refused the login over an unencrypted connection: a wrong user name or password, or a first login the server has not cached yet, which needs TLS or `allowPublicKeyRetrieval=true`."
+---
+
+## Cause
+
+The MySQL server refused the login over an unencrypted connection: a wrong user name or password, or a first login the server has not cached yet, which needs TLS or `allowPublicKeyRetrieval=true`.
+
+MySQL 8's default login method, `caching_sha2_password`, checks a password it has not cached yet only over TLS or with the server's public key. Over a plain connection the driver won't fetch that key unless the connection string allows it, so the server's first login for a user since it started is refused. A wrong password is never cached, so it gets the same answer: the driver can't tell the two apart. The server was reached, so nothing about its host or port needs checking.
+
+## Fix
+
+- Check the user name and password in `DATABASE_URL`.
+- If they are right, connect with TLS: the `ssl` option in the connection string.
+- Or, on a network you trust, add `allowPublicKeyRetrieval=true` to `DATABASE_URL`, for example `mysql://user:password@localhost:3306/app?allowPublicKeyRetrieval=true`.
+- Then run the command again. Once the server has cached the login, later plain logins work until it restarts.
+
+## Example
+
+```text
+✗ The MySQL server refused the login over an unencrypted connection.
+  Why:  Either the user name or password in `DATABASE_URL` is wrong, or this is the first login since the server started: MySQL 8's default `caching_sha2_password` login needs TLS, or the server's public key, until the server has cached it.
+  Next: Check the user name and password. If they are right, connect with TLS (the `ssl` option), or, on a network you trust, add `allowPublicKeyRetrieval=true` to `DATABASE_URL`.
+  Docs: https://nextlyhq.com/docs/cli/errors/database-login-refused-unencrypted  (DATABASE_LOGIN_REFUSED_UNENCRYPTED)
+```

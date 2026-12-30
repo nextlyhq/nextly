@@ -138,13 +138,14 @@
   border-radius: calc(var(--radius) - 4px);
   font-size: var(--text-sm);
   line-height: var(--text-sm--line-height);
+  /* One weight pressed or not, so the bar keeps its place across views. */
+  font-weight: 500;
   color: var(--nx-builder-text-muted, var(--nx-muted-foreground));
 }
 
 .nx-pb-view-switch__option[aria-pressed="true"] {
   background-color: var(--nx-primary);
   color: var(--nx-primary-foreground);
-  font-weight: 500;
 }
 
 @media (hover: hover) {

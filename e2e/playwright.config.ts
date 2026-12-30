@@ -90,6 +90,9 @@ const SERVER = process.env.E2E_SERVER === "production" ? "production" : "dev";
  *   its collection through the Schema Builder's own calls.
  * - `user-fields`: the user fields page lives under Builders, with the Schema
  *   Builder, and saves through its calls.
+ * - `builder-access`: it reads the page a reader is shown at a builder address
+ *   they may not open, which needs the builder on; a production build turns it
+ *   off and sends every reader to the dashboard first.
  * - `builder-fonts` and `builder-fonts-network`: their stand-in font
  *   catalogue is plain http on localhost, which only a development server may
  *   reach; a production server rightly refuses it.
@@ -122,6 +125,7 @@ const DEV_SPECS = [
   "**/entry-form-widths.spec.ts",
   "**/missing-fields-page.spec.ts",
   "**/user-fields.spec.ts",
+  "**/builder-access.spec.ts",
   "**/builder-canvas-embed.spec.ts",
   "**/removed-from-code-singles-list.spec.ts",
   "**/builder-fonts.spec.ts",
@@ -257,6 +261,36 @@ const FOLDED_BLOCKS_SPECS = ["**/*-folded-blocks.spec.ts"];
 const FOLDED_BLOCKS_ONLY = process.env.E2E_FOLDED_BLOCKS_ONLY === "1";
 
 /**
+ * The specs of a site where AI is turned off (`E2E_AI_SITE=turned-off`), and
+ * of one with no AI package installed (`E2E_AI_SITE=no-package`). Each is a
+ * site of its own, so each runs by itself, and every other run leaves both
+ * out, its site having the package and AI on.
+ */
+const AI_SITE_SPECS = {
+  "turned-off": ["**/*-ai-turned-off.spec.ts"],
+  "no-package": ["**/*-without-ai-package.spec.ts"],
+};
+
+/** What each such site's server is started with. */
+const AI_SITE_ENV = {
+  "turned-off": { NEXTLY_AI: "off" },
+  "no-package": { NEXTLY_E2E_NO_AI_PACKAGE: "1" },
+};
+
+/** The one of them this run is for, if any. */
+const AI_SITE = aiSiteOf(process.env.E2E_AI_SITE);
+
+function aiSiteOf(value: string | undefined) {
+  if (value === undefined || value === "") return undefined;
+  if (value === "turned-off" || value === "no-package") return value;
+  // A misspelt value would otherwise run the whole suite and report as if
+  // the site it named had been tested.
+  throw new Error(
+    `E2E_AI_SITE is "${value}"; expected "turned-off" or "no-package"`
+  );
+}
+
+/**
  * The spec of the site default's first fill: the first header or footer an
  * author publishes takes the starter's place in the default, once per site.
  * Every other run spends that fill as it starts (`global-setup`), so no
@@ -306,6 +340,7 @@ if (
     HEADER_FOOTER_IN_CODE_ONLY ||
     LANGUAGES_UNLOCKED_ONLY ||
     FOLDED_BLOCKS_ONLY ||
+    AI_SITE !== undefined ||
     FIRST_FILL_ONLY)
 ) {
   throw new Error(
@@ -330,11 +365,13 @@ const RUN_OUTPUT = DEV_SPECS_ONLY
       ? "languages-unlocked"
       : FOLDED_BLOCKS_ONLY
         ? "folded-blocks"
-        : FIRST_FILL_ONLY
-          ? "first-fill"
-          : EVERY_DIALECT_ONLY
-            ? E2E_DATABASE.dialect
-            : "suite";
+        : AI_SITE !== undefined
+          ? `ai-${AI_SITE}`
+          : FIRST_FILL_ONLY
+            ? "first-fill"
+            : EVERY_DIALECT_ONLY
+              ? E2E_DATABASE.dialect
+              : "suite";
 
 /**
  * The commands that start each server, after the database is emptied.
@@ -384,6 +421,7 @@ export default defineConfig({
     ...(HEADER_FOOTER_IN_CODE_ONLY ? [] : HEADER_FOOTER_IN_CODE_SPECS),
     ...(LANGUAGES_UNLOCKED_ONLY ? [] : LANGUAGES_UNLOCKED_SPECS),
     ...(FOLDED_BLOCKS_ONLY ? [] : FOLDED_BLOCKS_SPECS),
+    ...(AI_SITE === undefined ? Object.values(AI_SITE_SPECS).flat() : []),
     ...(FIRST_FILL_ONLY ? [] : FIRST_FILL_SPECS),
     ...(PAGE_BUILDER_SELECTION === "without" ? PAGE_BUILDER_SPECS : []),
     ...DEV_SPECS_LEFT_TO_OTHER_PARTS,
@@ -397,6 +435,7 @@ export default defineConfig({
     : {}),
   ...(LANGUAGES_UNLOCKED_ONLY ? { testMatch: LANGUAGES_UNLOCKED_SPECS } : {}),
   ...(FOLDED_BLOCKS_ONLY ? { testMatch: FOLDED_BLOCKS_SPECS } : {}),
+  ...(AI_SITE === undefined ? {} : { testMatch: AI_SITE_SPECS[AI_SITE] }),
   ...(FIRST_FILL_ONLY ? { testMatch: FIRST_FILL_SPECS } : {}),
   ...(EVERY_DIALECT_ONLY ? { grep: new RegExp(EVERY_DIALECT) } : {}),
   outputDir: `./.playwright/results/${RUN_OUTPUT}`,
@@ -532,6 +571,9 @@ export default defineConfig({
       // A site holding the collection whose blocks fields are all folded
       // away, for the run of its own specs only (`E2E_FOLDED_BLOCKS_ONLY`).
       ...(FOLDED_BLOCKS_ONLY ? { NEXTLY_E2E_FOLDED_BLOCKS: "1" } : {}),
+      // A site with AI turned off, or with no AI package, for the runs of
+      // their own specs only (`E2E_AI_SITE`).
+      ...(AI_SITE === undefined ? {} : AI_SITE_ENV[AI_SITE]),
       // Turns off Next.js's development indicator, whose button a development
       // server injects into the canvas's frame too: a tab stop inside the
       // canvas that a production build never draws, which the keyboard specs

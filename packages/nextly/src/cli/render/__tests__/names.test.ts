@@ -243,6 +243,7 @@ describe("the word lists", () => {
       // reading many, reading one
       "list",
       "get",
+      "describe",
       // records
       "create",
       "update",
@@ -286,6 +287,7 @@ describe("the word lists", () => {
       "move",
       "abandon",
       "stranded",
+      "waiting",
       "audit",
       "reindex",
       "orphans",
@@ -313,6 +315,7 @@ describe("the word lists", () => {
       "resume",
       "enable",
       "disable",
+      "request",
     ]);
   });
 });

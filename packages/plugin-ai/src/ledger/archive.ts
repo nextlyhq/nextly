@@ -8,7 +8,7 @@ import {
 import { asc, eq, gt, inArray } from "@nextlyhq/plugin-sdk/db";
 import { z } from "zod";
 
-import type { settings } from "../schema/tables";
+import type { cache, settings } from "../schema/tables";
 import { TASK_NAME } from "../task-name";
 
 import { MONTH } from "./month";
@@ -71,7 +71,11 @@ const ARCHIVED_TOTAL = z.object({
  */
 export async function pageById(
   ctx: PluginContext,
-  table: typeof usageTable | typeof usageMonthlyTable | typeof settings,
+  table:
+    | typeof usageTable
+    | typeof usageMonthlyTable
+    | typeof settings
+    | typeof cache,
   page: PluginArchivePage
 ): Promise<PluginArchiveRows> {
   const columns = ctx.db.table(table);
@@ -89,7 +93,7 @@ export async function pageById(
 }
 
 /** `rows` parsed by `shape`, refused naming the table when one isn't a row of it. */
-function parsedRows<TShape extends z.ZodType>(
+export function parsedRows<TShape extends z.ZodType>(
   table: string,
   shape: TShape,
   rows: readonly unknown[]
@@ -181,7 +185,7 @@ export const usageMonthlyArchiveTable: PluginArchiveTable = {
 };
 
 /** How one table's rows are read, replaced and added by their key. */
-interface ByKey<TRow> {
+export interface ByKey<TRow> {
   /** Of `keys`, the ones a row here already has. */
   readonly held: (keys: string[]) => Promise<readonly string[]>;
   readonly update: (row: TRow) => Promise<void>;
@@ -195,7 +199,7 @@ interface ByKey<TRow> {
  * that changes nothing counts no rows on MySQL. A key is an id or a hex
  * digest, which compare the same under any collation.
  */
-async function writeByKey<TRow>(
+export async function writeByKey<TRow>(
   rows: readonly TRow[],
   keyOf: (row: TRow) => string,
   table: ByKey<TRow>

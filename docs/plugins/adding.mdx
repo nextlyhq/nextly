@@ -172,8 +172,18 @@ Once approved, the command takes a copy of every project file the plan may touch
 
 Every file step comes before the database. The run counts as done only when the health check
 passes. It then prints each step and how it ended, says where what it did differs from the plan,
-what to do next (the env vars to fill in, the files to add) and how to remove the plugin again.
+what to do next and how to remove the plugin again. What to do next names, in order, the env vars to
+fill in, the files to add, starting your dev server and, where the plugin adds something a migration
+file records (a collection, a permission), running `nextly migrate:create` before you build.
+For a plugin your config lists with `enabled: false`, it names the command that finishes the install
+once the plugin is on.
 With `--json`, the document's `result` is the plan with `applied`, what was done.
+
+Where [`nextly agents setup`](/docs/cli/agents-setup) set up your coding tools, a run that is done
+then brings their Nextly entries up to date (`nextly agents setup --refresh`), so the plugin's
+commands get their permission rules, and prints each rule it added or took out, and each file it
+left alone and why; `--json` carries that as `codingTools`. The plan says this refresh follows,
+before you approve it. Where it set up none, the run says how to set them up.
 
 ### Nothing hidden, and nothing left half done
 
@@ -190,11 +200,12 @@ already applied is not undone by the command yet.
 
 ### Access only your config grants
 
-Two kinds of access reach beyond a plugin's own data: reaching the database directly
-(`capabilities.db.rawSql`) and deciding who is signed in (`capabilities.auth.login`). Your site
-starts a plugin that asks for either only once `nextly.config.ts` lists it, under
-`db.rawSqlPlugins` or `auth.loginPlugins`. That line is your approval, in your own code where it
-is reviewed, so the command never writes it, with or without `--yes`.
+Three kinds of access reach beyond a plugin's own data: reaching the database directly
+(`capabilities.db.rawSql`), deciding who is signed in (`capabilities.auth.login`), and letting AI
+apps act for the people who connect them (`capabilities.auth.aiAppPasses`). Your site starts a
+plugin that asks for any of them only once `nextly.config.ts` lists it, under `db.rawSqlPlugins`,
+`auth.loginPlugins` or `auth.aiAppPassPlugins`. That line is your approval, in your own code where
+it is reviewed, so the command never writes it, with or without `--yes`.
 
 When the config does not list the plugin, the plan shows the line, marked `!`:
 
@@ -213,6 +224,12 @@ The line lists the plugin by its package's name, the only name known before the 
 asking for this access whose definition names it otherwise is refused once installed, with every
 file put back ([`PLUGIN_ADD_CONSENT_NAME_DIFFERS`](/docs/cli/errors/plugin-add-consent-name-differs)):
 the line you added grants it nothing, so take it out again.
+
+A plugin may also keep part of itself for sites that add such a line, and work without it
+([a part that comes only where the app lists you](/docs/plugins/lifecycle#a-part-that-comes-only-where-the-app-lists-you-experimental)).
+`nextly plugins info <name>` shows whether it has one and the line that turns it on. When the part
+brings tables, run `nextly migrate` after adding the line and before the next production start: until
+then the whole site does not start.
 
 ### Install scripts
 

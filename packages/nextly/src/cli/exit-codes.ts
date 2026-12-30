@@ -27,6 +27,16 @@ const SHARED_EXIT_CODES = `0 done or nothing to do · 1 failed or refused · ${S
 
 /** The codes particular commands add, before the local owner rule's. */
 const OWN_EXIT_CODES: Readonly<Record<string, readonly string[]>> = {
+  // `aiTestOutcome`: a failed check ends the test with 2, with its report;
+  // a test that couldn't run (AI not set up or turned off) ends with 1.
+  "ai test": [
+    "2 a check failed: a key, a model or a budget, each named with what to do",
+  ],
+  // `aiSetupExitStatus`: Test my key's failure, and each refusal before anything is changed.
+  "ai setup": [
+    "2 Test my key found a failure, or refused until something named is fixed: a key given as an argument, an answer with no flag, an env file git keeps, a provider the config must name",
+    "5 with --site: a change waits for a person's approval on the site",
+  ],
   // `migrateExitCode`: an edited applied file is told apart from any other
   // failure.
   migrate: ["2 an applied migration file was edited since it ran"],
@@ -64,6 +74,16 @@ const OWN_EXIT_CODES: Readonly<Record<string, readonly string[]>> = {
       ],
     ])
   ),
+  // `runMcp`'s refusals before anything is served; a missing package, or one at another version,
+  // ends with 1, the server ending as the coding tool closes its end with 0.
+  mcp: [
+    "2 refused before serving: AI turned off, a database not on this machine, or a saved site that can't be reached as an agent (AI access Off, or not signed in)",
+  ],
+  // `nextly agents setup`'s refusals before it changes anything (`exitStatusOf`); an install or a
+  // write that fails ends with 1.
+  "agents setup": [
+    "2 refused before anything changed: nobody to approve the plan without --yes, a coding tool Nextly doesn't set up, or no nextly installed",
+  ],
   // `runWhoami`'s refusals.
   whoami: [
     "2 acts as no one: no administrator yet, the chosen person can no longer act, or the database is not on this machine",

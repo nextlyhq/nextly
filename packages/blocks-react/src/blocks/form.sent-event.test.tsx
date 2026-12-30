@@ -164,6 +164,83 @@ function arriveAt(path: string, hash = "#form-f1-sent"): void {
   arrivedBy("navigate", 1);
 }
 
+// The sent message hides the fields (`FORM_RESULT_CSS`): without a floor the
+// form would shrink to one line and move everything below it up.
+describe("a send answered on its own page, going to the form's own message", () => {
+  /**
+   * `drawnForm` laid out `height` tall (its `offsetHeight`, border box), with
+   * `box` as its `box-sizing` and 10px of padding and 1px of border above and
+   * below; `scaled`, as a `scale(0.5)` on an ancestor draws it, half as tall
+   * on screen.
+   */
+  function standing(
+    drawnForm: HTMLFormElement,
+    height: number,
+    box: "content-box" | "border-box" = "content-box",
+    scaled = false
+  ): void {
+    vi.spyOn(drawnForm, "offsetHeight", "get").mockReturnValue(height);
+    vi.spyOn(drawnForm, "getBoundingClientRect").mockReturnValue({
+      height: scaled ? height / 2 : height,
+    } as DOMRect);
+    const real = window.getComputedStyle.bind(window);
+    vi.spyOn(window, "getComputedStyle").mockImplementation(element =>
+      element === drawnForm
+        ? ({
+            boxSizing: box,
+            paddingTop: "10px",
+            paddingBottom: "10px",
+            borderTopWidth: "1px",
+            borderBottomWidth: "1px",
+          } as CSSStyleDeclaration)
+        : real(element)
+    );
+  }
+
+  it("keeps the form as tall as it was, so nothing below it moves", async () => {
+    const drawnForm = await drawn(
+      pageForms({ kind: "go", location: "#form-f1-sent", sent: true })
+    );
+    standing(drawnForm, 640);
+    await send(drawnForm);
+
+    // `min-height` sizes the content box: its padding and border come off.
+    expect(drawnForm.style.minHeight).toBe("618px");
+    expect(window.location.hash).toBe("#form-f1-sent");
+  });
+
+  it("takes the whole height for a form sized by its border box", async () => {
+    const drawnForm = await drawn(
+      pageForms({ kind: "go", location: "#form-f1-sent", sent: true })
+    );
+    standing(drawnForm, 640, "border-box");
+    await send(drawnForm);
+
+    expect(drawnForm.style.minHeight).toBe("640px");
+  });
+
+  it("reads the form's own height, not the one a transform draws", async () => {
+    const drawnForm = await drawn(
+      pageForms({ kind: "go", location: "#form-f1-sent", sent: true })
+    );
+    standing(drawnForm, 640, "border-box", true);
+    await send(drawnForm);
+
+    expect(drawnForm.style.minHeight).toBe("640px");
+  });
+
+  it("leaves the form as it is for another of its messages", async () => {
+    const drawnForm = await drawn(
+      pageForms({ kind: "go", location: "#form-f1-error" })
+    );
+    standing(drawnForm, 640);
+    await send(drawnForm);
+
+    expect(drawnForm.style.minHeight).toBe("");
+    expect(window.location.hash).toBe("#form-f1-error");
+  });
+});
+
 describe("a send answered on its own page", () => {
   it("sends the event on the form once the send is accepted, before going on", async () => {
     let hashWhenHeard: string | undefined;

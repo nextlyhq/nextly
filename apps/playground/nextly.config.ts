@@ -23,6 +23,7 @@
  * runtime ignores this field. See packages/nextly/src/auth/handlers/session.ts.
  */
 
+import { ai } from "@nextlyhq/plugin-ai";
 import { formBuilder } from "@nextlyhq/plugin-form-builder";
 import { mcpPlugin } from "@nextlyhq/plugin-mcp";
 import { blocks, pageBuilder } from "@nextlyhq/plugin-page-builder";
@@ -99,6 +100,12 @@ const brandingColorsEnabled = process.env.NEXTLY_E2E_BRANDING === "1";
 // specs (`E2E_LANGUAGES_UNLOCKED_ONLY`): the site declares no languages, so
 // Settings keeps them.
 const languagesInSettings = process.env.NEXTLY_E2E_LANGUAGES === "settings";
+
+// The AI package, on the suite's own server, but for the run of the specs of
+// a site without one (`E2E_AI_SITE=no-package`).
+const withAIPackage =
+  process.env.NEXTLY_E2E_STYLE_FIXTURE === "1" &&
+  process.env.NEXTLY_E2E_NO_AI_PACKAGE !== "1";
 
 /**
  * `node` with every `localized` flag in it cleared, its fields' included.
@@ -616,6 +623,24 @@ export default definePlaygroundConfig({
     // answers on the hostname of NEXT_PUBLIC_APP_URL, or on localhost when that
     // is unset, which is how the dev server and the e2e run are reached.
     mcpPlugin({ enabled: true }),
+    // AI, on the suite's own server only, for the AI settings pages' browser
+    // test and visual checks. Its one provider is a local stub address: an
+    // OpenAI-compatible service on this machine's discard port, where nothing
+    // listens, so no key is configured and no request ever leaves the machine.
+    ...(withAIPackage
+      ? [
+          ai({
+            providers: [
+              {
+                kind: "openai-compatible",
+                id: "local-stub",
+                baseURL: "http://localhost:9/v1",
+              },
+            ],
+            roles: { writer: { provider: "local-stub", model: "stub-writer" } },
+          }),
+        ]
+      : []),
     ...(process.env.NEXTLY_E2E_STYLE_FIXTURE === "1"
       ? [styleFixturePlugin]
       : []),

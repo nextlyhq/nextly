@@ -32,6 +32,12 @@ import {
   applyFieldReadAccess,
   type CallerGrants,
 } from "../../shared/lib/field-level-registry";
+import {
+  assembleSharedStructure,
+  overlayOver,
+  splitSharedStructure,
+  type SharedStructureShape,
+} from "../i18n/shared-structure";
 
 import { SHARED_PART_ALONE } from "./changed-parts";
 import { canonicalJson, storeDraftSave } from "./draft-save";
@@ -99,7 +105,8 @@ export function sharedFieldNames(
   return fields.flatMap(field =>
     typeof field.name === "string" &&
     !localized.has(field.name) &&
-    field.name in document
+    // Its own keys only: a name a document inherits is no value it carries.
+    Object.hasOwn(document, field.name)
       ? [field.name]
       : []
   );
@@ -261,6 +268,8 @@ const CONFLICT_MESSAGES: Record<
   SharedFieldsConflictPublicData["reason"],
   string
 > = {
+  "restored-text-not-placed":
+    "An earlier restore of this group can't be published as it is. Restore the version again, or type the text in and save, then publish.",
   "shared-fields-out-of-date":
     "Shared values were published by someone else after this change began. Take the live values for them, then publish.",
   "shared-edits-unordered":
@@ -283,6 +292,11 @@ export async function sharedValuesConflict(
     fields: readonly string[];
     live: Record<string, unknown>;
     reason?: SharedFieldsConflictPublicData["reason"];
+    /**
+     * The languages a refusal over restored text is over: logged here, and told by
+     * `leftOverAnswered` once the publish's transaction has ended.
+     */
+    locales?: readonly string[];
   }
 ): Promise<NextlyError> {
   const reason = args.reason ?? "shared-fields-out-of-date";
@@ -305,6 +319,7 @@ export async function sharedValuesConflict(
       slug: args.slug,
       entryId: args.entryId,
       fields: args.fields,
+      ...(args.locales ? { locales: args.locales } : {}),
     },
   });
 }
@@ -548,6 +563,8 @@ function editTime(
  * out-of-date shared fields of one document. Whatever it returns passes every
  * rule together, on exactly the document the save writes.
  *
+ * @param live The value each field would take: its live one for a take, the
+ *   value a discard puts back for a discard. Judged as the save writes it.
  * @param pending The pending change the fields would be taken into.
  * @param applyWriteRules The caller's field write rules, which remove what
  *   they refuse from the data they are handed, at any depth.
@@ -558,17 +575,57 @@ export async function wholeWritableFields(
   pending: Record<string, unknown>,
   applyWriteRules: (data: Record<string, unknown>) => Promise<void>
 ): Promise<string[]> {
-  // Of these fields, those the rules leave as they were on the document
-  // taking all of them would write.
+  // The one document taking the fields would write: the pending change with their values laid
+  // over it.
+  return writableOnEvery(names, fields => [
+    {
+      data: {
+        ...pending,
+        ...Object.fromEntries(fields.map(name => [name, live[name]])),
+      },
+      applyWriteRules,
+    },
+  ]);
+}
+
+/** A document a write's field rules judge, and those rules, as one language asks them. */
+export interface RuledDocument {
+  /** The document as the write would leave it, every sibling a rule may read included. */
+  data: Record<string, unknown>;
+  /** The caller's field write rules, which remove what they refuse from the data, at any depth. */
+  applyWriteRules: (data: Record<string, unknown>) => Promise<void>;
+}
+
+/**
+ * {@link wholeWritableFields} over every document a write is judged on (`documentsFor`, built for
+ * each set of fields it would write): a field passes only where every document's rules leave it as
+ * that document has it. The set is settled the same way, by shrinking and then growing it, each
+ * step judging the whole set on the documents it would write.
+ */
+export async function writableOnEvery(
+  names: readonly string[],
+  documentsFor: (fields: readonly string[]) => readonly RuledDocument[]
+): Promise<string[]> {
+  // Of these fields, those every document's rules leave as they were, judged on copies so a rule
+  // that changes what it is handed changes nothing it is compared with.
   const passing = async (fields: readonly string[]) => {
-    const data = structuredClone({
-      ...pending,
-      ...Object.fromEntries(fields.map(name => [name, live[name]])),
-    });
-    await applyWriteRules(data);
-    return fields.filter(
-      name => name in data && sameSharedValue(data[name], live[name])
-    );
+    const documents = documentsFor(fields);
+    // No document to judge them on: none passes, rather than every one unjudged.
+    if (documents.length === 0) return [];
+    const left = new Set(fields);
+    for (const document of documents) {
+      const data = structuredClone(document.data);
+      await document.applyWriteRules(data);
+      for (const name of fields) {
+        if (
+          !(name in data) ||
+          !sameSharedValue(data[name], document.data[name])
+        ) {
+          left.delete(name);
+        }
+      }
+    }
+    return fields.filter(name => left.has(name));
   };
 
   let taken = [...names];
@@ -662,6 +719,179 @@ export async function takeLiveSharedValuesInto(
   return { taken, remaining, versionNo };
 }
 
+/** A container keeping one structure in every language with text inside, as a ref names it. */
+interface StructuredRef {
+  name: string;
+  sharedStructure?: SharedStructureShape;
+}
+
+/** The containers of `refs` keeping one structure in every language with text inside, by name. */
+export function structuredShapes(
+  refs: readonly StructuredRef[]
+): Map<string, SharedStructureShape> {
+  return new Map(
+    refs.flatMap(ref =>
+      ref.sharedStructure === undefined ? [] : [[ref.name, ref.sharedStructure]]
+    )
+  );
+}
+
+/**
+ * The field groups kept per language (`byHand`) whose shared part a language's own pending change
+ * edits against live: kept by part they wait there, shared sub-fields and instances with the
+ * language's text, where no reset of the shared part reaches them.
+ */
+export function byHandEditsIn(
+  draft: Record<string, unknown> | undefined,
+  byHand: ReadonlySet<string>,
+  live: Record<string, unknown>,
+  views?: SharedViews
+): string[] {
+  if (draft === undefined) return [];
+  return differingFields(
+    [...byHand].filter(name => name in draft),
+    draft,
+    live,
+    views
+  );
+}
+
+/** Why a shared field a discard leaves stays, as {@link TakenLiveValues.copyByHand} says it. */
+export type KeptSharedReason = "may-not-write" | "copy-by-hand";
+
+/**
+ * Put back the live value of each shared field a pending change edits (`changed`) that the caller
+ * may write, saved as any save of the change is, so history shows it and a restore can undo it.
+ * The values put back are built first, and the caller's field rules (`applyWriteRules`) judge
+ * those very values, on the pending work they are laid on: a rule reading a sibling value sees
+ * what the save writes, never a value the save does not. What it discards is pending work alone: live is untouched, and so is every value of
+ * the change's own language.
+ *
+ * - A container keeping one structure in every language with text inside (`structured`) takes the
+ *   live structure, its rows, their order and its shared values. Where the change holds the
+ *   language's text with it (`keepText`, a language's whole pending change), that text is laid
+ *   back on the live structure; the live value is never copied whole, which would take another
+ *   language's text with it.
+ * - A field group kept per language (`byHand`) is left, as a take leaves it: its instances can't be
+ *   matched to the live ones safely.
+ *
+ * The change's shared base is never moved: a field left as it was is still judged against the
+ * base the change began from, so the next publish finds it out of date if it is.
+ *
+ * Nothing is saved when nothing is put back. Where every edited field is put back and the change
+ * holds nothing else of its own (the shared part's draft), `removeWhenEmpty` removes it whole
+ * instead of saving it.
+ */
+export async function resetSharedValuesInto(
+  tx: TransactionContext,
+  capture: VersionCaptureService,
+  args: {
+    ref: VersionRef;
+    locale: string | null;
+    /** The shared fields the change edits against live, as a publish judges them. */
+    changed: readonly string[];
+    live: Record<string, unknown>;
+    pending: Record<string, unknown>;
+    createdBy: string | null;
+    maxPerDoc?: number | false;
+    /**
+     * Of these fields, those the caller may write with the values they would take (`proposed`),
+     * judged on the documents the save would leave.
+     */
+    writable: (
+      fields: string[],
+      proposed: Record<string, unknown>
+    ) => Promise<string[]>;
+    structured: ReadonlyMap<string, SharedStructureShape>;
+    byHand: ReadonlySet<string>;
+    keepText: boolean;
+    /**
+     * The change as the discard leaves it, with what it must go on holding that is no shared edit:
+     * kept by part, text an earlier release left in the shared part for a language still waiting
+     * without its own. Asked before whether anything is left, so that text is never removed.
+     */
+    keepLeftOver?: (
+      snapshot: Record<string, unknown>
+    ) => Record<string, unknown>;
+    /** Where the change, once saved, would hold nothing of its own: it is removed instead. */
+    removeWhenEmpty?: {
+      holdsNothing: (snapshot: Record<string, unknown>) => boolean;
+      remove: () => Promise<void>;
+    };
+  }
+): Promise<{
+  discarded: string[];
+  kept: { field: string; reason: KeptSharedReason }[];
+  versionNo: number | null;
+  removed: boolean;
+}> {
+  const resettable = args.changed.filter(name => !args.byHand.has(name));
+  // The value each field would take, judged and then written as it is.
+  const proposed = Object.fromEntries(
+    resettable.map(name => [name, liveValueFor(name, args)])
+  );
+  const allowed = new Set(await args.writable(resettable, proposed));
+  const discarded = resettable.filter(name => allowed.has(name));
+  const kept = args.changed
+    .filter(name => !discarded.includes(name))
+    .map(field => ({
+      field,
+      reason: args.byHand.has(field)
+        ? ("copy-by-hand" as const)
+        : ("may-not-write" as const),
+    }));
+  const reset = { ...args.pending };
+  for (const name of discarded) reset[name] = proposed[name];
+  if (discarded.length === 0) {
+    return { discarded, kept, versionNo: null, removed: false };
+  }
+  const snapshot = args.keepLeftOver ? args.keepLeftOver(reset) : reset;
+  // Removed only where nothing is left in it: no shared edit, and no value outside the ones a
+  // publish compares (a password, text left in a structure) that differs from live.
+  if (args.removeWhenEmpty?.holdsNothing(snapshot)) {
+    await args.removeWhenEmpty.remove();
+    return { discarded, kept, versionNo: null, removed: true };
+  }
+  const { versionNo } = await storeDraftSave(tx, capture, {
+    ref: args.ref,
+    locale: args.locale,
+    snapshot,
+    replaces: args.pending,
+    createdBy: args.createdBy,
+    // Every value put back is a shared field's: the save changes the shared part alone.
+    changedParts: SHARED_PART_ALONE,
+    maxPerDoc: args.maxPerDoc,
+  });
+  return { discarded, kept, versionNo, removed: false };
+}
+
+/** The value {@link resetSharedValuesInto} puts back for `name`. */
+function liveValueFor(
+  name: string,
+  args: {
+    live: Record<string, unknown>;
+    pending: Record<string, unknown>;
+    structured: ReadonlyMap<string, SharedStructureShape>;
+    keepText: boolean;
+  }
+): unknown {
+  const shape = args.structured.get(name);
+  if (shape === undefined) return args.live[name];
+  const { structure, overlay: liveText } = splitSharedStructure(
+    args.live[name],
+    shape
+  );
+  if (!args.keepText) return structure;
+  // The change's own text over the language's live text: a row the change took out comes back
+  // with the text it has live, never empty.
+  const { overlay } = splitSharedStructure(args.pending[name], shape);
+  return assembleSharedStructure(
+    structure,
+    [overlayOver(overlay, liveText, shape)],
+    shape
+  );
+}
+
 /**
  * What taking the live values did, as the caller may see it: the fields
  * taken, and those still out of date because the caller may not write them,
@@ -679,6 +909,48 @@ export interface TakenLiveValues {
    * sub-fields, whose instances it cannot match to the change's safely.
    */
   copyByHand?: { fields: string[]; reason: string };
+}
+
+/**
+ * What discarding a pending change's shared values did, as the caller may see it: the fields put
+ * back, and those the change still edits, each with why it stays, named where the caller may read
+ * it and counted otherwise.
+ *
+ * @experimental
+ */
+export interface DiscardedSharedChanges {
+  discarded: string[];
+  hiddenDiscarded?: number;
+  kept: { field: string; reason: KeptSharedReason }[];
+  hiddenKept?: number;
+}
+
+/** {@link DiscardedSharedChanges} for this caller. */
+export async function discardedSharedChanges(
+  reader: FieldNameReader,
+  did: {
+    discarded: string[];
+    kept: { field: string; reason: KeptSharedReason }[];
+    live: Record<string, unknown>;
+  }
+): Promise<DiscardedSharedChanges> {
+  // One verdict for both lists, as for a take.
+  const { named } = await readableFieldNames(
+    reader,
+    [...did.discarded, ...did.kept.map(each => each.field)],
+    did.live
+  );
+  const readable = new Set(named);
+  const discarded = did.discarded.filter(name => readable.has(name));
+  const kept = did.kept.filter(each => readable.has(each.field));
+  const hiddenDiscarded = did.discarded.length - discarded.length;
+  const hiddenKept = did.kept.length - kept.length;
+  return {
+    discarded,
+    ...(hiddenDiscarded > 0 ? { hiddenDiscarded } : {}),
+    kept,
+    ...(hiddenKept > 0 ? { hiddenKept } : {}),
+  };
 }
 
 /** Why a translated component's shared sub-fields are left to the editor. */

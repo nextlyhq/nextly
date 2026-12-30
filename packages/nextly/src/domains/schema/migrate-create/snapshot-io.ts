@@ -55,6 +55,30 @@ import { prepareWhole, type PreparedFile } from "./writer-hold";
  */
 const CURRENT_NAMES_SNAPSHOT_VERSION = 2;
 
+/** Each table's elements, by the plugin that added them: what `SnapshotFile.owners` records. */
+export type PluginOwners = Record<string, Record<string, ContributedElements>>;
+
+/**
+ * An index a migration file drops by name before its column on SQLite, as `migrate:create` found it
+ * on the database it read: the table it stood on and the one column it stood on alone
+ * (`going-index-drops.ts`). What `SnapshotFile.goingIndexDrops` records.
+ */
+export interface GoingIndexDrop {
+  table: string;
+  index: string;
+  column: string;
+}
+
+/**
+ * An older unique index a migration file drops by name, under a name Nextly did not make, as
+ * `migrate:create` found it on the database it read: the table and the one column it held unique
+ * (`leftover-unique-indexes.ts`). What `SnapshotFile.leftoverUniqueDrops` records.
+ */
+export interface LeftoverUniqueDrop extends GoingIndexDrop {
+  /** The column's name after the file, where the file renames it before the drop. */
+  renamedTo?: string;
+}
+
 export interface SnapshotFile {
   /** 1 for a history on the legacy field-group names, 2 for one on the current names. */
   version: 1 | typeof CURRENT_NAMES_SNAPSHOT_VERSION;
@@ -78,6 +102,35 @@ export interface SnapshotFile {
    * to one written before this field existed.
    */
   contributions?: Record<string, ContributedElements>;
+  /**
+   * Which plugin added each element of a collection's, Single's, field group's or core table the
+   * snapshot holds, by table and plugin (`plugin-owners.ts`): the one fact the table alone cannot
+   * say, and what lets a plugin taken out of the configuration keep what it added there. Optional:
+   * absent when no plugin added anything, so such a file stays byte-identical to one written before
+   * this field existed, and absent from every older file, which then reads as before. A reader that
+   * predates the field ignores it.
+   */
+  owners?: PluginOwners;
+  /**
+   * The indexes the paired file drops by name, on SQLite, before the column each stood on alone,
+   * with where `migrate:create` found each (`GoingIndexDrop`). SQLite names an index once for the
+   * whole database, so the drop reaches an index of that name wherever it stands; `nextly migrate`
+   * reads this to refuse the file before its first statement where an index of that name stands on
+   * another table or column (`going-indexes.ts`). Absent where the file drops none, so every other
+   * file stays byte-identical to one written before this field existed; a reader that predates it
+   * ignores it.
+   */
+  goingIndexDrops?: GoingIndexDrop[];
+  /**
+   * The older unique indexes the paired file drops by name because a field stops being unique, with
+   * where `migrate:create` found each (`LeftoverUniqueDrop`). `nextly migrate` reads this to refuse
+   * the file before its first statement where the name is anything else on the database it runs on
+   * (`index-drop-targets.ts`). An empty list where a column stops being unique and the file drops
+   * none, so a DROP INDEX someone adds is known to be theirs. Absent where no column does, and from
+   * every older file, whose drops are worked out from the snapshots; a reader that predates the
+   * field ignores it.
+   */
+  leftoverUniqueDrops?: LeftoverUniqueDrop[];
   /**
    * Every collection's, Single's and field group's settings at this point:
    * labels, description, admin options, versioning, Draft/Published, the
@@ -688,11 +741,64 @@ function fieldGroupStorageProblem(
   return undefined;
 }
 
-/** What is wrong with the envelope's optional parts, each checked only when present. */
-function optionalPartProblem(obj: Record<string, unknown>): string | undefined {
+/**
+ * What is wrong with the envelope's records of contributed elements: `contributions`, and which
+ * plugin added each (`owners`), each checked only when present.
+ */
+function contributedPartsProblem(
+  obj: Record<string, unknown>
+): string | undefined {
   if (obj.contributions !== undefined && !isContributions(obj.contributions)) {
     return "expected contributions to map table names to their contributed element names";
   }
+  if (obj.owners !== undefined && !isPluginOwners(obj.owners)) {
+    return "expected owners to map table names to each plugin's contributed element names";
+  }
+  if (
+    obj.goingIndexDrops !== undefined &&
+    !isGoingIndexDrops(obj.goingIndexDrops)
+  ) {
+    return "expected goingIndexDrops to list each index the file drops first with its table and column";
+  }
+  if (
+    obj.leftoverUniqueDrops !== undefined &&
+    !isLeftoverUniqueDrops(obj.leftoverUniqueDrops)
+  ) {
+    return "expected leftoverUniqueDrops to list each unique index the file drops with its table and column";
+  }
+  return undefined;
+}
+
+/** Structural check of a snapshot file's `goingIndexDrops`: each a table, an index and a column. */
+function isGoingIndexDrops(value: unknown): value is GoingIndexDrop[] {
+  return (
+    Array.isArray(value) &&
+    value.every(
+      (drop: unknown) =>
+        drop !== null &&
+        typeof drop === "object" &&
+        ["table", "index", "column"].every(
+          key => typeof (drop as Record<string, unknown>)[key] === "string"
+        )
+    )
+  );
+}
+
+/** Structural check of a snapshot file's `leftoverUniqueDrops`: as above, and any new column name. */
+function isLeftoverUniqueDrops(value: unknown): value is LeftoverUniqueDrop[] {
+  return (
+    isGoingIndexDrops(value) &&
+    value.every(
+      ({ renamedTo }: LeftoverUniqueDrop) =>
+        renamedTo === undefined || typeof renamedTo === "string"
+    )
+  );
+}
+
+/** What is wrong with the envelope's optional parts, each checked only when present. */
+function optionalPartProblem(obj: Record<string, unknown>): string | undefined {
+  const recorded = contributedPartsProblem(obj);
+  if (recorded !== undefined) return recorded;
   if (obj.entities !== undefined && !isEntitySettingsRecord(obj.entities)) {
     return "expected entities to record each collection's, single's and field group's settings by slug";
   }
@@ -784,9 +890,20 @@ export async function prepareSnapshot(
    * before the record existed (version 1, no record); current writes version 2 with
    * `fieldGroupStorage: "current"`.
    */
-  fieldGroupNaming: FieldGroupNaming = "legacy"
+  fieldGroupNaming: FieldGroupNaming = "legacy",
+  /** Which plugin added each element of an entity's or a core table (`SnapshotFile.owners`). */
+  owners: PluginOwners = {},
+  /** The indexes the file drops before their column (`SnapshotFile.goingIndexDrops`). */
+  goingIndexDrops: readonly GoingIndexDrop[] = [],
+  /** The older unique indexes the file drops (`SnapshotFile.leftoverUniqueDrops`). */
+  leftoverUniqueDrops?: readonly LeftoverUniqueDrop[]
 ): Promise<PreparedFile> {
   await mkdir(metaDir, { recursive: true });
+  // By code point, so the bytes are the same whatever locale the writer runs in.
+  const byIndex = (a: GoingIndexDrop, b: GoingIndexDrop) => {
+    const [x, y] = [a, b].map(each => `${each.table}\u0000${each.index}`);
+    return x < y ? -1 : x > y ? 1 : 0;
+  };
   const byName = (a: { name: string }, b: { name: string }) =>
     a.name.localeCompare(b.name);
   const file: SnapshotFile = {
@@ -801,6 +918,22 @@ export async function prepareSnapshot(
       ? {
           contributions: normalizeContributions(contributions),
         }
+      : {}),
+    // Only where a plugin added something, so every other file is written exactly as before.
+    ...(Object.keys(owners).length > 0
+      ? { owners: normalizeOwners(owners) }
+      : {}),
+    // Only where the file drops such an index, in a stable order, so every other file is written
+    // exactly as before.
+    ...(goingIndexDrops.length > 0
+      ? {
+          goingIndexDrops: [...goingIndexDrops]
+            .map(({ table, index, column }) => ({ table, index, column }))
+            .sort(byIndex),
+        }
+      : {}),
+    ...(leftoverUniqueDrops !== undefined
+      ? { leftoverUniqueDrops: [...leftoverUniqueDrops].sort(byIndex) }
       : {}),
     // Key order is sorted by the replacer below, so the record is written the
     // same way whatever order the config declares its entities in.
@@ -885,6 +1018,25 @@ export async function prepareSnapshot(
   };
   const json = JSON.stringify(file, sortedKeysReplacer, 2);
   return prepareWhole(snapshotPathOf(metaDir, baseName), json + "\n");
+}
+
+/** The canonical form of an owners record: tables, then plugins, in name order, names sorted. */
+function normalizeOwners(owners: PluginOwners): PluginOwners {
+  return Object.fromEntries(
+    Object.keys(owners)
+      .sort()
+      .map(table => [table, normalizeContributions(owners[table])])
+  );
+}
+
+/** Structural check of a snapshot file's `owners`: each table's plugins' element names. */
+function isPluginOwners(value: unknown): value is PluginOwners {
+  return (
+    value !== null &&
+    typeof value === "object" &&
+    !Array.isArray(value) &&
+    Object.values(value).every(isContributions)
+  );
 }
 
 /** Structural check of a snapshot file's `contributions`. */

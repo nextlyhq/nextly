@@ -16,6 +16,9 @@
 /** `nextly users:create-admin`. */
 export const CREATE_ADMIN_COMMAND = "users:create-admin";
 
+/** The words `nextly setup token` is typed with. */
+export const SETUP_TOKEN_WORDS = ["setup", "token"] as const;
+
 /** Where the first administrator's password is read from when no prompt can ask for it. */
 export const ADMIN_PASSWORD_ENV = "NEXTLY_ADMIN_PASSWORD";
 

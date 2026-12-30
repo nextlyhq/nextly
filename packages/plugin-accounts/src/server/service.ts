@@ -1,3 +1,4 @@
+import { accountStatus } from "../flows/account-status";
 import {
   cancelAddressChange,
   confirmAddressChangeByCode,
@@ -305,6 +306,10 @@ export function accountsService(deps: () => FlowDeps): AccountsServer {
         message: await appAccountAction(deps(), "reactivate", accountId),
         cookies: [],
       };
+    },
+
+    async accountStatus({ accountId }) {
+      return accountStatus(deps().db, accountId);
     },
 
     visitorFrom(from) {

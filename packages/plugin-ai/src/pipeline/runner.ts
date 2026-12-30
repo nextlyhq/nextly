@@ -10,7 +10,7 @@ import { checkWithCore } from "./check";
 import { checkTarget, gatherData } from "./data";
 import { callerNotRecheckable, taskNotDescribed } from "./errors";
 import { buildRequest } from "./request";
-import { runPipeline } from "./run";
+import { probePipeline, runPipeline } from "./run";
 import type { PipelineSite } from "./site";
 import { siteTracer } from "./spans";
 import { checkBudget, checkRequestBudget } from "./steps/budget";
@@ -59,8 +59,8 @@ export function pipelineSteps(
         }
       }),
     budget: run => checkBudget(run, deps),
-    instructions: run => siteInstructions(run, deps),
     data: run => gatherData(run, sources.site),
+    instructions: (run, data) => siteInstructions(run, data, deps),
     cacheLook: (run, prepared) => lookInCache(run, prepared, deps),
     request: (run, prepared) => buildRequest(run.task, prepared),
     spend: (run, request) => checkRequestBudget(run, request, deps),
@@ -107,6 +107,14 @@ export function pipelineRunner(
       const startedAt = Date.now();
       const task = taskOf(request);
       const role = await runtime.role(task.role);
+      // A probe asks only whether a saved answer exists: the run's first
+      // steps up to the cache, and nothing sent, spent or recorded.
+      if (request.probe === true) {
+        return probePipeline(
+          { request, task, role, startedAt },
+          pipelineSteps(runtime, sources)
+        );
+      }
       return runPipeline(
         { request, task, role, startedAt },
         pipelineSteps(runtime, sources),

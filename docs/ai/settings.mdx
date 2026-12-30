@@ -1,0 +1,113 @@
+---
+title: AI settings in the admin
+description: Settings › AI › Access, where a site says how far AI agents may reach it, and Models, Usage and Instructions, the pages @nextlyhq/plugin-ai adds for people who manage AI settings — providers and keys, model roles, Test my key, usage, budgets and prices, the brand voice and instructions, and what is never sent.
+---
+
+> **Alpha (`0.x`) — `@experimental`.** The pages and what they show may change between alpha releases.
+
+The admin's Settings menu has an **AI** group, after People. **Access** is there on every site, with or without an AI package. `@nextlyhq/plugin-ai` adds three pages after it: **Models**, **Usage** and **Instructions**. Only people who hold **Manage AI settings** see those three; a link to any of them opens for no one else.
+
+While AI is turned off, by `NEXTLY_AI=off` where the site is deployed or `ai: "off"` in its config, the group is gone and one line stands in its place: "AI is turned off where this site is deployed."
+
+The package's pages come from its admin entry, `@nextlyhq/plugin-ai/admin`, which your site's generated component map imports. It brings no AI library into the admin's bundle.
+
+## Access
+
+**Settings › AI › Access** sets how far coding agents, AI apps and agents' API keys may reach the live site. A new site starts at Off.
+
+| Level         | What agents may do                                                                                                                                                                               |
+| ------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| **Off**       | Nothing: no agent or AI app can reach the site, and the command line can't reach the live site either.                                                                                           |
+| **Read only** | Read content, media and settings.                                                                                                                                                                |
+| **Drafts**    | Also create and edit drafts and upload media. Nothing goes live.                                                                                                                                 |
+| **Full**      | What their person can do. Publishing, changes to people, roles and keys, and sending data out or changing security settings wait for that person's approval. AI apps get at most Drafts for now. |
+
+- **Refused at every level:** on a staging or live site, a run that deletes for good or changes more than 25 items at once, whoever asks. See [`SAFETY_COPY_NOT_AVAILABLE`](/docs/cli/errors/safety-copy-not-available).
+- **Who changes it:** people who hold **Manage AI access**, which only super admins do until an owner gives it to a custom role. A choice is saved at once, except Full, which asks first. Each change is recorded in the Activity log and emailed to every owner.
+- **Who sees it:** everyone who may use the admin reads the level there. An account with no role on the site doesn't.
+- **With the keyboard:** the arrow keys move between the levels without choosing one, and Space chooses.
+- **Changed by somebody else meanwhile:** your change is not made. The page shows the new level and says so.
+
+### Connected apps and devices
+
+Under the level, **Settings → AI → Access** lists what can work on the site for somebody:
+
+- **Command-line sign-ins** made with `nextly login`, each with the agents that work through it.
+- **API keys made for agents.**
+- What a plugin connects, such as AI apps a person approved, under a heading of its own.
+
+Each row says what it may do and when it was last used. Nothing is kept of a single use of an agent that works through a sign-in, so its row says nothing of that.
+
+People with **Manage AI access** see and revoke everybody's. Everyone else sees and revokes their own.
+
+**Revoke** ends one at once: a sign-in with the agents working through it, an agent alone, or a key. **Revoke all** ends every one of them, the API keys made for agents included. It says how many of each it will end first, and asks again if that has changed when you confirm. API keys that were not made for an agent stay, and nobody is signed out of the admin.
+
+A person can sign in and connect again. An API key has to be made new. Revoking an API key also takes the permission to delete API keys; without it, the keys stay and the question says so.
+
+Agents that work on a copy on your own computer with `npx nextly mcp` aren't listed: they never reach the live site.
+
+## Set AI up in the admin
+
+The steps [`nextly ai setup`](/docs/ai/setup) takes on the command line, done here instead, by someone who holds **Manage AI settings**:
+
+1. **Add the package and a provider, in code.** Run `nextly plugins add @nextlyhq/plugin-ai`, then name a provider in `ai({ providers })` in `nextly.config.ts`. On **Settings › AI › Models**, **Add provider** gives the line to add (see [Adding a provider](#adding-a-provider)). Restart the site.
+2. **Give the provider its key.** Set its variable where the site runs, such as `OPENAI_API_KEY` (recommended), or save the key under **Providers and keys**, encrypted under the site's secret.
+3. **Choose a model for each role** you need, under **Models for each role**, from the package's dated list of the provider's models, or any of its models by name.
+4. **Press Test my key**, and fix what a failed line says.
+5. **Set a monthly budget**, if you want one, on **Settings › AI › Usage**, and give a price to any model the list doesn't price.
+6. **Tell AI about your site** on **Settings › AI › Instructions**: a brand voice, protected terms, and fields never to send.
+
+Before you add a provider, read what it does with what you send: [Providers and what they do with your data](/docs/ai/providers).
+
+## Models
+
+**Settings › AI › Models** shows whether AI works on the site, the providers it calls and their keys, and the model for each role.
+
+- **Test my key** runs the checks [Test my key](/docs/ai/test) describes and lists each one: passed, failed or not tested, with the model, how long it took and what it cost, the plain-words reason for a failure, its error code and a link to what to do. A failed check opens the results by itself. The status says AI is working only once a check has passed: with no role given a model, nothing can be tested.
+- **Providers and keys** lists the providers in `nextly.config.ts`. Each row says where the provider's key comes from — "Key on the server: `OPENAI_API_KEY`", or "Saved here ••••3f9a" with who saved it — and never the key itself. It names the roles that use the provider and shows each warning that applies to it:
+  - a free-tier Google key lets Google use what you send to improve its models;
+  - on Mistral's free plan, Mistral may use what you send to train its models, and you can opt out under Privacy in Mistral's Admin panel ("Anonymous improvement data"); Mistral doesn't say whether paid plans differ;
+  - Vercel AI Gateway, with your own key, falls back to Vercel's keys unless "No Fallback to Vercel Keys" is turned on in Vercel;
+  - a model on this machine follows the answer shape AI tasks need on a best-effort basis;
+  - an address that isn't HTTPS and isn't on this machine receives content unencrypted.
+
+  Where saving keys is allowed (`storedKeys`, on by default), you can save a provider's key here, encrypted under the site's secret, or replace it. **Remove saved key** removes only the key saved here; the provider stays in the config. A key saved for a provider the config no longer names is listed so it can be removed.
+
+- **Models for each role** shows the model serving Fast, Writer, Vision, Embedding and Image, and its fallback where one is set. A role set in `nextly.config.ts` is marked "Set in config" and changed there. Others are changed here, from the package's dated list or any model by name; a model the list doesn't know is shown as Untested until Test my key passes.
+
+### Adding a provider
+
+Providers are named in `nextly.config.ts`, so where content is sent is reviewed with your site's code. **Add provider** is a guide: pick a provider, read its warnings, choose where its key lives, and copy the line to add, for example:
+
+```ts
+ai({ providers: [{ kind: "mistral" }] });
+```
+
+Once the site restarts with it, the provider shows under Providers and keys, where you can save its key if it isn't set on the server.
+
+## Usage
+
+**Settings › AI › Usage** shows what AI on the site costs, estimated from each provider's prices, as [AI usage, budgets and prices](/docs/ai/usage) describes.
+
+- At 80% and 100% of this month's site budget, a notice at the top says so, with a way to change or raise the budget.
+- The month's estimated cost and runs, and a meter of the site budget.
+- **Monthly budgets**: the site budget, and behind "Budgets for each person and task", the limit for each person and for each task.
+- **Where it went**: the month's cost by task, person, model or provider, with a total. Choose an earlier month, or download the month as CSV. A grouping with more than 500 lines shows the first 500 and says so; the CSV has every line.
+- **How costs are estimated**: the price of each model your providers offer, from the package's list (the price in effect today, the one runs are estimated with) or your own, which you can set, change or remove. A model a role uses that the list doesn't price, such as a local one, is listed too, so you can give it a price.
+
+## Instructions
+
+**Settings › AI › Instructions** shows what AI is told about the site, and what it never sees.
+
+- **Brand voice**: sent with every AI task that writes text, before your content. A counter under it says how many of the 2,000 characters are used, counted as [the limits](/docs/ai/instructions#limits) count them, and by how much to shorten it once over; a brand voice over the limit isn't saved. **History** lists each saved version with who saved it and when; **View** opens an older one beside the text as it stands, and **Restore** puts it back in the box.
+- **Protected terms**: words never changed or translated, such as product names. Add one by typing it; a term already listed, longer than 100 characters, or on two lines is refused as you add it.
+- **Instructions for collections and fields**: one row for each collection, Single or field that has an instruction. **Add instruction** asks what it is for and the text, with the same 2,000-character counter. **Edit** opens the same form, filled in, with the instruction's history and **Remove instruction**.
+- **Never sent**: what AI tasks leave out of every request, whatever the task asks. Passwords, keys and tokens, people's email addresses and form submissions are always left out and shown fixed; add any other field of your collections and Singles to leave it out too.
+
+Every change waits for **Save changes**, which sends only the parts that changed. A part that is refused says why beside it; the other parts are still saved.
+
+## What is recorded
+
+Saving or removing a key, changing a role's model, saving the budgets or prices, saving the never-send list, and changing the brand voice, the protected terms or an instruction each write one row to the activity log, whichever door the change came through: these pages, the routes with an API key, or `nextly ai` on the command line (`keys save`, `keys remove`, `roles set`, `roles clear`, `budgets set`). The row says who, when, the door and what changed, never a key or any part of one. A change to the providers in `nextly.config.ts` is recorded once, at the first production start that sees it, naming the providers added, re-addressed or removed by name and kind. Local, staging and preview starts, a build, a `nextly migrate` and a site that is held neither compare nor record them, which leaves the change for the live site's own start. A database that isn't on the same machine counts as production unless something says otherwise, so where you run the site against production's database from your own machine, set [`NEXTLY_ENV`](/docs/environments#how-a-site-gets-its-environment) there, to `local` for example. Where a provider was added or its address changed, the site's owners (its super admins) also get an email. It names the same providers the same way, never an address or a key, links the Activity log, and is sent once for a change however many times it is seen. An owner can turn it off; see [Email the site's owners](/docs/plugins/contributing#email-the-sites-owners).
+
+If the email can't be handed over for sending, because the database fails at that moment or the start is cut short, a later production start tries again: up to 10 times, each wait twice the one before, starting at a minute. After that it is given up, with one line in the log. An email the daily limit refuses waits until the limit has room. One still waiting is dropped where the owners were already emailed about exactly the same added and re-addressed providers, at the same addresses, so a provider removed in the same change is named in the Activity log alone. One skipped because the site has no email set up is not tried again; the Activity log still has the change.

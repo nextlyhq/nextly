@@ -105,24 +105,31 @@ interface AttachedWith {
  * A stand-in for the shared editor: each attachment keeps a passage, made a
  * heading by the H2 verb, and tells the host what is under the caret.
  */
-function sharedEditor(setsColours = false) {
+function sharedEditor(setsColours = false, stylesWords = true) {
   const attached: {
     element: HTMLElement;
     value: unknown;
     options: AttachedWith | undefined;
   }[] = [];
   const sessions: ReturnType<typeof session>[] = [];
-  function session(start: unknown, told?: (state: unknown) => void) {
+  function session(
+    start: unknown,
+    told?: (state: unknown) => void,
+    letGo: () => void = () => undefined
+  ) {
     let words = start;
     return {
       focus: vi.fn(),
       read: vi.fn(() => words),
-      detach: vi.fn(),
+      detach: vi.fn(letGo),
       hold: vi.fn(),
       format: vi.fn(),
       link: vi.fn(),
       selection: vi.fn(() => undefined),
       clearFormatting: vi.fn(),
+      ...(stylesWords ? { wordStyle: vi.fn() } : {}),
+      /** The author selecting words: the selection told to the host. */
+      select: (state: Record<string, unknown>) => told?.(state),
       ...(setsColours ? { setStyle: vi.fn() } : {}),
       block: vi.fn((kind: string) => {
         if (kind === "h2") words = heading("Hello");
@@ -139,7 +146,13 @@ function sharedEditor(setsColours = false) {
   const attach = vi.fn(
     (element: HTMLElement, value: unknown, options?: AttachedWith) => {
       attached.push({ element, value, options });
-      const live = session(value, options?.onSelection);
+      // As the shared editor does: the element's own style attribute is kept
+      // on attaching and put back on letting go.
+      const style = element.getAttribute("style");
+      const live = session(value, options?.onSelection, () => {
+        if (style === null) element.removeAttribute("style");
+        else element.setAttribute("style", style);
+      });
       sessions.push(live);
       return { status: "attached" as const, session: live };
     }
@@ -154,9 +167,11 @@ function drawPanel(
     onCommit?: (name: string, value: unknown) => unknown;
     /** An editor that sets colours, beside a canvas whose site has one. */
     colours?: boolean;
+    /** An editor without the word-style verb. */
+    noWordStyle?: boolean;
   } = {}
 ) {
-  const editor = sharedEditor(options.colours);
+  const editor = sharedEditor(options.colours, options.noWordStyle !== true);
   const openPassages = createOpenPassages();
   const services = {
     ...(options.load === false
@@ -195,6 +210,18 @@ function drawPanel(
     </ShortcutProvider>
   );
   return { editor, onCommit, openPassages };
+}
+
+/**
+ * The value of a custom property where `element` is drawn: its own, or the
+ * nearest one set above it, which it inherits.
+ */
+function propertyAt(element: HTMLElement, name: string): string {
+  for (let at: HTMLElement | null = element; at; at = at.parentElement) {
+    const value = at.style.getPropertyValue(name);
+    if (value !== "") return value;
+  }
+  return "";
 }
 
 /** Open the full editor and let the shared editor attach to its page. */
@@ -238,9 +265,7 @@ describe("a Rich text's panel", () => {
       const drawn = options?.styles?.draw(stored) ?? "";
       expect(drawn).toContain("var(--acme-color-brand,");
       expect(options?.styles?.store(drawn)).toBe(stored);
-      expect(field.style.getPropertyValue("--acme-color-brand")).toBe(
-        "#112233"
-      );
+      expect(propertyAt(field, "--acme-color-brand")).toBe("#112233");
     }
   );
 
@@ -248,7 +273,26 @@ describe("a Rich text's panel", () => {
     document.body.classList.add("dark");
     drawPanel({ colours: true });
     const field = screen.getByRole("textbox", { name: "Text" });
-    expect(field.style.getPropertyValue("--acme-color-brand")).toBe("#ddeeff");
+    expect(propertyAt(field, "--acme-color-brand")).toBe("#ddeeff");
+  });
+
+  it("keeps the panel field's colors for the theme the admin changed to while it was being edited", async () => {
+    const { editor } = drawPanel({ colours: true });
+    const field = screen.getByRole("textbox", { name: "Text" });
+    await act(async () => {
+      fireEvent.focus(field);
+    });
+    expect(editor.attached[0]?.element).toBe(field);
+    expect(propertyAt(field, "--acme-color-brand")).toBe("#112233");
+    await act(async () => {
+      document.body.classList.add("dark");
+    });
+    expect(propertyAt(field, "--acme-color-brand")).toBe("#ddeeff");
+    await act(async () => {
+      fireEvent.blur(field);
+    });
+    expect(editor.sessions[0]?.detach).toHaveBeenCalled();
+    expect(propertyAt(field, "--acme-color-brand")).toBe("#ddeeff");
   });
 
   it("offers neither for a Text, whose words are one paragraph", () => {
@@ -291,6 +335,7 @@ describe("the full editor", () => {
       "Bold",
       "Italic",
       "Link",
+      "Word style",
       "Clear formatting",
       "Heading 2",
       "Heading 3",
@@ -298,6 +343,47 @@ describe("the full editor", () => {
       "Numbers",
       "Quote",
     ]);
+  });
+
+  it("offers the site's word styles for selected words, drawn as the page draws them", async () => {
+    const { editor } = await openFullEditor();
+    const options = editor.attach.mock.calls[0]?.[2] as {
+      wordStyles?: { classOf: (id: string) => string | undefined };
+    };
+    expect(options.wordStyles?.classOf("accent")).toBe("nx-w-accent");
+    expect(options.wordStyles?.classOf("x}y")).toBeUndefined();
+    act(() => {
+      editor.sessions[0]?.select({
+        collapsed: false,
+        bold: false,
+        italic: false,
+        link: null,
+        block: "paragraph",
+        wordStyles: ["accent"],
+      });
+    });
+    const toolbar = screen.getByRole("toolbar");
+    expect(toolbar.hasAttribute("data-word-styles-open")).toBe(false);
+    fireEvent.click(screen.getByRole("button", { name: "Word style" }));
+    // Marked while the list is open, ahead of the page, which the stylesheet
+    // holds lower then so the dialog's buttons stay on screen.
+    expect(toolbar.hasAttribute("data-word-styles-open")).toBe(true);
+    const page = document.querySelector(".nx-rich-text-editor__page");
+    expect(page?.parentElement).toBe(toolbar.parentElement);
+    expect(
+      page !== null &&
+        toolbar.compareDocumentPosition(page) & Node.DOCUMENT_POSITION_FOLLOWING
+    ).toBeTruthy();
+    fireEvent.click(screen.getByRole("menuitemradio", { name: /^None/ }));
+    expect(editor.sessions[0]?.wordStyle).toHaveBeenCalledWith(null);
+    expect(screen.queryByRole("menu")).toBeNull();
+    expect(toolbar.hasAttribute("data-word-styles-open")).toBe(false);
+  });
+
+  it("offers no word styles where the editor has no verb for them", async () => {
+    await openFullEditor({ noWordStyle: true });
+    expect(screen.getByRole("toolbar")).not.toBeNull();
+    expect(screen.queryByRole("button", { name: "Word style" })).toBeNull();
   });
 
   it("presses the editor's own verbs, and says which block is on", async () => {
@@ -351,6 +437,7 @@ describe("the full editor", () => {
       "Bold",
       "Italic",
       "Link",
+      "Word style",
       "Text color",
       "Highlight",
       "Clear formatting",
@@ -452,6 +539,33 @@ describe("the full editor", () => {
       ).toBeNull();
     }
     expect(editor.sessions[0]?.setStyle).not.toHaveBeenCalled();
+    expect(editor.sessions[0]?.detach).not.toHaveBeenCalled();
+  });
+
+  it("closes the word-style choices on Escape, not the dialog around them", async () => {
+    const { editor, onCommit } = await openFullEditor();
+    act(() => {
+      editor.sessions[0]?.select({
+        collapsed: false,
+        bold: false,
+        italic: false,
+        link: null,
+        block: "paragraph",
+        wordStyles: [null],
+      });
+    });
+    act(() => {
+      fireEvent.click(screen.getByRole("button", { name: "Word style" }));
+    });
+    const at = document.activeElement as HTMLElement;
+    expect(screen.getByRole("menu").contains(at)).toBe(true);
+    await act(async () => {
+      fireEvent.keyDown(at, { key: "Escape" });
+    });
+    expect(screen.queryByRole("dialog")).not.toBeNull();
+    expect(screen.queryByRole("menu")).toBeNull();
+    expect(screen.queryByText(FULL_EDITOR_WORDS.unsaved)).toBeNull();
+    expect(onCommit).not.toHaveBeenCalled();
     expect(editor.sessions[0]?.detach).not.toHaveBeenCalled();
   });
 

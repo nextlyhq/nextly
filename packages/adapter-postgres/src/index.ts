@@ -519,6 +519,75 @@ function resolvedHost(client: object): string | undefined {
  *
  * @public
  */
+/** A checked-out client's session, watched for the server ending it. */
+interface WatchedSession {
+  /** Gives the client back: destroyed with an error or `true`, else pooled; once only. */
+  release(error?: Error | true): void;
+  /** The error the server ended the session with, if it did. */
+  endedWith(): Error | undefined;
+  /** Stops listening, before the client goes back to the pool's own listener. */
+  stopWatching(): void;
+}
+
+/**
+ * Watches a checked-out client for the server ending its session while no
+ * statement runs on it: its idle bound (`idle_in_transaction_session_timeout`,
+ * from a transaction's bounds or set on the database or its role), or
+ * `pg_terminate_backend`. node-postgres reports that as an `error` event on
+ * the client, which has no listener while checked out: unheard, it would end
+ * the process. Heard here for every transaction, by both ways one is opened
+ * (`runAttempt` and the pooled Drizzle handle's checkout), so they cannot
+ * drift apart:
+ * - the client is destroyed at once, not once the work returns: work that
+ *   never goes on after its session ended would otherwise keep it checked
+ *   out for good, and closing the pool waits for every client checked out;
+ * - the error the server ended the session with is kept, since it names why
+ *   (25P03, an idle bound; 57P01, an operator) where node-postgres fails every
+ *   later statement with a plain "not queryable" error, so the transaction
+ *   reports it and a caller reading the database's code learns what ended it.
+ */
+function watchSession(client: PoolClient): WatchedSession {
+  let released = false;
+  let ended: Error | undefined;
+  const release = (error?: Error | true) => {
+    if (released) return;
+    released = true;
+    client.release(error);
+  };
+  const sessionEnded = (error: Error) => {
+    ended ??= error;
+    release(error);
+  };
+  client.on("error", sessionEnded);
+  return {
+    release,
+    endedWith: () => ended,
+    stopWatching: () => {
+      client.removeListener("error", sessionEnded);
+    },
+  };
+}
+
+/**
+ * Sends a transaction's bounds (`withTransactionBounds`) through `send`, for
+ * that transaction alone: SET LOCAL ends with it, so the pooled session keeps
+ * its own settings. Whole milliseconds, checked when the scope was entered;
+ * 0 turns a timeout off, a role's included.
+ */
+async function setLocalBounds(
+  send: (sql: string) => Promise<unknown>,
+  bounds: TransactionBounds | undefined
+): Promise<void> {
+  if (bounds?.lockWaitMs !== undefined) {
+    await send(`SET LOCAL lock_timeout = ${bounds.lockWaitMs}`);
+  }
+  if (bounds?.idleMs !== undefined) {
+    await send(
+      `SET LOCAL idle_in_transaction_session_timeout = ${bounds.idleMs}`
+    );
+  }
+}
+
 export class PostgresAdapter extends DrizzleAdapter {
   // getDrizzle memoization: drizzle v1's constructor builds a relational
   // query builder per table in the relations config (~40 tables), and the
@@ -1007,16 +1076,8 @@ export class PostgresAdapter extends DrizzleAdapter {
     // transaction, so it is destroyed rather than pooled: the next request
     // handed it would otherwise write into a transaction nobody commits.
     let discard: Error | true | undefined;
-    // A bounded transaction's session may be ended by the server while no
-    // statement runs on it (`idle_in_transaction_session_timeout`), and
-    // node-postgres reports that as an `error` event on the checked-out
-    // client, which has no listener while checked out: unheard, it would end
-    // the process. Heard here, the transaction's next statement fails, and
-    // the client is destroyed rather than pooled.
-    const sessionEnded = (error: Error) => {
-      discard = error;
-    };
-    if (bounds?.idleMs !== undefined) client.on("error", sessionEnded);
+    // Its session watched while it is checked out (`watchSession`).
+    const session = watchSession(client);
     const settled = await this.settleOutermost(
       {
         context: this.createTransactionContext(client),
@@ -1051,14 +1112,17 @@ export class PostgresAdapter extends DrizzleAdapter {
       callback,
       options
     );
-    if (bounds?.idleMs !== undefined) {
-      client.removeListener("error", sessionEnded);
-    }
+    session.stopWatching();
+    const sessionError = session.endedWith();
+    const outcome =
+      !settled.committed && sessionError !== undefined
+        ? { ...settled, error: sessionError }
+        : settled;
     // node-postgres destroys a client released with an error or `true`, and
     // pools one released with nothing. Released before anything held runs,
     // so an effect that opens a transaction takes one client, not two.
-    client.release(discard);
-    return settled;
+    session.release(discard);
+    return outcome;
   }
 
   /**
@@ -1350,11 +1414,36 @@ export class PostgresAdapter extends DrizzleAdapter {
     return this.joiningHandle(
       onClient(reported),
       async () => {
+        // Read in the calling flow, before the checkout, as `runAttempt`
+        // reads them: a transaction opened through the handle (a service's,
+        // a repository's, a plugin's raw handle) is held to the same bounds.
+        const bounds = this.transactionBounds();
         const client = await pool.connect();
+        // Watched as `runAttempt` watches its own (`watchSession`): a session
+        // the server ends while the work sends nothing (its idle bound) is
+        // heard, the client is destroyed at once, and the transaction reports
+        // the server's error.
+        const session = watchSession(client);
+        const handle = onClient(client);
         return {
-          drizzle: onClient(client),
+          // Drizzle sends BEGIN itself, so the bounds are the first
+          // statements inside its transaction, on the same client.
+          drizzle: {
+            transaction: async (work, config) =>
+              await handle.transaction(async tx => {
+                if (bounds !== undefined) {
+                  await setLocalBounds(sql => client.query(sql), bounds);
+                }
+                return await work(tx);
+              }, config),
+          },
+          failureOf: error => session.endedWith() ?? error,
           rollback: () => client.query("ROLLBACK"),
-          release: dirty => client.release(dirty),
+          release: dirty => {
+            session.stopWatching();
+            // node-postgres destroys a client released with `true`.
+            session.release(dirty ? true : undefined);
+          },
           join: this.joinSteps(client),
         };
       },
@@ -1513,17 +1602,18 @@ export class PostgresAdapter extends DrizzleAdapter {
       await client.query(`SET LOCAL statement_timeout = ${options.timeoutMs}`);
     }
 
-    // The scope's bounds (`withTransactionBounds`), for this transaction
-    // alone: SET LOCAL ends with it, so the pooled session keeps its own
-    // settings. Whole milliseconds, checked when the scope was entered.
-    if (bounds?.lockWaitMs !== undefined) {
-      await client.query(`SET LOCAL lock_timeout = ${bounds.lockWaitMs}`);
-    }
-    if (bounds?.idleMs !== undefined) {
-      await client.query(
-        `SET LOCAL idle_in_transaction_session_timeout = ${bounds.idleMs}`
-      );
-    }
+    await setLocalBounds(sql => client.query(sql), bounds);
+  }
+
+  /**
+   * The open transaction held to `bounds` from now on: SET LOCAL lasts to its
+   * end, the savepoint this part runs in included once it is released.
+   */
+  protected override async applyBoundsInOpenTransaction(
+    context: TransactionContext,
+    bounds: TransactionBounds
+  ): Promise<void> {
+    await setLocalBounds(sql => context.execute(sql), bounds);
   }
 
   /**

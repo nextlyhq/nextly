@@ -11,6 +11,7 @@
  * if (isErrorResponse(auth)) throw toNextlyAuthError(auth);
  * ```
  */
+import { NEXTLY_ERROR_STATUS } from "../../errors/error-codes";
 import { NextlyError } from "../../errors/nextly-error";
 
 import { recordRefusal, type ErrorResponse } from "./error-response";
@@ -59,9 +60,16 @@ export function toNextlyAuthError(legacy: ErrorResponse): NextlyError {
 
   if (legacy.statusCode === 403) {
     // The middleware words every refusal for the caller (what was refused,
-    // in the site's own words), so it is passed on.
+    // in the site's own words), so it is passed on. A refusal naming a code
+    // of its own that answers 403, such as an agent's key refused while AI
+    // access is Off, keeps it, so a client can tell the switch from a
+    // missing permission.
     return new NextlyError({
-      code: "FORBIDDEN",
+      code: Object.entries(NEXTLY_ERROR_STATUS).some(
+        ([code, status]) => code === legacy.code && status === 403
+      )
+        ? (legacy.code ?? "FORBIDDEN")
+        : "FORBIDDEN",
       publicMessage: legacy.error || legacy.message,
       logContext,
     });

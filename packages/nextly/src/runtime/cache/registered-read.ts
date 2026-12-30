@@ -27,6 +27,7 @@
  */
 import { cacheComponentsEnabled } from "../../cache-components";
 import { NextlyError } from "../../errors/nextly-error";
+import { markedUnavailable } from "../../errors/unavailable";
 import { getNextlyLogger } from "../../observability/logger";
 
 /** The app's `"use cache"` function: caches `runRegisteredRead(key)` under `key` and `tags`. */
@@ -166,33 +167,41 @@ export function cachedReadRegistered(): boolean {
 const UNREGISTERED = "unregistered-cached-read";
 
 /**
- * Whether `error` is the refusal `runRegisteredRead` throws. Matched by its
- * reason, and by its message, since an error can come back out of a
- * `"use cache"` function as a copy rather than the object thrown.
+ * Whether `error` is the refusal `runRegisteredRead` throws, matched by its
+ * digest: an error comes back out of a `"use cache"` function as a copy, which
+ * in production has the digest of the object thrown and nothing else of it.
  */
 function isUnregistered(error: unknown): boolean {
-  if (NextlyError.is(error) && error.logContext?.reason === UNREGISTERED) {
-    return true;
-  }
-  if (!(error instanceof Error)) return false;
-  const cause = error.cause instanceof Error ? error.cause.message : "";
-  return `${error.message} ${cause}`.includes(UNREGISTERED);
+  return (
+    error instanceof Error && "digest" in error && error.digest === UNREGISTERED
+  );
 }
 
 /**
  * Runs the reader registered under `key`. Called by the app's `"use cache"`
  * function on a miss. With none registered it throws, so the miss is never
  * cached, and the caller reads directly instead.
+ *
+ * A reader that fails because Nextly is unavailable fails with an error whose digest says so
+ * (`markedUnavailable`): a digest is all that leaves the cached function in production, and
+ * `isNextlyUnavailable` reads it there. Every other failure leaves as it was thrown.
  */
-export function runRegisteredRead(key: string): Promise<unknown> {
+export async function runRegisteredRead(key: string): Promise<unknown> {
   const entry = state().readers.get(key);
   if (entry === undefined) {
-    throw NextlyError.internal({
-      cause: new Error(`${UNREGISTERED}: no reader is registered for ${key}`),
-      logContext: { reason: UNREGISTERED, key },
-    });
+    throw Object.assign(
+      NextlyError.internal({
+        cause: new Error(`${UNREGISTERED}: no reader is registered for ${key}`),
+        logContext: { reason: UNREGISTERED, key },
+      }),
+      { digest: UNREGISTERED }
+    );
   }
-  return entry.reader();
+  try {
+    return await entry.reader();
+  } catch (error) {
+    throw markedUnavailable(error);
+  }
 }
 
 /**

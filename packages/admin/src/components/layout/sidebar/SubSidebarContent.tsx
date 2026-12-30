@@ -6,6 +6,7 @@ import { PluginMenuItems } from "@admin/components/features/dashboard/PluginMenu
 import * as Icons from "@admin/components/icons";
 import { Link } from "@admin/components/ui/link";
 import { ROUTES, buildRoute } from "@admin/constants/routes";
+import { useSettingsNav } from "@admin/hooks/useSettingsNav";
 import { contentIcon } from "@admin/lib/content-icons";
 import { CHANGE_SETTINGS } from "@admin/lib/permissions/system-policy";
 import { cn } from "@admin/lib/utils";
@@ -18,6 +19,7 @@ import { isStandaloneEntryId } from "./lib/place-standalone-plugins";
 import {
   isSettingsNavItemActive,
   visibleSettingsNav,
+  type SettingsNavAccess,
 } from "./lib/settings-nav";
 import { MediaSidebarContent } from "./MediaSidebarContent";
 import type { MainMenuCategory } from "./sidebar-types";
@@ -47,8 +49,8 @@ interface SubSidebarContentProps {
   // Navigation — typed with optional href to satisfy child component contracts
   isActive: (href?: string, exact?: boolean) => boolean;
   hasPermission: (permission: string) => boolean;
-  canAccessApiKeys: boolean;
-  canAccessWebhooks: boolean;
+  /** What the Settings panel's gates are asked of this reader. */
+  navAccess: SettingsNavAccess;
   // Plugin collections for standalone sections
   pluginCollectionsForSection: ApiCollection[];
   // Branding
@@ -64,11 +66,11 @@ export function SubSidebarContent({
   onPluginSearchChange,
   isActive,
   hasPermission,
-  canAccessApiKeys,
-  canAccessWebhooks,
+  navAccess,
   pluginCollectionsForSection,
   showBuilder,
 }: SubSidebarContentProps): JSX.Element | null {
+  const settingsNav = useSettingsNav();
   if (selectedMain === "media") {
     return <MediaSidebarContent />;
   }
@@ -91,7 +93,7 @@ export function SubSidebarContent({
           value={pluginSearch}
           onChange={onPluginSearchChange}
         />
-        <div className="space-y-1">
+        <nav aria-label="Plugins" className="space-y-1">
           {/* Names what the panel contains: the installed-plugins overview,
               the plugin settings pages reachable only from here, and the
               directory. A plugin's own items and collections are listed in
@@ -126,7 +128,7 @@ export function SubSidebarContent({
               </SidebarMenuItem>
             )}
           </SidebarMenu>
-        </div>
+        </nav>
       </div>
     );
   }
@@ -186,64 +188,68 @@ export function SubSidebarContent({
   }
 
   if (selectedMain === "settings") {
-    const groups = visibleSettingsNav({
-      hasPermission,
-      canAccessApiKeys,
-      canAccessWebhooks,
-    });
+    // With the pages plugins host in Settings placed in their groups, each
+    // gated as its route is.
+    const groups = visibleSettingsNav(navAccess, settingsNav);
 
     return (
-      <div className="space-y-8 px-4 py-6">
-        {groups.map(group => (
-          <div key={group.id} className="space-y-1">
-            {group.items.length > 0 && (
-              <p className="text-xs font-bold uppercase tracking-wider text-sidebar-foreground px-3 mb-2">
-                {group.label}
-              </p>
-            )}
-            <SidebarMenu>
-              {group.items.map(item => {
-                const ItemIcon = item.icon;
-                const active = isSettingsNavItemActive(item, isActive);
+      <nav aria-label="Settings" className="space-y-8 px-4 py-6">
+        {groups.map(group =>
+          group.absent !== undefined ? (
+            <p key={group.id} className="px-3 text-xs text-muted-foreground">
+              {group.absent}
+            </p>
+          ) : (
+            <div key={group.id} className="space-y-1">
+              {group.items.length > 0 && (
+                <p className="text-xs font-bold uppercase tracking-wider text-sidebar-foreground px-3 mb-2">
+                  {group.label}
+                </p>
+              )}
+              <SidebarMenu>
+                {group.items.map(item => {
+                  const ItemIcon = item.icon;
+                  const active = isSettingsNavItemActive(item, isActive);
 
-                return (
-                  <SidebarMenuItem key={item.id}>
-                    <SidebarMenuButton
-                      asChild
-                      isActive={active}
-                      className="justify-start px-3"
-                    >
-                      <Link href={item.href}>
-                        <ItemIcon className="h-4 w-4" />
-                        <span>{item.label}</span>
-                      </Link>
-                    </SidebarMenuButton>
-                  </SidebarMenuItem>
-                );
-              })}
-            </SidebarMenu>
-            {group.pluginPlacement && (
-              <>
-                <DynamicPluginSectionItems
-                  placement={group.pluginPlacement}
-                  isActive={isActive}
-                />
-                {/* The plugin menu items placed in this group (Users), drawn
+                  return (
+                    <SidebarMenuItem key={item.id}>
+                      <SidebarMenuButton
+                        asChild
+                        isActive={active}
+                        className="justify-start px-3"
+                      >
+                        <Link href={item.href}>
+                          <ItemIcon className="h-4 w-4" />
+                          <span>{item.label}</span>
+                        </Link>
+                      </SidebarMenuButton>
+                    </SidebarMenuItem>
+                  );
+                })}
+              </SidebarMenu>
+              {group.pluginPlacement && (
+                <>
+                  <DynamicPluginSectionItems
+                    placement={group.pluginPlacement}
+                    isActive={isActive}
+                  />
+                  {/* The plugin menu items placed in this group (Users), drawn
                     as Settings' own list draws its items, and only here. */}
-                <PluginMenuItems
-                  isActive={isActive}
-                  section={group.pluginPlacement}
-                  asMenu
-                />
-              </>
-            )}
-          </div>
-        ))}
+                  <PluginMenuItems
+                    isActive={isActive}
+                    section={group.pluginPlacement}
+                    asMenu
+                  />
+                </>
+              )}
+            </div>
+          )
+        )}
         <DynamicPluginSectionItems placement="settings" isActive={isActive} />
         {/* Plugin menu items placed in Settings, in a list of their own;
             those placed in Users are drawn inside its group above. */}
         <PluginMenuItems isActive={isActive} section="settings" asMenu />
-      </div>
+      </nav>
     );
   }
 

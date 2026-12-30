@@ -1,4 +1,6 @@
-import { NextlyError, type PluginContext } from "@nextlyhq/plugin-sdk";
+import { NextlyError } from "@nextlyhq/plugin-sdk";
+// The database, or a transaction on it: the same reads and writes either way.
+import type { PluginTransaction } from "@nextlyhq/plugin-sdk/schema";
 import { z } from "zod";
 
 import { microToUsd, usdToMicro } from "./money";
@@ -12,7 +14,7 @@ export const BUDGETS_KEY = "budgets";
  * The budgets saved in the AI settings (none on a site that never saved
  * any), or null when what is saved no longer parses (edited by hand).
  */
-async function storedBudgets(db: PluginContext["db"]): Promise<Budgets | null> {
+async function storedBudgets(db: PluginTransaction): Promise<Budgets | null> {
   const saved = await readSetting(db, BUDGETS_KEY);
   if (saved === undefined) return NO_BUDGETS;
   const parsed = STORED_BUDGETS.safeParse(saved);
@@ -25,7 +27,7 @@ async function storedBudgets(db: PluginContext["db"]): Promise<Budgets | null> {
  * hand. Each limit the save then sends is set afresh.
  */
 export async function budgetsToReplace(
-  db: PluginContext["db"]
+  db: PluginTransaction
 ): Promise<Budgets> {
   return (await storedBudgets(db)) ?? NO_BUDGETS;
 }
@@ -35,7 +37,7 @@ export async function budgetsToReplace(
  * Budgets that no longer parse (edited by hand) are refused rather than read
  * as none, since a run would then spend past limits the owner set.
  */
-export async function readBudgets(db: PluginContext["db"]): Promise<Budgets> {
+export async function readBudgets(db: PluginTransaction): Promise<Budgets> {
   const budgets = await storedBudgets(db);
   if (budgets === null) {
     throw NextlyError.serviceUnavailable({
@@ -110,7 +112,7 @@ function setAtOf(
  * or changes it. Refuses a body that isn't budgets, or names one task twice.
  */
 export async function saveBudgets(
-  db: PluginContext["db"],
+  db: PluginTransaction,
   body: unknown,
   actorUserId: string | null,
   before: Budgets

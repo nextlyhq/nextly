@@ -16,6 +16,11 @@ import type { Accept, FileError } from "react-dropzone";
 
 import { formatFileSize } from "@admin/lib/media-utils";
 
+// What a file too large to upload is told lives in its own module, so the
+// media API in every page's first load can say it without this one; the
+// dropzone's own refusal below says the same sentence.
+import { tooLargeText } from "./too-large-text";
+
 /**
  * The families the DEFAULT map offers by wildcard.
  *
@@ -81,13 +86,6 @@ export const DEFAULT_ACCEPTED_FILE_TYPES: Accept = Object.fromEntries(
     ).map(format => format.mimeType),
   ].flatMap(type => Object.entries(acceptEntriesFor(type)))
 );
-
-/**
- * Default maximum file size. Matches the server's default `limits.fileSize`
- * (10MB) so the client pre-check and the server agree; the server stays
- * authoritative and its per-file errors render on the queue rows either way.
- */
-export const DEFAULT_MAX_FILE_SIZE = 10 * 1024 * 1024; // 10MB in bytes
 
 /**
  * The suffixes one exact type admits, or none for a type nothing here knows —
@@ -174,9 +172,10 @@ function describeAcceptedTypes(accept: Accept): string {
  */
 export function getAcceptDescription(
   acceptString: string | undefined,
-  maxSize: number
+  maxSize: number | undefined
 ): string {
-  const sizeLimit = ` up to ${formatFileSize(maxSize)}`;
+  const sizeLimit =
+    maxSize === undefined ? "" : ` up to ${formatFileSize(maxSize)}`;
 
   if (!acceptString) {
     return `${describeAcceptedTypes(DEFAULT_ACCEPTED_FILE_TYPES)}${sizeLimit}`;
@@ -214,10 +213,13 @@ export function getAcceptDescription(
  * known code gets explicit wording; unknown codes fall through to the
  * library's message rather than hiding it.
  */
-export function describeFileError(error: FileError, maxSize: number): string {
+export function describeFileError(
+  error: FileError,
+  maxSize: number | undefined
+): string {
   switch (error.code) {
     case "file-too-large":
-      return `File is too large (max ${formatFileSize(maxSize)})`;
+      return tooLargeText(maxSize);
     case "file-invalid-type":
       return "File type is not supported";
     case "file-too-small":

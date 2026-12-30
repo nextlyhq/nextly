@@ -7,11 +7,13 @@
  *
  * Read from the document rather than through the outline's own focus, which
  * the drawer and the picker cannot reach: each row carries its field's id
- * (`data-field-id`) for this.
+ * (`data-field-id`) for this, and so does each built-in field's chip above the
+ * outline (`SystemFieldsRow`), which stands for its row.
  */
 export function focusFieldRow(fieldId: string): boolean {
+  const id = CSS.escape(fieldId);
   const row = document.querySelector<HTMLElement>(
-    `[role="treeitem"][data-field-id="${CSS.escape(fieldId)}"]`
+    `[role="treeitem"][data-field-id="${id}"], button[data-field-id="${id}"]`
   );
   if (!row) return false;
   row.focus();

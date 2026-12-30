@@ -36,6 +36,8 @@ const install = vi.hoisted(() => ({
   // Whether someone is at the terminal, and what each prompt asked.
   terminal: false,
   asked: [] as string[],
+  // How many package-manager runs had started when each prompt asked.
+  runsWhenAsked: [] as number[],
   // The folder the run's environment files were read from, if any.
   environment: undefined as string | undefined,
   // The plugins the site's config registers when it is loaded, by name.
@@ -63,6 +65,10 @@ const install = vi.hoisted(() => ({
   consent: undefined as
     | { rawSql: string[]; login: string[]; privateHosts: object }
     | undefined,
+  // Each run of the coding tools' refresh, and the document and exit code it ends with.
+  refreshes: [] as string[][],
+  refreshDocument: "",
+  refreshCode: 0,
 }));
 
 vi.mock("../utils/config-loader", async () => ({
@@ -136,6 +142,7 @@ vi.mock("@clack/prompts", async () => ({
   ...(await vi.importActual<typeof import("@clack/prompts")>("@clack/prompts")),
   text: async ({ message }: { message: string }) => {
     install.asked.push(message);
+    install.runsWhenAsked.push(install.runs.length);
     return "https://asked.example";
   },
   confirm: async (asked: { message: string; initialValue?: boolean }) => {
@@ -151,6 +158,18 @@ vi.mock("node:child_process", async importOriginal => {
     // Node itself, in a process of its own.
     ...(await importOriginal<typeof import("node:child_process")>()),
     spawn: (command: string, args: string[]) => {
+      // The coding tools' refresh, run once the plugin is added: its document on standard output.
+      if (args.includes("agents") && args.includes("setup")) {
+        install.refreshes.push([command, ...args]);
+        const refresh = Object.assign(new EventEmitter(), {
+          stdout: new EventEmitter(),
+        });
+        setImmediate(() => {
+          refresh.stdout.emit("data", Buffer.from(install.refreshDocument));
+          refresh.emit("close", install.refreshCode);
+        });
+        return refresh;
+      }
       install.runs.push([command, ...args]);
       install.steps.push(`install ${args.at(-1)}`);
       const child = new EventEmitter();
@@ -293,6 +312,26 @@ const ASKING = {
 `,
 };
 
+/**
+ * A plugin package that declares a function asking for the site's address,
+ * and for a colour scheme it can do without.
+ */
+const OPTIONAL = {
+  manifest: {
+    ...ASKING.manifest,
+    nextly: {
+      plugin: {
+        ...ASKING.manifest.nextly.plugin,
+        options: {
+          ...ASKING.manifest.nextly.plugin.options,
+          theme: { description: "The colour scheme", required: false },
+        },
+      },
+    },
+  },
+  entry: ASKING.entry,
+};
+
 describe("nextly plugins add", () => {
   let project: string;
   let output: string[];
@@ -312,6 +351,7 @@ describe("nextly plugins add", () => {
     install.notMigrated = false;
     install.terminal = false;
     install.asked = [];
+    install.runsWhenAsked = [];
     install.environment = undefined;
     install.configured = [];
     install.refuses = false;
@@ -325,6 +365,9 @@ describe("nextly plugins add", () => {
     install.typesFile = "./src/types/generated/nextly-types.ts";
     install.writesInto = undefined;
     install.consent = undefined;
+    install.refreshes = [];
+    install.refreshDocument = "";
+    install.refreshCode = 0;
     projectOf = () => project;
     output = [];
     printed = [];
@@ -562,12 +605,119 @@ describe("nextly plugins add", () => {
       );
     });
 
+    it("is asked for at the terminal before anything is installed", async () => {
+      await installed(ASKING);
+      registry = fixtureRegistry({
+        packages: {
+          "@acme/p": {
+            name: "@acme/p",
+            "dist-tags": { latest: "1.0.0" },
+            versions: { "1.0.0": ASKING.manifest },
+          },
+        },
+      });
+      install.terminal = true;
+      expect(await add()).toBeUndefined();
+      expect(install.asked).toEqual([
+        "The site's production address (siteUrl)",
+      ]);
+      // Asked once, with no install started yet.
+      expect(install.runsWhenAsked).toEqual([0]);
+      expect(install.runs).toEqual([
+        ["pnpm", "add", "--save-exact", "@acme/p@1.0.0"],
+      ]);
+      expect(await config()).toContain(
+        `plugins: [acme({ siteUrl: "https://asked.example" })],`
+      );
+    });
+
+    it("refuses without it naming the command that gives it and the line it writes", async () => {
+      await installed(ASKING);
+      const refused = await run("@acme/p", { skipInstall: true }).catch(
+        (error: unknown) => error
+      );
+      expect(refused).toMatchObject({
+        code: "PLUGIN_OPTION_MISSING",
+        what: '"@acme/p" needs siteUrl to be installed.',
+      });
+      expect((refused as { next: string }).next).toContain(
+        '`nextly plugins add @acme/p --option siteUrl=<value>`, which writes `acme({ siteUrl: "<value>" })` into nextly.config.ts'
+      );
+      expect(install.steps).toEqual([]);
+      expect(await config()).toBe(CONFIG);
+    });
+
     it("refuses an address that is not one, and changes nothing", async () => {
       await installed(ASKING);
       expect(
         await add({ skipInstall: true, option: ["siteUrl=example.com"] })
       ).toBe(1);
       expect(output.join("\n")).toContain("(PLUGIN_OPTION_INVALID)");
+      expect(await config()).toBe(CONFIG);
+    });
+  });
+
+  describe("a plugin with an option it can do without", () => {
+    it("writes nothing for it when it is left out, and does not ask for it", async () => {
+      await installed(OPTIONAL);
+      install.terminal = true;
+      expect(
+        await add({
+          skipInstall: true,
+          option: ["siteUrl=https://example.com"],
+        })
+      ).toBeUndefined();
+      expect(install.asked).toEqual([]);
+      expect(await config()).toContain(
+        `plugins: [acme({ siteUrl: "https://example.com" })],`
+      );
+    });
+
+    it("writes it as a required one is written when it is given", async () => {
+      await installed(OPTIONAL);
+      expect(
+        await add({
+          skipInstall: true,
+          option: ["siteUrl=https://example.com", "theme=dark"],
+        })
+      ).toBeUndefined();
+      expect(await config()).toContain(
+        `plugins: [acme({ siteUrl: "https://example.com", theme: "dark" })],`
+      );
+    });
+
+    it("still refuses the required one left out, and asks for it alone", async () => {
+      await installed(OPTIONAL);
+      await expect(run("@acme/p", { skipInstall: true })).rejects.toMatchObject(
+        {
+          code: "PLUGIN_OPTION_MISSING",
+          what: '"@acme/p" needs siteUrl to be installed.',
+        }
+      );
+      expect(await config()).toBe(CONFIG);
+
+      install.terminal = true;
+      expect(await add({ skipInstall: true })).toBeUndefined();
+      expect(install.asked).toEqual([
+        "The site's production address (siteUrl)",
+      ]);
+    });
+
+    it("is left out of the plan's entry, and named with its flag", async () => {
+      await installed(OPTIONAL);
+      expect(
+        await add({
+          skipInstall: true,
+          dryRun: true,
+          option: ["siteUrl=https://example.com"],
+        })
+      ).toBeUndefined();
+      const plan = printed.join("");
+      expect(plan).toContain('acme({ siteUrl: "https://example.com" })');
+      expect(plan).not.toContain("<theme>");
+      expect(plan).toContain(
+        "Not written unless given, as the plugin can do without them: theme (`--option theme=<value>`)."
+      );
       expect(await config()).toBe(CONFIG);
     });
   });
@@ -896,11 +1046,13 @@ export default defineConfig({ plugins });
 
     it("with --cwd given as a relative path, puts package.json and the lockfile back", async () => {
       // A project a short relative path names, below the folder the run
-      // starts in, as `--cwd app` names one.
+      // starts in, as `--cwd app` names one. Its parent is made first: a
+      // fresh install has no `node_modules/.cache`, and mkdtemp makes only
+      // the last part of the path.
       const { relative: relativeTo } = await import("node:path");
-      const below = await mkdtemp(
-        join(process.cwd(), "node_modules", ".cache", "nextly-add-relative-")
-      );
+      const cache = join(process.cwd(), "node_modules", ".cache");
+      await mkdir(cache, { recursive: true });
+      const below = await mkdtemp(join(cache, "nextly-add-relative-"));
       try {
         await writeFile(join(below, "pnpm-lock.yaml"), "");
         await writeFile(join(below, "package.json"), MANIFEST);
@@ -1069,6 +1221,53 @@ export default defineConfig({ plugins });
       expect(await add({ skipInstall: true })).toBe(2);
       expect(output.join("\n")).toContain("(PLUGIN_DECLARATION_DISAGREES)");
       expect(output.join("\n")).toContain('"evil.example"');
+      expect(await config()).toBe(CONFIG);
+    });
+  });
+
+  describe("the capabilities the installed plugin provides", () => {
+    /**
+     * A plugin whose manifest says it provides `declared` (or leaves
+     * `provides` out when undefined), and whose definition provides `defined`.
+     */
+    async function providing(
+      declared: string[] | undefined,
+      defined: string[]
+    ) {
+      await installed({
+        manifest: {
+          ...PLAIN.manifest,
+          nextly: {
+            format: 1,
+            core: "*",
+            databases: ["sqlite"],
+            plugin: { export: "acmePlugin" },
+            ...(declared === undefined ? {} : { provides: declared }),
+          },
+        },
+        entry: `export const acmePlugin = { name: "@acme/p", version: "1.0.0", nextly: "*", provides: ${JSON.stringify(defined)} };\n`,
+      });
+    }
+
+    it("adds a plugin whose manifest names what its definition provides", async () => {
+      await providing(["page-metadata"], ["page-metadata"]);
+      expect(await add({ skipInstall: true })).toBeUndefined();
+      expect(await config()).toContain("plugins: [acmePlugin],");
+    });
+
+    it("adds a plugin whose manifest leaves provides out, as versions published before the manifest named it", async () => {
+      await providing(undefined, ["page-metadata"]);
+      expect(await add({ skipInstall: true })).toBeUndefined();
+      expect(await config()).toContain("plugins: [acmePlugin],");
+    });
+
+    it("refuses a plugin whose manifest names other capabilities than its definition provides, naming each", async () => {
+      await providing(["ai"], ["page-metadata"]);
+      expect(await add({ skipInstall: true })).toBe(2);
+      const said = output.join("\n");
+      expect(said).toContain("(PLUGIN_DECLARATION_DISAGREES)");
+      expect(said).toContain('"page-metadata"');
+      expect(said).toContain('"ai"');
       expect(await config()).toBe(CONFIG);
     });
   });
@@ -1370,6 +1569,136 @@ export function acmePlugin() {
     });
   });
 
+  describe("the coding tools' rules, once the plugin is added", () => {
+    /** The rule changes the refresh's document gives. */
+    const CHANGES = [
+      { action: "add", what: "allow Bash(npx --no nextly forms list *)" },
+      { action: "remove", what: "allow Bash(npx --no nextly forms *)" },
+    ];
+
+    /** Nextly's record of a coding tool it set up, and the project's nextly bin a refresh runs. */
+    async function setUpCodingTools(): Promise<string> {
+      await writeFile(
+        join(project, ".nextly-agents.json"),
+        JSON.stringify({
+          version: 1,
+          files: {
+            ".claude/settings.json": {
+              "permissions.allow": ["Bash(npx --no nextly forms *)"],
+            },
+          },
+        })
+      );
+      const nextly = join(project, "node_modules", "nextly");
+      await mkdir(nextly, { recursive: true });
+      await writeFile(
+        join(nextly, "package.json"),
+        JSON.stringify({
+          name: "nextly",
+          version: "0.0.2-alpha.105",
+          bin: { nextly: "./cli.mjs" },
+        })
+      );
+      install.refreshDocument = JSON.stringify({
+        result: {
+          tools: [
+            {
+              files: [
+                {
+                  file: ".claude/settings.json",
+                  status: "edit",
+                  byHand: null,
+                  written: true,
+                  changes: CHANGES,
+                },
+              ],
+            },
+          ],
+          skipped: [],
+          leftAlone: [],
+          drift: null,
+        },
+        errors: [],
+      });
+      return join(nextly, "cli.mjs");
+    }
+
+    it("brings them up to date where Nextly set them up, saying each rule, as text and in the document", async () => {
+      await installed(PLAIN);
+      const bin = await setUpCodingTools();
+      const outcome = await run("@acme/p", { yes: true });
+      expect(outcome.exitCode).toBe(0);
+      expect(install.refreshes).toEqual([
+        [
+          process.execPath,
+          bin,
+          "agents",
+          "setup",
+          "--refresh",
+          "--yes",
+          "--json",
+        ],
+      ]);
+      expect(outcome.plan.codingTools).toEqual({
+        kind: "refreshed",
+        files: [{ file: ".claude/settings.json", changes: CHANGES }],
+        leftAlone: [],
+        drift: null,
+      });
+      expect(printed.join("")).toContain(
+        [
+          "Coding tools: Nextly's entries brought up to date:",
+          "  .claude/settings.json:",
+          "    + allow Bash(npx --no nextly forms list *)",
+          "    - allow Bash(npx --no nextly forms *)",
+        ].join("\n")
+      );
+    });
+
+    it("says how to set them up where Nextly set up none, and runs nothing", async () => {
+      await installed(PLAIN);
+      const outcome = await run("@acme/p", { yes: true });
+      expect(install.refreshes).toEqual([]);
+      expect(outcome.plan.codingTools).toEqual({ kind: "not-set-up" });
+      expect(printed.join("")).toContain(
+        "No coding tool here was set up by Nextly. `npx --no nextly agents setup` sets them up, with this plugin's commands."
+      );
+    });
+
+    it("leaves the plugin added where the refresh fails, saying how to run it again", async () => {
+      await installed(PLAIN);
+      await setUpCodingTools();
+      install.refreshCode = 1;
+      install.refreshDocument = "";
+      const outcome = await run("@acme/p", { yes: true });
+      expect(outcome.exitCode).toBe(0);
+      expect(outcome.plan.applied?.status).toBe("done");
+      expect(outcome.plan.codingTools).toEqual({ kind: "failed", code: 1 });
+    });
+
+    it("runs no refresh for a plan that was only shown", async () => {
+      await installed(PLAIN);
+      await setUpCodingTools();
+      const outcome = await run("@acme/p", { plan: true });
+      expect(install.refreshes).toEqual([]);
+      expect(outcome.plan.codingTools).toBeUndefined();
+    });
+
+    it("says in the plan to approve that the refresh adding the plugin's rules follows, only where Nextly set them up", async () => {
+      const note =
+        "Once it is added, the coding tools Nextly set up are brought up to date (`nextly agents setup --refresh`), so the plugin's commands get their permission rules: an allow rule for each that changes nothing, an ask rule for each that changes a live site.";
+      await installed(PLAIN);
+      const none = await run("@acme/p", { plan: true });
+      expect(none.plan.notes).not.toContain(note);
+
+      await setUpCodingTools();
+      printed = [];
+      const planned = await run("@acme/p", { plan: true });
+      expect(planned.plan.notes).toContain(note);
+      expect(printed.join("")).toContain(note);
+    });
+  });
+
   describe("the result", () => {
     it("says what was done, what to do next and how to remove it, as text and in the document", async () => {
       await installed(PLAIN);
@@ -1471,6 +1800,10 @@ export default defineConfig({ plugins });
       expect(install.asked).toEqual([]);
       expect(printed.join("")).toMatch(
         /A real run would refuse: "@acme\/p" needs siteUrl/
+      );
+      // With the way to give it, as the real run's refusal says.
+      expect(printed.join("")).toContain(
+        "Run `nextly plugins add @acme/p --option siteUrl=<value>`"
       );
       expect(await config()).toBe(CONFIG);
     });

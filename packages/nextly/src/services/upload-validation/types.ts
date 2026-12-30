@@ -64,5 +64,7 @@ export interface SecurityBlockLike {
   };
   limits?: {
     fileSize?: string | number;
+    /** The largest request body the host lets through; see `uploadLimitFor`. */
+    requestBody?: string | number;
   };
 }

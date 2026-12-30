@@ -207,9 +207,10 @@ describe("the variables menu of a field with no menu of its own", () => {
     );
     fireEvent.click(trigger());
     const wide = screen
-      .getByRole("option", { name: "Content width 72rem" })
+      // In px and as its share of the screen, as the Design panel has it.
+      .getByRole("option", { name: "Content width 1152px" })
       .querySelector(".nx-variable-choice__bar") as HTMLElement;
-    expect(wide.style.inlineSize).toBe("64px");
+    expect(wide.style.inlineSize).toBe("58px");
   });
 
   it("opens on the first row drawn, and the arrows follow the drawn order", () => {

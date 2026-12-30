@@ -67,6 +67,25 @@ describe("withNextly's file tracing includes", () => {
     expect(includes["/**"]).toContain(PG);
   });
 
+  // A build bundles a first-party plugin, so core knows it is Nextly's own only
+  // from its installed manifest; package-smoke's standalone-first-party-plugin
+  // job proves a deployment needs this. Each manifest alone, not the package.
+  it("adds each installed @nextlyhq/ package's manifest, and nothing else of it", () => {
+    const includes = wrap({}).outputFileTracingIncludes as Includes;
+    expect(includes["/**"]).toContain(
+      "./node_modules/@nextlyhq/*/package.json"
+    );
+    // Only the adapters, which the drivers need whole, are traced past their
+    // manifest: any other @nextlyhq/ glob that reaches further fails here.
+    const wider = (includes["/**"] ?? []).filter(
+      glob =>
+        glob.startsWith("./node_modules/@nextlyhq/") &&
+        !glob.startsWith("./node_modules/@nextlyhq/adapter-") &&
+        !glob.endsWith("/package.json")
+    );
+    expect(wider).toEqual([]);
+  });
+
   it("keeps the app's own top-level entries, for every route pattern", () => {
     const config = wrap({
       outputFileTracingIncludes: {

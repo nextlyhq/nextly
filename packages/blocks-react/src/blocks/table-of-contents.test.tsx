@@ -332,15 +332,17 @@ describe("headings a table of contents leaves out", () => {
       <>
         {drawWithRegions({
           regions: [],
-          page: {
-            ...shared,
-            document: page(
-              contents(),
-              heading("Never on a device", "h2", {
-                visibility: { devices: { base: false, "card-wide": true } },
-              }),
-              heading("Everywhere")
-            ),
+          content: {
+            page: {
+              ...shared,
+              document: page(
+                contents(),
+                heading("Never on a device", "h2", {
+                  visibility: { devices: { base: false, "card-wide": true } },
+                }),
+                heading("Everywhere")
+              ),
+            },
           },
           shared,
           siteStyles: undefined,
@@ -365,9 +367,11 @@ describe("headings a table of contents leaves out", () => {
             region("header", [heading("Notes")]),
             region("footer", [heading("Contact")]),
           ],
-          page: {
-            ...shared,
-            document: page(contents(), heading("Notes"), heading("Pricing")),
+          content: {
+            page: {
+              ...shared,
+              document: page(contents(), heading("Notes"), heading("Pricing")),
+            },
           },
           shared,
           siteStyles: undefined,

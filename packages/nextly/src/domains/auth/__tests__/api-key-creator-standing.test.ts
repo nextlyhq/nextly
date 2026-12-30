@@ -77,6 +77,8 @@ describe("ApiKeyService.authenticateApiKey and the key's creator", () => {
       roleId: null,
       expiresAt: null,
       standingAskedAt: expect.any(Number),
+      // An unmarked key: not an agent's.
+      forAgent: false,
     });
     expect(accountIsActive).toHaveBeenCalledWith(creatorId);
   });

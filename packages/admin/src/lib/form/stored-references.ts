@@ -28,6 +28,7 @@ import {
 } from "nextly/field-group-type";
 
 import { storedValueOf } from "./default-values";
+import { instanceFields, nestedFields } from "./nested-fields";
 
 /** The key that marks a reference value as a placeholder. */
 export const RESTRICTED_REFERENCE = "__restrictedReference";
@@ -61,9 +62,10 @@ interface StoredLink {
 /**
  * A depth-0 value read as a link: a bare id, the `{ relationTo, value }` pair
  * a field naming several collections stores, or the object a link inside a
- * group or a repeater may be stored as, which names it by its `id`. The read
- * gives such a container as stored, and an older save could store the media
- * object it was sent there rather than the id.
+ * group, a repeater or a field group may be stored as, on its own or as the
+ * pair's `value`, which names it by its `id`. The read gives such a container
+ * as stored, and a save could store the object it was sent there rather than
+ * the id.
  */
 function storedLinkOf(value: unknown): StoredLink | undefined {
   if (isRecord(value) && typeof value.relationTo !== "string") {
@@ -74,7 +76,7 @@ function storedLinkOf(value: unknown): StoredLink | undefined {
     return { key: id, placeholder: { id, [RESTRICTED_REFERENCE]: true } };
   }
   if (isRecord(value) && typeof value.relationTo === "string") {
-    const target = idOf(value.value);
+    const target = idOf(isRecord(value.value) ? value.value.id : value.value);
     if (target === undefined) return undefined;
     return {
       key: `${value.relationTo}\u0000${target}`,
@@ -103,9 +105,21 @@ function populatedRowKey(value: unknown): string | undefined {
   return idOf(value.id);
 }
 
+/** Whether a stored link is a pair that holds the entry it names, not its id. */
+function holdsEntry(stored: unknown): boolean {
+  return (
+    isRecord(stored) &&
+    typeof stored.relationTo === "string" &&
+    isRecord(stored.value)
+  );
+}
+
 /**
  * One relationship or upload value: the stored links in stored order, each
  * as its populated row where the populated read gave one, else a placeholder.
+ * In a list, a pair that holds its entry stays as it is stored where the read
+ * gave no row for it, and a link stored more often than the read gave its row
+ * takes that row again.
  */
 function mergeReference(populated: unknown, stored: unknown): unknown {
   if (Array.isArray(stored)) {
@@ -118,42 +132,19 @@ function mergeReference(populated: unknown, stored: unknown): unknown {
       if (queue) queue.push(item);
       else rows.set(key, [item]);
     }
+    const taken = new Map<string, unknown>();
     return stored.map(item => {
       const link = storedLinkOf(item);
       if (!link) return item;
-      return rows.get(link.key)?.shift() ?? link.placeholder;
+      const row = rows.get(link.key)?.shift() ?? taken.get(link.key);
+      if (row === undefined) return holdsEntry(item) ? item : link.placeholder;
+      taken.set(link.key, row);
+      return row;
     });
   }
   const link = storedLinkOf(stored);
   if (!link) return populated;
   return populatedRowKey(populated) === link.key ? populated : link.placeholder;
-}
-
-/** The fields nested inside a group or a repeater. */
-export function nestedFields(field: FieldConfig): FieldConfig[] {
-  const fields = (field as { fields?: unknown }).fields;
-  return Array.isArray(fields) ? (fields as FieldConfig[]) : [];
-}
-
-/**
- * The fields of one field group instance, as the schema API enriches the
- * field: its component's under `componentFields`, or, in a dynamic zone, those
- * of the type the instance names, under `componentSchemas`.
- */
-export function instanceFields(
-  field: FieldConfig,
-  instance: Doc
-): FieldConfig[] {
-  const enriched = field as {
-    componentFields?: unknown;
-    componentSchemas?: Record<string, { fields?: unknown } | undefined>;
-  };
-  const type = readFieldGroupType(instance);
-  const fields =
-    (type === undefined
-      ? undefined
-      : enriched.componentSchemas?.[type]?.fields) ?? enriched.componentFields;
-  return Array.isArray(fields) ? (fields as FieldConfig[]) : [];
 }
 
 /**

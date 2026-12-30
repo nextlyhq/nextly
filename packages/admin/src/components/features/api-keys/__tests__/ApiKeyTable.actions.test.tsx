@@ -31,6 +31,7 @@ const KEY: ApiKeyMeta = {
   expiresAt: null,
   lastUsedAt: null,
   isActive: true,
+  forAgent: false,
   createdAt: "2026-01-01T00:00:00.000Z",
   updatedAt: "2026-01-01T00:00:00.000Z",
 };

@@ -72,16 +72,19 @@ async function answersFor(
   for (const [callerName, caller] of Object.entries(CALLERS)) {
     lines.push(`${setup} ${ruleName} ${callerName}`);
     for (const operation of OPERATIONS) {
-      const refused = await runWithCallerScope(caller.ambient, () =>
-        checkSingleAccess({
-          slug: SLUG,
-          operation,
-          user: caller.user,
-          authenticatedScope: caller.scope,
-          routeAuthorized: setup === "route-authorized",
-          rbacAccessControlService,
-          logger: logger as never,
-        })
+      const refused = await runWithCallerScope(
+        caller.ambient,
+        () =>
+          checkSingleAccess({
+            slug: SLUG,
+            operation,
+            user: caller.user,
+            authenticatedScope: caller.scope,
+            routeAuthorized: setup === "route-authorized",
+            rbacAccessControlService,
+            logger: logger as never,
+          }),
+        caller.user?.id
       );
       if (refused?.refusalReason) reasons.push(refused.refusalReason);
       lines.push(

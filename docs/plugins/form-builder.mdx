@@ -141,7 +141,7 @@ The experimental `words` option gives your own, for any language code, word by w
 come first, then the plugin's. The words are `submit`, `choose`, `required` (said to a
 screen reader after a required field's label), `requiredNote` (after the `*` above a form),
 `sent`, `invalid` (also over the list of refused answers a page shows after a refused
-send), `closed`, `error`, `refused` (beside a refused field with no reason of its own), `other`, `otherPlaceholder`, `otherEmpty` and `atLeastOne`. A word the plugin has
+send), `closed`, `error`, `botCheckFailed` and `botCheckRetry` (the message and button beside a form whose spam check couldn't finish), `refused` (beside a refused field with no reason of its own), `other`, `otherPlaceholder`, `otherEmpty` and `atLeastOne`. A word the plugin has
 no place for, or one that isn't text, stops the app at start-up with the option named.
 Words a form's author wrote (a placeholder, an Other choice's words, the button, the
 confirmation message) always come first, in each language the form is written in.
@@ -1012,7 +1012,7 @@ Load the provider's script when the visitor first uses the form rather than with
 **What happens to a submission:**
 
 - **Token passes:** accepted as usual.
-- **Token fails or is missing:** stored flagged as spam (reason `recaptcha` or `turnstile`), as a honeypot hit is, so a false positive stays reviewable and the bot still sees a success.
+- **Token fails or is missing:** stored flagged as spam (reason `recaptcha` or `turnstile`), as a honeypot hit is, so a false positive stays reviewable and the bot still sees a success. Telling a bot it was caught helps it adapt. A real visitor doesn't reach this path silently: on a page the plugin draws, a check that can't finish stops the send in the browser and says so (below).
 - **Provider unreachable or answers something unexpected:** accepted unchecked and logged, so an outage does not send every real submission to spam.
 - **Check on but the provider has no `secretKey`:** accepted unchecked, as before checks were verified. The server logs a warning at start naming the option to set, Settings says so on the form, and a check without its keys cannot be newly chosen in Settings.
 
@@ -1105,7 +1105,7 @@ same validation, storage, emails, honeypot, rate limit, bot check and one-respon
   send. A page whose forms nobody touches never loads it, and a Turnstile widget appears
   in the form at that moment. A token is used by one send: once a send goes, the script clears it and
   asks for a new one, so a send refused and answered on the page goes again with a fresh
-  token. Without JavaScript no token is sent, and the submission is kept as spam, as at the
+  token. When the check can't finish, because the provider's script is blocked or fails to load, the check errs, or no token comes within 20 seconds of a press on Send, nothing is sent. The form shows the visitor a message (`role="alert"`, said once) with a **Try again** button that loads the script again or runs the check again. The button takes focus only when the visitor pressed Send. Both words are `botCheckFailed` and `botCheckRetry` in **Forms → Visitor words**, per language; no form message is set per form. An expired Turnstile token is replaced on its own, and a send made meanwhile goes with the new one. Without JavaScript no token is sent, and the submission is kept as spam, as at the
   JSON address.
 - A form with a **file** field is sent with its files in one plain post, with or without
   JavaScript. Each file goes through the same checks as this plugin's upload route

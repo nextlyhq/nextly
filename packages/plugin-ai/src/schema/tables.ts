@@ -278,7 +278,7 @@ type CacheColumns = Id &
  * The task's owner and name are columns of their own, so one task's entries
  * can be cleared without reading the rest.
  */
-const cache: TableDefinition<"cache", CacheColumns> = defineTable<
+export const cache: TableDefinition<"cache", CacheColumns> = defineTable<
   "cache",
   CacheColumns
 >(

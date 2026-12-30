@@ -57,6 +57,7 @@ import {
   entryIdentity,
   isVersionMade,
   ownChangeEnds,
+  isOwnWrite,
   resetDecision,
   type EntryIdentity,
   type OwnWrites,
@@ -444,6 +445,8 @@ export interface UseEntryFormReturn {
   loadCurrentVersion: (keepEdits: boolean) => Promise<void>;
   /** The version the copy on screen started from, sent with every write. */
   versionStartedFrom: () => string | undefined;
+  /** Whether `version` is, or may be, this author's own write (`isOwnWrite`), for the lock. */
+  isOwnWrite: (version: string) => boolean;
   /** Edits restored from a recovery point began from this version. */
   adoptRecoveredVersion: (startedFrom: string | undefined) => void;
   /**
@@ -990,6 +993,11 @@ export function useEntryForm({
   const ownSave = useRef<OwnWrites>({
     inFlight: false,
   });
+  // Read when the lock asks, never captured: the save state moves with each save.
+  const ownWriteOf = useCallback(
+    (version: string) => isOwnWrite(version, ownSave.current),
+    []
+  );
   // A submission runs from validation through its write, and a copy of the
   // same entry and language arriving meanwhile is not read until it settles:
   // React Hook Form abandons a submit whose form is reset while it validates,
@@ -1466,6 +1474,7 @@ export function useEntryForm({
     saveAnyway,
     loadCurrentVersion,
     versionStartedFrom: version.startedFrom,
+    isOwnWrite: ownWriteOf,
     adoptRecoveredVersion: version.adoptRecovered,
     holdForVersionChange: version.holdForChange,
     releaseVersionHold: version.release,

@@ -32,7 +32,7 @@ import {
 /** The page's query key. */
 const SETTINGS_KEY = ["environment", "settings"] as const;
 
-/** The held banner's query key (`useHeldSite`), read again after a change. */
+/** The held banner's query key (`useHeldRoute`), read again after a change. */
 const HELD_KEY = ["environment", "held"] as const;
 
 /**

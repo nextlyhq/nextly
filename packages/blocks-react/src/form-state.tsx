@@ -149,6 +149,13 @@ export function SendingForm({
       dispatchFormSent(sentForm.current, detail);
       announceSent(stem, state.location);
     }
+    // A move to this form's own sent message keeps the form as tall as it
+    // is: the message then hides the fields (`FORM_RESULT_CSS`), and
+    // without this floor the form would shrink to one line and move
+    // everything below it up (a layout shift). A longer message still
+    // grows it.
+    if (sentForm.current !== null)
+      keepHeightForSent(sentForm.current, stem, state.location);
     // Where the receiver's own answer goes, as a page load or a move to the
     // form's own message: exactly as a post with no script ends.
     window.location.assign(state.location);
@@ -355,6 +362,43 @@ function announceSent(stem: string, location: string): void {
     return;
   }
   markLoadAfterSend(stem, location);
+}
+
+/**
+ * Give `form` its current height as a floor, where going to `location` moves
+ * within this document to the form's own sent message. A send that leaves
+ * the page, or goes to another of its messages, leaves the form as it is. A
+ * send with no script lands on a new page load already at the message, so
+ * nothing moves there either.
+ */
+function keepHeightForSent(
+  form: HTMLFormElement,
+  stem: string,
+  location: string
+): void {
+  if (!staysInDocument(location)) return;
+  if (new URL(location, window.location.href).hash !== `#form-${stem}-sent`) {
+    return;
+  }
+  form.style.minHeight = `${String(layoutHeightOf(form))}px`;
+}
+
+/**
+ * `form`'s own height, as `min-height` reads a value for it: its layout
+ * height (`offsetHeight`, which no transform on it or an ancestor scales),
+ * less its padding and border where its `box-sizing` makes `min-height`
+ * size the content box alone.
+ */
+function layoutHeightOf(form: HTMLFormElement): number {
+  const style = window.getComputedStyle(form);
+  if (style.boxSizing === "border-box") return form.offsetHeight;
+  const edges = [
+    style.paddingTop,
+    style.paddingBottom,
+    style.borderTopWidth,
+    style.borderBottomWidth,
+  ].reduce((sum, value) => sum + (Number.parseFloat(value) || 0), 0);
+  return Math.max(form.offsetHeight - edges, 0);
 }
 
 /** Whether going to `location` moves within this document: its fragment alone differs. */

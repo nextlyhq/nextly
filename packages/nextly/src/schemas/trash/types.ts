@@ -88,6 +88,27 @@ export type KeptIncoming =
       source?: IncomingSource;
     };
 
+/** An entry a deletion removed with the trashed one, kept whole. */
+export interface DeletedWithMember {
+  /** Its collection's slug and registry id as they were at the delete. */
+  collection: string;
+  collectionId?: string;
+  /** Its collection's own table. */
+  tableName: string;
+  entryId: string;
+  /** Its rows, kept as the trashed entry's are. */
+  stored: Pick<
+    TrashedEntry,
+    "tables" | "links" | "languageRevisions" | "incoming"
+  > & {
+    /**
+     * Set where it held unpublished edits (a working draft) at the delete:
+     * its version rows are not kept, since the cascade leaves them in place.
+     */
+    pendingEdits?: true;
+  };
+}
+
 /** The kinds of entity whose rows can point at an entry. */
 export type IncomingSourceKind = "collection" | "single" | "fieldGroup";
 
@@ -117,6 +138,13 @@ export interface TrashedEntry {
   links: KeptLinks[];
   /** What other entries held pointing at it; absent where none was kept. */
   incoming?: KeptIncoming[];
+  /**
+   * The entries its deletion removed with it, through relations that delete
+   * their entries with their target (`cascade`), each kept whole as the entry
+   * is, in the order they were found: a restore puts them back after it, in
+   * that order. Absent where its deletion took none.
+   */
+  deletedWith?: DeletedWithMember[];
   /**
    * The registry id of the collection it was deleted from: a collection
    * deleted and made again under the same slug is another collection, which

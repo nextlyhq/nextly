@@ -1,12 +1,13 @@
 /**
  * Discard Draft Confirm Dialog
  *
- * Two-step confirm before throwing away a published entry's pending working
- * draft (the draft/published split). Unlike "Discard changes", which only drops
- * unsaved edits from the current session, this deletes edits already saved as a
- * working draft, so the confirm guards a genuinely destructive, irreversible
- * action. The live published row is untouched either way. Built on the same
- * AlertDialog primitives as UnpublishConfirmDialog.
+ * Two-step confirm before throwing away an entry's pending working draft (the
+ * draft/published split), published or taken offline since. Unlike "Discard
+ * changes", which only drops unsaved edits from the current session, this
+ * deletes edits already saved as a working draft, so the confirm guards a
+ * genuinely destructive, irreversible action. The live published row is
+ * untouched either way. Built on the same AlertDialog primitives as
+ * UnpublishConfirmDialog.
  *
  * @module components/features/entries/EntryForm/DiscardDraftConfirmDialog
  */
@@ -32,6 +33,9 @@ export interface DiscardDraftConfirmDialogProps {
   onOpenChange: (open: boolean) => void;
   /** Display name for the entry. Falls back to "this entry" when empty. */
   entryLabel?: string | null;
+  /** Whether the document is published in the language edited, which decides
+   *  what a discard leaves. Read as published where the caller does not say. */
+  isPublished?: boolean;
   /** Confirm callback. The dialog does not close itself on confirm — the caller
    *  closes it once the discard settles so the loading state stays visible
    *  meanwhile. May be async; its promise is awaited by the caller. */
@@ -44,6 +48,7 @@ export function DiscardDraftConfirmDialog({
   open,
   onOpenChange,
   entryLabel,
+  isPublished = true,
   onConfirm,
   isLoading = false,
 }: DiscardDraftConfirmDialogProps): JSX.Element {
@@ -55,8 +60,9 @@ export function DiscardDraftConfirmDialog({
         <AlertDialogHeader>
           <AlertDialogTitle>Discard draft for {label}?</AlertDialogTitle>
           <AlertDialogDescription>
-            This permanently deletes the unpublished changes and restores the
-            editor to the published version. The published version stays live.
+            {isPublished
+              ? "This permanently deletes the unpublished changes and restores the editor to the published version. The published version stays live."
+              : `Discarding deletes the waiting change. ${entryLabel?.trim() || "This entry"} goes back to what was saved without it.`}
           </AlertDialogDescription>
         </AlertDialogHeader>
         <AlertDialogFooter>

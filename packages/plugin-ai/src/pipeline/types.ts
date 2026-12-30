@@ -162,10 +162,14 @@ export interface PipelineSteps {
   permissions(run: PipelineRun): Promise<void>;
   /** May the run spend: refuses before anything is read or sent. */
   budget(run: PipelineRun): Promise<void>;
-  /** The site's own instructions for the task. */
-  instructions(run: PipelineRun): Promise<readonly string[]>;
   /** The content to send: declared fields only, never-send ones left out. */
   data(run: PipelineRun): Promise<RunData>;
+  /**
+   * The site's own instructions for the task, for the content `data` holds:
+   * which protected terms they list, and which fields' instructions, depend
+   * on what is sent.
+   */
+  instructions(run: PipelineRun, data: RunData): Promise<readonly string[]>;
   /** An earlier answer for the same run, when the task may be cached. */
   cacheLook(
     run: PipelineRun,

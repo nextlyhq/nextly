@@ -135,6 +135,8 @@ export { PAGE_BUILDER_SETTINGS_SLUG } from "./default-layout/settings-single";
 // The provider a blocks page route takes as `layouts`, so the route draws each
 // page with its header and footer without importing this plugin.
 export { pageBuilderLayouts } from "./page-layouts";
+// A pages route's fonts, linked from the stylesheet this plugin serves.
+export { pageBuilderFonts } from "./site-fonts/stylesheet";
 // A pages route's custom CSS: the one checker and the site's CSS read.
 export {
   pageBuilderCustomCss,

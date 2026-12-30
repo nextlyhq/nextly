@@ -107,6 +107,34 @@ export interface PluginPanelGroupMeta {
   label: string;
 }
 
+/**
+ * A group of the Settings menu a plugin hosts pages in, delivered via
+ * `/admin-meta` (`contributes.admin.settingsGroups`).
+ */
+export interface PluginSettingsGroupMeta {
+  /** The address segment after `/admin/settings/`, and the group's key. */
+  id: string;
+  label: string;
+  /** The id of the Settings group this one follows. */
+  after?: string;
+}
+
+/**
+ * A page a plugin hosts in Settings, at `/admin/settings/<group>/<path>`,
+ * delivered via `/admin-meta` (`contributes.admin.settingsPages`).
+ */
+export interface PluginSettingsPageMeta {
+  group: string;
+  path: string;
+  label: string;
+  component: string;
+  /** A lucide icon name. */
+  icon?: string;
+  order?: number;
+  /** One permission, or a list of which any one is enough. */
+  requiredPermission?: string | string[];
+}
+
 /** A plugin custom admin page, delivered via `/admin-meta`. */
 export interface PluginPageMeta {
   path: string;
@@ -120,6 +148,10 @@ export interface PluginPageMeta {
    * server) defers to the plugin's own `placement`.
    */
   section?: PluginNavSectionMeta;
+  /** `"solo"` for a page drawn on its own, outside the admin's frame. */
+  frame?: "solo";
+  /** Set for a page nobody may frame, at an address of its own for it. */
+  forbidsFraming?: true;
 }
 
 /**
@@ -261,6 +293,14 @@ export interface PluginMetadata {
   panel?: { groups: PluginPanelGroupMeta[] };
   /** Custom admin pages contributed via `contributes.admin.pages`. */
   pages?: PluginPageMeta[];
+  /** Settings groups the plugin hosts pages in; absent when it declares none. */
+  settingsGroups?: PluginSettingsGroupMeta[];
+  /** Pages the plugin hosts in Settings; absent when it declares none. */
+  settingsPages?: PluginSettingsPageMeta[];
+  /** Every Settings group the plugin declares, by id, enabled or not. */
+  settingsGroupIds?: string[];
+  /** The plugin's Settings groups holding pages this reader may not open, by id. */
+  settingsGroupsWithheld?: string[];
   /**
    * Plugin settings UI contributed via `contributes.admin.settings`, with the
    * permission a change to those settings needs: the one the server's gate
@@ -426,12 +466,45 @@ export interface AdminBranding {
   devReload?: boolean;
 
   /**
+   * Whether AI is turned off where the site is deployed or in its config,
+   * from the session-gated half alone. Absent means the server did not say,
+   * so the Settings menu draws neither core's AI group nor the line that
+   * takes its place.
+   */
+  aiTurnedOff?: boolean;
+
+  /**
    * The collections and Singles a workflow holds that this reader may read,
    * by slug, from the session-gated half alone. Absent means the server did
    * not say (the answer has not arrived, or it comes from a server that does
    * not send it), never that nothing is held.
    */
   workflowEntities?: string[];
+  /**
+   * Uploads as the server takes them: `maxFileSize` is the largest file an
+   * upload can send, in bytes (the site's `limits.fileSize`, lowered to what
+   * the host lets a request carry). Workspace half only.
+   */
+  uploads?: {
+    maxFileSize?: number;
+  };
+
+  /**
+   * Whether this reader may change the schema, as the server's definition
+   * routes judge it (every schema-change permission, all of them). From the
+   * session-gated half alone: absent means the server did not say, never that
+   * the reader may, so only `true` opens the Builders.
+   */
+  mayChangeSchema?: boolean;
+
+  /**
+   * The collections and Singles with translated fields that this reader may
+   * update in at least one language they could translate into (the site's
+   * languages but the default), by slug, from the session-gated half alone.
+   * Translations is offered to a reader it names anything for. Absent means
+   * the server did not say, never that there is nothing to translate.
+   */
+  translatableEntities?: string[];
 
   /**
    * INSTALLED plugin metadata, for sidebar rendering and plugin settings pages.

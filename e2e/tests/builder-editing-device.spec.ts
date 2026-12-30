@@ -21,6 +21,7 @@ import {
   selection,
 } from "./canvas/editor-driver";
 import { gotoAdmin } from "./support/admin";
+import { entryWrite, publishFromBar } from "./support/entry-writes";
 import { LOCK } from "./support/locks";
 import { storeSiteBreakpoints } from "./support/site-breakpoints";
 import { test } from "./support/test";
@@ -70,16 +71,6 @@ function zoomTrigger(page: Page) {
   return page.getByRole("button", { name: /^Canvas zoom:/ });
 }
 
-/** The write of one entry, and not the other requests under its path. */
-function entryWrite(page: Page, id: string) {
-  return page.waitForResponse(
-    response =>
-      new URL(response.url()).pathname.endsWith(`/entries/${id}`) &&
-      ["PATCH", "PUT"].includes(response.request().method()) &&
-      response.ok()
-  );
-}
-
 /**
  * Save the builder's edits and publish them, from the top bar, as an author
  * does: on a published page, Save keeps the edit as a draft and "Publish
@@ -89,11 +80,7 @@ async function saveAndPublish(page: Page, id: string): Promise<void> {
   const saved = entryWrite(page, id);
   await page.getByRole("button", { name: "Save", exact: true }).click();
   await saved;
-  const published = entryWrite(page, id);
-  await page
-    .getByRole("button", { name: "Publish changes", exact: true })
-    .click();
-  await published;
+  await publishFromBar(page, id);
 }
 
 test.describe("the device being edited", () => {

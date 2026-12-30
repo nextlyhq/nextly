@@ -66,6 +66,7 @@ export {
   Code2, // Rich text editor: code block
   Columns, // Collection Builder: row field
   Copy,
+  Cpu, // Settings menu: the AI models page, as @nextlyhq/plugin-ai declares
   CreditCard, // Collection Settings: icon picker
   Database,
   DollarSign, // Collection Settings: icon picker
@@ -105,6 +106,7 @@ export {
   Highlighter, // Rich text editor: text highlight
   HelpCircle,
   History, // Entry header: version history
+  Hourglass, // Approval page: a request that ran out of time
   Home,
   Image,
   Inbox, // Collection Settings: icon picker

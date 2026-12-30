@@ -5,20 +5,22 @@
  * a list row, a row found by the list's search and a row of the dashboard's
  * Continue card all open the builder, and a middle click opens it in a new
  * tab. Opening the form by its own address keeps working and changes
- * nothing about where the next click lands. A reader who may only read lands
- * on the form, read-only; a row opened in a second language opens its
- * translation page in that language; and with the builder's views not
- * published, as on a site without the plugin, every row opens the form.
+ * nothing about where the next click lands. A reader who may only read opens
+ * the builder too, marked View only, as everyone else does; a row opened in
+ * a second language opens its translation page in that language; and with
+ * the builder's views not published, as on a site without the plugin, every
+ * row opens the form.
  */
 import { expect, type Page, type Route } from "@playwright/test";
 
 import { STORAGE_STATE } from "../global-setup";
 
 import { gotoAdmin } from "./support/admin";
+import { openMainMenu, SAVE_NAME } from "./support/document-bar";
 import { signInAsLimitedUser } from "./support/limited-user";
 import { LOCK } from "./support/locks";
 import { createEntry } from "./support/runtime-collection";
-import { includingHidden, test } from "./support/test";
+import { test } from "./support/test";
 
 // Reads the dashboard's Continue card, which other specs arrange.
 test.describe.configure({ lock: [LOCK.dashboard] });
@@ -66,6 +68,12 @@ test("a list row opens the builder, and the form's own address still opens the f
   // An old link or a bookmark to the form keeps opening the form.
   await gotoAdmin(page, `${LIST}/${id}`);
   await expect(excerpt(page)).toHaveValue("A short summary.");
+  // Where the builder's views are published, the form's document bar offers
+  // the way back in: the row the test with them unpublished finds absent.
+  const menu = await openMainMenu(page);
+  await expect(
+    menu.getByRole("menuitem", { name: "Open in builder" })
+  ).toBeVisible();
 });
 
 test("opening the form changes nothing about where the next click lands", async ({
@@ -150,7 +158,7 @@ test("a row opened in a second language opens its translation page", async ({
   ).toHaveValue("");
 });
 
-test("a reader who may only read opens the form, read-only", async ({
+test("a reader who may only read opens the builder, marked View only", async ({
   browser,
   playwright,
 }, testInfo) => {
@@ -178,11 +186,14 @@ test("a reader who may only read opens the form, read-only", async ({
   try {
     const page = await reader.context.newPage();
     await gotoAdmin(page, LIST);
-    await expect(rowLink(page, title)).toHaveAttribute("href", formAt(id));
+    // Where everyone else lands, so a reader sees the page as it is drawn;
+    // the editor offers them nothing that edits it.
+    await expect(rowLink(page, title)).toHaveAttribute("href", builderAt(id));
     await rowLink(page, title).click();
-    await expect(page).toHaveURL(formAt(id));
-    await expect(page.getByTestId("document-lock-banner")).toHaveText(
-      "Your access lets you view this, but not change it. If you need to change it, ask an admin."
+    await expect(page).toHaveURL(builderAt(id));
+    await expect(page.getByTestId("builder-view-only")).toContainText(
+      "View only",
+      { timeout: 60_000 }
     );
   } finally {
     await reader.context.close();
@@ -232,9 +243,17 @@ test("with the builder's views not published, a row opens the form", async ({
   await expect(rowLink(page, title)).toHaveAttribute("href", formAt(id));
   await rowLink(page, title).click();
   await expect(excerpt(page)).toHaveValue("A short summary.");
-  // Nothing offers the builder where its views are not published, not even
-  // in a hidden copy of the page.
-  await expect(includingHidden(page).getByText("Open in builder")).toHaveCount(
-    0
-  );
+  // The admin offers no way into the builder where its views are not
+  // published. Asked of the document bar's menu, where the admin lists a
+  // document's other views, opened, with a row it always holds seen first:
+  // counting the words "Open in builder" across the page answered before
+  // the page builder field's own card had drawn, so it passed or failed by
+  // timing. That card is the plugin's field, which a site without the plugin
+  // does not draw at all; removing only the views from the metadata, as this
+  // does, leaves it on the form with a way in of its own.
+  const menu = await openMainMenu(page);
+  await expect(menu.getByRole("menuitem", { name: SAVE_NAME })).toBeVisible();
+  await expect(
+    menu.getByRole("menuitem", { name: "Open in builder" })
+  ).toHaveCount(0);
 });

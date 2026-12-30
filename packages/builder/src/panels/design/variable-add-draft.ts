@@ -168,6 +168,7 @@ const KIND_WORDS: Readonly<Record<NewVariable, string>> = {
   "type size": "Type size",
   spacing: "Spacing",
   radius: "Radius",
+  width: "Width",
   shadow: "Shadow",
   dimension: "Size",
   // A font goes by its family's name alone.

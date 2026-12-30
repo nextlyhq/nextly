@@ -1,4 +1,7 @@
-import type { AIProviderTaskDeclaration } from "nextly/ai-contract";
+import {
+  AI_TASK_OWNER_MAX_LENGTH,
+  type AIProviderTaskDeclaration,
+} from "nextly/ai-contract";
 import { z } from "zod";
 
 import type { SpendScope } from "../ledger/totals";
@@ -56,7 +59,8 @@ export const TASK_NAMED: {
   readonly owner: z.ZodString;
   readonly name: z.ZodType<string>;
 } = {
-  owner: z.string().min(1).max(214),
+  // Core's one rule for a task owner's name, which its status reads with.
+  owner: z.string().min(1).max(AI_TASK_OWNER_MAX_LENGTH),
   name: TASK_NAME,
 };
 

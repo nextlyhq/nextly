@@ -81,7 +81,8 @@ function directOf(t: TestNextly) {
 
 /**
  * The people of one site: its super admin (the first account), a person
- * whose role may manage background jobs, and an editor whose role may not.
+ * whose role receives system alerts and may manage background jobs, and an
+ * editor whose role may do neither.
  */
 async function people(t: TestNextly) {
   const admin = await seedLiveAuthor(t);
@@ -89,20 +90,26 @@ async function people(t: TestNextly) {
   const editor = await seedLiveAuthor(t);
   // The permissions a start seeds, as the site would have them.
   await seedPermissionsAndRolePresets();
-  const [manage] = await t.adapter.select<{ id: unknown }>("permissions", {
+  const granted = await t.adapter.select<{ id: unknown }>("permissions", {
     columns: ["id"],
     where: {
-      and: [{ column: "slug", op: "=", value: "manage-background-jobs" }],
+      and: [
+        {
+          column: "slug",
+          op: "IN",
+          value: ["manage-background-jobs", "receive-system-alerts"],
+        },
+      ],
     },
   });
-  // Positive control: the permission the audience names exists, so an
-  // alert missing for the keeper is the alert's doing, not the fixture's.
-  expect(manage).toBeDefined();
+  // Positive control: both permissions the alert asks exist, so an alert
+  // missing for the keeper is the alert's doing, not the fixture's.
+  expect(granted).toHaveLength(2);
   const role = await directOf(t).roles.create({
     data: {
       name: "Jobs keeper",
       slug: "jobs-keeper",
-      permissionIds: [String(manage?.id)],
+      permissionIds: granted.map(row => String(row.id)),
     },
   });
   await directOf(t).users.update({

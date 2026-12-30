@@ -155,10 +155,13 @@ const TRACING_INCLUDES_LINE = `  // Files Nextly loads at request time that the 
  * static files from `public/uploads` (`nextlyUploadHeaders`): nosniff, and
  * on an SVG the policy that stops it running script when opened directly.
  * Uploads are kept outside `public/` by default, so these apply only to a
- * site that keeps them there.
+ * site that keeps them there. The same call sends the admin's pages'
+ * refusal to be framed by another site, which the comment names so the
+ * developer reading the file knows what removing the line would drop.
  */
 const UPLOAD_HEADERS_LINES = `  // Uploads served as static files carry the headers Nextly sends for them:
-  // nosniff, and on an SVG the policy that stops it running script.
+  // nosniff, and on an SVG the policy that stops it running script. The
+  // admin's pages refuse to be framed by another site (X-Frame-Options).
   async headers() {
     return nextlyUploadHeaders();
   },`;
@@ -310,9 +313,10 @@ const exportSites = (body: Statement[]) =>
  * The value `export default` or `module.exports =` hands Next.js, or why
  * there is none this can follow. Any second place that can set or change the
  * export makes what Next.js receives something reading the file cannot
- * settle, so it answers why instead.
+ * settle, so it answers why instead. The types step reads `nextly.config.ts`
+ * with this and the readers below, so the two configs are read one way.
  */
-function exportedValue(body: Statement[]): Expression | string {
+export function exportedValue(body: Statement[]): Expression | string {
   const [value] = body.flatMap(statement => {
     const exported = defaultExportOf(statement) ?? moduleExportsOf(statement);
     return exported === null ? [] : [exported];
@@ -347,7 +351,7 @@ function declaredValue(name: string, body: Statement[]): Expression | null {
  * or anything else whose object is not written in this file, cannot be edited
  * safely, so it answers why instead.
  */
-function configObject(
+export function configObject(
   value: Expression,
   body: Statement[],
   depth = 0,
@@ -532,7 +536,7 @@ function isListProperty(property: Node): property is ObjectProperty {
  * spread, a computed key built at run time, or a getter or method of one of
  * those names.
  */
-function mayHide(property: Node, names: readonly string[]): boolean {
+export function mayHide(property: Node, names: readonly string[]): boolean {
   if (property.type === "SpreadElement") return true;
   if (property.type !== "ObjectMethod" && property.type !== "ObjectProperty")
     return false;
@@ -688,7 +692,7 @@ function beforeClosingBrace(source: string, close: number, text: string): Edit {
 }
 
 /** The file's top-level statements, or null when it does not parse. */
-function parseBody(source: string, file: string): Statement[] | null {
+export function parseBody(source: string, file: string): Statement[] | null {
   try {
     return parse(source, {
       sourceType: "unambiguous",
@@ -717,7 +721,7 @@ function existingList(
 }
 
 /** The value of an object's property, under any spelling of its key. */
-function propertyValue(
+export function propertyValue(
   object: ObjectExpression,
   name: string
 ): Node | undefined {

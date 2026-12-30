@@ -7,6 +7,7 @@
  * @module shell-regions
  */
 import {
+  EDITING_SHORTCUT_SCOPE,
   ResizableHandle,
   ResizablePanel,
   ResizablePanelGroup,
@@ -283,6 +284,11 @@ export function ShellRegions({
                   tabIndex={-1}
                   aria-label={panelLabel(openPanel)}
                   className={SIDE_PANEL_CLASS}
+                  // An editing surface: a word typed here with no field
+                  // focused runs no shortcut that opens on a plain character,
+                  // neither the editor's panel keys nor the admin's go-to
+                  // keys (`g r`).
+                  {...EDITING_SHORTCUT_SCOPE}
                 >
                   {/* Keyed by the panel, because the prop's contract says the
                       result is keyed by the panel and React's default
@@ -348,6 +354,8 @@ export function ShellRegions({
                   tabIndex={-1}
                   aria-label={PANEL_TOGGLE_WORDS.rightPanel}
                   className={SIDE_PANEL_CLASS}
+                  // An editing surface, as the left panel is.
+                  {...EDITING_SHORTCUT_SCOPE}
                 >
                   {inspector}
                 </aside>

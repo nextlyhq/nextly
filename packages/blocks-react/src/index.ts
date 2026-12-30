@@ -163,6 +163,8 @@ export type { PageRendererProps } from "./page-renderer";
  * @experimental
  */
 export type { ImageCopies, ImageCopy } from "./image-slot";
+// The link component a page's context may carry (`PageContext.link`).
+export type { LinkComponent, LinkComponentProps } from "./link-element";
 export { pageStyleTrace } from "./page-style-trace";
 export type { PageStyleCascade, PageStyleTraceInput } from "./page-style-trace";
 
@@ -183,6 +185,8 @@ export type {
   SiteTokenSet,
   TokenKind,
   TokenPurpose,
+  // The site's word styles, which `SiteTokenSet.wordStyles` holds.
+  WordStyle,
 } from "@nextlyhq/blocks-engine";
 
 /**

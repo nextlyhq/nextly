@@ -109,7 +109,9 @@ function drawn(header: BlockDocument, area: "header" | "footer" = "header") {
         prepared: placed(header).prepared,
       },
     ],
-    page: { ...shared, document: documentOf([text("intro", "Welcome")]) },
+    content: {
+      page: { ...shared, document: documentOf([text("intro", "Welcome")]) },
+    },
     shared,
     siteStyles: undefined,
     definitions: placed(header).definitions,

@@ -2,9 +2,10 @@
  * What `nextly migrate:down` does with the registry record (`registry-record.ts`).
  *
  * Once the record exists, every point a rollback can leave the database at
- * has a registry source or the rollback is refused: the point's own snapshot,
- * where it carries the registry metadata, or the registry baseline, where the
- * point is the record's and has none. Any other point (a snapshot without the
+ * has a registry source or the rollback is refused: the point's own snapshot
+ * (the newest at or before it, where its file has none), where it carries the
+ * registry metadata, or the registry baseline, where the point is the
+ * record's and has none. Any other point (a snapshot without the
  * metadata that is not the record's point, or the point before any app
  * migration where that is not the record's) has nothing recording the
  * registry, so the rollback is refused before anything changes, and a new
@@ -467,8 +468,8 @@ export interface RollbackBookkeeping {
    * transaction of the last migration rolled back, after its statements and
    * before its rollback is recorded, so the two commit together or neither
    * does. Where the point is the record's and the record keeps a baseline,
-   * the bookkeeping that baseline keeps; where the point has a snapshot of
-   * its own recording the registry, each row a rolled-back migration
+   * the bookkeeping that baseline keeps; where the newest snapshot at or
+   * before the point records the registry, each row a rolled-back migration
    * changed goes back to it, and the row of an entity one of them added,
    * which it does not record, is removed (`undoToOwnSource`).
    */
@@ -595,7 +596,6 @@ export async function planRollbackBookkeeping(args: {
       perFile,
       ...(await undoToOwnSource({
         metaDir,
-        point,
         remaining: remaining.map(m => m.name),
         targets,
         deps: writeDeps,
@@ -640,14 +640,10 @@ async function typeChangedRowsPerDown(args: {
     const at = inOrder.indexOf(name);
     if (at < 0) continue;
     const from = await readMigrationSnapshot(args.metaDir, name);
-    let to: SnapshotFile | null = null;
-    for (const earlier of inOrder.slice(0, at).reverse()) {
-      to = await readMigrationSnapshot(args.metaDir, earlier);
-      if (to !== null) break;
-    }
+    const to = await newestSnapshotOf(args.metaDir, inOrder.slice(0, at));
     const write = typeChangedRowsWriter({
       from,
-      to,
+      to: to?.snapshot ?? null,
       file: filename,
       deps: args.deps,
     });
@@ -657,29 +653,52 @@ async function typeChangedRowsPerDown(args: {
 }
 
 /**
- * What a rollback to `point`, whose own snapshot records the registry, does
- * with the rows and the orphan marks with its last DOWN
+ * The newest of `migrations`, in run order, that has a snapshot, with it, and
+ * the migrations before it; undefined where none has one. A file with no
+ * snapshot (a translations table's, or one written by hand) says nothing of
+ * the registry, so what the database stands at after it is what the snapshot
+ * before it records, as `pointCarriesMetadata` and `nextly migrate` read it.
+ */
+async function newestSnapshotOf(
+  metaDir: string,
+  migrations: readonly string[]
+): Promise<
+  { name: string; snapshot: SnapshotFile; before: string[] } | undefined
+> {
+  for (let i = migrations.length - 1; i >= 0; i -= 1) {
+    const name = migrations[i];
+    const snapshot = await readMigrationSnapshot(metaDir, name);
+    if (snapshot !== null) {
+      return { name, snapshot, before: migrations.slice(0, i) };
+    }
+  }
+  return undefined;
+}
+
+/**
+ * What a rollback leaving `remaining` applied, whose newest snapshot records
+ * the registry, does with the rows and the orphan marks with its last DOWN
  * (`RollbackBookkeeping.restore`): the rolled-back migrations' own changes
  * undone against that snapshot (`orphanMarksUndone` for the marks, every grant
- * kept); nothing where the point's snapshot records nothing (an earlier
- * release's, or none), so such a point's rows and marks stay as they are.
+ * kept); nothing where it records nothing (an earlier release's) or no
+ * migration left has one, so such a point's rows and marks stay as they are.
  */
 async function undoToOwnSource(args: {
   metaDir: string;
-  point: string | null;
   remaining: readonly string[];
   targets: ReadonlySet<string>;
   deps: RegistryWriteDeps;
   judge: () => Promise<MarksJudge>;
 }): Promise<Pick<RollbackBookkeeping, "restore" | "summary" | "removes">> {
-  if (args.point === null) return {};
-  const at = await readMigrationSnapshot(args.metaDir, args.point);
-  if (at === null || !carriesRegistryMetadata(at)) return {};
+  const newest = await newestSnapshotOf(args.metaDir, args.remaining);
+  if (newest === undefined) return {};
+  const at = newest.snapshot;
+  if (!carriesRegistryMetadata(at)) return {};
   // The records the database stood at before the rollback: the rolled-back
-  // migrations' and the applied ones' before the point, back to the first
+  // migrations' and the applied ones' before that snapshot, back to the first
   // that records nothing.
   const earlier: EntitySettingsRecord[] = [];
-  for (const name of [...args.remaining].reverse().slice(1)) {
+  for (const name of [...newest.before].reverse()) {
     const snapshot = await readMigrationSnapshot(args.metaDir, name);
     if (snapshot === null) continue;
     if (!carriesRegistryMetadata(snapshot)) break;
@@ -704,7 +723,7 @@ async function undoToOwnSource(args: {
       : (await args.judge())({ kind: "snapshot", declared }, rolledBack);
   const source = {
     kind: "snapshot" as const,
-    file: `${args.point}.snapshot.json`,
+    file: `${newest.name}.snapshot.json`,
     entities: at.entities,
   };
   const plan = {
@@ -716,7 +735,7 @@ async function undoToOwnSource(args: {
     // fails the DOWN, rather than committing it with the registry behind.
     strict: true,
   };
-  const named = pointNamed(args.point);
+  const named = pointNamed(newest.name);
   return {
     removes: plan.remove,
     summary:

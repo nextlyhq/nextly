@@ -546,6 +546,13 @@ export interface CheckApiKeyResult {
   /** ISO 8601 expiry date, or `null` for unlimited keys. Present when `valid` is `true`. */
   expiresAt?: string | null;
   /**
+   * Whether an admin marked the key as an agent's. Present when `valid` is
+   * `true`. A marked key is never valid while AI access is Off.
+   *
+   * @experimental The shape may change until the access screens settle.
+   */
+  forAgent?: boolean;
+  /**
    * The key's own scope, as REST authentication makes it for a request on the
    * key. Present when `valid` is `true`.
    *

@@ -13,7 +13,7 @@
  * @module glossary/screen-size-wording.test
  */
 import { readdirSync, readFileSync, statSync } from "node:fs";
-import { dirname, join, relative } from "node:path";
+import { dirname, join, relative, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { describe, expect, it } from "vitest";
@@ -27,6 +27,9 @@ const SEARCHED = [
 
 /** Shipped source only: tests, declarations and fixtures say what they like. */
 const NOT_SHIPPED = /\.(?:test|spec|test-d|stories)\.[jt]sx?$|\.d\.ts$/;
+
+/** A file's path under `packages/`, written with `/` on Windows too. */
+const named = (file: string) => relative(PACKAGES, file).split(sep).join("/");
 
 function sourceFiles(at: string): string[] {
   return readdirSync(at).flatMap(name => {
@@ -60,9 +63,7 @@ const RETIRED: readonly [string, RegExp][] = [
 
 describe("the screen size wording", () => {
   it("searches the shipped source it means to", () => {
-    const files = SEARCHED.flatMap(sourceFiles).map(file =>
-      relative(PACKAGES, file)
-    );
+    const files = SEARCHED.flatMap(sourceFiles).map(named);
     expect(files).toEqual(
       expect.arrayContaining([
         "builder/src/shell/breakpoint-switcher.tsx",
@@ -78,7 +79,7 @@ describe("the screen size wording", () => {
     const found = SEARCHED.flatMap(sourceFiles).flatMap(file =>
       codeLines(file).flatMap(({ line, text }) =>
         RETIRED.filter(([, pattern]) => pattern.test(text)).map(
-          ([name]) => `${relative(PACKAGES, file)}:${String(line)} ${name}`
+          ([name]) => `${named(file)}:${String(line)} ${name}`
         )
       )
     );

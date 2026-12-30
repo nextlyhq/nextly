@@ -42,6 +42,7 @@ import {
   resolveTokenPrefix,
   tokenIdentity,
 } from "./site-tokens";
+import { wordStylesCss } from "./word-styles";
 
 /** Everything the shared sheet is built from. All of it is site configuration, not document content. */
 export interface SiteSheetInput {
@@ -49,6 +50,15 @@ export interface SiteSheetInput {
   tokens?: SiteTokenSet;
   /** Self-hosted font faces. Remote sources are refused by `validateFontFace`, not here. */
   fonts?: readonly FontFaceDef[];
+  /**
+   * The font faces reach the page from a linked stylesheet of their own
+   * (the compiled sheet's `fonts`), so the sheet leaves its `@font-face` rules
+   * out. Its tokens, classes and block defaults are unchanged. Where a face
+   * names its file relative to the page, every face stays in the sheet.
+   *
+   * @experimental
+   */
+  fontsLinked?: boolean;
   /** The named-class library, emitted in library order. */
   classes?: readonly NamedClass[];
   /** Each block type's default look, keyed by type. */
@@ -116,6 +126,16 @@ export interface SiteSheetArtifact {
   contentHash: string;
   /** What was left out of the sheet, and why. */
   warnings: ValidationIssue[];
+  /**
+   * The `@font-face` rules alone, and the name they are addressed by, for a
+   * page that links them as a stylesheet of their own (`fontsLinked`). The
+   * same rules the sheet carries inline otherwise: one emitter writes both.
+   * Empty where the site self-hosts no font, or where a face names its file
+   * relative to the page, which keeps every face inline (`fontsLinked`).
+   *
+   * @experimental
+   */
+  fonts?: { readonly css: string; readonly contentHash: string };
 }
 
 /**
@@ -392,13 +412,26 @@ function compileBreakpointIndependentTiers(
   // disagree, and a second `input.tokenPrefix ?? input.tokens?.prefix` beside it would be the
   // drift that guard exists to prevent.
   tokenPrefix: string | undefined;
+  /** The `@font-face` rules, whether or not the sheet carries them. */
+  fontsCss: string;
 } {
   const warnings: ValidationIssue[] = [];
   const blocks: string[] = [];
 
   const fonts = emitFontFaces(input.fonts ?? []);
   warnings.push(...fonts.issues);
-  if (fonts.css !== "") blocks.push(fonts.css);
+  // Only faces whose files are named from the site's root can move to a
+  // stylesheet of their own: a path relative to the page (`fonts/a.woff2`)
+  // would be read against the stylesheet's address there, another file.
+  const linkable =
+    fonts.css !== "" &&
+    (input.fonts ?? []).every(face =>
+      face.src.every(source => source.url.trim().startsWith("/"))
+    );
+  // Left to the linked stylesheet where the page links one.
+  if (fonts.css !== "" && !(input.fontsLinked === true && linkable)) {
+    blocks.push(fonts.css);
+  }
 
   // ONE prefix, used to declare the custom properties and to reference them.
   //
@@ -439,7 +472,23 @@ function compileBreakpointIndependentTiers(
   // and a rule reading a width nothing declares contains nothing.
   blocks.push(emitContentWidth(declaredTokens, tokenPrefix));
 
-  return { blocks, warnings, tokenPrefix };
+  // The site's word styles, one class each: after the tokens their colours
+  // read, and in the token sheet too, so a stored page's words keep their
+  // look wherever its `var()`s are resolved. Breakpoint-free by nature: a
+  // style's size is relative to the text around the words.
+  blocks.push(wordStylesCss(input.tokens?.wordStyles, tokenPrefix));
+
+  return {
+    blocks,
+    warnings,
+    tokenPrefix,
+    fontsCss: linkable ? fonts.css : "",
+  };
+}
+
+/** The font faces' own stylesheet and its name (`SiteSheetArtifact.fonts`). */
+function fontsSheet(css: string): { css: string; contentHash: string } {
+  return { css, contentHash: css === "" ? "" : hashId(css) };
 }
 
 /**
@@ -458,9 +507,15 @@ function compileBreakpointIndependentTiers(
 export function compileSiteTokenSheet(
   input: Omit<SiteSheetInput, "breakpoints">
 ): SiteSheetArtifact {
-  const { blocks, warnings } = compileBreakpointIndependentTiers(input);
+  const { blocks, warnings, fontsCss } =
+    compileBreakpointIndependentTiers(input);
   const css = blocks.filter(block => block !== "").join("\n");
-  return { css, contentHash: hashId(css), warnings };
+  return {
+    css,
+    contentHash: hashId(css),
+    warnings,
+    fonts: fontsSheet(fontsCss),
+  };
 }
 
 /**
@@ -485,7 +540,7 @@ export function compileSiteSheet(
    */
   parts: Readonly<Record<string, Readonly<Record<string, BlockPart>>>>
 ): SiteSheetArtifact {
-  const { blocks, warnings, tokenPrefix } =
+  const { blocks, warnings, tokenPrefix, fontsCss } =
     compileBreakpointIndependentTiers(input);
 
   const blockBases = input.blockBases ?? {};
@@ -518,5 +573,10 @@ export function compileSiteSheet(
   // Empty entries are dropped here rather than guarded at each push, so a
   // section that decides it has nothing to say can simply say nothing.
   const css = blocks.filter(block => block !== "").join("\n");
-  return { css, contentHash: hashId(css), warnings };
+  return {
+    css,
+    contentHash: hashId(css),
+    warnings,
+    fonts: fontsSheet(fontsCss),
+  };
 }

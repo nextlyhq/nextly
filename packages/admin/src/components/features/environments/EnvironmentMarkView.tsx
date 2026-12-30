@@ -23,9 +23,10 @@
  */
 
 import type React from "react";
-import { useRef, useState, type ComponentType } from "react";
+import { useEffect, useId, useRef, useState, type ComponentType } from "react";
 
 import { ChevronDown } from "@admin/components/icons";
+import { rememberLayout } from "@admin/lib/device-memory/device-memory";
 import { retryableModule } from "@admin/lib/retryable-module";
 import { cn } from "@admin/lib/utils";
 
@@ -40,6 +41,7 @@ import { markName } from "./environment-mark-words";
 import type { EnvironmentDetailsPopoverProps } from "./EnvironmentDetails";
 import { HeldBanner } from "./HeldBanner";
 import { HeldTag } from "./HeldTag";
+import { BAR_LABEL_PART } from "./useHeldSite";
 
 /** The mark, and the answer it was read from: its details read the rest. */
 interface MarkAnswer {
@@ -97,24 +99,15 @@ function siteHost(): string {
 }
 
 /**
- * The mark's words as its button's name: what it shows, in the order shown,
- * with "Environment:" before them and "Open details" after for a screen
- * reader alone. The name holds the visible words whole (WCAG 2.5.3), so a
- * person who speaks what they see reaches the button. The words are given
- * spaces between them, which a flex row does not draw, so the name reads
- * them apart.
+ * The name of the mark's button: the words it shows, in the order shown, with
+ * "Environment:" before them and "Open details" after for a screen reader
+ * alone. It holds the visible words whole (WCAG 2.5.3), so a person who speaks
+ * what they see reaches the button. Given as one string: each word is a flex
+ * item of its own, which a browser reads apart, the full stop after the last
+ * one included.
  */
-function MarkWords({
-  children,
-}: {
-  children: React.ReactNode;
-}): React.JSX.Element {
-  return (
-    <>
-      <span className="sr-only">Environment:</span> {children}
-      <span className="sr-only">. Open details</span>
-    </>
-  );
+function buttonName(...words: (string | false | null)[]): string {
+  return `Environment: ${words.filter(Boolean).join(" ")}. Open details`;
 }
 
 /** What the mark's button takes to open its details. */
@@ -125,6 +118,8 @@ interface MarkTrigger {
   onFocus: () => void;
   "aria-expanded": boolean;
   "aria-haspopup": "dialog";
+  /** The open details, which exist in the page only while they are open. */
+  "aria-controls": string | undefined;
 }
 
 /**
@@ -135,13 +130,15 @@ interface MarkTrigger {
  */
 function MarkDetails({
   marked,
+  anchor,
   children,
 }: {
   marked: MarkAnswer;
+  anchor: React.RefObject<HTMLButtonElement | null>;
   children: (trigger: MarkTrigger) => React.ReactElement;
 }): React.JSX.Element {
-  const anchor = useRef<HTMLButtonElement | null>(null);
   const [open, setOpen] = useState(false);
+  const detailsId = useId();
   // A component held in state, so its setter takes it through a function.
   const [Popover, setPopover] =
     useState<ComponentType<EnvironmentDetailsPopoverProps> | null>(() =>
@@ -165,6 +162,7 @@ function MarkDetails({
       }
     );
   };
+  const shown = open && Popover !== null;
   return (
     <>
       {children({
@@ -172,11 +170,13 @@ function MarkDetails({
         onClick: toggle,
         onPointerEnter: environmentDetails.preload,
         onFocus: environmentDetails.preload,
-        "aria-expanded": open && Popover !== null,
+        "aria-expanded": shown,
         "aria-haspopup": "dialog",
+        "aria-controls": shown ? detailsId : undefined,
       })}
       {Popover !== null && (
         <Popover
+          id={detailsId}
           anchor={anchor}
           open={open}
           onOpenChange={setOpen}
@@ -198,6 +198,7 @@ function EnvironmentStripView({
 }: {
   answer: Record<string, unknown>;
 }): React.JSX.Element | null {
+  const anchor = useRef<HTMLButtonElement | null>(null);
   const mark = parseEnvironmentMark(answer);
   if (mark === null || !showsStrip(mark)) return null;
   const marked = { mark, answer };
@@ -210,13 +211,18 @@ function EnvironmentStripView({
         colours.strip
       )}
     >
-      <MarkDetails marked={marked}>
+      <MarkDetails marked={marked} anchor={anchor}>
         {trigger => (
           <button
             type="button"
             {...trigger}
+            aria-label={buttonName(
+              markName(mark),
+              mark.label !== null && `· ${mark.label}`,
+              mark.held && "HELD"
+            )}
             className={cn(
-              "-ml-1 inline-flex min-w-0 cursor-pointer items-center gap-2 rounded px-1 py-0.5 outline-none focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring",
+              "-ml-1 inline-flex min-w-0 cursor-pointer items-center gap-2 rounded px-1 py-0.5 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring",
               colours.hover
             )}
           >
@@ -224,28 +230,26 @@ function EnvironmentStripView({
               aria-hidden="true"
               className={cn("size-[7px] flex-none rounded-full", colours.dot)}
             />
-            <MarkWords>
-              <span className={cn("font-semibold", colours.ink)}>
-                {markName(mark)}
-              </span>
-              {mark.label !== null && (
-                <>
-                  {" "}
-                  <span
-                    title={mark.label}
-                    className="max-w-[24ch] truncate font-medium text-foreground max-lg:max-w-[14ch]"
-                  >
-                    · {mark.label}
-                  </span>
-                </>
-              )}
-              {mark.held && (
-                <>
-                  {" "}
-                  <HeldTag />
-                </>
-              )}
-            </MarkWords>
+            <span className={cn("font-semibold", colours.ink)}>
+              {markName(mark)}
+            </span>
+            {mark.label !== null && (
+              <>
+                {" "}
+                <span
+                  title={mark.label}
+                  className="max-w-[24ch] truncate font-medium text-foreground max-lg:max-w-[14ch]"
+                >
+                  · {mark.label}
+                </span>
+              </>
+            )}
+            {mark.held && (
+              <>
+                {" "}
+                <HeldTag />
+              </>
+            )}
             <ChevronDown
               aria-hidden="true"
               className="size-3 flex-none text-muted-foreground"
@@ -270,38 +274,49 @@ function EnvironmentBarLabelView({
 }: {
   answer: Record<string, unknown>;
 }): React.JSX.Element | null {
+  const anchor = useRef<HTMLButtonElement | null>(null);
   const mark = parseEnvironmentMark(answer);
+  // After every draw, as the label is as wide as its words: the same size
+  // again writes nothing. One in a hidden bar has no width, which says nothing.
+  useEffect(() => {
+    const width = anchor.current?.getBoundingClientRect().width ?? 0;
+    if (anchor.current !== null && width === 0) return;
+    rememberLayout(BAR_LABEL_PART, Math.round(width));
+  });
   if (mark === null || !showsBarLabel(mark)) return null;
   const marked = { mark, answer };
   return (
-    <MarkDetails marked={marked}>
+    <MarkDetails marked={marked} anchor={anchor}>
       {trigger => (
         <button
           type="button"
           {...trigger}
+          aria-label={buttonName(
+            markName(mark),
+            mark.label,
+            mark.held && "HELD"
+          )}
           data-environment-label=""
-          className="inline-flex h-[26px] max-w-full min-w-0 flex-none cursor-pointer items-center gap-[7px] rounded-md border border-border bg-card px-[9px] text-[12.5px] font-semibold whitespace-nowrap text-foreground outline-none hover:bg-accent focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+          className="inline-flex h-[26px] max-w-full min-w-0 flex-none cursor-pointer items-center gap-[7px] rounded-md border border-border bg-card px-[9px] text-[12.5px] font-semibold whitespace-nowrap text-foreground hover:bg-accent focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
         >
-          <MarkWords>
-            <span>{markName(mark)}</span>
-            {mark.label !== null && (
-              <>
-                {" "}
-                <span
-                  title={mark.label}
-                  className="max-w-[16ch] truncate border-l border-border pl-[7px] font-medium text-muted-foreground"
-                >
-                  {mark.label}
-                </span>
-              </>
-            )}
-            {mark.held && (
-              <>
-                {" "}
-                <HeldTag />
-              </>
-            )}
-          </MarkWords>
+          <span>{markName(mark)}</span>
+          {mark.label !== null && (
+            <>
+              {" "}
+              <span
+                title={mark.label}
+                className="max-w-[16ch] truncate border-l border-border pl-[7px] font-medium text-muted-foreground"
+              >
+                {mark.label}
+              </span>
+            </>
+          )}
+          {mark.held && (
+            <>
+              {" "}
+              <HeldTag />
+            </>
+          )}
           <ChevronDown
             aria-hidden="true"
             className="-ml-0.5 size-3 flex-none text-muted-foreground"

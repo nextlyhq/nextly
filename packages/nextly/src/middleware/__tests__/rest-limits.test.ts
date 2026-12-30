@@ -54,6 +54,7 @@ function testReaders(): RestCallerReaders & {
             roleId: null,
             standingAskedAt: 0,
             expiresAt: null,
+            forAgent: false,
           }
         : null
     ),

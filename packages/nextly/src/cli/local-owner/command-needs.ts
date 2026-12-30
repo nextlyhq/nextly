@@ -43,6 +43,22 @@ export type CommandNeed =
        * will write, where it has read them; every language where it says none.
        */
       languages?: string | readonly string[];
+      someEntries?: never;
+    }
+  /**
+   * A read of a collection that a read rule's filter meets too: the person may read the entries it
+   * matches. Only for work whose every read goes through a handle checked as that person, which
+   * applies the filter itself: whatever is shown (the entries, their total, the cursor, one entry
+   * by its ID) comes from that handle, and nothing from a read of the command's own. A read of a
+   * collection alone: a write under a filter names no entry here to hold to it, and a Single has
+   * no entries to narrow.
+   */
+  | {
+      kind: "entity";
+      action: "read";
+      entity: { kind: "collection"; slug: string };
+      languages?: string | readonly string[];
+      someEntries: true;
     };
 
 /** The options a command's needs may depend on, as Commander parsed them. */
@@ -102,6 +118,13 @@ export const COMMAND_NEEDS: Readonly<
 > = {
   // Plugins' durable event deliveries are background work: reported and abandoned by whoever
   // manages it in the admin.
+  // Judged by core's own key test, as the AI settings' Test my key judges it: "Manage AI
+  // settings", spelled by the package that provides AI, never by core.
+  "ai test": () => [],
+  // Judged where each part is asked: core's AI status for anyone, its settings summary and the
+  // settings operations with "Manage AI settings", spelled by the package that provides AI.
+  "ai setup": () => [],
+  "ai status": () => [],
   "events abandon": () => [BACKGROUND_WORK],
   "events report": () => [BACKGROUND_WORK],
   "i18n:restore": restoreNeeds,

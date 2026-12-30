@@ -194,6 +194,31 @@ function routeParamsFromSearch(
   return routeParams;
 }
 
+/**
+ * The segments after `connected`, a scoped plugin's source as one of them:
+ * `@acme/apps:connections` holds a slash, which an address may carry as it is.
+ */
+function connectedSegments(rest: readonly string[]): readonly string[] {
+  const [first = "", second, ...more] = rest;
+  return first.startsWith("@") && !first.includes("/") && second !== undefined
+    ? [`${first}/${second}`, ...more]
+    : rest;
+}
+
+/**
+ * The route of "Connected apps and devices" the segments after `connected`
+ * name, or undefined for none. The two fixed names are never a source's,
+ * whose name holds a colon.
+ */
+function connectedMethod(rest: readonly string[]): string | undefined {
+  const [first, , ...more] = rest;
+  if (more.length > 0) return undefined;
+  if (first === undefined) return "listConnectionSources";
+  if (rest.length === 2) return "endConnection";
+  if (first === "ending") return "getConnectionsEnding";
+  return first === "end-all" ? "endAllConnections" : "listConnections";
+}
+
 export function parseRestRoute(
   params: string[],
   httpMethod: string,
@@ -650,6 +675,49 @@ export function parseRestRoute(
     const method = httpMethod === "GET" ? "getAIAccess" : "updateAIAccess";
     const operation = httpMethod === "GET" ? "single" : "update";
     return { service: "aiAccess", operation, method, routeParams };
+  }
+
+  // Who may connect AI apps, beside it; named whatever the verb, as it is.
+  if (
+    resource === "ai-access" &&
+    id === "who-may-connect" &&
+    subresource === undefined
+  ) {
+    const method =
+      httpMethod === "GET" ? "getWhoMayConnect" : "updateWhoMayConnect";
+    const operation = httpMethod === "GET" ? "single" : "update";
+    return { service: "aiAccess", operation, method, routeParams };
+  }
+
+  // What is connected to the site, beside them; named whatever the verb, as they are.
+  if (resource === "ai-access" && id === "connected") {
+    const rest = connectedSegments(params.slice(2));
+    const method = connectedMethod(rest);
+    if (method !== undefined) {
+      if (method === "listConnections" || method === "endConnection") {
+        routeParams.source = rest[0] ?? "";
+        routeParams.connectionId = rest[1] ?? "";
+      }
+      const operation = httpMethod === "GET" ? "single" : "update";
+      return { service: "aiAccess", operation, method, routeParams };
+    }
+  }
+
+  // The emails plugins may send the site's owners, for Settings (@experimental). Only the bare
+  // path, as for the AI access setting; named whatever the verb, so the handler answers a verb it
+  // does not serve as not allowed.
+  if (resource === "plugin-super-admin-emails" && id === undefined) {
+    const method =
+      httpMethod === "GET"
+        ? "getPluginSuperAdminEmails"
+        : "updatePluginSuperAdminEmail";
+    const operation = httpMethod === "GET" ? "list" : "update";
+    return {
+      service: "pluginSuperAdminEmails",
+      operation,
+      method,
+      routeParams,
+    };
   }
 
   // The usage data notice for the person asking (@experimental): `/notice` reads it and

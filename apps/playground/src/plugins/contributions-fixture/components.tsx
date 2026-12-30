@@ -47,19 +47,25 @@ export function FixtureGatedBlock(props: PlaceProps): JSX.Element {
   return <FixtureBlock {...props} gated />;
 }
 
-/** A list column's cell: the row's own title, so a cell drawn without its row shows nothing of it. */
+/**
+ * A list column's cell: the row's own title, so a cell drawn without its row shows nothing of it.
+ * On one line and cut short, as the list draws a title itself: wrapped in a narrow column, a long
+ * title would make every row of the list taller than the outline the list loads with.
+ */
 export function FixtureCell({
   row,
 }: {
   row?: { title?: unknown };
 }): JSX.Element {
+  const title = typeof row?.title === "string" ? row.title : "?";
   return (
     <span
       role="region"
       aria-label="Fixture cell"
-      className="text-sm text-foreground"
+      className="block max-w-[80ch] truncate text-sm text-foreground"
+      title={title}
     >
-      {typeof row?.title === "string" ? row.title : "?"}
+      {title}
     </span>
   );
 }
@@ -118,6 +124,22 @@ export function FixtureReplacement({ entry }: PlaceProps): JSX.Element {
   return (
     <section role="region" aria-label="Fixture replacement" className={REGION}>
       Fixture replacement of the editor, for {shownId(entry?.id)}.
+    </section>
+  );
+}
+
+/** The page the fixture hosts in Settings: its title and a line, as a page there draws them. */
+export function FixtureSettingsPage(): JSX.Element {
+  return (
+    <section
+      role="region"
+      aria-label="Fixture settings page"
+      className="grid gap-2 p-6"
+    >
+      <h1 className="text-xl font-semibold text-foreground">Fixture page</h1>
+      <p className="text-sm text-muted-foreground">
+        Fixture page, hosted in Settings by the contributions fixture.
+      </p>
     </section>
   );
 }

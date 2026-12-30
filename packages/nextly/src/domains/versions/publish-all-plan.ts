@@ -23,6 +23,11 @@ import { resolveLocaleChain } from "../i18n/resolve-locale";
 import type { CompanionSchema } from "../i18n/runtime/companion-io";
 
 import {
+  leftOverText,
+  withoutLeftOver,
+  type LeftOverText,
+} from "./left-over-text";
+import {
   combinedDraft,
   draftsKeptByPart,
   type PartKeys,
@@ -44,7 +49,10 @@ import { type VersionRef, VersionsRepository } from "./versions-repository";
 /** One language's pending change, as the versions store holds it. */
 export type PendingChange = Awaited<
   ReturnType<VersionsRepository["findAllWorkingDrafts"]>
->[number];
+>[number] & {
+  /** What an earlier release left in the shared part that keeps this change from going live. */
+  readonly leftOver?: readonly LeftOverText[];
+};
 
 /**
  * Where a language's held share of a structured field (a repeater or group
@@ -102,7 +110,22 @@ async function withSharedPart(
   structure: PendingStructure | null
 ): Promise<PendingChange[]> {
   if (!draftsKeptByPart()) return drafts;
-  const shared = drafts.find(draft => draft.locale === SHARED_DRAFT_SLOT);
+  const stored = drafts.find(draft => draft.locale === SHARED_DRAFT_SLOT);
+  // Every publish that takes the shared part meets all it was left with.
+  const shared =
+    stored && structure
+      ? {
+          ...stored,
+          snapshot: withoutLeftOver(
+            snapshotRecord(stored.snapshot),
+            structure.keys.structured
+          ),
+          leftOver: await leftOverText(stored, {
+            ...structure,
+            parts: () => Promise.resolve(drafts),
+          }),
+        }
+      : stored;
   const languages: PendingChange[] = [];
   for (const draft of drafts) {
     if (draft.locale === SHARED_DRAFT_SLOT) continue;
@@ -128,11 +151,18 @@ export async function languageChangesAlone(
   drafts: readonly PendingChange[],
   structure: PendingStructure | null
 ): Promise<PendingChange[]> {
+  const leftOver = structure
+    ? await leftOverText(
+        drafts.find(draft => draft.locale === SHARED_DRAFT_SLOT),
+        { ...structure, parts: () => Promise.resolve(drafts) }
+      )
+    : [];
   const languages: PendingChange[] = [];
   for (const draft of drafts) {
     if (draft.locale === SHARED_DRAFT_SLOT) continue;
     languages.push({
       ...draft,
+      leftOver: leftOver.filter(text => text.locale === draft.locale),
       snapshot: await withLanguageShare(
         draft.locale,
         { language: draft },
@@ -268,6 +298,8 @@ export type RefuseSharedFields = (refused: {
   fields: string[];
   live: Record<string, unknown>;
   reason?: SharedFieldsConflictPublicData["reason"];
+  /** The languages whose pending change the refusal is over, where it names them. */
+  locales?: string[];
 }) => Promise<NextlyError>;
 
 /** The document's shared values as they are live, read under its lock. */
@@ -305,6 +337,8 @@ export interface SharedVerdict {
    * and its editor copies the shared parts by hand.
    */
   unmergeable: readonly string[];
+  /** Text an earlier release left in the shared part, where a language waits without its own. */
+  leftOver: readonly LeftOverText[];
   /** Shared fields two changes edited whose order history can't prove. */
   unordered: readonly string[];
   /** The fields the publish merges: every shared one but those kept by hand. */
@@ -385,7 +419,14 @@ export async function judgeSharedValues(
         live,
         shared: merged,
       });
-  return { outOfDate, unmergeable, unordered, merged, state };
+  return {
+    outOfDate,
+    unmergeable,
+    leftOver: pending.flatMap(change => change.leftOver ?? []),
+    unordered,
+    merged,
+    state,
+  };
 }
 
 /**
@@ -407,6 +448,9 @@ export async function sharedStateForPublish(
   if (pending.length === 0) return [];
   const verdict = await judgeSharedValues(tx, ref, pending, document);
   const { live } = document;
+  if (verdict.leftOver.length > 0) {
+    throw await refuse(leftOverRefused(verdict.leftOver, live));
+  }
   const stale = new Set([...verdict.outOfDate.values()].flat());
   if (stale.size > 0) throw await refuse({ fields: [...stale], live });
   if (verdict.unmergeable.length > 0) {
@@ -424,6 +468,19 @@ export async function sharedStateForPublish(
     });
   }
   return withVerdictState(pending, verdict);
+}
+
+/** The refusal of a publish that met left-over text, as every kind of publish hands it on. */
+export function leftOverRefused(
+  leftOver: readonly LeftOverText[],
+  live: Record<string, unknown>
+): Parameters<RefuseSharedFields>[0] {
+  return {
+    fields: [...new Set(leftOver.map(text => text.field))],
+    locales: [...new Set(leftOver.map(text => text.locale))],
+    live,
+    reason: "restored-text-not-placed",
+  };
 }
 
 /**
@@ -469,6 +526,7 @@ export type LanguageOutcome =
  */
 export type PublishAllBlocker = {
   reason:
+    | "restored-text-not-placed"
     | "shared-edits-unmergeable"
     | "shared-edits-unordered"
     | "pending-change-forbidden"
@@ -570,6 +628,13 @@ export async function nameVerdict(
     outOfDate.set(locale, await named(fields));
   }
   const blockers: PublishAllBlocker[] = [];
+  if (verdict.leftOver.length > 0) {
+    const fields = new Set(verdict.leftOver.map(text => text.field));
+    blockers.push({
+      reason: "restored-text-not-placed",
+      ...(await named([...fields])),
+    });
+  }
   if (verdict.unmergeable.length > 0) {
     blockers.push({
       reason: "shared-edits-unmergeable",

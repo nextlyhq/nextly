@@ -17,7 +17,13 @@
  */
 import { expect, type APIRequestContext, type Page } from "@playwright/test";
 
-import { block, clickBlock, pressSave } from "./canvas/editor-driver";
+import {
+  block,
+  clickBlock,
+  pressSave,
+  selection,
+  settledBlock,
+} from "./canvas/editor-driver";
 import { gotoAdmin } from "./support/admin";
 import { chooseFromMainMenu } from "./support/document-bar";
 import { LOCK } from "./support/locks";
@@ -85,12 +91,15 @@ async function builderOpen(page: Page): Promise<void> {
   await expect(canvas(page)).toBeVisible({ timeout: 60_000 });
 }
 
-/** An unsaved edit: the second heading deleted on the canvas. */
+/** An unsaved edit: the second heading deleted on the canvas, the first kept. */
 async function deleteSecondHeading(page: Page): Promise<void> {
   const second = await block(page, SECOND);
+  await settledBlock(page, SECOND);
   await clickBlock(page, SECOND);
+  await expect.poll(() => selection(page)).toEqual([SECOND]);
   await page.keyboard.press("Delete");
   await expect(second).toHaveCount(0);
+  await expect(await block(page, FIRST)).toHaveCount(1);
 }
 
 async function moreMenu(page: Page): Promise<void> {

@@ -24,6 +24,7 @@ import {
   type PopulateComponentDataParams,
   type PopulateComponentDataManyParams,
 } from "./field-group-query-service";
+import { translatedFieldNames } from "./translated-field-names";
 
 export type {
   SaveComponentDataParams,
@@ -82,6 +83,11 @@ export class FieldGroupDataService {
     return (await this.getComponentDefinition(slug, executor))?.fields ?? null;
   }
 
+  /** See `FieldGroupRegistryService.getColumnsNamedApart`. */
+  getColumnsNamedApart(): Promise<readonly string[] | undefined> {
+    return this.registryService.getColumnsNamedApart();
+  }
+
   /**
    * The component's own definition, from one registry read: whether it is
    * localized, and its fields. {@link getComponentFields} and
@@ -116,6 +122,23 @@ export class FieldGroupDataService {
     // Where its values are stored, as the mutation service writes them: per language when the
     // component is translatable or the site keeps every translatable value so.
     return storesPerLanguage(await this.getComponentDefinition(slug, executor));
+  }
+
+  /**
+   * The names of the component's fields kept per language (`translatedFieldNames`), from one
+   * registry read; none where it keeps every value on its shared row, or is unknown.
+   */
+  async getTranslatedFieldNames(
+    slug: string,
+    executor?: unknown
+  ): Promise<ReadonlySet<string> | undefined> {
+    const record = await this.registryService.getComponentBySlug(
+      slug,
+      executor
+    );
+    return record
+      ? translatedFieldNames(record, this.adapter.dialect)
+      : undefined;
   }
 
   /**

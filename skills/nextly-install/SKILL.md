@@ -8,7 +8,7 @@ description: >-
   Nextly install shows no collections, fails to load nextly.config.ts, or its
   admin panel misbehaves after setup.
 metadata:
-  nextly-version: 0.0.2-alpha.104
+  nextly-version: 0.0.2-alpha.106.7
 ---
 
 # Install Nextly into an existing Next.js app
@@ -18,7 +18,7 @@ The project generator detects an existing Next.js app and installs Nextly into
 it, including the build approvals, `esbuild` and the routes the admin needs.
 
 Checked against `nextly` 0.0.2-alpha.67 with Next.js 16.4. Run
-`npx nextly --version` after installing; if it prints a newer version, prefer
+`npx --no nextly --version` after installing; if it prints a newer version, prefer
 <https://nextlyhq.com/docs> where it disagrees with this skill.
 
 ## Before you start
@@ -36,7 +36,7 @@ Checked against `nextly` 0.0.2-alpha.67 with Next.js 16.4. Run
 npx create-nextly-app@alpha          # npm
 pnpm dlx create-nextly-app@alpha     # pnpm
 yarn dlx create-nextly-app@alpha     # yarn 2 and later
-yarn create nextly-app               # yarn 1 (Classic): no tag; installs `latest`, the current release
+yarn create nextly-app               # yarn 1 (Classic): takes no tag; installs `latest`, which can be older than `@alpha`
 bunx create-nextly-app@alpha         # bun
 ```
 
@@ -104,7 +104,7 @@ in `NEXTLY_ALLOWED_ORIGINS`.
 ## Check it worked
 
 - `/admin` shows the dashboard after signing in.
-- `npx nextly --version` prints the installed version.
+- `npx --no nextly --version` prints the installed version.
 - The dev server log has no `esbuild` error, and `/api/health` answers.
 
 ## Doing it by hand

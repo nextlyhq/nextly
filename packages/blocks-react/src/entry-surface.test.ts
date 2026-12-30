@@ -41,6 +41,7 @@ import * as componentSourceModule from "./component-source";
 import * as contextModule from "./context";
 import * as formSentModule from "./form-sent";
 import * as imageSlotModule from "./image-slot";
+import * as linkElementModule from "./link-element";
 import * as listCollectionsModule from "./list-collections";
 import * as outlineModule from "./outline";
 import * as richTextModule from "./rich-text";
@@ -163,7 +164,10 @@ const SOURCE_MODULES: ReadonlyArray<{
     // The empty box's attribute is public, so the editor's canvas finds the
     // box by the name the block writes. The block itself is published from
     // the blocks entry; its render and its poster document are its own.
-    internal: ["embed", "posterDocument", "renderEmbed"],
+    // `playerFrame` is the block's player frame, shared with the video rich
+    // text draws so both carry one grant; it is this package's frame-trust
+    // rule, not offered outside it.
+    internal: ["embed", "playerFrame", "posterDocument", "renderEmbed"],
   },
   {
     name: "blocks/heading-anchors",
@@ -245,6 +249,14 @@ const SOURCE_MODULES: ReadonlyArray<{
     internal: ["dispatchFormSent"],
   },
   {
+    name: "link-element",
+    module: linkElementModule,
+    // The entry publishes only the link component's types, for a host
+    // drawing pages with its own. Which links move softly, and drawing them,
+    // are the blocks' own.
+    internal: ["drawLink", "softNavigable"],
+  },
+  {
     name: "image-slot",
     module: imageSlotModule,
     // The entry publishes only the copy types a host's `imageCopies` option
@@ -258,6 +270,9 @@ const SOURCE_MODULES: ReadonlyArray<{
       "narrowForColumns",
       "narrowForOwnSize",
       "narrowToWidth",
+      "imageBaseShaped",
+      "narrowToHeight",
+      "ownHeightAlone",
       "rootImageSlot",
       "siteSizesBlocks",
       "sizesFor",
@@ -1164,6 +1179,9 @@ describe("the next entry", () => {
       "createPublicContentPage",
       "createPublicSinglePage",
       "createSinglePage",
+      // Added deliberately: the site frame, the site's header and footer
+      // around a page written in code, drawn by the route's own drawing.
+      "createSiteFrame",
       // Added deliberately: what a page's design says about it, asked
       // outside a route by the route's own derivation, so a check or an
       // admin screen reads the values the published page is answered with.
@@ -1176,6 +1194,9 @@ describe("the next entry", () => {
       // built-in screen sizes where the site states none, so the editor's
       // canvas can be checked against the published page's own answer.
       "routeSiteStyles",
+      // Added deliberately: the site's fonts as their own stylesheet, so the
+      // route serving it gives the same bytes and name a published page links.
+      "siteFontsSheet",
     ]);
   });
 });

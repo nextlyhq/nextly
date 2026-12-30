@@ -1,11 +1,12 @@
 /**
  * The words the history list says, each phrased once.
  */
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 
+import { setGlobalDateTimeConfig } from "@admin/lib/dates/format";
 import type { DocumentEvent } from "@admin/services/versionApi";
 
-import { SHARED_PART } from "../history-story";
+import { dayOf, SHARED_PART } from "../history-story";
 import {
   changeSummary,
   dayHeading,
@@ -233,6 +234,61 @@ describe("dayHeading", () => {
     expect(dayHeading("2026-10-19", now)).toBe("Yesterday");
     expect(dayHeading("2026-10-14", now)).not.toMatch(/Today|Yesterday|2026/);
     expect(dayHeading("2025-10-14", now)).toMatch(/2025/);
+  });
+});
+
+/**
+ * Run `fn` with the browser's own zone set to `timeZone`, restoring it after.
+ * An unset TZ is deleted rather than assigned back, since Node would store
+ * the literal "undefined", an invalid zone.
+ */
+function withBrowserZone(timeZone: string, fn: () => void): void {
+  const original = process.env.TZ;
+  process.env.TZ = timeZone;
+  try {
+    fn();
+  } finally {
+    if (original === undefined) delete process.env.TZ;
+    else process.env.TZ = original;
+  }
+}
+
+describe("a row's day and time, in the admin's display zone", () => {
+  // 02:55 UTC on the 24th: 7:55 PM on the 23rd in Denver (UTC-7 in
+  // December), and 7:55 AM on the 24th in Karachi (UTC+5).
+  const evening = "2026-12-24T02:55:00.000Z";
+  // 07:55 UTC on the 24th: just before 1 AM on the 24th in Denver.
+  const now = new Date("2026-12-24T07:55:00.000Z");
+
+  afterEach(() => {
+    setGlobalDateTimeConfig({});
+  });
+
+  it("groups last evening's entry under yesterday, the day its time is shown in, whatever the browser's zone", () => {
+    setGlobalDateTimeConfig({ timezone: "America/Denver" });
+    withBrowserZone("Asia/Karachi", () => {
+      expect(timeOfDay(evening)).toMatch(/07:55\s?PM|19:55/);
+      expect(dayOf(evening)).toBe("2026-12-23");
+      expect(dayHeading(dayOf(evening), now)).toBe("Yesterday");
+      // An entry after that midnight is today's, in the same zone.
+      expect(dayHeading(dayOf("2026-12-24T07:17:00.000Z"), now)).toBe("Today");
+    });
+  });
+
+  it("reads a time stored without a zone as UTC for the day and the time alike", () => {
+    setGlobalDateTimeConfig({ timezone: "America/Denver" });
+    withBrowserZone("Asia/Karachi", () => {
+      expect(dayOf("2026-12-24 02:55:00")).toBe("2026-12-23");
+      expect(timeOfDay("2026-12-24 02:55:00")).toMatch(/07:55\s?PM|19:55/);
+    });
+  });
+
+  it("follows the browser's zone where the admin sets none", () => {
+    withBrowserZone("Asia/Karachi", () => {
+      expect(timeOfDay(evening)).toMatch(/07:55\s?AM|07:55(?!\s?PM)/);
+      expect(dayOf(evening)).toBe("2026-12-24");
+      expect(dayHeading(dayOf(evening), now)).toBe("Today");
+    });
   });
 });
 

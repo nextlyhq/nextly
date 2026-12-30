@@ -7,10 +7,13 @@ import {
 } from "nextly/ai-contract";
 
 import { endRunSpan, startRunSpan } from "./spans";
+import { forgetCachedAnswer } from "./steps/cache";
 import type {
   ModelAnswer,
   PipelineRun,
   PipelineSteps,
+  Prepared,
+  RunData,
   RunEnd,
   RunRecord,
 } from "./types";
@@ -39,14 +42,64 @@ function codeOf(error: unknown): string {
   return NextlyError.is(error) ? String(error.code) : "INTERNAL_ERROR";
 }
 
+/** What a probe reports as used: nothing, since it sends nothing. */
+const NOTHING_USED: AIRunUsage = {
+  model: null,
+  tokensIn: 0,
+  tokensOut: 0,
+  estimatedCostMicroUsd: null,
+};
+
+/**
+ * What a run would send, gathered in the one order: the content first, then the
+ * site's instructions for it, since which of them apply depends on the content.
+ * `told` hears of the content as soon as it is gathered.
+ */
+async function gathered(
+  run: PipelineRun,
+  steps: Pick<PipelineSteps, "data" | "instructions">,
+  told?: (data: RunData) => void
+): Promise<Prepared> {
+  const data = await steps.data(run);
+  told?.(data);
+  return { data, siteInstructions: await steps.instructions(run, data) };
+}
+
+/**
+ * A probe: whether a saved answer exists for this run, found exactly as a run
+ * finds one, with nothing sent, spent or recorded.
+ *
+ * It takes the run's own first steps, in the run's order: the permissions,
+ * then the content and the site's instructions for it, gathered as the run's
+ * caller through core's reader (so a probe can learn of no content the caller
+ * couldn't read, and is refused where a run is), then the cache, keyed on
+ * what would be sent. It stops there: no budget is asked, since nothing is
+ * spent; no model is called; no result is written; and no ledger row is
+ * recorded. A task that may not be cached, or a run that asks for a new
+ * result, has nothing saved to find.
+ */
+export async function probePipeline(
+  run: PipelineRun,
+  steps: Pick<
+    PipelineSteps,
+    "permissions" | "instructions" | "data" | "cacheLook"
+  >
+): Promise<AIProviderRunOutcome> {
+  await steps.permissions(run);
+  const cached = await steps.cacheLook(run, await gathered(run, steps));
+  return { output: { cached: cached !== undefined }, usage: NOTHING_USED };
+}
+
 /**
  * One run, in one order, whoever started it (an admin button, the command
  * line, an agent, a bulk job):
  *
  * 1. permissions and 2. budget, both preconditions, before anything is read
  *    or sent (core has already checked the person may use AI on the target);
- * 3. the site's instructions and 4. the content to send, gathered (reads
- *    only), since the cache is keyed by what would be sent;
+ * 3. the content to send and 4. the site's instructions for it, gathered
+ *    (reads only), since the cache is keyed by what would be sent; the
+ *    instructions come second because which protected terms they list
+ *    depends on the content sent;
  * 5. the cache, which may answer at no cost;
  * 6. the request, in its instruction and data parts, and the budget checked
  *    again against its real size, its output capped where a budget applies;
@@ -126,10 +179,9 @@ export async function runPipeline(
     await steps.permissions(run);
     await steps.budget(run);
     admitted = true;
-    const siteInstructions = await steps.instructions(run);
-    const data = await steps.data(run);
-    leftOutFields = data.leftOut.length;
-    const prepared = { siteInstructions, data };
+    const prepared = await gathered(run, steps, data => {
+      leftOutFields = data.leftOut.length;
+    });
 
     // The answer, from the cache or from the model. Either goes through
     // core's own check before anything is done with it.
@@ -149,6 +201,9 @@ export async function runPipeline(
     const ended: RunEnd = fresh === undefined ? "cached" : "answered";
     const verdict = await steps.check(run, raw);
     if (verdict.verdict === "refused") {
+      // A kept answer core's check now refuses is dropped, so the next run
+      // asks the model rather than finding it again.
+      if (cached !== undefined) await forgetCachedAnswer(cached);
       // Nothing is written or kept. The answer goes back with what it cost,
       // and core's own check of the output fails the run there, its cost on
       // the run's usage event.

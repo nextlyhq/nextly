@@ -16,10 +16,11 @@
  *
  * @module tests/builder-gap-in-flow.spec
  */
-import { expect, type Locator, type Page } from "@playwright/test";
+import { expect, type Locator } from "@playwright/test";
 
 import { gotoAdmin } from "./support/admin";
 import { canvasBlock } from "./support/canvas-frame";
+import { entryWrite, publishFromBar } from "./support/entry-writes";
 import { test } from "./support/test";
 
 const ENTRIES = "/admin/api/collections/pages/entries";
@@ -89,16 +90,6 @@ const NODES = [
     },
   },
 ];
-
-/** The write of one entry, and not the other requests under its path. */
-function entryWrite(page: Page, entry: string) {
-  return page.waitForResponse(
-    response =>
-      new URL(response.url()).pathname.endsWith(`/entries/${entry}`) &&
-      ["PATCH", "PUT"].includes(response.request().method()) &&
-      response.ok()
-  );
-}
 
 /**
  * How far below `upper` `lower` starts, in the page's own CSS pixels: read in
@@ -214,11 +205,7 @@ test.describe("a gap on a container in block flow", () => {
     const saved = entryWrite(page, entry);
     await page.getByRole("button", { name: "Save", exact: true }).click();
     await saved;
-    const published = entryWrite(page, entry);
-    await page
-      .getByRole("button", { name: "Publish changes", exact: true })
-      .click();
-    await published;
+    await publishFromBar(page, entry);
 
     // The page stores the gap alone: no display, no direction.
     const stored = await page.request.get(`${ENTRIES}/${entry}?status=all`);

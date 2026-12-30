@@ -48,6 +48,7 @@ import type {
   TransactionContext,
 } from "@nextlyhq/adapter-drizzle/types";
 
+import { runDetachedFromRequest } from "../../auth/caller-scope";
 import { NextlyError } from "../../errors";
 import { NOTICES_TABLE } from "../../schemas/notices/table-name";
 import { canonicalJson } from "../../shared/lib/canonical-json";
@@ -82,10 +83,12 @@ import {
 } from "./notice-query";
 import {
   NoticeSettings,
+  siteEmailOf,
   type NoticeSetting,
   type NoticeSettingChange,
 } from "./notice-settings";
 import { queueNoticeSummary, summaryTiming } from "./notice-summary-queue";
+import { isSystemAlertsAudience, nobodyReceivesWarning } from "./system-alerts";
 
 export { NOTICE_TABS, type NoticeTab } from "./notice-query";
 
@@ -173,8 +176,6 @@ export interface RecordNoticeInput<TData> {
    * The person whose act this reports, if a person's: they are not told of
    * their own act, whatever the kind. `null` or absent for the site's own
    * work, such as a scheduled run.
-   *
-   * @experimental
    */
   actor?: string | null;
   /**
@@ -191,30 +192,39 @@ export interface RecordNoticeInput<TData> {
    * @experimental
    */
   onRepeat?: "replace" | "keep" | "reopen";
+  /**
+   * Whether a changed repeat must leave the standing notice as it is, judged
+   * against that notice's snapshot: for a writer whose snapshots are read
+   * from a store that only grows, where two passes can overlap and the one
+   * that read it earlier can finish last. Asked inside the compare-and-swap,
+   * against the row as read on each attempt, so a newer write landing
+   * between the read and the update is judged in turn. A stored snapshot the
+   * kind's schema no longer reads, or a predicate that throws, keeps nothing.
+   * Absent: every changed repeat replaces, as `onRepeat` says.
+   *
+   * @experimental
+   */
+  keepStanding?: (standing: TData) => boolean;
 }
 
-/** One alert for everyone its kind's audience reaches. @experimental */
+/** One alert for everyone its kind's audience reaches. */
 export type RecordForAudienceInput<TData> = Omit<
   RecordNoticeInput<TData>,
   "userId" | "kind"
 > & { kind: OperationalNoticeKind<TData> };
 
-/** One person's write of an alert recorded for an audience. @experimental */
+/** One person's write of an alert recorded for an audience. */
 export type AudienceRecordResult = RecordNoticeResult & { userId: string };
 
 /**
  * What fixing an alert writes through: a read of its open items and a
  * counted update. The adapter and its transactions both have it.
- *
- * @experimental
  */
 export type NoticesCloser = Pick<NoticesWriter, "select" | "updateCount">;
 
 /**
  * An open alert as it was read, by its last write time: what a close that
  * must not outrun a newer report of the same problem asks for again.
- *
- * @experimental
  */
 export interface OpenAlertAsRead {
   id: string;
@@ -230,8 +240,6 @@ export interface RecordNoticeResult {
   id: string | null;
   /**
    * True when an existing notice was replaced by a changed repeat.
-   *
-   * @experimental
    */
   replaced?: boolean;
 }
@@ -264,31 +272,25 @@ export interface NoticeView {
   /**
    * When it was last written: a changed repeat moves it here. The list is in
    * this order.
-   *
-   * @experimental
    */
   updatedAt: Date;
   readAt: Date | null;
-  /** Its tab: `activity` is For you, `operational` Alerts. @experimental */
+  /** Its tab: `activity` is For you, `operational` Alerts. */
   intent: NoticeIntent;
-  /** An alert of a critical kind. @experimental */
+  /** An alert of a critical kind. */
   critical: boolean;
-  /** When an alert was fixed; `null` while open, and on activity. @experimental */
+  /** When an alert was fixed; `null` while open, and on activity. */
   resolvedAt: Date | null;
-  /** When the person marked it Done. @experimental */
+  /** When the person marked it Done. */
   doneAt: Date | null;
   /**
    * The group this row stands for, with how many live items it holds, or
    * `null` for an item alone.
-   *
-   * @experimental
    */
   group: { key: string; count: number } | null;
   /**
    * The plugin its kind comes from, as the admin names it, or `null` for one
    * of core's.
-   *
-   * @experimental
    */
   source: NoticeSource | null;
 }
@@ -303,8 +305,6 @@ export interface NoticePage {
 
 /**
  * The Inbox's counts in one answer.
- *
- * @experimental
  */
 export interface InboxCounts {
   /**
@@ -323,8 +323,6 @@ export interface InboxCounts {
 /**
  * What a person's read may narrow to beyond the filter: one kind (the Inbox
  * page's kind filter). A group (the filter's `group`) is read with it.
- *
- * @experimental
  */
 export interface NoticeKindScope {
   /** Only this kind's items; a kind the person may not see reads as empty. */
@@ -334,8 +332,6 @@ export interface NoticeKindScope {
 /**
  * A kind a person may receive, as the Inbox page's kind filter offers it: its
  * key, its label, and the view its items are listed in.
- *
- * @experimental
  */
 export interface ReceivableNoticeKind {
   key: string;
@@ -392,8 +388,6 @@ function identityOf(
  * Whether this person may see a kind's items now: its audience's permission,
  * where it names one, and its own `visible`. Each narrows; neither widens. The
  * list, the counts, the marks and the email all ask this one question.
- *
- * @experimental
  */
 export async function kindVisibleTo(
   kind: NoticeKind<unknown>,
@@ -407,7 +401,16 @@ export async function kindVisibleTo(
   ) {
     return false;
   }
-  return kind.visible === undefined || kind.visible(userId, recording);
+  if (
+    kind.alsoHolding !== undefined &&
+    !(await holdsAudience(userId, kind.alsoHolding))
+  ) {
+    return false;
+  }
+  // Asked of the person it is for, apart from the request that asks.
+  return runDetachedFromRequest(
+    () => kind.visible === undefined || kind.visible(userId, recording)
+  );
 }
 
 /** How long a check answers for here: {@link ALERT_CHECK_FRESH_MS}, or 0 in a test. */
@@ -426,6 +429,9 @@ export class NoticesService {
   /** Once seen, the table stays; absence is probed again on each call. */
   private tableKnownPresent = false;
   private warnedMissing = false;
+
+  /** Says, at most hourly per kind, that a system alert reaches nobody. */
+  private readonly warnNobodyReceives: ReturnType<typeof nobodyReceivesWarning>;
 
   /** Each person's notification settings, read and written on the same db. */
   private readonly settings: NoticeSettings;
@@ -449,6 +455,7 @@ export class NoticesService {
     }
   ) {
     this.settings = new NoticeSettings(deps.db);
+    this.warnNobodyReceives = nobodyReceivesWarning(deps.logger);
   }
 
   /**
@@ -470,8 +477,6 @@ export class NoticesService {
    * `nextly migrate` adds, can't be read; on PostgreSQL that fails `tx`, so
    * run it where the failure is contained (a savepoint) and read a throw as
    * "not ready".
-   *
-   * @experimental
    */
   async readyWithin(tx: NoticesWriter): Promise<true> {
     if (this.tableKnownPresent) return true;
@@ -561,7 +566,11 @@ export class NoticesService {
       writer,
       stored.id,
       { data, groupKey, updatedAt: now, critical: row.critical },
-      { kind: input.kind, reopen: input.onRepeat === "reopen" }
+      {
+        kind: input.kind,
+        reopen: input.onRepeat === "reopen",
+        keepStanding: input.keepStanding,
+      }
     );
     const replaced = reportedAt !== null;
     // A repeat that reported it anew, unread and open again, is new to the
@@ -582,12 +591,19 @@ export class NoticesService {
    * Record an alert for everyone its kind's audience reaches now, each their
    * own item: a person who has it already is left as they are (the same
    * occurrence again), and a person given the permission since receives it.
-   * Read and written on the pool, one person at a time, never inside a
-   * transaction: the holders are read first, and the writes follow.
+   * Of the audience's holders, only those who also hold the kind's
+   * `alsoHolding`, found the same way, are written for, so nobody holds an
+   * item they could never be shown. Read and written on the pool, one person
+   * at a time, never inside a transaction: the holders are read first, and
+   * the writes follow.
+   *
+   * A system alert that reaches nobody (no one holds "Receive system alerts"
+   * and can open its screen) is recorded for nobody, and the install says so
+   * in its log at most once an hour for each kind; its own screen shows the
+   * problem.
    *
    * @returns each person's write, with whom it was for, in no particular
    *   order
-   * @experimental
    */
   // Public API for a kind that declares an audience, such as the email check's.
   async recordForAudience<TData>(
@@ -605,8 +621,17 @@ export class NoticesService {
       });
     }
     if (!(await this.tablePresent())) return [];
+    const also = input.kind.alsoHolding;
+    const alsoHeld = also === undefined ? null : new Set(await holders(also));
+    const held = await holders(audience);
+    const recipients = held.filter(
+      userId => alsoHeld === null || alsoHeld.has(userId)
+    );
+    if (recipients.length === 0 && isSystemAlertsAudience(audience)) {
+      this.warnNobodyReceives(input.kind.key, held.length, also);
+    }
     const results: AudienceRecordResult[] = [];
-    for (const userId of await holders(audience)) {
+    for (const userId of recipients) {
       results.push({ ...(await this.record({ ...input, userId })), userId });
     }
     return results;
@@ -619,7 +644,6 @@ export class NoticesService {
    * transaction where it has one.
    *
    * @returns how many alerts this call fixed
-   * @experimental
    */
   async resolve<TData>(
     input: {
@@ -629,8 +653,6 @@ export class NoticesService {
       /**
        * Every occurrence but this one: for an area whose problem is one
        * standing item at a time, closing the ones a newer report replaced.
-       *
-       * @experimental
        */
       exceptOccurrence?: string;
     },
@@ -806,8 +828,6 @@ export class NoticesService {
    * while the table does not exist yet. Subjects are matched exactly, so two
    * that differ only in case, which MySQL's usual collation compares as
    * equal, are never taken for each other.
-   *
-   * @experimental
    */
   async openAlerts<TData>(
     kind: OperationalNoticeKind<TData>,
@@ -838,7 +858,6 @@ export class NoticesService {
    * after it) stays open.
    *
    * @returns how many alerts this call fixed
-   * @experimental
    */
   async resolveIfUnchanged(
     alerts: readonly OpenAlertAsRead[]
@@ -1084,8 +1103,6 @@ export class NoticesService {
    * what the Inbox page's kind filter offers. Decided by the same rule as
    * every read and mark ({@link kindVisibleTo}), so the filter never offers a
    * kind whose items the person would not be shown.
-   *
-   * @experimental
    */
   async kinds(userId: string): Promise<ReceivableNoticeKind[]> {
     // Only kinds shown in their Inbox: one turned off in the app would only
@@ -1106,8 +1123,6 @@ export class NoticesService {
    * This person's notification settings: one row per kind they may receive,
    * in the order kinds were registered, with their two switches, the kind's
    * defaults, how its email goes, what is locked, and the site's own switch.
-   *
-   * @experimental
    */
   async settingsOf(
     userId: string,
@@ -1123,7 +1138,6 @@ export class NoticesService {
    * forbid (Email on a kind never emailed, both off on a critical one).
    *
    * @returns the kind's row as it now stands
-   * @experimental
    */
   async updateSetting(
     userId: string,
@@ -1146,23 +1160,23 @@ export class NoticesService {
    * Every one of this person's kinds back at its defaults.
    *
    * @returns how many stored choices were removed
-   * @experimental
    */
   async resetSettings(userId: string): Promise<number> {
     return this.settings.reset(userId);
   }
 
   /**
-   * Whether this person's Email is on for a kind: what a notice's email asks
-   * as it is sent, so turning it off stops one already queued.
-   *
-   * @experimental
+   * Whether a kind's email goes to this person: their Email is on for it, and
+   * the kind's site switch over its email, where it has one, is not off
+   * (such as "Email system alerts"). What a notice's email asks as it is
+   * sent, so turning either off stops one already queued.
    */
   async emailWanted(
     userId: string,
     kind: NoticeKind<unknown>
   ): Promise<boolean> {
-    return this.settings.emailOn(userId, kind);
+    if (!(await this.settings.emailOn(userId, kind))) return false;
+    return (await siteEmailOf(kind)) !== "off";
   }
 
   /**
@@ -1174,8 +1188,6 @@ export class NoticesService {
    * the button would point at nothing. It keeps its read state all the same.
    * `total` is For you's unread plus the unread open alerts; a group never
    * spans the two tabs, so each is counted once.
-   *
-   * @experimental
    */
   async counts(userId: string): Promise<InboxCounts> {
     // Settled first, so a person who turned every kind off still closes
@@ -1259,7 +1271,6 @@ export class NoticesService {
    * see now; an id that is someone else's, or already unread, changes nothing.
    *
    * @returns how many notices this call made unread.
-   * @experimental
    */
   async markUnread(input: { userId: string; ids: string[] }): Promise<number> {
     if (input.ids.length === 0) return 0;
@@ -1276,7 +1287,6 @@ export class NoticesService {
    * The same reach as `markRead` otherwise.
    *
    * @returns how many notices this call marked Done.
-   * @experimental
    */
   async markDone(input: { userId: string; ids: string[] }): Promise<number> {
     if (input.ids.length === 0) return 0;
@@ -1316,7 +1326,6 @@ export class NoticesService {
    * Bring this person's named Done notices back to their tab.
    *
    * @returns how many notices this call brought back.
-   * @experimental
    */
   async markUndone(input: { userId: string; ids: string[] }): Promise<number> {
     if (input.ids.length === 0) return 0;
@@ -1375,7 +1384,11 @@ export class NoticesService {
       updatedAt: Date;
       critical: boolean;
     },
-    repeat: { kind: NoticeKind<TData>; reopen: boolean }
+    repeat: {
+      kind: NoticeKind<TData>;
+      reopen: boolean;
+      keepStanding: ((standing: TData) => boolean) | undefined;
+    }
   ): Promise<Date | null> {
     for (let attempt = 0; attempt < REPLACE_ATTEMPTS; attempt += 1) {
       const [current] = await writer.select<{
@@ -1388,6 +1401,9 @@ export class NoticesService {
         limit: 1,
       });
       if (current === undefined) return null;
+      // Judged on the row as read this attempt: the update below asks that
+      // it is still so, and reads and judges it again when it is not.
+      if (keepsStanding(repeat, current.data)) return null;
       const how = repeatOf(current, next.data, repeat);
       if (how === "unchanged") return null;
       const quiet = how === "quiet";
@@ -1419,8 +1435,6 @@ export class NoticesService {
    * Settle this person's open alerts as a read of their Inbox does
    * ({@link settleOpenAlerts}): for an email about to tell them of an alert,
    * so it tells only of what their Inbox would still show open.
-   *
-   * @experimental
    */
   async settleAlertsOf(userId: string): Promise<void> {
     await this.settleOpenAlerts(userId);
@@ -1726,7 +1740,12 @@ export class NoticesService {
               ? [{ id: row.id, subjectId: row.subjectId, data: parsed.data }]
               : [];
           });
-        readable.set(kindKey, await kind.readable(userId, judged));
+        readable.set(
+          kindKey,
+          (await runDetachedFromRequest(() =>
+            kind.readable?.(userId, judged)
+          )) ?? new Map()
+        );
       }
       if (kind?.link === undefined) {
         links.set(kindKey, null);
@@ -2073,6 +2092,31 @@ function writtenAfter(now: Date, replaced: unknown): Date {
   const before = dateOf(replaced);
   if (before === null || before.getTime() < now.getTime()) return now;
   return new Date(before.getTime() + 1);
+}
+
+/**
+ * Whether the writer's `keepStanding` keeps the notice standing, read through
+ * the kind's schema. A snapshot the schema no longer reads, or a predicate
+ * that throws, keeps nothing: the repeat then replaces as it would without
+ * one, and the record never fails over the question.
+ */
+function keepsStanding<TData>(
+  repeat: {
+    kind: NoticeKind<TData>;
+    keepStanding?: ((standing: TData) => boolean) | undefined;
+  },
+  stored: unknown
+): boolean {
+  if (repeat.keepStanding === undefined) return false;
+  const read = repeat.kind.data.safeParse(
+    typeof stored === "string" ? storedObject(stored) : stored
+  );
+  if (!read.success) return false;
+  try {
+    return repeat.keepStanding(read.data);
+  } catch {
+    return false;
+  }
 }
 
 function sameSnapshot(stored: unknown, next: unknown): boolean {
