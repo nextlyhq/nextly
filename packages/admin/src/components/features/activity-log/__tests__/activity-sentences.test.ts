@@ -1169,7 +1169,7 @@ describe("an agent's call of a tool", () => {
   const said = (facts: Record<string, unknown>, action = "read") =>
     sentenceText(
       sentenceOf(
-        personSave({
+        item({
           kind:
             action === "read"
               ? { id: "agent-read", label: "Agent reads" }
