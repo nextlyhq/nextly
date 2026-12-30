@@ -26,6 +26,7 @@ import {
   userWhoMay,
 } from "../../../__tests__/fixtures/permission-holders";
 import { perLanguageStorageSuite } from "../../../__tests__/storage-layout";
+import { verifyPassword } from "../../../auth/password";
 import {
   defineCollection,
   defineFieldGroup,
@@ -1455,33 +1456,47 @@ describeEachDialect("a create takes the fields it declares", dialect => {
       }
     });
 
-    it.each(["innerPin", "inner_pin"])(
-      "a password sent as %s is stored hashed",
-      async name => {
+    /** Every password hash the tables hold, none of which may hold `secret` itself. */
+    const hashesWithout = async (secret: string): Promise<Set<string>> => {
+      const found = new Set<string>();
+      for (const table of [
+        `fg_${CARD}`,
+        `fg_${INNER}`,
+        `dc_${NOTES}`,
+        `dc_${WORDS}`,
+        `single_${HOME}`,
+      ]) {
+        const rows = JSON.stringify(await t.adapter.select(table, {}));
+        expect(rows).not.toContain(secret);
+        for (const [hash] of rows.matchAll(
+          /\$2[aby]\$\d\d\$[./A-Za-z0-9]{53}/g
+        )) {
+          found.add(hash);
+        }
+      }
+      return found;
+    };
+
+    it.each(
+      ["innerPin", "inner_pin"].flatMap(name =>
+        each.map(([write, place]) => [name, write, place] as const)
+      )
+    )(
+      "a password sent as %s by %s in %s is stored as its hash",
+      async (name, write, place) => {
         const secret = `pw-${randomUUID()}`;
-        for (const run of Object.values(writes)) {
-          for (const { put } of Object.values(PLACES)) {
-            const { answer } = await run(
-              put({ note: "n", [name]: secret }),
-              person
-            );
-            expect(answer.status).toBeLessThan(300);
-          }
-        }
-        const tables = [
-          `fg_${CARD}`,
-          `fg_${INNER}`,
-          `dc_${NOTES}`,
-          `dc_${WORDS}`,
-          `single_${HOME}`,
-        ];
-        let hashes = 0;
-        for (const table of tables) {
-          const rows = JSON.stringify(await t.adapter.select(table, {}));
-          expect(rows).not.toContain(secret);
-          hashes += rows.split("$2").length - 1;
-        }
-        expect(hashes).toBeGreaterThan(0);
+        const before = await hashesWithout(secret);
+        const run = writes[write] as (typeof writes)[string];
+        const { put } = PLACES[place] as (typeof PLACES)[string];
+        const { answer } = await run(put({ note: "n", [name]: secret }), person);
+        expect(answer.status).toBeLessThan(300);
+        const added = [...(await hashesWithout(secret))].filter(
+          hash => !before.has(hash)
+        );
+        const matches = await Promise.all(
+          added.map(hash => verifyPassword(secret, hash))
+        );
+        expect(matches).toContain(true);
       }
     );
 

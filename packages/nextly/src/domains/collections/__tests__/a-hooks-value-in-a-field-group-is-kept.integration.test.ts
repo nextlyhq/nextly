@@ -5,7 +5,8 @@
  * can write it, on a create, an update and a Single's save, in a caller's transaction too, for a
  * person and for trusted code, in the field group on the document and in one inside it.
  *
- * Each row also holds a value the hook leaves alone, so a save that stored nothing fails.
+ * Each save sends and is given values of its own, one the hook leaves alone among them, so a save
+ * that stored nothing fails, over a document that holds an earlier save's too.
  */
 process.env.NEXTLY_SECRET =
   process.env.NEXTLY_SECRET ??
@@ -51,16 +52,18 @@ const words = () => [
 
 /** The phase whose hook writes, set by the row about to save. */
 let writesIn: string | undefined;
+/** Counts the saves, so that no two write the same values. */
+let saves = 0;
 /** What the hook writes, in the card and in the one inside it. */
-const BY_HOOK = { text_word: "hook", word_count: 7 };
+const byHook = () => ({ text_word: `hook ${saves}`, word_count: -saves });
 const written = (data: Doc): Doc => {
   const card = data.card as Doc;
   return {
     ...data,
     card: {
       ...card,
-      ...BY_HOOK,
-      within: { ...(card.within as Doc), ...BY_HOOK },
+      ...byHook(),
+      within: { ...(card.within as Doc), ...byHook() },
     },
   };
 };
@@ -219,12 +222,10 @@ describeEachDialect("a hook's value in a field group is kept", dialect => {
   );
   it.each(rows)("%s of %s by %s", async (phase, road, who) => {
     const as = callers[who as keyof typeof callers];
-    const sent = [
-      { note: "n", textWord: "sent", wordCount: 5 },
-      { note: "n", textWord: null, wordCount: 5 },
-      { note: "n", wordCount: 5 },
-    ];
-    for (const card of sent) {
+    for (const sent of [{ textWord: "sent" }, { textWord: null }, {}]) {
+      saves += 1;
+      const own = { note: `n ${saves}`, wordCount: saves };
+      const card = { ...sent, ...own };
       writesIn = phase;
       let stored: Doc;
       try {
@@ -237,11 +238,7 @@ describeEachDialect("a hook's value in a field group is kept", dialect => {
       }
       const outer = stored.card as Doc;
       for (const held of [outer, outer.within as Doc]) {
-        expect(held).toMatchObject({
-          note: "n",
-          textWord: "hook",
-          wordCount: 5,
-        });
+        expect(held).toMatchObject({ ...own, textWord: `hook ${saves}` });
         expect(held).not.toHaveProperty("text_word");
       }
     }
