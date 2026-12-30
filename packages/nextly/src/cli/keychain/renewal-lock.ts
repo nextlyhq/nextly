@@ -125,15 +125,19 @@ async function tryTake(path: string, holder: string): Promise<boolean> {
   }
 }
 
-/** What the lock at `path` holds, or null when it is gone. */
-async function holderOf(path: string): Promise<string | null> {
+/** One look at what the lock at `path` holds, or null when it is gone. */
+async function lookAt(path: string): Promise<string | null> {
   try {
-    return await onceLetGo(() => readFile(path, "utf8"));
+    return await readFile(path, "utf8");
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
     throw error;
   }
 }
+
+/** What the lock at `path` holds, or null when it is gone. */
+const holderOf = (path: string): Promise<string | null> =>
+  onceLetGo(() => lookAt(path));
 
 /** Whether the process `pid` is running: one this user may not signal is. */
 function isRunning(pid: number): boolean {
@@ -171,14 +175,20 @@ async function isAbandoned(
 /**
  * Remove the lock at `path` only while it still holds `holder`: how a holder
  * gives back its own lock, which no other command removes while its process
- * runs.
+ * runs, and how a stopped one's is cleared. Looked at again before every try:
+ * a removal refused because another command removes the file just then finds
+ * the next command's lock there a moment later. Whether it was removed.
  */
-async function removeIfHeldBy(
+function removeIfHeldBy(
   path: string,
   holder: string,
   remove: (path: string) => Promise<void>
-): Promise<void> {
-  if ((await holderOf(path)) === holder) await remove(path);
+): Promise<boolean> {
+  return onceLetGo(async () => {
+    if ((await lookAt(path)) !== holder) return false;
+    await remove(path);
+    return true;
+  });
 }
 
 /**
@@ -211,11 +221,11 @@ async function takeOverAbandoned(
   }
   try {
     const holder = await holderOf(path);
-    if (holder !== null && (await isAbandoned(path, holder, ages))) {
-      await remove(path);
-      return true;
-    }
-    return false;
+    return (
+      holder !== null &&
+      (await isAbandoned(path, holder, ages)) &&
+      (await removeIfHeldBy(path, holder, remove))
+    );
   } finally {
     await removeIfHeldBy(guard, own, remove);
   }
@@ -268,9 +278,8 @@ export async function withFileLock<T>(
   work: () => Promise<T>,
   options: RenewalLockOptions
 ): Promise<T> {
-  const removeLock =
+  const remove =
     options.removeLock ?? ((lock: string) => rm(lock, { force: true }));
-  const remove = (lock: string) => onceLetGo(() => removeLock(lock));
   await mkdir(dirname(path), { recursive: true, mode: 0o700 });
   const own = `${process.pid} ${randomUUID()}`;
   const ages: LockAges = {

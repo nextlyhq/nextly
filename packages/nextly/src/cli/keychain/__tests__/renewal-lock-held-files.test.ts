@@ -10,6 +10,7 @@
  * And a lock that goes between two looks at it is nobody's to take over: the
  * file at its path may be another command's by then.
  */
+import { spawnSync } from "node:child_process";
 import {
   existsSync,
   mkdirSync,
@@ -117,6 +118,79 @@ describe("a lock file another process holds for a moment, on Windows", () => {
     await expect(
       withRenewalLock(folder, SITE, async () => "never")
     ).rejects.toMatchObject({ code: "EPERM" });
+  });
+});
+
+describe("a removal refused on Windows because another command removes the file just then", () => {
+  beforeEach(() => runAs("win32"));
+
+  const lockOf = (pid: number, token: string) =>
+    `${pid} ${token}-4b5a-4968-8776-655443322110`;
+  /** Another command's lock, whose process runs. */
+  const theirs = lockOf(process.pid, "0000000b");
+  /** The id of a process that has run and stopped. */
+  const stopped = () => spawnSync(process.execPath, ["-e", ""]).pid;
+
+  /** Plants `holder` as the lock at `path`. */
+  const plant = (path: string, holder: string) => {
+    mkdirSync(dirname(path), { recursive: true });
+    writeFileSync(path, holder);
+  };
+
+  /** Refuses the first removal of `path`; by the next try another command's lock stands there. */
+  const replacedMeanwhile = (path: string) => {
+    let refused = false;
+    return async (lock: string) => {
+      if (lock === path && !refused) {
+        refused = true;
+        writeFileSync(path, theirs);
+        refuse("EPERM")();
+      }
+      rmSync(lock, { force: true });
+    };
+  };
+
+  it("leaves the lock made since, in a takeover", async () => {
+    const path = renewalLockPath(folder, SITE);
+    plant(path, lockOf(stopped(), "0000000a"));
+    await expect(
+      withRenewalLock(folder, SITE, async () => "never", {
+        waitMs: 150,
+        removeLock: replacedMeanwhile(path),
+      })
+    ).rejects.toMatchObject({
+      logContext: { reason: "sign-in-renewal-lock-busy" },
+    });
+    expect(readFileSync(path, "utf8")).toBe(theirs);
+  });
+
+  it("leaves the guard made since, where a stopped command's is cleared", async () => {
+    const path = renewalLockPath(folder, SITE);
+    const guard = `${path}.takeover`;
+    const left = lockOf(stopped(), "0000000a");
+    plant(path, left);
+    plant(guard, lockOf(stopped(), "0000000c"));
+    await expect(
+      withRenewalLock(folder, SITE, async () => "never", {
+        waitMs: 150,
+        removeLock: replacedMeanwhile(guard),
+      })
+    ).rejects.toMatchObject({
+      logContext: { reason: "sign-in-renewal-lock-busy" },
+    });
+    expect(readFileSync(guard, "utf8")).toBe(theirs);
+    // The lock is the guard's holder's to clear.
+    expect(readFileSync(path, "utf8")).toBe(left);
+  });
+
+  it("leaves the lock made since, where a command gives its own back", async () => {
+    const path = renewalLockPath(folder, SITE);
+    expect(
+      await withRenewalLock(folder, SITE, async () => "renewed", {
+        removeLock: replacedMeanwhile(path),
+      })
+    ).toBe("renewed");
+    expect(readFileSync(path, "utf8")).toBe(theirs);
   });
 });
 
