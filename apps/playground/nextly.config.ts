@@ -75,6 +75,7 @@ import {
   placementFixturePlugin,
   unplacedFixturePlugin,
 } from "./src/plugins/placement-fixture/plugin";
+import { aiJobsFixturePlugin } from "./src/plugins/ai-jobs-fixture/plugin";
 import { readingListsFixturePlugin } from "./src/plugins/reading-lists-fixture/plugin";
 import { slowWidgetFixturePlugin } from "./src/plugins/slow-widget-fixture/plugin";
 import { startupReadFixturePlugin } from "./src/plugins/startup-read-fixture/plugin";
@@ -670,6 +671,11 @@ export default definePlaygroundConfig({
     // exists only on that suite's own server.
     ...(process.env.NEXTLY_E2E_WIDGET_CHECK === "1"
       ? [widgetCheckFixturePlugin]
+      : []),
+    // A plugin page that draws the AI package's parts for a job over many
+    // entries, as a feature would, for the browser suite and the visual checks.
+    ...(process.env.NEXTLY_E2E_STYLE_FIXTURE === "1"
+      ? [aiJobsFixturePlugin]
       : []),
     // A plugin page that declares the read it makes as it opens, for the
     // browser test that a tab opening on it asks for that read inside the
