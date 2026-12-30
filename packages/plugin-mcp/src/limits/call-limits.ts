@@ -124,9 +124,10 @@ export function callsIn(body: unknown): SentCall[] {
     ) {
       return [];
     }
-    const { name, arguments: input } = isRecord(message.params)
+    const sent: Record<string, unknown> = isRecord(message.params)
       ? message.params
       : {};
+    const { name, arguments: input } = sent;
     return [
       { id: message.id, name: typeof name === "string" ? name : null, input },
     ];

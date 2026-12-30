@@ -49,7 +49,7 @@ import {
 export const LONGEST_WAIT_MS = 2_000;
 
 /** The document a call named, as the caller sent it: not checked yet. */
-export type ToolCallDocument =
+type ToolCallDocument =
   | { readonly collection: string; readonly id?: string }
   | { readonly single: string };
 

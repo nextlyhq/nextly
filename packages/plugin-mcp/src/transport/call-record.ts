@@ -54,7 +54,7 @@ type Row = Parameters<NonNullable<PluginRouteContext["recordToolCall"]>>[0];
 type End = Pick<Row, "outcome" | "reason"> & { readonly requestId?: string };
 
 /** What a request's calls are recorded with. */
-export interface RecordedRequest {
+interface RecordedRequest {
   readonly ctx: PluginRouteContext;
   readonly requestId: string;
   readonly calls: readonly SentCall[];
