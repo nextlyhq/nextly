@@ -698,16 +698,20 @@ describe.each(getConfiguredTestDialects())(
 
         // As core answers it while agents are paused.
         install.site.aiAccess = { level: "off", paused: true };
+        // Nobody signs in only to be told so; whoever is signed in is told on
+        // the consent page.
         const page = await call(install, "GET", "/oauth/authorize", {
-          credential: install.owner,
           search: authorizeParams(),
         });
         expect(page.status).toBe(403);
         expect(page.headers.get("location")).toBeNull();
+        expect(codeOf(await look(install, await begin(install)))).toBe(
+          "MCP_SIGN_IN_CLOSED"
+        );
         const shown = await look(install, waiting);
         expect(shown.json.error).toMatchObject({
           code: "MCP_SIGN_IN_CLOSED",
-          data: { reason: "paused" },
+          data: { reason: "paused", mayChange: true },
         });
         for (const answer of [
           await exchange(install, code),

@@ -21,6 +21,7 @@ import { expect, type Locator, type Page } from "@playwright/test";
 
 import { gotoAdmin } from "./support/admin";
 import { openDesignGroup } from "./support/design-groups";
+import { panelMenuButton } from "./support/inspector-top";
 import { LOCK } from "./support/locks";
 import { test } from "./support/test";
 
@@ -225,7 +226,7 @@ test.describe("every state shows what it inherits", () => {
     // The variable's code name, only while CSS names are shown.
     const names = backgroundRow(page).locator(".nx-css-names");
     await expect(names).toHaveCount(0);
-    const options = page.getByRole("button", { name: "Panel options" });
+    const options = panelMenuButton(page);
     const toggle = page.getByRole("menuitemcheckbox", {
       name: "Show CSS names",
     });

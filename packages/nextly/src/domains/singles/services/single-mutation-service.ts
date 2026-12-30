@@ -6213,7 +6213,7 @@ export class SingleMutationService extends BaseService {
                   (singleMeta as { status?: boolean }).status === true,
                 before: {
                   mainStatus: preRowMainStatus,
-                  ownStatus: ownLanguageStatus,
+                  ownStatus: ownLanguageStatus ?? null,
                   // As an entry's: the main row answers for the whole document.
                   locale:
                     sweepAllLocales || shownByRelease

@@ -43,6 +43,7 @@ import {
 } from "@nextlyhq/blocks-engine";
 
 import type { EditorState } from "../store/editor-state";
+import { findSettingField } from "./find-a-setting.fixture";
 import { InspectorPanel, type BlockInspectorResolver } from "./inspector-panel";
 import { applyOp, type BuilderOp } from "../ops";
 
@@ -323,13 +324,12 @@ describe("a block's own inspector while the panel is filtered", () => {
       />
     );
     expect(given).toBeDefined();
+    // The search row opened first, which draws the panel again as it is.
+    const field = findSettingField();
     given = undefined;
-    fireEvent.change(
-      screen.getByRole("searchbox", { name: "Find a setting" }),
-      {
-        target: { value: "qqqq" },
-      }
-    );
+    fireEvent.change(field, {
+      target: { value: "qqqq" },
+    });
     // The block's own inspector isn't drawn; the generated Title is, hidden.
     expect(given).toBeUndefined();
     expect(
