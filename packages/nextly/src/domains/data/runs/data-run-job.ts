@@ -54,9 +54,9 @@ import { enqueueInTransaction } from "../../jobs/jobs-repository";
 import { JOBS_TABLE } from "../../jobs/jobs-table";
 
 import { liveRunAsReads, runAsResolver, type RunAsResolver } from "./run-as";
+import { startedWithOf } from "./run-credential";
 import { NO_HELD_EFFECTS, type RunHeldEffects } from "./run-held-effects";
 import type { RunKindRegistry } from "./run-kinds";
-import { startedWithOf } from "./run-credential";
 import { runSteps, type RunRunner, type StarterFellCause } from "./run-steps";
 import {
   RunsRepository,
