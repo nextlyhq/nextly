@@ -1448,7 +1448,9 @@ describeEachDialect("a create takes the fields it declares", dialect => {
       };
       for (const write of Object.values(writes)) {
         const { answer } = await write(shaped(card), person);
-        expect(answer.status === 400 ? "refused" : "ignored").toBe(answered);
+        // Ignored means saved without it: a save that fails some other way stores nothing either.
+        if (answered === "refused") expect(answer.status).toBe(400);
+        else expect(answer.status).toBeLessThan(300);
       }
       for (const table of [`fg_${CARD}`, `fg_${CARD}_locales`]) {
         const rows = await t.adapter.select(table, {});
