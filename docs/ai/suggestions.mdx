@@ -27,9 +27,11 @@ A model is told what the task reads, so what it proposes may repeat any of it. A
 - may change the field it is for, as their own save of the entry is judged; and
 - is shown the whole of that field, and of every field the task read, by the rules of the day they ask.
 
+Where a field the task read holds another value by now, the suggestion may tell of the earlier one, which not everybody may have seen. It is then shown only to the person it was made for, signed in themselves, until the field holds that value again. The package keeps a keyed mark of each value for this, never the value.
+
 Anybody else is told nothing: a list leaves the suggestion out without counting it, and its id is answered as one that isn't there.
 
-A run is refused before anything is sent to a model where the field it is for, or one the task reads, isn't shown whole to everybody who may see the entry: where it is hidden or a password, where something inside it, at any depth, is or has a read rule of its own, or where a hook changes what a read of it shows. A read rule on the whole field is no obstacle: whoever isn't shown the field isn't shown the suggestion.
+A run is refused before anything is sent to a model where the field it is for, or one the task reads, isn't shown whole to everybody who may see the entry: where it is hidden or a password, where something inside it, at any depth, is or has a read rule of its own, or where a hook changes what a read of it shows. A read rule on the whole field is no obstacle: whoever isn't shown the field isn't shown the suggestion. A run is refused too for a field that holds a field group whose own fields have edit rules.
 
 A task's `toResult` can read other content as the person the run is for. What it puts into the result is shown with the suggestion, so read there only what everybody who may change the field may see.
 
@@ -64,4 +66,4 @@ The activity log has a line for each suggestion made and each one dismissed, und
 
 The run's line in the [usage ledger](/docs/ai/usage) says `waiting` until the suggestion goes, then `discarded`.
 
-A suggestion waits 30 days. A nightly job (`ai:suggestions-cleanup`) then takes it away.
+A suggestion waits 30 days. A nightly job (`ai:suggestions-cleanup`) then takes it away, and sooner where its field is no longer the collection's or its entry was deleted for good. While the entry is in the trash, the suggestion waits with it.

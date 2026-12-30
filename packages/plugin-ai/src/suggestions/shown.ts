@@ -2,6 +2,7 @@ import {
   aiSuggestionsShownTo,
   type PluginRouteContext,
 } from "@nextlyhq/plugin-sdk";
+import { z } from "zod";
 
 import { contentHashOf } from "./hash";
 import type { SuggestionRow } from "./store";
@@ -42,16 +43,16 @@ export interface AISuggestionView {
 const proposedOf = (row: SuggestionRow): unknown =>
   (row.proposedValue as { value?: unknown } | null)?.value ?? null;
 
+const READS = z.array(z.object({ field: z.string(), mark: z.string() }));
+
 /**
  * The fields a suggestion was made from, as it was kept. A row that doesn't
  * say answers undefined, and is shown to nobody.
  */
-function readFieldsOf(row: SuggestionRow): string[] | undefined {
-  const names: unknown = row.readFields;
-  return Array.isArray(names) &&
-    names.every((name): name is string => typeof name === "string")
-    ? names
-    : undefined;
+export function readFieldsOf(
+  row: SuggestionRow
+): z.infer<typeof READS> | undefined {
+  return READS.safeParse(row.readFields).data;
 }
 
 /**
@@ -76,6 +77,7 @@ export async function shownSuggestions(
       field: row.field,
       proposed: proposedOf(row),
       reads,
+      madeFor: row.personId,
     }))
   );
   return asked.flatMap(({ row }, at) => {

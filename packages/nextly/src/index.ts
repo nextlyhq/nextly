@@ -1255,6 +1255,9 @@ export type { FieldPartsCheck } from "./plugins/field-parts-rules";
 // `@nextlyhq/plugin-sdk` to publish.
 export { aiSuggestionsShownTo } from "./domains/ai/ai-run-suggestions";
 export type { AISuggestionAsked } from "./domains/ai/ai-run-suggestions";
+// Which waiting suggestions have nothing left to wait beside, for the clean-up of whoever keeps them.
+export { aiSuggestionsLeftBehind } from "./domains/ai/ai-suggestions-left-behind";
+export type { AISuggestionPlace } from "./domains/ai/ai-suggestions-left-behind";
 // The person a plugin's notice kind reads as, asked about by id: core's own
 // notices' reader, so a plugin's notice and core's are read as one person.
 // Here for `@nextlyhq/plugin-sdk` to publish.

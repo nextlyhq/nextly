@@ -13,7 +13,6 @@ import { getService } from "../../di/service-access";
 import { createErrorFromResult } from "../../direct-api/namespaces/helpers";
 import { NextlyError } from "../../errors/nextly-error";
 import { DOCUMENT_VERSION_KEY } from "../../lib/system-columns";
-import { fieldPartsHaveEditRules } from "../../plugins/field-parts-rules";
 import type { ServiceOpts } from "../../plugins/service-opts";
 import { addressableFields } from "../../shared/addressable-fields";
 import { askKeptBack } from "../collections/services/kept-back";
@@ -29,8 +28,8 @@ import {
   asCaller,
   entryAt,
   fieldAt,
-  noPlace,
   placeOf,
+  refusePartsWithEditRules,
   type ResultPlace,
 } from "./ai-result-place";
 
@@ -129,7 +128,7 @@ async function saveDraft(
 async function heldPlace(
   place: ResultPlace
 ): Promise<{ holds: boolean; required: ReadonlySet<string> }> {
-  const { collection, field } = place;
+  const { field } = place;
   const { view, declared } = await fieldAt(place, "draft");
   if (view.status !== true) {
     refuseSaveGoingLive(
@@ -142,12 +141,7 @@ async function heldPlace(
       { ...place }
     );
   }
-  if (await fieldPartsHaveEditRules({ collection, field })) {
-    throw noPlace(
-      "draft",
-      `parts of "${field}" have edit rules of their own, which a draft from AI can't be held to yet`
-    );
-  }
+  await refusePartsWithEditRules(place, "draft");
   return {
     holds: (await schemaDraftSplit(view)).eligible,
     required: new Set(requiredInside(declared, field)),

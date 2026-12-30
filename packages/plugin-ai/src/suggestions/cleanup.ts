@@ -8,7 +8,7 @@ import {
 import type { AIRuntime } from "../runtime";
 
 import { suggestionSiteOf } from "./keep";
-import { discardOlder } from "./store";
+import { discardLeftBehind, discardOlder } from "./store";
 
 /** How many days a suggestion waits for a person before it is taken away. */
 export const SUGGESTION_KEEP_DAYS = 30;
@@ -29,7 +29,9 @@ export const SUGGESTIONS_CLEANUP_SCHEDULE: PluginSchedule = {
  * One pass of the clean-up: suggestions that have waited
  * {@link SUGGESTION_KEEP_DAYS} days taken away, a batch at a time, until none
  * is left or `deadline` comes. At least one batch goes, however late the pass
- * starts, and the next pass carries on from what is left.
+ * starts, and the next pass carries on from what is left. Then those whose
+ * field, or whose entry for good, is gone: what a pass has no time to look at
+ * is looked at the next night.
  */
 export async function suggestionsPass(
   db: PluginContext["db"],
@@ -39,9 +41,14 @@ export async function suggestionsPass(
 ): Promise<"done" | "more"> {
   const before = new Date(now.getTime() - SUGGESTION_KEEP_DAYS * DAY_MS);
   for (;;) {
-    if ((await discardOlder(db, before, BATCH)) < BATCH) return "done";
+    if ((await discardOlder(db, before, BATCH)) < BATCH) break;
     if (clock() >= deadline.getTime()) return "more";
   }
+  for (let after: string | null = null; clock() < deadline.getTime(); ) {
+    after = await discardLeftBehind(db, after, BATCH);
+    if (after === null) break;
+  }
+  return "done";
 }
 
 /** The clean-up as a job: a pass that runs out of time queues the next. */
