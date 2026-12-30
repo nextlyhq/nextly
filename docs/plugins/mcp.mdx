@@ -156,20 +156,19 @@ today:
 - **An app works as the person who allowed it.** Each call may do the least of three things: what
   that person may do now, what they allowed the app, and what your site's AI access allows now. The
   person's role, the site's setting and the connection are read again for every call, and the calls
-  of one request are made one after another. Where the connection or the site allows reading alone,
-  a call that changes anything is refused. An app reads, and works up to a draft: it never publishes, deletes or
-  approves, and it reaches no settings, users or media, whoever allowed it. What lies outside its
-  connection is answered as something that doesn't exist. What it changes is recorded as that
-  person's.
+  of one request are made one after another. An app reads, and submits for review: where the
+  connection or the site allows reading alone, a submit is refused too. It never publishes, deletes
+  or approves, whoever allowed it. What lies outside its connection is answered as something that
+  doesn't exist. What it submits is recorded as that person's.
+- **An app isn't told who works on your site.** A review says that a part is assigned to, waits for
+  or was moved by a person or a role, and an app is told that much and never which one. What people
+  wrote, such as a comment, it reads as they wrote it.
 - **A call that is running when its connection ends is finished and answered.** Every later call is
   refused. A read that takes more than 2 seconds is answered only if the connection still stands. A
-  change asks once more just before it is made, and one that has started may still finish. A call
-  takes 55 seconds at most.
-- **Your access rules see the narrower list.** For an app, a rule is given the permissions its call
-  holds, not all of the person's. A rule that lets in whoever lacks a permission, such as
-  `({ permissions }) => !permissions.includes("read-secrets")`, therefore lets an app in where it
-  keeps its person out: write rules by what a caller must hold. The user a rule or a hook sees
-  carries an id, a name, an email and roles, and nothing else a session may add.
+  submit asks once more just before it is made, and one that has started may still finish. The work
+  a tool does for one call ends after 55 seconds; the wait for the calls before it isn't counted.
+- **Write access rules by what a caller must hold.** For an app, a rule is given the permissions its
+  call holds, not all of the person's. The user it sees carries an id, a name, an email and roles.
 - **Connections are kept.** A connection's row says who connected which app, what they allowed and
   why it ended. It goes when the person's account is deleted.
 - **Taking the plugin's line out ends no connection.** While `auth.aiAppPassPlugins` doesn't name

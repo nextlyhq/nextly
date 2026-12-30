@@ -44,6 +44,7 @@ import {
 } from "../limits/time-limit";
 
 import { CHANGING_TOOLS } from "./changing";
+import { withoutPeople } from "./without-people";
 
 /**
  * What the review tools take from the request's context: who is asking, the service they ask
@@ -129,8 +130,9 @@ export type CallIdentity = Pick<ServiceOpts, "authenticatedScope"> & {
 };
 
 /**
- * Waits for `work`, a call of an AI app's, for as long as any one may take. What outlasts that
- * goes on unheard, so the call that changes something is told it may still finish.
+ * Waits for `work`, what a tool itself does for an AI app, for as long as that may take: asking
+ * whether the call may be made, and waiting for the calls before it, are not in it. Work that
+ * outlasts it goes on unheard, so a call that changes something is told it may still finish.
  */
 async function inTime<T>(work: () => Promise<T>, changes: boolean): Promise<T> {
   const end = await withinLimit(
@@ -202,7 +204,8 @@ export async function asCaller<T>(
 
 /**
  * Answers with what `work`, a call of `tool`, returns for the request's caller
- * ({@link asCaller}), or with the refusal for whatever it threw.
+ * ({@link asCaller}), or with the refusal for whatever it threw. An AI app is told nothing of
+ * which people and roles the answer names (`without-people`).
  */
 export async function forCaller(
   caller: ToolCaller,
@@ -210,13 +213,22 @@ export async function forCaller(
   work: (opts: ServiceOpts) => Promise<CallToolResult>
 ): Promise<CallToolResult> {
   try {
-    return await asCaller(caller, tool, ({ user, authenticatedScope }) =>
-      work({
-        as: "user",
-        user,
-        ...(authenticatedScope ? { authenticatedScope } : {}),
-      })
+    const answer = await asCaller(
+      caller,
+      tool,
+      ({ user, authenticatedScope }) =>
+        work({
+          as: "user",
+          user,
+          ...(authenticatedScope ? { authenticatedScope } : {}),
+        })
     );
+    return caller.agent === undefined || answer.structuredContent === undefined
+      ? answer
+      : {
+          ...answer,
+          structuredContent: withoutPeople(answer.structuredContent),
+        };
   } catch (error) {
     return refused(caller.logger, error);
   }
