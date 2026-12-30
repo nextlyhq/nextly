@@ -10,10 +10,12 @@
  * that happens to hold digits is still compared character by character.
  *
  * A list (chips, a number or a text of several values) may stand in a document's history as its
- * JSON text, where a read gives the list itself: the same list is no difference either.
+ * column's text, where a read gives the list itself: the same list is no difference either.
  *
  * @module domains/field-groups/decimals-by-value
  */
+import type { SupportedDialect } from "@nextlyhq/adapter-drizzle/types";
+
 import type { FieldConfig } from "../../collections/fields/types";
 import { addressableFields } from "../../shared/addressable-fields";
 import {
@@ -59,6 +61,7 @@ function groupsOf(field: FieldConfig): readonly string[] {
 function groupView(
   field: FieldConfig,
   fieldsOf: ReadonlyMap<string, FieldConfig[]>,
+  dialect: SupportedDialect,
   open: ReadonlySet<string> = new Set()
 ): View | null {
   const slugs = groupsOf(field).filter(slug => !open.has(slug));
@@ -68,10 +71,10 @@ function groupView(
     const views = new Map<string, View>();
     for (const own of fieldsOfRow(fieldsOf.get(slug) ?? [])) {
       const view = holdsListOfValues(own)
-        ? (value: unknown) => asListOfValues(own, value)
+        ? (value: unknown) => asListOfValues(own, value, dialect)
         : isDecimalField(own)
           ? decimalByValue
-          : groupView(own, fieldsOf, inside);
+          : groupView(own, fieldsOf, dialect, inside);
       if (view) views.set(own.name as string, view);
     }
     if (views.size > 0) rows.set(slug, views);
@@ -102,7 +105,8 @@ function groupView(
 export function withDecimalsByValue(
   views: ReadonlyMap<string, View>,
   fields: readonly FieldConfig[],
-  componentFields: ReadonlyMap<string, FieldConfig[]>
+  componentFields: ReadonlyMap<string, FieldConfig[]>,
+  dialect: SupportedDialect
 ): ReadonlyMap<string, View> {
   const all = new Map(views);
   for (const field of fields) {
@@ -110,7 +114,8 @@ export function withDecimalsByValue(
     // A field group field's instances by their groups' own fields; any other field (a decimal, a
     // group or a repeater holding one) by the one walk the decimal writes and comparisons share.
     const decimals =
-      groupView(field, componentFields) ?? decimalViewOf(field, decimalByValue);
+      groupView(field, componentFields, dialect) ??
+      decimalViewOf(field, decimalByValue);
     if (decimals === null) continue;
     const then = views.get(field.name);
     all.set(field.name, then ? value => then(decimals(value)) : decimals);

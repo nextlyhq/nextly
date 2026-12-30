@@ -9,7 +9,9 @@
  * - a read answers the list, not its stored text, and what was read can be sent back;
  * - a list kept per language is stored and read the same way as one on the group's own row;
  * - a change that waited since these lists were read as their text still goes live: the version it
- *   began from holds that text.
+ *   began from holds that text;
+ * - what an earlier save left in a column in a form of the database's own reads as the list that was
+ *   typed, and is stored as a list by the next save.
  */
 import { afterAll, beforeAll, expect, it } from "vitest";
 
@@ -37,6 +39,7 @@ import {
 import { describeEachDialect } from "../../../plugins/__tests__/helpers/dialect-matrix";
 import {
   createTestNextly,
+  type TestDialect,
   type TestNextly,
 } from "../../../plugins/test-nextly";
 
@@ -231,6 +234,65 @@ const LISTS = [
   { name: "texts", field: text, one: ["x"], several: ["b", "c"] },
 ];
 const LANGUAGES = ["en", "de", "fr"];
+/** Texts a wrong reading splits, parses or drops. */
+const TYPED = [
+  "hello",
+  "5",
+  "007",
+  "true",
+  "null",
+  "[x]",
+  "{x}",
+  "a,b",
+  'say "a"',
+  "a\\b",
+  "a\nb",
+];
+const CHIPS = 0;
+const NUMBERS = 2;
+const TEXTS = 3;
+/** One text, in the double quotes of PostgreSQL's array form. */
+const quoted = (item: string) =>
+  `"${item.replace(/\\/g, "\\\\").replace(/"/g, '\\"')}"`;
+/** What an earlier save left in the column of a list, by database, and the list it was typed as. */
+const LEFT: Record<
+  TestDialect,
+  {
+    list: number;
+    kept: "shared" | "translated";
+    stored: string;
+    typed: unknown;
+  }[]
+> = {
+  sqlite: [
+    ...TYPED.flatMap(item =>
+      [CHIPS, TEXTS].map(list => ({
+        list,
+        kept: "shared" as const,
+        stored: item,
+        typed: [item],
+      }))
+    ),
+    { list: NUMBERS, kept: "shared", stored: "7.0", typed: [7] },
+  ],
+  postgresql: (["shared", "translated"] as const).flatMap(kept => [
+    {
+      list: TEXTS,
+      kept,
+      stored: `{${[...TYPED, ""].map(quoted).join(",")}}`,
+      typed: [...TYPED, ""],
+    },
+    { list: TEXTS, kept, stored: '{"x"}', typed: ["x"] },
+    // The field held one text before it was set to hold several.
+    { list: TEXTS, kept, stored: "hello", typed: ["hello"] },
+    { list: TEXTS, kept, stored: "{}", typed: [] },
+    { list: CHIPS, kept, stored: "{}", typed: [] },
+    { list: NUMBERS, kept, stored: "{}", typed: [] },
+  ]),
+  mysql: (["shared", "translated"] as const).flatMap(kept =>
+    TYPED.map(item => ({ list: TEXTS, kept, stored: item, typed: [item] }))
+  ),
+};
 
 describeEachDialect("a field of each kind in a field group", dialect => {
   let t: TestNextly;
@@ -314,6 +376,39 @@ describeEachDialect("a field of each kind in a field group", dialect => {
   }, 120_000);
   afterAll(() => t?.destroy());
 
+  const q = (name: string) =>
+    dialect === "mysql" ? `\`${name}\`` : `"${name}"`;
+  /** Where a document's list stands: the group's own row, or the language's where it is translated. */
+  const place = (slug: string, id: unknown, locale: string) => {
+    const table = `fg_${slug.replace("-", "_")}`;
+    const own = `_parent_id = '${String(id)}'`;
+    return slug.startsWith("translated")
+      ? {
+          table: q(`${table}_locales`),
+          rows:
+            `_locale = '${locale}' AND _parent IN ` +
+            `(SELECT id FROM ${q(table)} WHERE ${own})`,
+        }
+      : { table: q(table), rows: own };
+  };
+  /** The list's column as its text. */
+  const columnText = async (slug: string, id: unknown, locale = "en") => {
+    const { table, rows } = place(slug, id, locale);
+    const [row] = await t.adapter.executeQuery<{ as_text: string | null }>(
+      `SELECT CAST(v AS ${dialect === "mysql" ? "CHAR" : "TEXT"}) AS as_text ` +
+        `FROM ${table} WHERE ${rows}`
+    );
+    return row!.as_text;
+  };
+  /** The column as an earlier save left it. */
+  const leave = async (slug: string, id: unknown, stored: string) => {
+    const { table, rows } = place(slug, id, "en");
+    await t.adapter.executeQuery(
+      `UPDATE ${table} SET v = ${dialect === "postgresql" ? "$1" : "?"} WHERE ${rows}`,
+      [stored]
+    );
+  };
+
   it.each(
     KINDS.flatMap((kind, i) =>
       (["entry", "single"] as const).map(place => ({ ...kind, i, place }))
@@ -392,20 +487,8 @@ describeEachDialect("a field of each kind in a field group", dialect => {
           })
         ).item as Doc
       ).id;
-      /** The list's column as its text, on the group's own row or in the language's. */
-      const column = async (locale: string): Promise<unknown> => {
-        const q = (name: string) =>
-          dialect === "mysql" ? `\`${name}\`` : `"${name}"`;
-        const table = `fg_${kept}_${i}`;
-        const instances = `SELECT id FROM ${q(table)} WHERE _parent_id = '${id}'`;
-        const [row] = await t.adapter.executeQuery<{ as_text: string }>(
-          `SELECT CAST(v AS ${dialect === "mysql" ? "CHAR" : "TEXT"}) AS as_text FROM ` +
-            (kept === "shared"
-              ? `${q(table)} WHERE _parent_id = '${id}'`
-              : `${q(`${table}_locales`)} WHERE _locale = '${locale}' AND _parent IN (${instances})`)
-        );
-        return JSON.parse(row!.as_text);
-      };
+      const column = async (locale: string): Promise<unknown> =>
+        JSON.parse((await columnText(`${kept}-${i}`, id, locale))!);
       const read = async (locale: string): Promise<Doc> => {
         const doc = await api().findByID!({
           collection: "lists",
@@ -429,7 +512,11 @@ describeEachDialect("a field of each kind in a field group", dialect => {
       expect(await column("en")).toEqual(several);
 
       for (const locale of kept === "shared" ? ["en"] : LANGUAGES) {
-        for (const value of [one, [], several, one]) {
+        // An empty text is an item of its own. In the list's place it is no item, and in a
+        // language no translation.
+        const empty =
+          i === NUMBERS ? [] : kept === "shared" ? [[""], ""] : [[""]];
+        for (const value of [one, [], several, ...empty, one]) {
           await save(locale, { ...(await read(locale)), v: value });
           expect((await read(locale)).v).toEqual(value);
           expect(await column(locale)).toEqual(value);
@@ -507,6 +594,73 @@ describeEachDialect("a field of each kind in a field group", dialect => {
       const after = await read();
       expect(after).toMatchObject({ title: "new" });
       expect((after.list as Doc[]).map(row => row.v)).toEqual([one]);
+    }
+  );
+
+  const left = LEFT[dialect].map(row => ({
+    ...row,
+    name: LISTS[row.list]!.name,
+  }));
+  it.each(left)(
+    "reads what an earlier save left as the list it was: $name, $kept, $stored",
+    async ({ list, kept, stored, typed }) => {
+      const slug = `${kept}-${list}`;
+      const field = `${kept}${list}`;
+      const made = await api().create!({
+        collection: "lists",
+        data: { title: "a list", [field]: { v: LISTS[list]!.several } },
+      });
+      const id = (made.item as Doc).id;
+      await leave(slug, id, stored);
+      const read = async (): Promise<Doc> => {
+        const doc = await api().findByID!({
+          collection: "lists",
+          id,
+          depth: 0,
+        });
+        const value = doc[field];
+        return (Array.isArray(value) ? value[0] : value) as Doc;
+      };
+
+      const asRead = await read();
+      expect(asRead.v).toEqual(typed);
+      // A read changes nothing.
+      expect(await columnText(slug, id)).toBe(stored);
+
+      await api().update!({
+        collection: "lists",
+        id,
+        data: { [field]: asRead, _overwrite: true },
+      });
+      expect(JSON.parse((await columnText(slug, id))!)).toEqual(typed);
+      expect((await read()).v).toEqual(typed);
+    }
+  );
+
+  it.each(left.filter(({ kept }) => kept === "shared"))(
+    "publishes a change over what an earlier save left: $name, $stored",
+    async ({ list, stored, typed }) => {
+      const collection = `waiting-entry-${list}`;
+      const made = await api().create!({
+        collection,
+        data: {
+          title: "old",
+          list: [{ v: LISTS[list]!.several }],
+          status: "published",
+        },
+      });
+      const id = (made.item as Doc).id;
+      await leave(`shared-${list}`, id, stored);
+      const read = () => api().findByID!({ collection, id, depth: 0 });
+      const save = (data: Doc) =>
+        api().update!({ collection, id, data: { ...data, _overwrite: true } });
+
+      await save({ title: "new", list: (await read()).list });
+      await save({ status: "published" });
+
+      const after = await read();
+      expect(after).toMatchObject({ title: "new" });
+      expect((after.list as Doc[]).map(row => row.v)).toEqual([typed]);
     }
   );
 });

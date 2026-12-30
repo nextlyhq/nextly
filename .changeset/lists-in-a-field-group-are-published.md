@@ -29,4 +29,4 @@
 "@nextlyhq/module-specifiers": patch
 ---
 
-Chips, and number and text fields that hold several values, are saved, published and read as lists in a field group, as they are on an entry. Reads of these fields in a field group now answer a list where SQLite answered its text: code that parses that text itself must accept a list.
+Chips, and number and text fields that hold several values, are saved, published and read as lists in a field group on every database, as they are on an entry. Reads of these fields in a field group now answer a list, where they could answer the text the database held: code that parses that text itself must accept a list. Lists saved before are read again as they were typed, with nothing to do by hand; on SQLite and MySQL a single item reads as a list of one. In a field group's table made before 0.0.2-alpha.77, a number field with several values may still have a plain number column, which on PostgreSQL and MySQL takes no list, as before.

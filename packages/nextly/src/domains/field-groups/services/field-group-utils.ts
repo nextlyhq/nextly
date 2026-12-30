@@ -3,9 +3,11 @@ import { isVirtualField } from "../../../collections/fields/virtual";
 import type { FieldDefinition } from "../../../schemas/dynamic-collections";
 import { STORAGE_FORMAT } from "../../../schemas/storage-format";
 import { parsedValue } from "../../../shared/lib/json-column-value";
+import { parsePgTextArray } from "../../../shared/lib/pg-text-array";
 import {
   classifyFieldKind,
   componentRelationshipStoresJson,
+  type SupportedDialect,
   usesJunctionTable,
 } from "../../schema/services/field-column-descriptor";
 import { isFieldGroupFieldType } from "../storage/field-group-field-type";
@@ -189,15 +191,59 @@ export function holdsListOfValues(field: FieldConfig): boolean {
 }
 
 /**
- * A list of plain values as the list it is, where it stands as its JSON text.
+ * A list of plain values as the list it is, in every form a column or a document's history holds it.
  *
- * SQLite keeps the list as text, and before these fields were read as lists that text was what a
- * read answered, so a document's history holds it.
+ * It is written as one JSON list. An earlier save handed the database the bare list instead, and
+ * what stands there since depends on the driver: PostgreSQL kept its own array literal in a text
+ * column (`{"a","b"}`), and an empty object in a JSON column for an empty list; the others kept a
+ * list of one as that one item. A single text also stands bare, on every database, where the field
+ * held one value before it was set to hold several.
+ *
+ * A bare item is a list of one. Texts and chips are lists of texts, so it is the text it was typed
+ * as (`5`, `true`), never what it would parse to; a number is its number. An empty text and `null`
+ * hold no item. A bare text can't be told from a list where it is written as one, and reads as the
+ * list: a JSON list (`["a"]`) and an empty JSON text (`""`), and on PostgreSQL an array literal
+ * (`{a}`).
+ *
+ * A number is left as it is on PostgreSQL and MySQL: there it stands only in the scalar column a
+ * field group's table had for these numbers before 0.0.2-alpha.77, which takes no list back.
  */
-export function asListOfValues(field: FieldConfig, value: unknown): unknown {
-  if (typeof value !== "string" || !holdsListOfValues(field)) return value;
+export function asListOfValues(
+  field: FieldConfig,
+  value: unknown,
+  dialect: SupportedDialect
+): unknown {
+  if (!holdsListOfValues(field) || Array.isArray(value)) return value;
+  if (typeof value === "object") {
+    const empty = value !== null && Object.keys(value).length === 0;
+    return empty && dialect === "postgresql" ? [] : value;
+  }
+  if (value === undefined || value === "") return value;
+  const read = typeof value === "string" ? parsedValue(value) : value;
+  // An empty text is written as JSON too, so it comes back as `""`.
+  if (Array.isArray(read) || read === "") return read;
+  if (field.type !== "number") {
+    if (typeof value !== "string") return [JSON.stringify(value)];
+    const items = dialect === "postgresql" ? parsePgTextArray(value) : null;
+    return items ?? [value];
+  }
+  return typeof read === "number" && dialect === "sqlite" ? [read] : value;
+}
+
+/**
+ * The value a JSON-backed component field holds, from what its column gives: the text parsed, where
+ * the database keeps JSON as text, and a list of plain values as `asListOfValues` reads it.
+ */
+export function storedJsonValue(
+  field: FieldConfig,
+  value: unknown,
+  dialect: SupportedDialect
+): unknown {
+  if (holdsListOfValues(field)) return asListOfValues(field, value, dialect);
+  if (typeof value !== "string") return value;
   const read = parsedValue(value);
-  return Array.isArray(read) ? read : value;
+  // Text that is no JSON is what the field holds.
+  return read === undefined ? value : read;
 }
 
 /**
