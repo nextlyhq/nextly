@@ -26,6 +26,10 @@
  * @experimental
  */
 import { UNRESOLVED_CEILING_MULTIPLE } from "../../middleware/rest-limits";
+import {
+  createAgentChangeLimit,
+  type AgentChangeLimit,
+} from "../agent-access/limits/agent-changes";
 
 import type { LimitRule } from "./limit-rules";
 import {
@@ -117,6 +121,8 @@ export interface CommandDoorLimits {
     credentialId: string;
     userId: string;
   }): Promise<CommandDoorLimitVerdict>;
+  /** What agents may change on a live site, whichever door they come through. */
+  readonly changes: AgentChangeLimit;
 }
 
 /** A reservation's outcome as a verdict. */
@@ -148,6 +154,8 @@ export function createCommandDoorLimits(
     verdictOf(await limiter.reserve(entries));
 
   return {
+    changes: createAgentChangeLimit(deps),
+
     async beforeAuthentication(request) {
       const client = limiter.clientKey(request);
       const calls = await reserve([

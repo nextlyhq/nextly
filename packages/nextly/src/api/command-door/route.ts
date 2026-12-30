@@ -324,7 +324,13 @@ async function answerAdmitted(
     });
   }
   const call = await commandDoorCallOf(req);
-  const context = { caller, access, origin: acceptedOwnOrigin(req), deps };
+  const context = {
+    caller,
+    access,
+    origin: acceptedOwnOrigin(req),
+    deps,
+    changes: deps.limits.changes,
+  };
   if ("plan" in call) {
     return runPlanAtCommandDoor(call, {
       ...context,

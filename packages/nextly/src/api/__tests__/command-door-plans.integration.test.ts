@@ -279,6 +279,39 @@ const peek: OperationDefinition = writeOperation({
   run: vi.fn(() => Promise.resolve({})),
 });
 
+/** A run of `id` that changes as many posts as its input says, and touches none. */
+const countedRun = (verb: string, level: RiskLevel) =>
+  writeOperation({
+    id: `${FIXTURE_POSTS}.${verb}`,
+    command: [FIXTURE_POSTS, verb],
+    level,
+    input: z.object({ items: z.number(), mark: z.string() }),
+    output: z.object({}),
+    examples: [{ summary: verb, input: { items: 2, mark: "a" } }],
+    permission: { kind: "permission", name: `update-${FIXTURE_POSTS}` },
+    plan: (_context: OperationContext, input: unknown) => {
+      const { items, mark } = input as { items: number; mark: string };
+      return Promise.resolve({
+        steps: [verb],
+        triggers: [],
+        // Told apart by its mark, so two asked for alike are one request.
+        target: { mark },
+        removesForGood: false,
+        summary: {
+          action: verb,
+          count: items,
+          unit: { one: "post", other: "posts" },
+        },
+      });
+    },
+    run: vi.fn(() => Promise.resolve({})),
+  });
+
+/** Runs at Full. */
+const sweep = countedRun("sweep", "change");
+/** Waits for the approval page. */
+const launch = countedRun("launch", "critical");
+
 /** Core's own: takes back one of the caller's approval requests, at the draft level. */
 const withdraw = (() => {
   const found = APPROVALS_OPERATIONS.find(op => op.id === "approvals.reject");
@@ -402,7 +435,7 @@ for (const dialect of getConfiguredTestDialects()) {
       await signIn("ada", "limits");
 
       const list = await assembleOperationList({
-        core: [star, pin, note, unstar, jam, peek, withdraw],
+        core: [star, pin, note, unstar, jam, peek, withdraw, sweep, launch],
       });
       const kinds = new RunKindRegistry();
       const dataRuns = new DataRuns({
@@ -917,6 +950,51 @@ for (const dialect of getConfiguredTestDialects()) {
       );
       expect(next.status).toBe(429);
       expect(errorOf(next)?.code).toBe("RATE_LIMITED");
+    });
+
+    it("counts what waits for a person when it is asked for: once, and not again when it runs", async () => {
+      await signIn("ada", "counted");
+      const pass = tokens["counted-pass"] ?? "";
+      const held = item(launch, { items: 20, mark: "one" });
+      const asked = await send(held, pass);
+      expect(asked.status).toBe(202);
+      const { id } = asked.body.approval as { id: string };
+      // Asking again finds the request that waits, and takes nothing more.
+      const again = await send(held, pass);
+      expect((again.body.approval as { id: string }).id).toBe(id);
+      // A plan that waits is counted as the sum of its items: 20 and 25 more.
+      const plan = {
+        plan: [
+          item(launch, { items: 20, mark: "two" }),
+          item(sweep, { items: 5, mark: "three" }),
+        ],
+      };
+      expect((await send(plan, pass)).status).toBe(202);
+      expect((await send(plan, pass)).status).toBe(202);
+
+      // 45 are taken, so 55 are left.
+      const sweeps = (items: number) =>
+        send(item(sweep, { items, mark: "s" }), pass);
+      expect((await sweeps(25)).status).toBe(200);
+      expect((await sweeps(25)).status).toBe(200);
+      const requestsBefore = await requestCount();
+      const refused = await send(item(launch, { items: 6, mark: "x" }), pass);
+      expect(refused.status).toBe(429);
+      expect(errorOf(refused)).toMatchObject({
+        code: "AGENT_CHANGE_LIMIT_REACHED",
+        data: { asked: 6, left: 5 },
+      });
+      // Refused before it was held: its person is asked nothing.
+      expect(await requestCount()).toBe(requestsBefore);
+      expect((await sweeps(5)).status).toBe(200);
+      expect((await sweeps(1)).status).toBe(429);
+
+      // A person's yes runs it, though its agent has nothing left.
+      await approve(id);
+      const run = vi.mocked(launch.run);
+      run.mockClear();
+      expect((await runApproved(deps, id))?.state).toBe("ran");
+      expect(run).toHaveBeenCalledTimes(1);
     });
   });
 }

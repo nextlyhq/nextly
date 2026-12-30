@@ -47,6 +47,13 @@ export const NEXTLY_ERROR_STATUS = {
   // for may hold every permission the run needs, and the setting, which the
   // message names, is what an owner changes.
   AI_ACCESS_LEVEL_EXCEEDED: 403,
+  // An agent asked to change more on a live site than one may in ten minutes.
+  // Separate from RATE_LIMITED: it is about what a run changes, not how often
+  // one is asked for, so a smaller run may fit at once.
+  AGENT_CHANGE_LIMIT_REACHED: 429,
+  // The limit store didn't answer, so an agent's change could not be counted
+  // and wasn't made. Separate from SERVICE_UNAVAILABLE: only agents are held up.
+  AGENT_CHANGES_NOT_COUNTED: 503,
   // An agent pass asked for while the site's AI access is Off, or while
   // `NEXTLY_AI=off` or the config's `ai: "off"` holds it there. Separate from
   // FORBIDDEN: the person asking may hold every permission, and the switch,

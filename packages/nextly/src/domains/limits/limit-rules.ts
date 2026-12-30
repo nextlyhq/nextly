@@ -356,6 +356,19 @@ export function mostAtOnce(rule: LimitRule): number {
     : 1;
 }
 
+/** How many more attempts a window rule has room for now. */
+export function windowRoomLeft(rule: WindowRule, state: WindowState): number {
+  return Math.max(
+    0,
+    Math.min(
+      ...rule.windows.map(
+        (window, index) =>
+          window.max - total(state.windows[index] ?? { base: 0, buckets: [] })
+      )
+    )
+  );
+}
+
 /** Whether the rule has room for `amount` more attempts at `now`. */
 export function hasRoom(
   rule: LimitRule,

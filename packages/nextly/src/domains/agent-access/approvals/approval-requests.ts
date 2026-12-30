@@ -287,6 +287,18 @@ export class ApprovalRequests {
   }
 
   /**
+   * Whether `held` is waiting already, held by the same caller before, so that
+   * holding it again makes no new request.
+   */
+  async waitsAlready(
+    held: Pick<HoldRequest, "caller" | "items">
+  ): Promise<boolean> {
+    return (
+      (await this.waitingFor(dedupeKeyOf(held.caller, held.items))) !== null
+    );
+  }
+
+  /**
    * The request as stored, or null, with nothing written: not settled, so a
    * reader that has not yet decided it may act on the request (the approval
    * page, before it knows the request is the signed-in person's) records no

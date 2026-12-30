@@ -634,6 +634,9 @@ export function siteRefusalExitCode(error: unknown): 1 | 2 {
     "SITE_OPERATION_NOT_OFFERED",
     "PROTOCOL_VERSION_UNSUPPORTED",
     "AI_ACCESS_LEVEL_EXCEEDED",
+    // Refused before anything was changed: the message says how long to wait.
+    "AGENT_CHANGE_LIMIT_REACHED",
+    "AGENT_CHANGES_NOT_COUNTED",
     "ACTING_PERSON_NOT_PERMITTED",
     "APPROVALS_NOT_AVAILABLE",
     // The approval policy's own refusals, each before anything changed, read from its one list.

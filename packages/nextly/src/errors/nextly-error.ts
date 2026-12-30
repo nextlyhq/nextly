@@ -748,6 +748,55 @@ export class NextlyError extends Error {
   }
 
   /**
+   * An agent asked to change more on a live site than one may in ten minutes.
+   * Says what was asked, what is left and how long until it fits, so the agent
+   * can wait or ask for less.
+   *
+   * @experimental
+   */
+  static agentChangeLimitReached(opts: {
+    /** The most items, and the minutes it is for. */
+    most: number;
+    minutes: number;
+    /** How many the run would change, and how many would fit now. */
+    asked: number;
+    left: number;
+    retryAfterSeconds: number;
+  }): NextlyError {
+    const { most, minutes, asked, left, retryAfterSeconds: seconds } = opts;
+    const run =
+      asked > most
+        ? `This run would change ${asked}, which takes all ${most} at once, and`
+        : `This run would change ${asked}, and`;
+    const remaining = left === 0 ? "none" : String(left);
+    const wait =
+      seconds < 90
+        ? `${seconds} ${seconds === 1 ? "second" : "seconds"}`
+        : `${Math.ceil(seconds / 60)} minutes (${seconds} seconds)`;
+    return new NextlyError({
+      code: "AGENT_CHANGE_LIMIT_REACHED",
+      publicMessage: `Limit reached: an agent may change at most ${most} items in ${minutes} minutes on a live site. ${run} ${remaining} ${left === 1 ? "is" : "are"} left. Nothing was changed. Try again in ${wait}${left > 0 ? ", or change fewer items" : ""}.`,
+      publicData: { retryAfterSeconds: seconds, asked, left },
+      logContext: { reason: "agent-change-limit" },
+    });
+  }
+
+  /**
+   * An agent's change that could not be counted, since the limit store didn't
+   * answer, and so wasn't made.
+   *
+   * @experimental
+   */
+  static agentChangesNotCounted(): NextlyError {
+    return new NextlyError({
+      code: "AGENT_CHANGES_NOT_COUNTED",
+      publicMessage:
+        "This site can't count agents' changes right now, so nothing was changed. Try again shortly. People can keep working.",
+      logContext: { reason: "agent-change-limit-store-unavailable" },
+    });
+  }
+
+  /**
    * An agent pass asked for while AI access is Off. The message names the
    * switch that holds it there: the setting an owner turns on in Settings,
    * or the deploy-time lock (`NEXTLY_AI=off`, or the config's `ai: "off"`),
