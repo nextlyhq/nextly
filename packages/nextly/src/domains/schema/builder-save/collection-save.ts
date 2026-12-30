@@ -160,9 +160,7 @@ import {
   newestSnapshotName,
   parseSnapshotFile,
   snapshotFromText,
-  type TemplateStart,
 } from "../migrate-create/snapshot-io";
-import { templateStartFor } from "../migrate-create/template-start";
 import {
   assertWriterHold,
   isWriterOvertaken,
@@ -220,7 +218,6 @@ import {
   uniquenessCanBeAnIndex,
   uniquenessNotEnforceableError,
 } from "../services/index-name";
-import { readBuilderDefinitions } from "../ui-schema/builder-definitions";
 import { loadUiSchema } from "../ui-schema/loader";
 import { uiToMinimal } from "../ui-schema/merge";
 import { mutateManifest, type ManifestKind } from "../ui-schema/mutate";
@@ -278,6 +275,7 @@ import {
   withSettleFailure,
   type StoppedChange,
 } from "./stopped-save";
+import { refuseTemplateTableChange, templateStartOf } from "./template-tables";
 
 /** What the writer works with: the app's database, config and folders. */
 export interface CollectionSaveDeps {
@@ -1953,7 +1951,15 @@ async function adoptionFor(
     join(deps.migrationsDir, "meta"),
     await templateStartOf(deps, previous)
   );
-  await refuseTemplateTableChange(deps, save, table, latest);
+  // A table a template made differently from how Nextly declares it is refused before anything.
+  if (latest?.template === true) {
+    refuseTemplateTableChange({
+      label: entityLabel(kind.kind, save.slug),
+      table,
+      made: onlyTable(latest.data.snapshot, table),
+      live: await liveTable(deps, table),
+    });
+  }
   if (!(await needsAdopting(deps, table, latest))) return null;
   const dialect = deps.adapter.getCapabilities().dialect;
   // Without what other owners built there (`liveTable`): a plugin's recorded column or index is
@@ -3409,65 +3415,6 @@ async function newestReachedSnapshot(
 
 /** A slug as a migration name spells it. */
 const migrationSlug = (slug: string) => slug.replace(/-/g, "_");
-
-/**
- * Refuse a change to an entity whose table a template made, where the table in the database is not
- * the one the template's snapshot is read as (`templateStartOf`): the table the one field-to-column
- * mapping declares for the fields the template lists. A template's hand-written migration may make
- * its tables with more than that (columns, defaults, indexes of its own), and the save's file,
- * written against the mapping's table, would then be refused as drift when it runs, here and on
- * every database it reaches. No history describes such a table as it stands, and adopting it would
- * offer to convert what the template made, so the change is refused before anything is written,
- * the preview included, naming each difference. `latest` is the folder's newest snapshot as the
- * save reads it; a table equal to the template's start, or one the template did not make, is left
- * to the save.
- */
-async function refuseTemplateTableChange(
-  deps: CollectionSaveDeps,
-  save: CollectionSave,
-  table: string,
-  latest: LatestSnapshot | null
-): Promise<void> {
-  if (latest?.template !== true) return;
-  const made = onlyTable(latest.data.snapshot, table);
-  if (made.tables.length === 0) return;
-  const live = await liveTable(deps, table);
-  if (live.tables.length === 0 || snapshotsEquivalent(live, made)) return;
-  const differences = diffSnapshots(made, live).map(toDriftItem);
-  throw new NextlyError({
-    code: "NEXTLY_MIGRATION_RESOLVE_PRECONDITION",
-    publicMessage: `${entityLabel(kindOf(save).kind, save.slug)} came with the project's template, whose migration made its table ${table} differently from how Nextly declares it: ${differences.map(item => item.detail).join("; ")}. The Schema Builder cannot save a change to it yet, so nothing was changed.`,
-    logContext: { table, differences },
-  });
-}
-
-/**
- * How a save reads a template's older-format snapshot: as the tables the template's listed
- * entities were made with, for the entities the site declares (`templateStartFor`), which is how
- * `appMigrationInputs` reads it for the migration the save writes. The declarations are the
- * configuration's and the definition's: `manifest` where the save holds one it has not written,
- * otherwise the file as it stands.
- */
-async function templateStartOf(
-  deps: CollectionSaveDeps,
-  manifest?: UiSchemaManifest
-): Promise<TemplateStart> {
-  const read = await readBuilderDefinitions({
-    config: deps.config,
-    ...(deps.deferredExtends === undefined
-      ? {}
-      : { deferredExtends: deps.deferredExtends }),
-    projectRoot: deps.projectRoot,
-    ...(manifest === undefined ? {} : { manifest }),
-    logger: deps.logger,
-  });
-  return templateStartFor({
-    collections: read.merged.collections,
-    singles: read.merged.singles,
-    plugins: deps.config.plugins,
-    dialect: deps.adapter.getCapabilities().dialect,
-  });
-}
 
 /**
  * Whether the collection's table is in the database and in no snapshot: a
