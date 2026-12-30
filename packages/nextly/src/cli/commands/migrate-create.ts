@@ -401,7 +401,7 @@ async function readReachableDatabase<T>(
   try {
     const adapter = await database.open();
     if (adapter === undefined) return undefined;
-    return await read(adapter);
+    return await read(adapter as unknown as DrizzleAdapter);
   } catch {
     return undefined;
   } finally {
@@ -1318,7 +1318,6 @@ export async function runMigrateCreate(
   }
 }
 
-// ============================================================================
 /**
  * Ends the run, writing nothing, while a hand-written migration changes the schema with no
  * snapshot accounting for it (`unaccountedHandWritten`). The newest snapshot is then not the
@@ -1339,6 +1338,7 @@ async function refuseUnverifiableHistory(
   }
 }
 
+// ============================================================================
 // --blank path
 // ============================================================================
 
