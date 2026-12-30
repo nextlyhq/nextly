@@ -258,6 +258,7 @@ any step that is not a submit.
 | `WORKFLOW_NO_SUBMIT_STEP`  | `409`  | No `step` is named, and no submit step leaves the stage a part stands in.                 |
 | `VALIDATION_ERROR`         | `400`  | With `WORKFLOW_STEP_REQUIRED` in `data.errors`: more than one submit step could be meant. |
 | `FORBIDDEN`                | `403`  | The key does not hold the step's permission, such as `update-posts`.                      |
+| `AI_ACCESS_LEVEL_EXCEEDED` | `403`  | The key is one made for an agent, and the site's AI access is Read only.                  |
 | `NOT_FOUND`                | `404`  | The key may not read the document, or not in a part it named.                             |
 
 A refusal answers with `isError: true` and the error as `structuredContent.error`: the same

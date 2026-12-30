@@ -225,6 +225,7 @@ interface ApiKeys {
       tokenType: string;
       roleId?: string;
       expiresIn: string;
+      forAgent?: boolean;
     }
   ): Promise<{ key: string; meta: { id: string } }>;
 }
@@ -286,12 +287,14 @@ export async function permissionId(
 /**
  * A key holding exactly the permissions named, by their stored spelling, minted by the
  * install's owner. Returns its secret, its id, as the history of its moves names it, and the id
- * of the role it acts as, which work is assigned to for the key to find it waiting.
+ * of the role it acts as, which work is assigned to for the key to find it waiting. With
+ * `forAgent`, marked as an agent's.
  */
 export async function keyGranting(
   handle: TestNextly,
   label: string,
-  slugs: readonly string[]
+  slugs: readonly string[],
+  { forAgent = false }: { forAgent?: boolean } = {}
 ): Promise<{ key: string; id: string; roleId: string }> {
   const owner = await ownerOf(handle);
   const permissionIds: string[] = [];
@@ -306,7 +309,10 @@ export async function keyGranting(
     name: `an agent's key ${label}`,
     tokenType: "role-based",
     roleId: role.item.id,
-    expiresIn: "never",
+    // A key marked as an agent's always ends.
+    ...(forAgent
+      ? { expiresIn: "30d", forAgent }
+      : { expiresIn: "never" }),
   });
   return { key, id: meta.id, roleId: role.item.id };
 }

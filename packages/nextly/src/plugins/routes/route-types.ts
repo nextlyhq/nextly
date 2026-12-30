@@ -2,6 +2,7 @@ import type { AuthenticatedScope } from "../../auth/authenticated-scope";
 import type { CheckedAiAppPass } from "../../auth/cli-credentials/ai-app-passes";
 import type { AuthLimitAnswer } from "../../auth/pipeline/types";
 import type { AiAppAgent } from "../../domains/agent-access/caller/ai-app-agent";
+import type { AIAccessLevel } from "../../domains/ai/ai-contract";
 import type { ReadCaller } from "../../services/dashboard/readable-resources";
 import type { AuthUser } from "../../types/auth";
 import type { PermissionSlug } from "../contributions";
@@ -121,6 +122,13 @@ export interface PluginRouteCaller {
    * to the user that owns it.
    */
   apiKeyId?: string;
+  /**
+   * @experimental The site's AI access level now, present only for an API key
+   * marked as an agent's. Core shuts such a key out while the level is Off, and
+   * above that holds it to its own permissions alone: a route that lets agents
+   * change something asks this, and takes no change at Read only.
+   */
+  agentLevel?(): Promise<AIAccessLevel>;
   /**
    * Verified non-canonical claims from the caller's token — a tenant, a plan,
    * an entitlement. Present when the token carried any.

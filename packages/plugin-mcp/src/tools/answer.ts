@@ -55,6 +55,7 @@ export type ToolCaller = Pick<
   "user" | "authenticatedScope" | "agent" | "logger"
 > & {
   services: Pick<PluginRouteContext["services"], "workflows">;
+  caller?: PluginRouteContext["caller"];
 };
 
 /** The sentence an answer carries for a failure that is not a deliberate refusal. */
@@ -150,6 +151,22 @@ async function inTime<T>(work: () => Promise<T>, changes: boolean): Promise<T> {
 }
 
 /**
+ * Refuses a change to an API key an admin marked as an agent's while the site lets agents read
+ * alone: what the setting says of agents holds for each of them, whatever its key's permissions.
+ */
+async function refuseAnAgentsChange(
+  caller: ToolCaller["caller"]
+): Promise<void> {
+  const level = await caller?.agentLevel?.();
+  if (level === undefined || level === "drafts" || level === "full") return;
+  throw new NextlyError({
+    code: "AI_ACCESS_LEVEL_EXCEEDED",
+    publicMessage:
+      "This site's AI access lets agents read and change nothing, and this API key is an agent's. Nothing was changed. Someone who manages AI access can change the level in Settings › AI › Access.",
+  });
+}
+
+/**
  * Does `work`, a call of `tool`, as the request's caller. For an AI app that is the person behind
  * its pass, which is asked again here, before every call and not once for a request, and a tool
  * that changes something is refused where the app may only read, before the service is asked. For
@@ -162,14 +179,15 @@ async function inTime<T>(work: () => Promise<T>, changes: boolean): Promise<T> {
 export async function asCaller<T>(
   {
     agent,
+    caller,
     user,
     authenticatedScope,
-  }: Pick<ToolCaller, keyof CallIdentity | "agent">,
+  }: Pick<ToolCaller, keyof CallIdentity | "agent" | "caller">,
   tool: string,
   work: (as: CallIdentity) => Promise<T>
 ): Promise<T> {
+  const changes = CHANGING_TOOLS.has(tool);
   if (agent !== undefined) {
-    const changes = CHANGING_TOOLS.has(tool);
     return agent.asPerson(as => inTime(() => work(as), changes), { changes });
   }
   if (!user) {
@@ -177,6 +195,7 @@ export async function asCaller<T>(
       logContext: { reason: "mcp-tool-without-user" },
     });
   }
+  if (changes) await refuseAnAgentsChange(caller);
   // A key is judged on its own grants, never its owner's: the scope travels with the user.
   return work({ user, ...(authenticatedScope ? { authenticatedScope } : {}) });
 }
