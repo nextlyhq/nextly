@@ -2,6 +2,7 @@
  * `nextly media list` and `nextly media get`: the media library read as the person the run acts
  * as, through the Direct API's media calls, which REST's media routes and the admin also reach.
  * A person without `read-media` is refused at the run path's access step, before anything is read.
+ * The list is marked for agents: the MCP adapter serves it as the tool `list_media`.
  *
  * @module operations/core/media/read
  * @experimental
@@ -69,12 +70,26 @@ const AFTER_CURSOR = z
 
 const LIST_INPUT = z
   .object({
-    /** Only the items in this folder, by its ID, or `root` for those in no folder. */
-    folder: z.string().min(1).max(200).optional(),
-    /** Only the items whose file name or alt text holds these words. */
-    search: z.string().min(1).max(200).optional(),
-    /** Only the items of this kind. */
-    type: z.enum(MEDIA_TYPES).optional(),
+    folder: z
+      .string()
+      .min(1)
+      .max(200)
+      .optional()
+      .describe(
+        "Only the items in this folder, by its ID; root for those in no folder"
+      ),
+    search: z
+      .string()
+      .min(1)
+      .max(200)
+      .optional()
+      .describe(
+        "Only the items whose file name, alt text or caption holds these words"
+      ),
+    type: z
+      .enum(MEDIA_TYPES)
+      .optional()
+      .describe("Only the items of this kind"),
     limit: PAGE_SIZE.optional(),
     after: AFTER_CURSOR.optional(),
     all: z.boolean().optional(),
@@ -162,14 +177,15 @@ const mediaListOperation = defineOperation({
   aliases: [],
   summary: "List the media library's items, newest first",
   description:
-    "Lists the media library's items, newest first, each with its file name, type, size, alt text, caption, tags and folder. Filters by folder (an ID, or root for items in no folder), by kind and by words in the file name or alt text. Pages with limit and after, and states the total. Reads only, as you: needs read-media. Call media.get with an item's id for one item.",
+    "Lists the media library's items, newest first, each with its file name, type, size, alt text, caption, tags and folder. Filters by folder (an ID, or root for items in no folder), by kind and by words in the file name, alt text or caption. Pages with limit and after, and states the total. Reads only, as you: needs read-media. Call media.get with an item's id for one item.",
   input: LIST_INPUT,
   output: LIST_OUTPUT,
   level: "read",
   // The names, alt text and captions people gave the library's files.
   showsSiteData: true,
   effects: READS,
-  doors: ["local", "site"],
+  doors: ["local", "site", "chat"],
+  chatExposed: true,
   permission: READ_MEDIA,
   dryRun: false,
   long: false,
@@ -184,6 +200,7 @@ const mediaListOperation = defineOperation({
   exitCodes: [],
   source: { kind: "core" },
   stability: "experimental",
+  toolName: "list_media",
   run: async (context, input) => {
     const { offset, size } = startOf(input);
     const all = input.all === true;

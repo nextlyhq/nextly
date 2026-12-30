@@ -329,6 +329,18 @@ describe.each(getConfiguredTestDialects())(
       );
     });
 
+    it("answers an empty library, and an empty folder, with no item and no next page", async () => {
+      const { list, folderId, vi } = await install(dialect);
+      for (const input of [{}, { folder: folderId }, { search: "soup" }]) {
+        const outcome = await local(list, "media.list", input, vi);
+        expect(outcome).toMatchObject({
+          status: "done",
+          exitCode: 0,
+          result: { items: [], meta: { next: null, total: 0 } },
+        });
+      }
+    });
+
     it("gets one item", async () => {
       const { n, list, ed } = await install(dialect);
       const id = await stored(n, "price-list.pdf");

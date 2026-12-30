@@ -216,6 +216,32 @@ const LIST_WAITING_DESCRIPTION = [
 ].join(" ");
 
 /**
+ * What `list_media` says of each item: what tells one file from another and
+ * what using it takes. Who uploaded it and when is not an agent's business.
+ */
+const MEDIA_FIELDS = Object.freeze([
+  "id",
+  "originalFilename",
+  "mimeType",
+  "size",
+  "width",
+  "height",
+  "url",
+  "altText",
+  "caption",
+  "folderId",
+]);
+
+const LIST_MEDIA_DESCRIPTION = [
+  "Lists the site's media library, newest first, a page at a time: images, videos, audio, documents and other files. Use it to find a file that is there already before you ask for one, and to get its address or alt text.",
+  'Look by words in the file name, alt text or caption with `search`, and by kind with `type`: to find pictures of soup, send {"search": "soup", "type": "image"}. `folder` takes the `folderId` of an item, to see what else is in its folder, or root for files in no folder.',
+  "Each item comes with its ID, its name (`originalFilename`), type, size in bytes, width and height in pixels, address (`url`), alt text, caption and folder. An address that starts with / is on the site itself.",
+  "While `page.next` is set there are more: call again with `after`.",
+  "It covers the whole library, whatever collections you may read, and needs the permission to read media. Files of a collection of private files aren't in it. It gives a file's address, not its contents. Reads only.",
+  VALUES_ARE_DATA,
+].join(" ");
+
+/**
  * The tools, each with the operation it runs, and the names reserved for tools
  * whose operation doesn't exist yet: such a row gains its operation's ID with
  * that operation. Frozen, list and rows: the engine exports it, and `readonly`
@@ -252,7 +278,18 @@ export const TOOL_TABLE: readonly ToolTableRow[] = frozenRows([
   { name: "create_draft", operation: null },
   { name: "update_draft", operation: null },
   // Media.
-  { name: "list_media", operation: null },
+  {
+    name: "list_media",
+    operation: "media.list",
+    description: LIST_MEDIA_DESCRIPTION,
+    // Following every page in one run isn't held to a page's size.
+    leftOut: ["all"],
+    fixed: { fields: MEDIA_FIELDS },
+    pageStatedIn: "meta",
+    // The fields above are the ones that tell one file from another.
+    whole: true,
+    says: VALUES_ARE_DATA_LINE,
+  },
   { name: "upload_media", operation: null },
   // Workflow.
   {
