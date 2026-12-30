@@ -17,7 +17,7 @@ import {
   runWithCallerScope,
   runWithRouteActor,
 } from "../../../../auth/caller-scope";
-import { passRunner } from "../data-run-job";
+import { createDataRunJob, passRunner } from "../data-run-job";
 import { LONGEST_STEP_MS, RUN_HOLD_MS } from "../run-hold";
 import {
   RUN_AS_INPUT_KEY,
@@ -203,6 +203,18 @@ function countingKinds(
 }
 
 const heldEffects = () => ({ endEarly: vi.fn(async () => {}) });
+
+describe("the job a run's passes are", () => {
+  it("leaves the site's other jobs their share of a pass", () => {
+    const job = createDataRunJob({
+      db: () => {
+        throw new Error("no pass is run here");
+      },
+      kinds: new RunKindRegistry(),
+    });
+    expect(job.sharesPass).toBe(true);
+  });
+});
 
 describe("runSteps", () => {
   it("takes steps from the stored position until the run is done, saving each", async () => {

@@ -5,7 +5,8 @@
  * A pass takes the run's steps until the jobs runner's pass deadline is near
  * (see `run-steps`), then, if the run has work left, queues the next pass.
  * So a run of any length finishes across many short passes, each inside the
- * host's time limit.
+ * host's time limit, and while other jobs are due it takes part of a pass
+ * rather than all of it (`JobDefinition.sharesPass`).
  *
  * A pass that dies (a timeout, a crash, a redeploy) leaves its job leased.
  * The jobs runner takes the job again once the lease lapses, and the pass
@@ -186,7 +187,7 @@ export interface DataRunJobDeps {
 export function createDataRunJob(
   deps: DataRunJobDeps
 ): JobDefinition<{ runId: string }> {
-  return defineJob<{ runId: string }>({
+  const job = defineJob<{ runId: string }>({
     slug: DATA_RUN_JOB_SLUG,
     handler: async (stored, context) => {
       const now = deps.now ?? (() => new Date());
@@ -237,6 +238,9 @@ export function createDataRunJob(
       }
     },
   });
+  // A run goes on for as long as its pass lets it: it leaves the site's other
+  // scheduled work its share of every pass (`run-jobs`).
+  return { ...job, sharesPass: true };
 }
 
 /**
