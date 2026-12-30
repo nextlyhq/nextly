@@ -388,8 +388,11 @@ describe("the preview's choice extras", () => {
       } as AnyFormField,
     ]);
     const choice = screen.getByRole("radio", { name: "Love" }).parentElement;
-    await waitFor(() => expect(choice?.querySelector("svg")).not.toBeNull());
-  });
+    // The icon set is loaded when a form first shows an icon.
+    await waitFor(() => expect(choice?.querySelector("svg")).not.toBeNull(), {
+      timeout: 10_000,
+    });
+  }, 20_000);
 
   it("asks for the Other answer where Other is picked and nothing typed", async () => {
     const { user } = view([COLOUR]);

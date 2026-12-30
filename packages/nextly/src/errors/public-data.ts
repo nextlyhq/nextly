@@ -5,7 +5,8 @@
  * It is safe by construction — never contains rejected values, identifiers
  * the caller didn't already provide, or operator-only context. The one kind
  * of identifier it may add is a name the caller may already read, offered as
- * a suggestion (`UnknownNamePublicData`).
+ * a suggestion (`UnknownNamePublicData`) or to tell several of one name apart
+ * (`SharedNamePublicData`).
  */
 
 import type { JobActionRefusalReason } from "../domains/jobs/job-action-refusal";
@@ -313,6 +314,25 @@ export type UnknownNamePublicData = {
 };
 
 /**
+ * What a refusal of a name that several things have says: how many have it, and
+ * the ID of each with where it is, so a person or an agent can name the one
+ * meant. A name is what somebody typed: the message says none of them, and a
+ * reader takes them as data.
+ *
+ * `choices` holds only things the caller may already read, and not always all.
+ *
+ * @experimental
+ */
+export type SharedNamePublicData = {
+  sharedName: {
+    kind: "folder";
+    count: number;
+    /** `path` is the names from the top level down to it, its own the last. */
+    choices: { id: string; path: string }[];
+  };
+};
+
+/**
  * Which command door protocol versions a site serves, newest first, and the
  * one a refused call named (null when it named none, or not a whole number).
  * Carried by PROTOCOL_VERSION_UNSUPPORTED, so a command line can say which
@@ -394,6 +414,7 @@ export type PublicData =
   | ConnectionsEndingPublicData
   | JobActionRefusalPublicData
   | UnknownNamePublicData
+  | SharedNamePublicData
   | StoppedSavePublicData
   | RefusedPartwayPublicData
   | StaleVersionPublicData

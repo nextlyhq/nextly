@@ -22,6 +22,7 @@ import type {
   ReleaseProblemsPublicData,
   RuleCouldNotRunPublicData,
   SharedFieldsConflictPublicData,
+  SharedNamePublicData,
   StaleVersionPublicData,
   VersionRequiredPublicData,
   ValidationPublicData,
@@ -998,11 +999,14 @@ export class NextlyError extends Error {
    */
   static invalidInput(opts: {
     message: string;
+    /** The things that have the name given, where several have it. */
+    data?: SharedNamePublicData;
     logContext?: Record<string, unknown>;
   }): NextlyError {
     return new NextlyError({
       code: "INVALID_INPUT",
       publicMessage: opts.message,
+      publicData: opts.data,
       logContext: opts.logContext,
     });
   }

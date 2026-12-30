@@ -215,7 +215,8 @@ Each run of one of Nextly's operations that could change something is recorded o
 it came through: the person's own machine, the site's command door, an AI app or a deploy. Refused
 runs are recorded too, except that an agent that keeps running into
 [the limit on what it may change](/docs/cli/errors/agent-change-limit-reached) gets one record in 10
-minutes, not one for each try. A dry run, and an operation that only reads, are not.
+minutes, not one for each try. A dry run is not recorded. An operation that only reads is recorded
+when it came through the site's command door, and not when it ran on the person's own machine.
 
 | Fact | What it says |
 |---|---|
@@ -250,8 +251,9 @@ whose it was, how many ended and of which kinds, and the ID of each one. A sign-
 with the passes made from it. An API key made for an agent is recorded with the other API keys, as
 a security record.
 
-What agents read is not recorded yet. The Type **Agents and AI access** is where those records
-will be filed, kept 30 days.
+Each read an agent makes through the site's command door is recorded as well: which operation it ran,
+and how it ended, never what it read. Those records are filed under the Type **Agents and AI
+access** and kept 30 days (see [Retention](/docs/audit-log#retention)).
 
 ## Plugins
 

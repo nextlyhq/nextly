@@ -52,6 +52,7 @@ import {
 } from "../errors/areas/sites";
 import { CliError } from "../errors/cli-error";
 import { CLI_ERROR_CODES, type CliErrorCode } from "../errors/registry";
+import { sharedNameIn } from "../errors/shared-name";
 import {
   openSignInStore,
   type SignInStore,
@@ -331,6 +332,14 @@ function errorCodeOf(answer: SiteAnswer): string | null {
   return typeof code === "string" ? code : null;
 }
 
+/** The data of the error a site's answer carries, as it came. */
+function errorDataOf(answer: SiteAnswer): unknown {
+  const error = answer.body.error;
+  return typeof error === "object" && error !== null
+    ? (error as { data?: unknown }).data
+    : undefined;
+}
+
 /**
  * The refusal of an answer from the site's door that is not a run's: a
  * sign-in the site no longer takes, an error naming one of the command
@@ -359,6 +368,7 @@ export function doorRefusal(saved: SavedSite, answer: SiteAnswer): CliError {
   return siteCallFailed(saved.url, answer.status, {
     code: code === null ? null : terminalText(code).slice(0, 64),
     message,
+    data: sharedNameIn(errorDataOf(answer), terminalText),
   });
 }
 

@@ -2599,6 +2599,13 @@ exports[`each code, as a command ends with it > PLUGIN_REGISTRATION_UNKNOWN 1`] 
   Docs: https://nextlyhq.com/docs/cli/errors/plugin-registration-unknown  (PLUGIN_REGISTRATION_UNKNOWN)"
 `;
 
+exports[`each code, as a command ends with it > PLUGIN_REGISTRY_NOT_HTTPS 1`] = `
+"✗ "@acme/seo" was not read from the package registry, whose address is not https.
+  Why:  Your settings hold credentials for http://npm.acme.example/, and they are sent only over https, or over http to a registry on this machine (localhost, 127.0.0.1 or [::1]). The registry was not asked, and nothing was installed or changed.
+  Next: Give the registry's address with \`https://\` where it is set (\`.npmrc\`, or \`npm_config_registry\` in the environment), or, if the registry needs no credentials, take its credentials out of those settings. Then run the command again.
+  Docs: https://nextlyhq.com/docs/cli/errors/plugin-registry-not-https  (PLUGIN_REGISTRY_NOT_HTTPS)"
+`;
+
 exports[`each code, as a command ends with it > PLUGIN_REGISTRY_UNREACHABLE 1`] = `
 "✗ "@acme/seo" could not be read from the package registry.
   Why:  The registry at https://registry.npmjs.org/ could not be reached: fetch failed. A plugin is checked before it is installed, and nothing was installed or changed.

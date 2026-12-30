@@ -185,6 +185,7 @@ export function refusalForAgent(error: unknown): unknown {
         ? siteCode
         : error.code,
     publicMessage: error.publicMessage,
+    publicData: error.publicData,
     statusCode:
       REFUSAL_STATUS[error.code] ??
       (typeof answered === "number" ? answered : NEXTLY_ERROR_STATUS.FORBIDDEN),

@@ -290,14 +290,8 @@ export function createPluginLimiter(deps: PluginLimiterDeps): PluginLimiter {
         .digest("base64url"),
     ].join(PART);
 
-  /**
-   * How many attempts an entry takes, refusing an amount that is none, and
-   * more than one where one is all that can be counted ({@link LimitEntry}).
-   */
-  const amountOf = (
-    entry: { rule: string; amount?: number; count?: LimitEntry["count"] },
-    rule: LimitRule
-  ): number => {
+  /** How many attempts an entry takes, refusing an amount that is none. */
+  const amountOf = (entry: { rule: string; amount?: number }): number => {
     const { amount = 1 } = entry;
     const { max } = LIMIT_RULE_BOUNDS.windowMax;
     if (!Number.isSafeInteger(amount) || amount < 1 || amount > max) {
@@ -309,6 +303,17 @@ export function createPluginLimiter(deps: PluginLimiterDeps): PluginLimiter {
         }
       );
     }
+    return amount;
+  };
+
+  /**
+   * How many attempts an entry asks for, refusing more than one where one is
+   * all that can be counted ({@link LimitEntry}). Asked of a reservation being
+   * made only: one given back is held to the run it was counted in, whatever
+   * its rule has become since.
+   */
+  const amountAsked = (entry: LimitEntry, rule: LimitRule): number => {
+    const amount = amountOf(entry);
     if (amount > 1 && (rule.type !== "window" || entry.count === "always")) {
       throw misuse(
         plugin,
@@ -398,7 +403,7 @@ export function createPluginLimiter(deps: PluginLimiterDeps): PluginLimiter {
     async reserve(entries) {
       const checked = checkTargets(entries).map(entry => ({
         ...entry,
-        amount: amountOf(entry.target, entry.rule),
+        amount: amountAsked(entry.target, entry.rule),
       }));
       assertNoOpenTransaction(deps.transactions, "A plugin limit reservation");
       const id = randomBytes(9).toString("base64url");
@@ -526,7 +531,7 @@ export function createPluginLimiter(deps: PluginLimiterDeps): PluginLimiter {
       if (targets.length === 0) return { status: "done" };
       const checked = checkTargets(targets).map(entry => ({
         ...entry,
-        amount: amountOf(entry.target, entry.rule),
+        amount: amountOf(entry.target),
       }));
       if (!Number.isFinite(reservation.at)) {
         throw misuse(
