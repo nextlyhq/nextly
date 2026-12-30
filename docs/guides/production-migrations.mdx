@@ -981,6 +981,13 @@ that already has a migration history; for one whose starts made only some of its
 the migration for them with `nextly migrate:create` and record it as applied, without running
 it, with `nextly migrate:resolve --applied <file>`.
 
+Any other site whose tables no migration made, as with `db:sync`, may take the baseline before the
+upgrade or after it. Before is the safer order, since the build that made the tables describes their
+columns. After it, `migrate:baseline` records the tables as the database holds them, and refuses
+where a translations table holds a column the upgraded configuration no longer describes. The refusal
+lists those columns by table, and writes neither files nor history. Go back to the release you came
+from, take the baseline there, and upgrade again.
+
 ### The schema version a production start checks
 
 The database stores one schema version: the newest app migration whose registry rows

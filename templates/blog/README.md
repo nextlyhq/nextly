@@ -162,29 +162,34 @@ Images use `next/image` with a `sizes` attribute so phones don't download deskto
 
 ## Data fetching
 
-All pages fetch data using Nextly's Direct API:
+All pages fetch data using Nextly's Direct API, through the cached helpers in `src/lib/queries/`. A read of your own takes the same shape:
 
 ```typescript
 import { getNextly } from "nextly";
+import { cachedFind, nextlyTags } from "nextly/runtime";
 import nextlyConfig from "@nextly-config";
 
-export default async function BlogPage() {
-  const nextly = await getNextly({ config: nextlyConfig });
-  // Returns ListResult<T> = { items, meta }.
-  const result = await nextly.find({
-    collection: "posts",
-    where: { status: { equals: "published" } },
-    sort: "-publishedAt",
-    limit: 9,
-    depth: 2,
-  });
-  result.items; // Post[]
-  result.meta.total; // number
-  // render result.items...
+export async function getNewestPosts() {
+  return cachedFind(
+    async () => {
+      const nextly = await getNextly({ config: nextlyConfig });
+      // Returns ListResult<T> = { items, meta }.
+      const result = await nextly.find({
+        collection: "posts",
+        // A trusted read of published posts, for a page anyone may see.
+        overrideAccess: true,
+        where: { status: { equals: "published" } },
+        sort: "-publishedAt",
+        limit: 9,
+      });
+      return result.items;
+    },
+    { tags: nextlyTags("posts"), keyParts: ["posts", "newest"] }
+  );
 }
 ```
 
-The Direct API runs in Server Components with zero HTTP overhead. Relationships populate via the `depth` parameter. React `cache()` deduplicates fetches within a single request; cross-request freshness is tag-based via `cachedFind` (see [Performance](#performance) above). See `src/lib/queries/` for the cached helpers.
+The Direct API runs in Server Components with zero HTTP overhead. `cachedFind` keeps the answer, and a change to a published post clears it (see [Performance](#performance) above). To populate relationships, pass `depth`, and add the tags of each collection the read then holds, as `POST_WITH_RELATIONS_TAGS` in `src/lib/queries/posts.ts` does.
 
 ## Search
 
