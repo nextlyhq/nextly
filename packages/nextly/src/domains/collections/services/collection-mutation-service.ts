@@ -27334,8 +27334,9 @@ export class CollectionMutationService extends BaseService {
         created_by: params.user?.id ?? null,
       };
       // The status the row is stored with, which every verdict on this create reads; see
-      // createEntry.
-      const storedStatus = storedIn(entryData, "status");
+      // createEntry. By its own name alone: the row's keys are still the fields' names here, and a
+      // field of the collection may be spelt like it.
+      const storedStatus = finalData.status;
 
       // The bulk worker is a separate, streamlined path — the batch service calls it rather than
       // `createEntryInTransaction` — so it needs the rule too. Leaving it out is how batch writes
