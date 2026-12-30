@@ -20,7 +20,8 @@
  *   every language shares isn't one, nor is one laid out by a group with no name.
  * - Null and `[]`, for the rows of a repeatable field group and an entry's many-to-many links: they
  *   are rows of another table, of which none is read as an empty list.
- * - Null and `""`, for a date's column, which has no empty text.
+ * - Null and `""`, for a date's column, which has no empty text. On a field group's row only SQLite
+ *   takes `""` for one at all: elsewhere its write fails.
  * - A date's spellings, by its instant, and its fraction as the database in use keeps it
  *   (`INSTANT_KEPT`).
  * - A decimal's spellings, by its number: its column keeps the number, and so does JSON.

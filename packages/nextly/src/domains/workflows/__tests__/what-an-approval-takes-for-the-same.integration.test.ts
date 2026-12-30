@@ -50,6 +50,7 @@ import { dispatchCollections } from "../../../dispatcher/handlers/collection-dis
 import { describeEachDialect } from "../../../plugins/__tests__/helpers/dialect-matrix";
 import {
   createTestNextly,
+  type TestDialect,
   type TestNextly,
 } from "../../../plugins/test-nextly";
 import type { ServiceContainer } from "../../../services";
@@ -96,6 +97,8 @@ interface Pair {
   ofSingle?: true;
   /** Asked from `one` to `other` alone. */
   oneWay?: true;
+  /** Where SQLite alone can be asked: the other databases' write fails for one of the two. */
+  sqliteAlone?: Place;
 }
 
 const EVERYWHERE = Object.keys(PLACES) as Place[];
@@ -230,6 +233,9 @@ const PAIRS: Pair[] = [
     ...none("day", ""),
     same: ["page", "row"],
     different: ["json"],
+    // PostgreSQL and MySQL refuse an empty text for a date on a field group's row, so it is never
+    // stored there and the pair isn't asked: see the row that shows it.
+    sqliteAlone: "row",
   },
   // A row's id is the system's: given by the write where the row came without one.
   {
@@ -342,13 +348,15 @@ interface Case {
 }
 
 /** `pairs`, each way, in each place it is asked in. */
-const casesOf = (pairs: readonly Pair[]): Case[] =>
+const casesOf = (pairs: readonly Pair[], dialect: TestDialect): Case[] =>
   pairs.flatMap(pair =>
     (["entry", "Single"] as const)
       .filter(kind => kind === "entry" || pair.ofSingle)
       .flatMap(kind =>
         EVERYWHERE.filter(
-          place => pair.same.includes(place) || pair.different.includes(place)
+          place =>
+            (dialect === "sqlite" || place !== pair.sqliteAlone) &&
+            (pair.same.includes(place) || pair.different.includes(place))
         ).flatMap(place => {
           const asked = { kind, place, same: pair.same.includes(place) };
           const name = `${pair.what}, ${place}, ${kind}`;
@@ -422,7 +430,7 @@ const SITES: Record<string, Site> = {
 
 describeEachDialect("an approval compares by what is kept", dialect => {
   describe.each(Object.entries(SITES))("%s", (_site, site) => {
-    const CASES = casesOf(site.pairs);
+    const CASES = casesOf(site.pairs, dialect);
     const SINGLES = CASES.filter(({ kind }) => kind === "Single");
     const singleOf = (asked: Case) => `home-${SINGLES.indexOf(asked)}`;
     const language = site.languages ? { locale: "en" } : {};
@@ -664,6 +672,16 @@ describeEachDialect("an approval compares by what is kept", dialect => {
         expect(answer.status, JSON.stringify(answer.json)).toBe(200);
         const live = await page.live();
         expect([live.title, live.topics]).toEqual(["new", []]);
+      }
+    );
+
+    it.skipIf(dialect === "sqlite" || site.pairs !== PAIRS)(
+      "answers an empty text for a date on a field group's row with an error, and changes nothing",
+      async () => {
+        const page = await approvedEntry("pages", { own: { day: "" } });
+
+        expect((await page.publish()).status).toBe(500);
+        expect((await page.live()).title).toBe("live");
       }
     );
 
