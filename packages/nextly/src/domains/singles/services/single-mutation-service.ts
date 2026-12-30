@@ -6427,8 +6427,11 @@ export class SingleMutationService extends BaseService {
               // would be put back by this write, so the publish is refused,
               // naming it. Judged on the shared fields the change carries
               // (`sharedFieldsJudged`): every one, or kept by part, the
-              // language's copy of a translated component's shared parts.
-              if (companion) {
+              // language's copy of a translated component's shared parts. Asked
+              // of a translated Single, as it is of a translated entry: in one
+              // without translations a change saved in another language has no
+              // base in this one, and would be taken for somebody else's.
+              if (companion && singleMeta.localized === true) {
                 const { live, shared, views, byHand } =
                   await this.liveSharedDocument(
                     tx,
@@ -8075,7 +8078,9 @@ export class SingleMutationService extends BaseService {
             // retention pass then keeps it.
             // Kept by part, the change begins when its language's draft does:
             // that draft keeps a copy of a translated component's shared
-            // parts, judged against this base when it is published.
+            // parts, judged against this base when it is published. Recorded for
+            // a Single without translations too: publishing every language at
+            // once judges its changes against it.
             const begins = singleParts
               ? singleParts.language === undefined
               : !existingDraft;
