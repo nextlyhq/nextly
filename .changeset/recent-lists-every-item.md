@@ -30,3 +30,5 @@
 ---
 
 The Content panel's Recent lists up to three items again on a browser that first showed fewer. A page that opened with room for one row left room for one on every page after it.
+
+On the page that compares two versions, choosing a version in the site's default language keeps the keyboard where it is, and the page is no longer drawn anew for it.
