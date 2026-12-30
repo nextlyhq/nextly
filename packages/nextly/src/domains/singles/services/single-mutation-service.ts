@@ -6888,8 +6888,14 @@ export class SingleMutationService extends BaseService {
                     slug,
                     tx.getDrizzle()
                   )) ?? [];
+                // Over the fields a row holds, as the component's translations table is built: a
+                // translated child of a group with no name is one of the language's own fields.
                 const localizedNames = resolveLocalizedFieldNames(
-                  componentFields.map(cf => ({
+                  (
+                    addressableFields(
+                      componentFields
+                    ) as unknown as typeof componentFields
+                  ).map(cf => ({
                     type: cf.type,
                     name: "name" in cf && cf.name ? cf.name : "",
                     // A contributed declaration is open, so `localized` is

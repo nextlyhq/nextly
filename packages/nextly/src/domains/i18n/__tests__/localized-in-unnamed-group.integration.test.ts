@@ -13,6 +13,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 import { dispatchCollections } from "../../../dispatcher/handlers/collection-dispatcher";
 import { dispatchComponents } from "../../../dispatcher/handlers/component-dispatcher";
+import { dispatchSingles } from "../../../dispatcher/handlers/single-dispatcher";
 import { describeEachDialect } from "../../../plugins/__tests__/helpers/dialect-matrix";
 import {
   createTestNextly,
@@ -277,6 +278,108 @@ describeEachDialect(
         heading: "Parte",
         subtitle: "En español",
       });
+    });
+
+    // A Single's write of only a field group's translated child inside the group with no name is
+    // one language's write: the child is kept per language, so the event names that language and
+    // its documents carry the language's value, as a write of a child beside the group does.
+    it("names the language of a Single's edit to a field group's translated child inside the group", async () => {
+      const partFields = [
+        { name: "heading", type: "text", localized: false },
+        { type: "group", fields: [{ name: "subtitle", type: "text" }] },
+      ];
+      await dispatchComponents(
+        "createComponent",
+        {},
+        {
+          slug: "lug_parts",
+          label: "Parts",
+          localized: true,
+          fields: [partFields[0]],
+        }
+      );
+      const loaded = await (
+        current.getService("fieldGroupRegistryService") as unknown as {
+          getComponentBySlug(
+            slug: string
+          ): Promise<{ schemaVersion?: number } | null>;
+        }
+      ).getComponentBySlug("lug_parts");
+      await dispatchComponents(
+        "applyComponentSchemaChanges",
+        { slug: "lug_parts" },
+        {
+          fields: partFields,
+          confirmed: true,
+          schemaVersion: loaded?.schemaVersion,
+        }
+      );
+      const created = (await dispatchSingles(
+        "createSingle",
+        {},
+        {
+          slug: "hero",
+          label: "Hero",
+          localized: true,
+          fields: [{ name: "part", type: "component", component: "lug_parts" }],
+        }
+      )) as Response;
+      expect(created.status, await created.clone().text()).toBeLessThan(300);
+
+      const singles = current.getService("singleEntryService") as unknown as {
+        update(
+          slug: string,
+          data: Record<string, unknown>,
+          options: { locale: string; overrideAccess: boolean }
+        ): Promise<{ success: boolean }>;
+      };
+      const english = await singles.update(
+        "hero",
+        { part: { heading: "Part", subtitle: "In English" }, _overwrite: true },
+        { locale: "en", overrideAccess: true }
+      );
+      expect(english.success, JSON.stringify(english)).toBe(true);
+      const before = new Set(
+        (await current.adapter.select<{ id: string }>("nextly_events")).map(
+          row => row.id
+        )
+      );
+
+      const spanish = await singles.update(
+        "hero",
+        { part: { heading: "Part", subtitle: "En español" }, _overwrite: true },
+        { locale: "es", overrideAccess: true }
+      );
+      expect(spanish.success, JSON.stringify(spanish)).toBe(true);
+
+      const events = (
+        await current.adapter.select<{ id: string; payload: unknown }>(
+          "nextly_events"
+        )
+      )
+        .filter(row => !before.has(row.id))
+        .map(
+          row =>
+            (typeof row.payload === "string"
+              ? JSON.parse(row.payload)
+              : row.payload) as {
+              resource: { kind: string; slug: string; locale?: string };
+              data: Record<string, unknown>;
+            }
+        )
+        .filter(
+          e => e.resource.kind === "single" && e.resource.slug === "hero"
+        );
+      expect(events.length, JSON.stringify(events)).toBeGreaterThan(0);
+      for (const event of events) {
+        expect(event.resource.locale, JSON.stringify(event.resource)).toBe(
+          "es"
+        );
+        expect(
+          (event.data.part as Record<string, unknown> | undefined)?.subtitle,
+          JSON.stringify(event.data)
+        ).toBe("En español");
+      }
     });
 
     // A rich text inside the group with no name is stored per language as serialized JSON, as a
