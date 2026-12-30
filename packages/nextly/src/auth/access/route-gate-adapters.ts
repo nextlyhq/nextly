@@ -47,7 +47,7 @@ import {
 import { declaredTarget } from "./declared-rules";
 import { aboutSubject, deviate } from "./deviations";
 import {
-  collectionGateVerdict,
+  routeEntityGateVerdict,
   type CollectionQuestion,
   type GateVerdict,
 } from "./gate-adapters";
@@ -222,7 +222,7 @@ const UNAUTHENTICATED: GateVerdict = Object.freeze({
  * The verdict for a visitor, a request carrying no credential, on an action
  * of the collection or Single a route names: the one decision with the
  * Public role's grants, exactly as a checked call with no user is judged
- * (`collectionGateVerdict` with no user). Anything that is not an entity's
+ * (`routeEntityGateVerdict` with no user). Anything that is not an entity's
  * operation needs a signed-in caller: a visitor holds no permission but what
  * the Public role grants on entities.
  */
@@ -239,7 +239,7 @@ export function routeVisitorVerdict(
   if (!asksTheEntity(action, resource, registered)) {
     return Promise.resolve(UNAUTHENTICATED);
   }
-  return collectionGateVerdict({
+  return routeEntityGateVerdict({
     slug: resource,
     action: action as AccessOperation,
     principal: null,
@@ -719,7 +719,7 @@ function gateVerdict(
   if (!asksTheEntity(action, resource, registered)) {
     return permissionVerdict(caller, action, resource, rules, executor);
   }
-  return collectionGateVerdict({
+  return routeEntityGateVerdict({
     slug: resource,
     action: action as AccessOperation,
     // A key's rule falls back to the user's roles without its own; a

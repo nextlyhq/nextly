@@ -122,6 +122,66 @@ describe("a slug a collection and a Single share", () => {
     ).toEqual({ kind: "single", slug: "about", departedPlugin: "@acme/shop" });
   });
 
+  it("reads a departed Single for a read of a Single, though a live collection holds its slug", async () => {
+    publishDeclaredEntities({ collections: [{ slug: "about" }], singles: [] });
+    const lookup = byKind({ collection: "code", single: "plugin:@acme/shop" });
+    const liveCollection = {
+      kind: "collection" as const,
+      slug: "about",
+      access: { read: () => true },
+    };
+    expect(
+      await withDepartedPluginOfSlug("about", liveCollection, {
+        lookup,
+        kind: "single",
+        fallback: false,
+      })
+    ).toEqual({ kind: "single", slug: "about", departedPlugin: "@acme/shop" });
+  });
+
+  it("reads a departed collection for a read of a collection, though a live Single holds its slug", async () => {
+    publishDeclaredEntities({ collections: [], singles: [{ slug: "about" }] });
+    const lookup = byKind({ collection: "plugin:@acme/shop", single: "code" });
+    const liveSingle = {
+      kind: "single" as const,
+      slug: "about",
+      access: { read: () => true },
+    };
+    expect(
+      await withDepartedPluginOfSlug("about", liveSingle, {
+        lookup,
+        kind: "collection",
+        fallback: false,
+      })
+    ).toEqual({
+      kind: "collection",
+      slug: "about",
+      departedPlugin: "@acme/shop",
+    });
+  });
+
+  it("judges the live entity of the other kind where the kind read did not depart", async () => {
+    publishDeclaredEntities({ collections: [], singles: [{ slug: "about" }] });
+    const lookup = byKind({ collection: "builder", single: "code" });
+    const liveSingle = { kind: "single" as const, slug: "about" };
+    expect(
+      await withDepartedPluginOfSlug("about", liveSingle, {
+        lookup,
+        kind: "collection",
+        fallback: false,
+      })
+    ).toEqual({ kind: "single", slug: "about", departedPlugin: null });
+  });
+
+  it("judges the live entity registered under the slug where the asker cannot tell the kind", async () => {
+    publishDeclaredEntities({ collections: [], singles: [{ slug: "about" }] });
+    const lookup = byKind({ collection: "plugin:@acme/shop", single: "code" });
+    const liveSingle = { kind: "single" as const, slug: "about" };
+    expect(
+      await withDepartedPluginOfSlug("about", liveSingle, { lookup })
+    ).toEqual({ kind: "single", slug: "about", departedPlugin: null });
+  });
+
   it("reads only the kind asked where the read is of one kind", async () => {
     publishDeclaredEntities({ collections: [], singles: [] });
     const lookup = byKind({ single: "plugin:@acme/shop" });
@@ -220,6 +280,20 @@ describe("every way in looks a target up before it is judged", () => {
     expect(writers.sort()).toEqual([
       "auth/access/declared-rules.ts",
       "auth/access/removed-with-plugin.ts",
+    ]);
+  });
+
+  it("lets only the route gate judge a slug without knowing its kind", () => {
+    // The gate that judges the live entity registered under a slug, whatever
+    // kind the asker reads, is the route's alone: any other asker reads one
+    // kind, and judged that way would let a live entity of the other kind
+    // stand in for a departed one.
+    const askers = files.filter(file =>
+      /\brouteEntityGateVerdict\b/.test(readFileSync(join(src, file), "utf8"))
+    );
+    expect(askers.sort()).toEqual([
+      "auth/access/gate-adapters.ts",
+      "auth/access/route-gate-adapters.ts",
     ]);
   });
 

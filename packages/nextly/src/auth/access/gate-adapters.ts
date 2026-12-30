@@ -305,7 +305,22 @@ const decided = async (
 export function collectionGateVerdict(
   q: CollectionQuestion
 ): Promise<GateVerdict> {
-  return gateVerdict("collection", q);
+  return gateVerdict("collection", q, "known");
+}
+
+/**
+ * The collection gate's answer to a route, which names an entity by its slug
+ * alone: one `read-<slug>` covers a collection and a Single of that slug, so
+ * the route cannot say which kind it means. The entity the rules register
+ * under the slug is judged, and only where none is does the gate read which
+ * kind a departed plugin left. Every other asker knows the kind it reads and
+ * asks {@link collectionGateVerdict} or {@link singleGateVerdict}, whose
+ * departure is always the kind's own: only the route gate asks this one.
+ */
+export function routeEntityGateVerdict(
+  q: CollectionQuestion
+): Promise<GateVerdict> {
+  return gateVerdict("collection", q, "unknown");
 }
 
 /**
@@ -316,12 +331,16 @@ export function collectionGateVerdict(
 export async function singleGateVerdict(
   q: SingleQuestion
 ): Promise<GateVerdict> {
-  return gateVerdict("single", {
-    ...q,
-    scope: effectiveCallerScope(q.scope, q.user?.id),
-    // Without the service a signed-in user is allowed, the permission unread.
-    permissionWithoutService: () => Promise.resolve(true),
-  });
+  return gateVerdict(
+    "single",
+    {
+      ...q,
+      scope: effectiveCallerScope(q.scope, q.user?.id),
+      // Without the service a signed-in user is allowed, the permission unread.
+      permissionWithoutService: () => Promise.resolve(true),
+    },
+    "known"
+  );
 }
 
 /**
@@ -343,21 +362,21 @@ function actorOfQuestion(q: GateQuestion): Promise<Actor> | Actor {
  * `null` where the target is not departed, or the caller is a super-admin.
  *
  * A caller holding the permission it asked with is told the plugin left and
- * how to bring it back. Anyone else is refused as for any collection they may
- * not act on, so the refusal names no plugin to them: a visitor is asked to
- * sign in, as for any collection the Public role does not open.
+ * how to bring it back, naming the kind the lookup found (a route asks the
+ * collection gate of a Single's slug too). Anyone else is refused as for any
+ * entity they may not act on, so the refusal names no plugin to them: a
+ * visitor is asked to sign in, as for any collection or Single the Public role
+ * does not open.
  */
 async function departedVerdict(
-  kind: "collection" | "single",
   q: GateQuestion,
   target: JudgedTarget
 ): Promise<GateVerdict | null> {
   if (target.departedPlugin === null) return null;
-  // A visitor is never a super-admin: refused as for a collection it may not
-  // read, asked to sign in, so a departed slug answers as any other does.
-  if (q.principal === null && !q.user) {
-    return kind === "collection" ? UNAUTHENTICATED : INSUFFICIENT;
-  }
+  // A visitor is never a super-admin: refused as for an entity the Public
+  // role does not open, asked to sign in, so a departed slug answers as any
+  // other does.
+  if (q.principal === null && !q.user) return UNAUTHENTICATED;
   let actor: Actor;
   try {
     actor = await actorOfQuestion(q);
@@ -370,7 +389,7 @@ async function departedVerdict(
     allowed: false,
     refusal: "removed-with-plugin",
     error: NextlyError.removedFromCode({
-      kind,
+      kind: target.kind,
       slug: q.slug,
       plugin: target.departedPlugin,
       refused: q.action === "read" ? "read" : "change",
@@ -380,22 +399,28 @@ async function departedVerdict(
 
 async function gateVerdict(
   kind: "collection" | "single",
-  q: GateQuestion
+  q: GateQuestion,
+  /**
+   * Whether the asker knows the kind it reads (`known`: a service of that
+   * kind), whose departure is then read even where a live entity of the
+   * other kind holds the slug, or names the slug alone (`unknown`: the route
+   * gate, {@link routeEntityGateVerdict}).
+   */
+  kindOfSlug: "known" | "unknown"
 ): Promise<GateVerdict> {
-  // A slug nothing registers may name either kind: the route gate asks the
-  // collection gate of a Single's slug too. A registry that cannot be read
-  // answers as a caller's access that cannot be read: refused, not guessed.
+  // A registry that cannot be read answers as a caller's access that cannot
+  // be read: refused, not guessed.
   let target: JudgedTarget;
   try {
     target = await withDepartedPluginOfSlug(
       q.slug,
       q.rules?.getRegisteredTarget(q.slug),
-      { executor: q.executor, kind }
+      { executor: q.executor, kind, fallback: kindOfSlug === "unknown" }
     );
   } catch (error) {
     return { allowed: false, refusal: "failed", error };
   }
-  const departed = await departedVerdict(kind, q, target);
+  const departed = await departedVerdict(q, target);
   if (departed) return departed;
   // A plugin's person is judged by the rule alone, and a target that declares
   // none, as every target does without the service, refuses them.

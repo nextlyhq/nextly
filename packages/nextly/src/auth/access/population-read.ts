@@ -36,7 +36,10 @@ import {
 import { targetAsDeclared } from "./declared-rules";
 import { deviate } from "./deviations";
 import { decidedRead as decided, filteredRead } from "./read-decision";
-import { withDepartedPlugin } from "./removed-with-plugin";
+import {
+  withDepartedPlugin,
+  withDepartedPluginOfSlug,
+} from "./removed-with-plugin";
 import {
   actorForPrincipal,
   actorForScope,
@@ -168,16 +171,25 @@ export async function relatedRowReads(
   // What the service registers now; without one, the rules the app declared
   // stand in, which no answer kept without the service reads.
   const bare: AccessTarget = { kind: "collection", slug };
-  const registered = rbac?.getRegisteredTarget(slug);
+  // `undeclared` is the target without the rules the process declared, which
+  // a visitor is judged by without the service; with it, the target the
+  // service registers is judged by everyone.
   let undeclared: JudgedTarget;
   let target: JudgedTarget;
   try {
-    undeclared = await withDepartedPlugin(bare);
-    target = rbac
-      ? registered
-        ? await withDepartedPlugin(registered)
-        : undeclared
-      : targetAsDeclared(undeclared);
+    if (rbac) {
+      // A relationship's target is a collection: its departure is read even
+      // where a live Single of its slug is what the service registers.
+      target = await withDepartedPluginOfSlug(
+        slug,
+        rbac.getRegisteredTarget(slug),
+        { kind: "collection", fallback: false }
+      );
+      undeclared = target;
+    } else {
+      undeclared = await withDepartedPlugin(bare);
+      target = targetAsDeclared(undeclared);
+    }
   } catch {
     // A registry that cannot be read withholds the row rather than failing
     // the read, as a user's failed lookup does here.

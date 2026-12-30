@@ -160,8 +160,18 @@ function request(
   };
   const req = new Request(`${ORIGIN}/api/${segments.join("/")}${search}`, init);
   const context = { params: Promise.resolve({ params: segments }) };
-  return handlers[method](req, context);
+  return handlers[method](req, context).catch((error: unknown) => {
+    // A route answers every refusal with a Response. An error that escapes
+    // it reaches the client as the framework's bare 500, never as the status
+    // the error carried, so the door records a failure (`E`), however typed
+    // the error, and the refusals file what escaped.
+    noteError(error);
+    throw new EscapedTheRoute();
+  });
 }
+
+/** A request whose route threw rather than answering: a failure, not a status. */
+class EscapedTheRoute extends Error {}
 
 type Method = "GET" | "POST" | "PATCH" | "DELETE";
 

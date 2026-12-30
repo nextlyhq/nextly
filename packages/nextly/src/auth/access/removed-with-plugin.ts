@@ -31,7 +31,7 @@ import type { AccessTarget, JudgedTarget } from "./decide";
  */
 export async function withDepartedPlugin(
   target: AccessTarget,
-  options: { executor?: unknown } = {}
+  options: { executor?: unknown; lookup?: RegistryLookup } = {}
 ): Promise<JudgedTarget> {
   return {
     ...target,
@@ -40,15 +40,25 @@ export async function withDepartedPlugin(
 }
 
 /**
- * The target a way in judges for `slug` where it may not know the kind: the
- * registered target, looked up as {@link withDepartedPlugin} looks it up, or,
- * where nothing is registered under the slug, the kind asked (`kind`, a
- * collection where unsaid), and the other kind only where the registry holds
- * none of the kind asked (`fallback`, on unless the way in reads one kind):
- * a collection and a Single may share a slug, and a live one is never judged
- * as a departed one of the other kind. A departed plugin registers no rules,
- * so a way in that took every unregistered slug for a collection would pass a
- * departed plugin's Single.
+ * The target a way in judges for `slug`, with which plugin left it, if any.
+ *
+ * A collection and a Single may share a slug, and the registry of rules
+ * (`registered`) names the collection first. So the kind decides:
+ *
+ * - A way in that reads one kind (`kind`, with `fallback` off: a Single's
+ *   service, a collection's, a relationship's target) always reads the
+ *   departure of that kind, even where `registered` is the other kind's live
+ *   entity: a live entity of one kind never lends its standing to a departed
+ *   one of the other. Where the kind asked did not depart, the registered
+ *   target is judged, as it was.
+ * - A way in that cannot tell the kind (`fallback` on, the default: a route's
+ *   permission, which one slug's `read-<slug>` names for both) judges the
+ *   registered target, since a live one is what the slug means there; where
+ *   nothing is registered, it reads the kind asked (a collection where
+ *   unsaid), and the other kind only where the registry holds none of the
+ *   kind asked. A departed plugin registers no rules, so a way in that took
+ *   every unregistered slug for a collection would pass a departed plugin's
+ *   Single.
  */
 export async function withDepartedPluginOfSlug(
   slug: string,
@@ -63,7 +73,13 @@ export async function withDepartedPluginOfSlug(
 ): Promise<JudgedTarget> {
   const { kind = "collection", fallback = true, executor, lookup } = options;
   if (registered !== undefined) {
-    return withDepartedPlugin(registered, { executor });
+    if (registered.kind !== kind && !fallback) {
+      const asked = await departureOf(kind, slug, { executor, lookup });
+      if (typeof asked === "object") {
+        return { kind, slug, departedPlugin: asked.plugin };
+      }
+    }
+    return withDepartedPlugin(registered, { executor, lookup });
   }
   const asked = await departureOf(kind, slug, { executor, lookup });
   if (typeof asked === "object") {

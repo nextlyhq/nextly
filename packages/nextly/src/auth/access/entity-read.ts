@@ -34,10 +34,7 @@ import {
 import { targetAsDeclared } from "./declared-rules";
 import { deviate } from "./deviations";
 import { decidedRead as decided, filteredRead } from "./read-decision";
-import {
-  withDepartedPlugin,
-  withDepartedPluginOfSlug,
-} from "./removed-with-plugin";
+import { withDepartedPluginOfSlug } from "./removed-with-plugin";
 import { actorForKey, actorForUserFailingClosed } from "./resolve-actor";
 import { readOf, type FilteredRead } from "./rule-answer";
 
@@ -160,20 +157,17 @@ export async function closureVerdict(
   if (marked.refused) return { refused: true };
   let target: JudgedTarget;
   try {
-    // A Single the registry names keeps its kind. Otherwise the slug is read
-    // as the kind the read is of, where the caller knows it, and as either
-    // kind where it does not: a departed plugin registers nothing.
-    target =
+    // The slug is read as the kind the read is of, where the caller knows
+    // it, even where a live entity of the other kind holds the slug; where it
+    // does not, the Single the registry names, or either kind: a departed
+    // plugin registers nothing.
+    target = await withDepartedPluginOfSlug(
+      slug,
       marked.target.kind === "single"
-        ? await withDepartedPlugin(marked.target)
-        : await withDepartedPluginOfSlug(
-            slug,
-            rbac?.getRegisteredTarget(slug),
-            {
-              kind: reading ?? "collection",
-              fallback: reading === undefined,
-            }
-          );
+        ? marked.target
+        : rbac?.getRegisteredTarget(slug),
+      { kind: reading ?? "collection", fallback: reading === undefined }
+    );
   } catch {
     // A registry that cannot be read refuses the read rather than failing it,
     // as a caller's lookup that fails does here.
