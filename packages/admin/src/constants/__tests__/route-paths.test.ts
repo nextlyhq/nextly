@@ -19,8 +19,11 @@ describe("the admin's addresses", () => {
 
   it.each(declared)("%s is an address under /admin", (name, path) => {
     expect(name).toMatch(/^[A-Z][A-Z0-9_]*$/);
-    // Segments of plain characters, or a parameter of its own in brackets.
-    expect(path).toMatch(/^\/admin(\/([a-z0-9-]+|\[\w+\]))*$/);
+    // Segments of plain characters, or a parameter in brackets, which at the
+    // end of an address may stand for all that follows.
+    expect(path).toMatch(
+      /^\/admin(\/([a-z0-9-]+|\[\w+\]))*(\/\[\.\.\.\w+\])?$/
+    );
   });
 
   it("have one name each", () => {
