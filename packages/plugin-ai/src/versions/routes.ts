@@ -1,5 +1,6 @@
 import {
   aiFieldsShownTo,
+  mayWriteEntry,
   NextlyError,
   respondList,
   type PluginRoute,
@@ -60,23 +61,29 @@ export function versionRoutes(): PluginRoute[] {
             logContext: { reason: "ai-versions-no-caller" },
           });
         }
-        const asked = QUERY.safeParse(
+        const query = QUERY.safeParse(
           Object.fromEntries(new URL(req.url).searchParams)
         );
-        if (!asked.success) {
+        if (!query.success) {
           throw NextlyError.invalidInput({
             message:
               "Name the entry: ?collection=<collection>&entry=<entry id>, and a page of at most 100.",
             logContext: { reason: "ai-versions-query-invalid" },
           });
         }
-        const { collection, entry: entryId, page, limit } = asked.data;
+        const { collection, entry: entryId, page, limit } = query.data;
         const entry = { collection, entryId };
-        const fields = await aiFieldsShownTo(
-          await ctx.caller.identity(),
-          { collection, id: entryId },
-          await recordedFields(ctx.db, entry)
-        );
+        const identity = await ctx.caller.identity();
+        const asked = { collection, id: entryId };
+        // The entry first: for one they may not change, nothing recorded is
+        // read, so the time an answer takes doesn't say that something is.
+        const fields = (await mayWriteEntry(identity, asked))
+          ? await aiFieldsShownTo(
+              identity,
+              asked,
+              await recordedFields(ctx.db, entry)
+            )
+          : [];
         const { rows, total } = await originsOf(
           ctx.db,
           { ...entry, fields },
