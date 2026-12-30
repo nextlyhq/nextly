@@ -8,6 +8,8 @@
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 
+import satisfies from "semver/functions/satisfies.js";
+
 import { canPrompt } from "../../../domains/schema/migrate/can-prompt";
 import { pluginTierOf } from "../../../plugins/catalogue/tier";
 import type { PluginSiteFacts } from "../../../plugins/declaration/fits-site";
@@ -15,6 +17,7 @@ import { projectPath } from "../../dry-run";
 import {
   pluginConfigNotEditable,
   pluginDeclarationInvalid,
+  pluginRegistryNotHttps,
 } from "../../errors/areas/plugins";
 import { buildScriptEdit } from "../plugins-add/build-script";
 import {
@@ -22,7 +25,10 @@ import {
   pluginRegistrationEdit,
 } from "../plugins-add/config-registration";
 import type { PluginFitCheck } from "../plugins-add/fit-check";
-import type { PackageManifest } from "../plugins-add/installed-package";
+import {
+  findInstalledPackage,
+  type PackageManifest,
+} from "../plugins-add/installed-package";
 import {
   lineDiff,
   type PluginAddPlan,
@@ -40,6 +46,7 @@ import {
 import {
   newestInRange,
   publisherOf,
+  sourceAsked,
   type PluginRegistry,
 } from "../plugins-add/registry-read";
 import {
@@ -52,6 +59,92 @@ import { detectPackageManager } from "../upgrade-packages/package-manager";
 import { configFileOf } from "./options";
 import type { ResolvedAddOptions } from "./options";
 import type { ReadPackage } from "./read-package";
+
+/** `value`'s entries whose value is text, or none where it holds no such map. */
+function textEntries(value: unknown): [string, string][] {
+  if (typeof value !== "object" || value === null) return [];
+  return Object.entries(value).filter(
+    (entry): entry is [string, string] => typeof entry[1] === "string"
+  );
+}
+
+/**
+ * The peers of the plugin the package manager installs of itself: those the
+ * plugin requires and the project has in no version it takes, by the package
+ * manager's own reading of a range, which leaves prereleases out. Yarn
+ * installs none.
+ */
+async function peersInstalled(
+  manifest: PackageManifest,
+  cwd: string
+): Promise<[string, string][]> {
+  if (detectPackageManager(cwd).manager === "yarn") return [];
+  const meta = (manifest.peerDependenciesMeta ?? {}) as Record<
+    string,
+    { optional?: unknown } | undefined
+  >;
+  const required = textEntries(manifest.peerDependencies).filter(
+    ([name]) => meta[name]?.optional !== true
+  );
+  const installed = await Promise.all(
+    required.map(([name]) => findInstalledPackage(cwd, name))
+  );
+  return required.filter(([, range], at) => {
+    const version = installed[at]?.manifest.version;
+    return typeof version !== "string" || !satisfies(version, range);
+  });
+}
+
+/**
+ * The plugin's own dependencies, but those its archive carries, which nothing
+ * is asked for: the ones it names, or, where it says only that it carries
+ * them, each of `dependencies` and none that is optional alone, as npm reads
+ * it. One named as optional too is fetched as that entry says.
+ */
+function dependenciesFetched(manifest: PackageManifest): [string, string][] {
+  const dependencies = textEntries(manifest.dependencies);
+  const carried = manifest.bundleDependencies ?? manifest.bundledDependencies;
+  const named: readonly unknown[] = Array.isArray(carried) ? carried : [];
+  const names = carried === true ? dependencies.map(([name]) => name) : named;
+  const fetched = new Map([
+    ...dependencies,
+    ...textEntries(manifest.optionalDependencies),
+  ]);
+  return [...fetched].filter(([name]) => !names.includes(name));
+}
+
+/**
+ * Refuses the plan where the install would bring a package for which
+ * credentials would travel over plain http (`PluginRegistry.inTheClear`): a
+ * companion the declaration names, a dependency of the plugin's own, or a peer
+ * the package manager adds. Each may come from another registry than the
+ * plugin does, and the package manager reads the same settings and would send
+ * them. Each is judged by what is asked for it (`sourceAsked`), and nothing is
+ * where nothing is installed (`--skip-install`).
+ */
+export async function refuseInstallInTheClear(
+  check: PluginFitCheck,
+  read: ReadPackage,
+  cwd: string,
+  registry: PluginRegistry
+): Promise<void> {
+  if (read.install === undefined) return;
+  const brought = [
+    ...textEntries(
+      check.reading.kind === "declared"
+        ? check.reading.declaration.companions
+        : undefined
+    ),
+    ...dependenciesFetched(read.manifest),
+    ...(await peersInstalled(read.manifest, cwd)),
+  ];
+  for (const [name, spec] of brought) {
+    const source = sourceAsked(name, spec);
+    if (source !== undefined && registry.inTheClear(source)) {
+      throw pluginRegistryNotHttps(name, registry.addressOf(source));
+    }
+  }
+}
 
 /** Each companion package the declaration names, at the version that would be installed. */
 export async function companionsOf(

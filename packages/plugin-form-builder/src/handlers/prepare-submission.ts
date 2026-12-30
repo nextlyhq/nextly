@@ -33,6 +33,7 @@ import {
   generateZodSchema,
   getValidationErrors,
   getValidationIssues,
+  keepsLineBreaks,
   type ValidationIssue,
   transformFormData,
 } from "../utils/generate-schema";
@@ -68,7 +69,8 @@ export function isSanitizedFieldType(type: string): boolean {
  * Sanitize form submission data by stripping HTML tags from free-text fields.
  *
  * Iterates over the form's field definitions and applies `stripHtmlTags()`
- * to values whose field type is in `TEXT_FORM_FIELDS`. Non-string values
+ * to values whose field type is in `TEXT_FORM_FIELDS`; a textarea's answer
+ * keeps its line breaks (`keepsLineBreaks`). Non-string values
  * and constrained fields (select, radio, checkbox, etc.) are left unchanged.
  *
  * Mutates the data object in place for efficiency.
@@ -87,7 +89,9 @@ export function sanitizeSubmissionData(
     const value = data[field.name];
     if (typeof value !== "string") continue;
 
-    data[field.name] = stripHtmlTags(value);
+    data[field.name] = stripHtmlTags(value, {
+      keepLineBreaks: keepsLineBreaks(field.type),
+    });
   }
 }
 

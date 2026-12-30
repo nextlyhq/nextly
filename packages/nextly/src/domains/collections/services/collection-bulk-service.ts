@@ -29,6 +29,7 @@ import {
 import { NextlyError } from "../../../errors/nextly-error";
 import type { StaleVersionPublicData } from "../../../errors/public-data";
 import {
+  copyableBodyOf,
   isStatusOnlyWrite,
   writeGateFor,
 } from "../../../lib/immutable-system-fields";
@@ -741,7 +742,8 @@ type DuplicatedField = FieldDefinition;
 
 /**
  * What a duplicate creates from the caller's read of its source: every field
- * but the system ones and the slug, a title-like field marked as a copy, each
+ * but the system ones and the slug, without the keys a read hook added and
+ * the fields the overrides name (`copyableBodyOf`), a title-like field marked as a copy, each
  * value the collection keeps unique made free, and the caller's overrides on
  * top.
  *
@@ -761,7 +763,8 @@ async function duplicateDataOf(
 ): Promise<Record<string, unknown>> {
   const unique = uniqueFieldsByName(fields);
   const duplicateData: Record<string, unknown> = {};
-  for (const [key, value] of Object.entries(sourceEntry)) {
+  const copied = copyableBodyOf(sourceEntry, "collection", fields, overrides);
+  for (const [key, value] of Object.entries(copied)) {
     if (UNCOPIED_FIELDS.has(key)) continue;
     const rule = unique.get(key);
     duplicateData[key] =

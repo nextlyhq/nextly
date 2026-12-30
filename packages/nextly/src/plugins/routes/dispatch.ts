@@ -734,6 +734,12 @@ async function admitUnresolvedAuthRoute(
   return verdict.allowed ? null : verdict.resetAt;
 }
 
+/** A route's limit that core counts, before the handler runs. */
+type CountedRateLimit = Exclude<
+  NonNullable<PluginRoute["rateLimit"]>,
+  "handler"
+>;
+
 /**
  * Which BUDGET, decided by what the route declared. `auth` takes core's auth
  * allowance so guessing stays expensive; `general` takes the ordinary API
@@ -746,7 +752,7 @@ async function admitUnresolvedAuthRoute(
  * second thing to keep correct.
  */
 async function declaredBudget(
-  declared: NonNullable<PluginRoute["rateLimit"]>,
+  declared: CountedRateLimit,
   configured: { requestsPerHour: number; windowMs: number },
   method: string
 ): Promise<{ limit: number; windowMs: number } | null> {
@@ -775,7 +781,7 @@ async function admitRouteRequest(
   req: Request,
   matched: RouteMatch,
   limit: {
-    declared: NonNullable<PluginRoute["rateLimit"]>;
+    declared: CountedRateLimit;
     resolved: string | null;
     key: string;
     budget: { limit: number; windowMs: number };
@@ -811,7 +817,8 @@ async function applyRouteRateLimit(
   matched: RouteMatch
 ): Promise<Response | null> {
   const declared = matched.route.rateLimit;
-  if (declared === undefined) return null;
+  // `"handler"`: the handler counts, once it has read what is asked of it.
+  if (declared === undefined || declared === "handler") return null;
 
   const { getTrustedClientIp } = await import(
     "../../utils/get-trusted-client-ip"
@@ -985,10 +992,13 @@ function withNoStore(response: Response, route: PluginRoute): Response {
 /**
  * Which REST limit a plugin route's requests are judged by: a route with an
  * auth budget of its own is kept out of the unresolved sources' ceiling, as
- * core's auth routes are, so spending the ceiling cannot deny its sign-in.
+ * core's auth routes are, so spending the ceiling cannot deny its sign-in. One
+ * whose handler counts its callers is kept out of a session's budget.
  */
 export function restLimitTargetOf(route: PluginRoute): RestLimitTarget {
-  return route.rateLimit === "auth" ? "auth" : "core";
+  return route.rateLimit === "auth" || route.rateLimit === "handler"
+    ? route.rateLimit
+    : "core";
 }
 
 /**

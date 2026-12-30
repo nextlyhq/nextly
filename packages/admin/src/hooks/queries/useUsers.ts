@@ -11,6 +11,7 @@ import {
   type UseQueryResult,
 } from "@tanstack/react-query";
 
+import { endingOwnSessions } from "@admin/lib/auth/ending-own-sessions";
 import {
   createUser,
   deleteUser,
@@ -267,6 +268,17 @@ function mayBeSignedIn(
   return signedIn === undefined || userIds.includes(signedIn.id);
 }
 
+/** A change to one user's record. */
+interface UserUpdate {
+  userId: string;
+  updates: Partial<User>;
+  /**
+   * What the sign-in page says once this is saved; given where the change ends
+   * the sessions of the person making it.
+   */
+  signInNotice?: string;
+}
+
 /**
  * useUpdateUser - Mutation hook for updating an existing user
  *
@@ -328,25 +340,18 @@ function mayBeSignedIn(
 export function useUpdateUser(): UseMutationResult<
   void,
   Error,
-  {
-    userId: string;
-    updates: Partial<User>;
-  },
+  UserUpdate,
   {
     previousUser: unknown;
   }
 > {
   const queryClient = useQueryClient();
 
-  return useMutation<
-    void,
-    Error,
-    { userId: string; updates: Partial<User> },
-    { previousUser: unknown }
-  >({
-    mutationFn: async ({ userId, updates }) => {
-      return await updateUser(userId, updates);
-    },
+  return useMutation<void, Error, UserUpdate, { previousUser: unknown }>({
+    mutationFn: ({ userId, updates, signInNotice }) =>
+      signInNotice === undefined
+        ? updateUser(userId, updates)
+        : endingOwnSessions(signInNotice, () => updateUser(userId, updates)),
     onMutate: async ({ userId, updates }) => {
       // Cancel outgoing refetches (so they don't overwrite our optimistic update)
       await queryClient.cancelQueries({ queryKey: ["users", userId] });
