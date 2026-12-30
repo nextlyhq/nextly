@@ -50,7 +50,7 @@ import * as React from "react";
 
 import { CanvasPassageContext } from "../canvas/canvas-passage";
 import { useCanvasReading } from "../canvas/use-canvas-reading";
-import { EDITOR_WORDS } from "../glossary/editor-words";
+import { EDIT_REACH_WORDS, EDITOR_WORDS } from "../glossary/editor-words";
 import {
   blockLookGroups,
   isSharedLook,
@@ -631,13 +631,16 @@ function InspectorTabs({
 
 /**
  * The Content tab's panel, where the block has one; a block without a
- * Content tab mounts none.
+ * Content tab mounts none. While a narrower screen size than the base is
+ * chosen (Tablet, Phone), it says first that its settings are kept for every
+ * screen size, as Style's are not (R-60).
  */
 function ContentTabPanel({
   tabs,
   shown,
   onChoose,
   status,
+  breakpoint,
   ...content
 }: {
   tabs: readonly InspectorTab[];
@@ -646,6 +649,8 @@ function ContentTabPanel({
   onChoose: (tab: string) => void;
   /** Where the block is hidden, said at the top of the tab. */
   status: React.ReactNode;
+  /** The screen size the canvas shows; absent is the base. */
+  breakpoint: BreakpointId | undefined;
 } & Omit<
   React.ComponentProps<typeof ContentTab>,
   "onScreen"
@@ -661,6 +666,11 @@ function ContentTabPanel({
       tabIndex={-1}
     >
       {status}
+      {(breakpoint ?? BASE_BREAKPOINT) === BASE_BREAKPOINT ? null : (
+        <p className="nx-settings-note" data-content-every-size="">
+          {EDIT_REACH_WORDS.contentEverySize}
+        </p>
+      )}
       <FilterNote tab="content" onChoose={onChoose} />
       <ContentTab {...content} onScreen={shown === "content"} />
     </TabsContent>
@@ -960,6 +970,7 @@ function SelectionInspector({
                 shown={shown}
                 onChoose={choose}
                 status={<HiddenStatus {...hidden} onChoose={choose} />}
+                breakpoint={breakpoint}
                 block={block}
                 editor={editor}
                 onCommit={commit}

@@ -551,6 +551,31 @@ describe("the tab that shows as the selection moves", () => {
   });
 });
 
+describe("the Content tab on a narrower screen size (R-60)", () => {
+  const NOTE = "Content settings apply on every screen size.";
+
+  it("says its settings apply on every screen size while Tablet or Phone is chosen", () => {
+    const view = render(
+      <InspectorPanel editor={editorFor("button")} breakpoint="tablet" />
+    );
+    const content = screen.getByRole("tabpanel", { name: "Content" });
+    expect(within(content).getByText(NOTE)).toBeTruthy();
+    view.rerender(
+      <InspectorPanel editor={editorFor("button")} breakpoint="mobile" />
+    );
+    expect(within(content).getByText(NOTE)).toBeTruthy();
+  });
+
+  it("says nothing of it on the base screen size", () => {
+    const view = render(<InspectorPanel editor={editorFor("button")} />);
+    expect(screen.queryByText(NOTE)).toBeNull();
+    view.rerender(
+      <InspectorPanel editor={editorFor("button")} breakpoint="base" />
+    );
+    expect(screen.queryByText(NOTE)).toBeNull();
+  });
+});
+
 describe("the tab list by keyboard", () => {
   it("is one Tab stop, with arrows, Home and End moving between the tabs", async () => {
     // The list moves focus a task after the key, as Radix's roving focus
