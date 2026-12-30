@@ -29,6 +29,7 @@ import {
   declareClosedToSuperAdmin,
   declaredClosedMarks,
 } from "../auth/access/closed-to-super-admin";
+import type { LoadConfigResult } from "../cli/utils/config-loader";
 import type {
   CollectionConfig,
   CollectionHooks,
@@ -208,6 +209,8 @@ import {
   type TypeChangedEntity,
   typeChangesHeldBack,
 } from "./code-first-type-changes";
+import type { DriftInputs } from "./drift-block";
+import { driftReportAllowed } from "./drift-gate";
 import { planFieldGroupReload } from "./field-group-reload-plan";
 import { clearLiveSnapshots, setLiveSnapshot } from "./schema-snapshot-cache";
 import { bootSeedingFollows } from "./seed-permissions";
@@ -2167,6 +2170,9 @@ async function applyReload(opts?: ReloadOptions): Promise<void> {
   );
   const ownerEmails = stageSuperAdminEmails();
   let loaded = false;
+  // What the configuration the reload read declares, for the report of the changes not yet in a
+  // migration once the reload lands.
+  let driftInputs: DriftInputs | undefined;
   let landed = false;
   try {
     await applyReloadHolding(
@@ -2180,8 +2186,9 @@ async function applyReload(opts?: ReloadOptions): Promise<void> {
           noticeKinds.commit();
           ownerEmails.commit();
         },
-        configLoaded: () => {
+        configLoaded: read => {
           loaded = true;
+          driftInputs = read;
         },
       },
       opts
@@ -2203,6 +2210,14 @@ async function applyReload(opts?: ReloadOptions): Promise<void> {
   if (opts?.atStart === true && loaded && !landed) {
     await markStartIncomplete();
   }
+  // The changes not yet in a migration, reported once a reload has landed: at a development start
+  // and after each save that applies. The gate is asked first and the report loaded only behind
+  // it, so a production start loads none of it and reads no migration file. Started, not awaited:
+  // the request that picked up a save, and `nextly migrate` elsewhere, never wait for it.
+  if (landed && driftInputs !== undefined && driftReportAllowed()) {
+    const { reportPendingChanges } = await import("./drift-block");
+    void reportPendingChanges(driftInputs);
+  }
 }
 
 /** Mark the development start incomplete (`boot-apply` loads this module the same way). */
@@ -2212,7 +2227,14 @@ async function markStartIncomplete(): Promise<void> {
 }
 
 async function applyReloadHolding(
-  principalKinds: { commit: () => void; configLoaded: () => void },
+  principalKinds: {
+    commit: () => void;
+    /**
+     * The configuration was read and accepted, with what a report of the changes not yet in a
+     * migration compares: undefined where the loader handed no configuration over.
+     */
+    configLoaded: (read: DriftInputs | undefined) => void;
+  },
   opts?: ReloadOptions
 ): Promise<void> {
   const resolverArg = opts?.resolver;
@@ -2228,6 +2250,9 @@ async function applyReloadHolding(
   // every subsequent request into a 500.
   // The configuration as the loader handed it over, made the services' own once the reload lands.
   let loadedConfig: SanitizedNextlyConfig | undefined;
+  // The file the loader read, and the plugin extends it left for Schema Builder entities, which a
+  // comparison of the changes not yet in a migration materialises as `migrate:create` does.
+  let loadedFrom: Pick<LoadConfigResult, "configPath" | "deferredExtends"> = {};
   let newConfig:
     | {
         collections?: CollectionDef[];
@@ -2342,6 +2367,10 @@ async function applyReloadHolding(
       dropHeldBuilderWarning();
     }
     loadedConfig = result.config;
+    loadedFrom = {
+      configPath: result.configPath,
+      deferredExtends: result.deferredExtends,
+    };
     // Watch exactly what this read: the config and every file it imported. Set
     // before the checks below, which may still refuse the edit; the fix for a
     // refusal is another save of one of these same files.
@@ -2453,7 +2482,17 @@ async function applyReloadHolding(
     undoOptimisticReloadWork();
     return;
   }
-  principalKinds.configLoaded();
+  principalKinds.configLoaded(
+    loadedConfig === undefined
+      ? undefined
+      : {
+          config: loadedConfig,
+          configPath: loadedFrom.configPath,
+          ...(loadedFrom.deferredExtends === undefined
+            ? {}
+            : { deferredExtends: loadedFrom.deferredExtends }),
+        }
+  );
 
   // Republish the audit seam from the reloaded config, so toggling
   // `webhooks.audit` in nextly.config.ts takes effect on save without a restart.

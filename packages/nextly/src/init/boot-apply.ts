@@ -392,9 +392,11 @@ async function settleLeftSavesAtStart(
  * The project a development start works in: where the app's Builder saves write, as the writer
  * took it (`builderSaveSetup`): its root, its migration folder and its database. Without a writer
  * registered, the process's own folder and config. Every step of the start reads this one answer,
- * so its settle, its migrate step and its registration from snapshots read the same folder.
+ * so its settle, its migrate step and its registration from snapshots read the same folder, and
+ * the development server's report of the changes not yet in a migration (`drift-block.ts`) reads
+ * it too.
  */
-async function startProject(): Promise<{
+export async function startProject(): Promise<{
   root: string;
   migrationsDir: string;
   database: string | undefined;

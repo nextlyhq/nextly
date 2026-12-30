@@ -47,6 +47,7 @@ import {
   lostFieldSettingsAdvice,
   settingsChangesFor,
   type EntitySettingsChange,
+  type SettingsEntityKind,
 } from "../migrate-create/entity-settings";
 import {
   type MinimalConfigEntity,
@@ -129,6 +130,34 @@ export interface UnwrittenChanges {
    * collation (`collationsNotRecorded`): a notice, never a change.
    */
   collationsNotRecorded?: readonly ChangeColumnCollationOp[];
+  /**
+   * The declared entity each table belongs to, by table name (`tableOwners`), so a report can name
+   * a table's change under its entity. A table no declared entity owns (one removed with its
+   * entity, an extension table) is absent: the newest snapshot records no entity's table name.
+   */
+  owners?: ReadonlyMap<string, TableOwner>;
+}
+
+/** The entity a table belongs to: its kind, as its settings are recorded, and its slug. */
+export interface TableOwner {
+  kind: SettingsEntityKind;
+  slug: string;
+}
+
+/** Each declared entity's table, with the entity it belongs to. */
+function tableOwners(entities: DeclaredEntities): Map<string, TableOwner> {
+  const owners = new Map<string, TableOwner>();
+  const kinds: [readonly MinimalConfigEntity[], SettingsEntityKind][] = [
+    [entities.collections, "collection"],
+    [entities.singles, "single"],
+    [entities.components, "fieldGroup"],
+  ];
+  for (const [list, kind] of kinds) {
+    for (const entity of list) {
+      owners.set(entity.tableName, { kind, slug: entity.slug });
+    }
+  }
+  return owners;
 }
 
 /** Whether `changes` names nothing. */
@@ -233,6 +262,7 @@ export function compareWithNewestSnapshot(args: {
         : permissionDifferences(args.permissions, latest, args.recorded),
     noSnapshot: latest === null,
     perLanguageMoves: pending.perLanguageMoves,
+    owners: tableOwners(entities),
   };
 }
 
