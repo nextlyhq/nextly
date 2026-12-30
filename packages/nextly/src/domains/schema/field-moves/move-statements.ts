@@ -263,6 +263,18 @@ const DIALECTS: Record<SupportedDialect, JsonDialect> = {
   sqlite: SQLITE,
 };
 
+/** One dialect's JSON functions, as a move's statements spell them on any table. */
+export type MoveJson = JsonDialect;
+
+/**
+ * The JSON functions a move spells its statements with on `dialect`: the same ones these
+ * statements use, so a move of text kept for each language reads and writes a group's JSON in the
+ * translations table exactly as a move of a shared value does on the entity's own.
+ */
+export function moveJsonOf(dialect: SupportedDialect): MoveJson {
+  return DIALECTS[dialect];
+}
+
 /**
  * The condition true for each entry whose group holds a value at `keys` of `column`, JSON null
  * not counted: the one the copy out of a group carries values on.
@@ -432,7 +444,7 @@ function emptyAtDestination(
  *
  * On SQLite a date keeps its own names (`nextly_unreadable_date_` and the field's name), as released.
  */
-function unkeptValuesStop(
+export function unkeptValuesStop(
   target: MoveColumn,
   table: string,
   from: Extract<StoragePlace, { kind: "json" }>,
@@ -628,7 +640,7 @@ function stopWhereNot(
 }
 
 /** A run's stop where the query `rows` gives any row (`guardedStop`). */
-function stopWhereAnyRow(
+export function stopWhereAnyRow(
   dialect: SupportedDialect,
   stop: { guard: string; reason: string },
   rows: string

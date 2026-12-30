@@ -1,0 +1,303 @@
+/**
+ * The statements of a move of text kept for each language: each language's text moves in the
+ * entity's translations table, row by row, between the field's own column there and its group's
+ * column (the group's text, kept beside its structure on the entity's own row), and the structure
+ * on the row is made where a language's text needs it to be read.
+ *
+ * In the order a move's file runs them, across all its moves: the stops, before anything changes
+ * (`stops`); the copies (`copies`), after any column the destination needs is added; the arrival
+ * stops (`arrivals`), which stop the run where a text did not arrive; and only then the clears of
+ * the place it left (`clears`), before any column the source no longer needs is dropped. The ADDs
+ * and DROPs of the translations table's columns are the file's own, one per column per save.
+ *
+ * What a read needs, which the statements keep:
+ * - a group's text is read only where its structure on the row is an object, so the structure is
+ *   made, inside nested groups too, for each entry where a language has text to carry there;
+ * - a language with no text keeps its group's column SQL NULL, never an empty object, as the
+ *   application itself stores it;
+ * - a value left in the structure itself (an earlier write's) is read after every language, so on
+ *   the way out of a group it is carried to the default language's row where that one is blank,
+ *   and a run that would leave one with no such row to hold it stops instead.
+ *
+ * @module domains/schema/field-moves/translated-moves
+ */
+import { quoteIdent } from "../pipeline/sql-templates/identifier-quoting";
+import type { SupportedDialect } from "../services/field-column-descriptor";
+
+import type { StoragePlace } from "./check-move";
+import {
+  type MoveColumn,
+  type MoveJson,
+  moveJsonOf,
+  stopWhereAnyRow,
+  unkeptValuesStop,
+} from "./move-statements";
+
+/** The tables one entity's move runs on. */
+export interface TranslatedMoveTables {
+  dialect: SupportedDialect;
+  /** The entity's own table, which keeps each group's structure. */
+  main: string;
+  /** Its translations table: one row per entry (`_parent`) and language (`_locale`). */
+  locales: string;
+  /** The default language, whose row takes a value left in a group's structure on the way out. */
+  defaultLocale?: string;
+}
+
+/** One move's statements, in the parts a file orders across all its moves. */
+export interface TranslatedMoveStatements {
+  stops: string[];
+  copies: string[];
+  arrivals: string[];
+  clears: string[];
+}
+
+/** What one move's statements are written with: the tables, the JSON functions, the quoting. */
+interface Spelling {
+  tables: TranslatedMoveTables;
+  json: MoveJson;
+  q: (name: string) => string;
+  /** The translations table, quoted. */
+  l: string;
+  /** The entity's own table, quoted. */
+  t: string;
+  /** A translations row's entry on the entity's own table. */
+  onRow: string;
+}
+
+function spellingOf(tables: TranslatedMoveTables): Spelling {
+  const q = (name: string) => quoteIdent(name, tables.dialect);
+  const l = q(tables.locales);
+  const t = q(tables.main);
+  return {
+    tables,
+    json: moveJsonOf(tables.dialect),
+    q,
+    l,
+    t,
+    onRow: `${l}.${q("_parent")} = ${t}.${q("id")}`,
+  };
+}
+
+/**
+ * Where a translations row holds text at `place`, and where that text is not blank (an empty
+ * string): blank text is what a language that has said nothing holds, so only text that is not
+ * blank needs a structure made for it, and must arrive.
+ */
+function textAt(
+  s: Spelling,
+  place: StoragePlace,
+  target: MoveColumn
+): { holds: string; filled: string; asJson: string } {
+  const column = `${s.l}.${s.q(place.column)}`;
+  if (place.kind === "column") {
+    return {
+      holds: `${column} IS NOT NULL`,
+      filled: `${column} IS NOT NULL AND ${column} <> ''`,
+      asJson: s.json.toJson(column, target),
+    };
+  }
+  const read = s.json.fromJson(column, place.keys, target);
+  return {
+    holds: s.json.holds(column, place.keys),
+    filled: `${s.json.holds(column, place.keys)} AND ${read} <> ''`,
+    asJson: s.json.valueAt(column, place.keys),
+  };
+}
+
+/**
+ * The statements of one move of text kept for each language, from `move.from` to `move.to`, each a
+ * place in the translations table: a field's own column, or a key in its group's column. `target`
+ * is the type the text is read as where it goes (the destination column's on the way out of a
+ * group, which bounds what it keeps).
+ */
+export function translatedMoveStatements(
+  move: { from: StoragePlace; to: StoragePlace },
+  tables: TranslatedMoveTables,
+  target: MoveColumn
+): TranslatedMoveStatements {
+  const s = spellingOf(tables);
+  const source = textAt(s, move.from, target);
+  const into =
+    move.to.kind === "json"
+      ? intoGroup(s, move.to, source)
+      : { copies: [], arrivals: [] };
+  const outOf =
+    move.to.kind === "column"
+      ? outOfGroup(s, move, move.to, source, target)
+      : { stops: [], copies: [], arrivals: [] };
+  return {
+    stops: outOf.stops,
+    copies: [...into.copies, ...outOf.copies, ...leftoverCarried(s, move)],
+    arrivals: [...into.arrivals, ...outOf.arrivals],
+    clears: clearsOf(s, move),
+  };
+}
+
+/**
+ * Into a group's column, from a field's own column or another group's: a key the group holds from
+ * an earlier field is cleared first (on the row, and in each language with nothing to carry), the
+ * structure is made where a language has text, and each language's text is set at the key.
+ */
+function intoGroup(
+  s: Spelling,
+  to: Extract<StoragePlace, { kind: "json" }>,
+  source: { holds: string; filled: string; asJson: string }
+): { copies: string[]; arrivals: string[] } {
+  const { json, q, l, t, onRow } = s;
+  const onMain = `${t}.${q(to.column)}`;
+  const inLocales = `${l}.${q(to.column)}`;
+  // The entries where some language has text to carry: the ones whose structure must be read.
+  const anyText = `EXISTS (SELECT 1 FROM ${l} WHERE ${onRow} AND ${source.filled})`;
+  // Each object the key sits in: the group's column itself, then each group nested in it.
+  const paths = to.keys.slice(0, -1).map((_, at) => to.keys.slice(0, at + 1));
+  const copies = [
+    // A key an earlier field left: on the row, where it would be read after every language.
+    `UPDATE ${t} SET ${q(to.column)} = ${json.remove(onMain, to.keys)} WHERE ${json.hasKey(onMain, to.keys)};`,
+    // And in a language with nothing to carry, where it would show as the moved field's text.
+    `UPDATE ${l} SET ${q(to.column)} = ${json.remove(inLocales, to.keys)} WHERE NOT (COALESCE(${source.holds}, FALSE)) AND ${json.hasKey(inLocales, to.keys)};`,
+    // The structure, where a language has text: a group whose structure is not an object is
+    // read as nothing in every language.
+    `UPDATE ${t} SET ${q(to.column)} = ${json.emptyObject} WHERE ${onMain} IS NULL AND ${anyText};`,
+    ...paths.map(
+      path =>
+        `UPDATE ${t} SET ${q(to.column)} = ${json.set(onMain, path, json.emptyObject)} WHERE ${anyText} AND NOT (COALESCE(${json.isObject(onMain, path)}, FALSE));`
+    ),
+    // The objects the key sits in, in each language with text to carry.
+    ...paths.map(
+      path =>
+        `UPDATE ${l} SET ${q(to.column)} = ${json.set(inLocales, path, json.emptyObject)} WHERE ${source.filled} AND NOT (COALESCE(${json.isObject(inLocales, path)}, FALSE));`
+    ),
+    // The text itself. A blank one is carried only into a column already holding the group's
+    // text in that language: elsewhere it stays NULL, which reads the same, as the application
+    // stores a language that has said nothing.
+    `UPDATE ${l} SET ${q(to.column)} = ${json.set(inLocales, to.keys, source.asJson)} WHERE ${source.filled} OR (${source.holds} AND ${inLocales} IS NOT NULL);`,
+  ];
+  const structureRead = [
+    onMain,
+    ...paths.map(path => json.isObject(onMain, path)),
+  ];
+  const arrivals = stopWhereAnyRow(
+    s.tables.dialect,
+    {
+      guard: `nextly_unmoved_${to.column}_${to.keys.join("_")}`,
+      reason: `text_did_not_arrive_at_${to.keys.join("_")}`,
+    },
+    `SELECT 1 FROM ${l} JOIN ${t} ON ${onRow} WHERE ${source.filled} AND (NOT (COALESCE(${json.hasKey(inLocales, to.keys)}, FALSE)) OR ${onMain} IS NULL${
+      paths.length > 0
+        ? ` OR NOT (${structureRead
+            .slice(1)
+            .map(test => `COALESCE(${test}, FALSE)`)
+            .join(" AND ")})`
+        : ""
+    })`
+  );
+  return { copies, arrivals };
+}
+
+/**
+ * Out of a group's column into a field's own: a value the field's column would cut or change stops
+ * the run first, then each language's text is read into the column, which a language with none
+ * holds as NULL.
+ */
+function outOfGroup(
+  s: Spelling,
+  move: { from: StoragePlace; to: StoragePlace },
+  to: Extract<StoragePlace, { kind: "column" }>,
+  source: { holds: string; filled: string },
+  target: MoveColumn
+): { stops: string[]; copies: string[]; arrivals: string[] } {
+  if (move.from.kind !== "json") return { stops: [], copies: [], arrivals: [] };
+  const { json, q, l } = s;
+  const from = move.from;
+  const inLocales = `${l}.${q(from.column)}`;
+  const stops = unkeptValuesStop(
+    { ...target, table: s.tables.locales },
+    l,
+    from,
+    to.column
+  );
+  const copies = [
+    `UPDATE ${l} SET ${q(to.column)} = ${json.fromJson(inLocales, from.keys, target)} WHERE ${source.holds};`,
+    // A column already there (one an earlier save left) holds nothing the group does not.
+    `UPDATE ${l} SET ${q(to.column)} = NULL WHERE NOT (COALESCE(${source.holds}, FALSE));`,
+  ];
+  const arrivals = stopWhereAnyRow(
+    s.tables.dialect,
+    {
+      guard: `nextly_unmoved_${to.column}`,
+      reason: `text_did_not_arrive_at_${to.column}`,
+    },
+    `SELECT 1 FROM ${l} WHERE ${source.holds} AND ${l}.${q(to.column)} IS NULL`
+  );
+  return { stops, copies, arrivals };
+}
+
+/**
+ * A value left in the source group's structure on the row, which a read takes after every
+ * language: between two groups it moves to the same key of the destination's structure; out of a
+ * group it goes to the default language's row where that one is blank, and where an entry has no
+ * such row, or the entity no default language, the run stops before changing anything else.
+ */
+function leftoverCarried(
+  s: Spelling,
+  move: { from: StoragePlace; to: StoragePlace }
+): string[] {
+  if (move.from.kind !== "json") return [];
+  const { json, q, l, t, tables } = s;
+  const from = move.from;
+  const onMain = `${t}.${q(from.column)}`;
+  const leftover = json.holds(onMain, from.keys);
+  if (move.to.kind === "json") {
+    const to = move.to;
+    return [
+      `UPDATE ${t} SET ${q(to.column)} = ${json.set(`${t}.${q(to.column)}`, to.keys, json.valueAt(onMain, from.keys))} WHERE ${leftover};`,
+    ];
+  }
+  const to = move.to;
+  const defaultRow = (locale: string) =>
+    `${l}.${q("_locale")} = '${locale.replace(/'/g, "''")}'`;
+  if (tables.defaultLocale === undefined) {
+    return stopWhereAnyRow(
+      tables.dialect,
+      {
+        guard: `nextly_leftover_${from.column}_${from.keys.join("_")}`,
+        reason: `no_default_language_for_${from.keys.join("_")}`,
+      },
+      `SELECT 1 FROM ${t} WHERE ${leftover}`
+    );
+  }
+  const locale = tables.defaultLocale;
+  return [
+    ...stopWhereAnyRow(
+      tables.dialect,
+      {
+        guard: `nextly_leftover_${from.column}_${from.keys.join("_")}`,
+        reason: `no_default_language_row_for_${from.keys.join("_")}`,
+      },
+      `SELECT 1 FROM ${t} WHERE ${leftover} AND NOT EXISTS (SELECT 1 FROM ${l} WHERE ${s.onRow} AND ${defaultRow(locale)})`
+    ),
+    `UPDATE ${l} SET ${q(to.column)} = (SELECT ${json.fromJson(onMain, from.keys, { kind: "text", columnType: "text", table: tables.main, dialect: tables.dialect })} FROM ${t} WHERE ${s.onRow}) WHERE ${defaultRow(locale)} AND (${l}.${q(to.column)} IS NULL OR ${l}.${q(to.column)} = '') AND EXISTS (SELECT 1 FROM ${t} WHERE ${s.onRow} AND ${leftover});`,
+  ];
+}
+
+/**
+ * The clears of the place a move left, once every text has arrived: a key out of a group's column
+ * in each language and out of its structure on the row, and a group's column left holding no text
+ * in a language set back to NULL. A field's own column is dropped by the file instead.
+ */
+function clearsOf(
+  s: Spelling,
+  move: { from: StoragePlace; to: StoragePlace }
+): string[] {
+  if (move.from.kind !== "json") return [];
+  const { json, q, l, t } = s;
+  const from = move.from;
+  const inLocales = `${l}.${q(from.column)}`;
+  const onMain = `${t}.${q(from.column)}`;
+  return [
+    `UPDATE ${l} SET ${q(from.column)} = ${json.remove(inLocales, from.keys)} WHERE ${json.hasKey(inLocales, from.keys)};`,
+    `UPDATE ${t} SET ${q(from.column)} = ${json.remove(onMain, from.keys)} WHERE ${json.hasKey(onMain, from.keys)};`,
+    `UPDATE ${l} SET ${q(from.column)} = NULL WHERE ${json.isEmptyObject(inLocales, [])};`,
+  ];
+}
