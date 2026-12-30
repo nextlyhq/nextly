@@ -20,6 +20,10 @@
       "samples": 1,
       "compiled": 0
     },
+    "docs/ai/suggestions.mdx": {
+      "samples": 1,
+      "compiled": 0
+    },
     "docs/api-reference/block-document-format.mdx": {
       "samples": 3,
       "compiled": 3
