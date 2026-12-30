@@ -48,7 +48,7 @@ export async function suggestionsPass(
   now: Date,
   deadline: Date,
   from: string | null = null,
-  batch = BATCH
+  batch: number = BATCH
 ): Promise<"done" | Stopped> {
   const outOfTime = () => Date.now() >= deadline.getTime();
   const before = new Date(now.getTime() - SUGGESTION_KEEP_DAYS * DAY_MS);
