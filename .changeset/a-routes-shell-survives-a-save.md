@@ -29,4 +29,4 @@
 "@nextlyhq/module-specifiers": patch
 ---
 
-Under Cache Components, the pages of a route of your own that waits for its address (`/blog/[slug]`, for example) are drawn again after a save, rather than answering 500, also where the route doesn't export `instant = false`. A route whose shell holds a cached read of the root layout still needs that line.
+A page of a route of your own no longer answers 500 after a save. Under Cache Components this met routes with a variable part whose page awaits its `params` with no `<Suspense>` or `loading.tsx` above it and doesn't export `instant = false`, such as `/blog/[slug]`: once a save expired something a page of the route had read, every page of it that had to be drawn again failed. Keep exporting `instant = false` from such a route where your root layout itself reads something cached, as it does with the page builder's site code.
