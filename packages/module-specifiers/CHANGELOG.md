@@ -1,5 +1,11 @@
 # @nextlyhq/module-specifiers
 
+## 0.0.2-alpha.106.8
+
+### Patch Changes
+
+- [#6788](https://github.com/nextlyhq/nextly/pull/6788) [`7dcacc2`](https://github.com/nextlyhq/nextly/commit/7dcacc2181b3cce059bc40cd7e3bcc57c27e49a8) Thanks [@mobeenabdullah](https://github.com/mobeenabdullah)! - A create judges fields by the name their collection declares, and refuses a name that is no field with UNKNOWN_FIELD, naming it, as an update does. In a field group placed directly on an entry or a Single, or directly in another such field group, creates and updates judge fields by their declared name too.
+
 ## 0.0.2-alpha.106.7
 
 ### Patch Changes

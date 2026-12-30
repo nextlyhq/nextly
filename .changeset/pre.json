@@ -180,6 +180,7 @@
     "a-create-may-omit-the-status",
     "a-create-never-builds-over-a-leftover-table",
     "a-create-refused-over-leftovers-names-a-remedy-that-works",
+    "a-create-takes-the-fields-it-declares",
     "a-csrf-route-checks-anonymous-writes-too",
     "a-dashboard-can-draw-what-it-counts",
     "a-dashboard-in-columns-the-reader-chooses",
