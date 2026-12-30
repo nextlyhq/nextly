@@ -336,6 +336,8 @@ describe("pluginRegistry", () => {
           "//npm.acme.example/:_authToken=t",
           "//localhost:4873/:_authToken=t",
           "//cdn.acme.example/h.tgz:_authToken=t",
+          "@acme:registry=https://private.acme.example/npm/",
+          "//private.acme.example/npm/:_authToken=t",
         ].join("\n")
       ),
       home: join(tmpdir(), "nextly-no-npmrc"),
@@ -350,12 +352,62 @@ describe("pluginRegistry", () => {
         "http://cdn.acme.example/h.tgz",
         "http://cdn.acme.example/h.tgz?of=1",
         "http://cdn.acme.example/h.tgz.sig",
+        // Outside its registry's path, where npm sends the registry's own.
+        "http://private.acme.example/archives/h.tgz",
+        "https://private.acme.example/archives/h.tgz",
+        "http://private.acme.example:8080/archives/h.tgz",
       ].map(registry.inTheClear)
-    ).toEqual([true, false, false, false, true, true, true, false]);
+    ).toEqual([
+      ...[true, false, false, false, true, true, true, false],
+      ...[true, false, false],
+    ]);
     expect(registry.addressOf("http://sam:word@files.acme.example/h.tgz")).toBe(
       "http://files.acme.example/h.tgz"
     );
   });
+
+  it.each(["http", "https"])(
+    "sends a credential the settings hold for one package to that package alone, and never over http: %s",
+    async scheme => {
+      const npm = answering(404);
+      const registry = pluginRegistry({
+        env: {},
+        cwd: withNpmrc(
+          [
+            `registry=${scheme}://npm.acme.example/`,
+            "//npm.acme.example/@acme%2fp:_authToken=fixture-token",
+          ].join("\n")
+        ),
+        home: join(tmpdir(), "nextly-no-npmrc"),
+        fetch: npm.fetch,
+      });
+      const kinds = [
+        (await registry.read("@acme/p")).kind,
+        (await registry.read("@acme/other")).kind,
+      ];
+      // Compared, never printed: a failure shows true or false, not the value.
+      const sent = npm.headers.map(
+        ({ authorization }) => authorization === "Bearer fixture-token"
+      );
+      expect({
+        kinds,
+        sent,
+        clear: ["@acme/p", "@acme/other"].map(registry.inTheClear),
+      }).toEqual(
+        scheme === "http"
+          ? {
+              kinds: ["not-https", "missing"],
+              sent: [false],
+              clear: [true, false],
+            }
+          : {
+              kinds: ["missing", "missing"],
+              sent: [true, false],
+              clear: [false, false],
+            }
+      );
+    }
+  );
 
   it("matches a credential's path in its own case: a token for /Private/ is not sent to /private/", async () => {
     const project = withNpmrc(

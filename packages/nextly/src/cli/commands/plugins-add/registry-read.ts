@@ -251,8 +251,8 @@ function headerFrom(found: Record<string, string>): string | undefined {
 }
 
 /**
- * The `Authorization` header for `registry`, from the credentials the
- * settings scope to it (`//host/path/:<key>`), as npm sends them: a token as
+ * The `Authorization` header for `asked`, a registry's address or one on it,
+ * from the credentials the settings scope to it (`//host/path/:<key>`), as npm sends them: a token as
  * Bearer, `_auth` (base64 of `user:pass`) as Basic, and `username` with
  * `_password` (base64) as Basic. The longest matching prefix with whole
  * credentials wins, so a credential is sent to its own registry and to no
@@ -260,15 +260,14 @@ function headerFrom(found: Record<string, string>): string | undefined {
  * matched as it is written and as npm reads it, without a port that is its
  * scheme's own: `https://host:443/` is the registry `//host/` names. What
  * follows its path (`?`, `#`) is not compared, and a credential for one
- * archive's exact path is matched too.
+ * package's or archive's exact path is matched too.
  */
 function authorizationFor(
   settings: Record<string, string>,
-  registry: string
+  asked: string
 ): string | undefined {
-  const spellings = [registry, registryUrl(registry)?.href ?? registry].map(
-    address =>
-      withSlash(withHostInLowerCase(address.replace(/^[a-z]+:|[?#].*$/gi, "")))
+  const spellings = [asked, registryUrl(asked)?.href ?? asked].map(address =>
+    withSlash(withHostInLowerCase(address.replace(/^[a-z]+:|[?#].*$/gi, "")))
   );
   // Each registry prefix's credentials, by key. The setting's name is read in
   // lower case (one set in the environment comes that way) and so is the
@@ -306,27 +305,35 @@ function readableOnTheWay({ protocol, hostname }: URL): boolean {
   return protocol === "http:" && !THIS_MACHINE.has(hostname);
 }
 
-/**
- * Why the registry at `address` is not asked, or undefined where it is: its
- * credentials, in the settings or in the address itself, would travel over
- * plain http, or the address can't be asked at all.
- */
-function refusedBeforeAsking(
+/** The registries the settings name on the host of `url`, whatever their scheme. */
+function registriesOnHostOf(
   settings: Record<string, string>,
-  address: string
-): Exclude<RegistryAnswer, { kind: "found" }> | undefined {
-  const url = registryUrl(address);
-  const credentials =
-    url !== undefined &&
-    (holdsCredentials(url) ||
-      authorizationFor(settings, address) !== undefined);
-  // Refused rather than asked without the credentials: a registry that wants
-  // them answers as if it had no such package.
-  if (credentials && readableOnTheWay(url)) return { kind: "not-https" };
-  const fault = registryAddressFault(address);
-  return fault === undefined
-    ? undefined
-    : { kind: "unreachable", reason: fault };
+  url: URL
+): string[] {
+  return Object.entries(settings)
+    .filter(([key]) => key === "registry" || key.endsWith(":registry"))
+    .map(([, address]) => address)
+    .filter(address => registryUrl(address)?.host === url.host);
+}
+
+/**
+ * Whether credentials would travel over plain http to another machine where
+ * `asked` is asked: those the address itself holds, or those the settings hold
+ * for it or for one of `registries`.
+ */
+function credentialsInTheClear(
+  settings: Record<string, string>,
+  asked: string,
+  registries: (url: URL) => string[] = () => []
+): boolean {
+  const url = registryUrl(asked);
+  if (url === undefined || !readableOnTheWay(url)) return false;
+  return (
+    holdsCredentials(url) ||
+    [asked, ...registries(url)].some(
+      address => authorizationFor(settings, address) !== undefined
+    )
+  );
 }
 
 /**
@@ -339,8 +346,8 @@ export function pluginRegistry(
   const settings = registrySettings(options);
   const get: RegistryFetch =
     options.fetch ?? ((url, init) => globalThis.fetch(url, init));
-  const request = (url: string, registry: string) => {
-    const authorization = authorizationFor(settings, registry);
+  const request = (url: string) => {
+    const authorization = authorizationFor(settings, url);
     return get(url, {
       // The whole document: the short one installers read leaves out the
       // `nextly` key and the keywords.
@@ -351,19 +358,36 @@ export function pluginRegistry(
       signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
     });
   };
-  /** The address asked for `source`: its registry's, or the web address it is. */
-  const addressAsked = (source: string) =>
-    WEB_ADDRESS.test(source) ? source : registryFor(settings, source);
+  /**
+   * A package is judged by its own address on its registry, which the settings
+   * may hold a credential for. An archive is by its web address, and by the
+   * registries on its host: npm sends a registry's credentials to its host
+   * where the settings hold none for the address.
+   */
+  const inTheClear = (source: string) =>
+    WEB_ADDRESS.test(source)
+      ? credentialsInTheClear(settings, source, url =>
+          registriesOnHostOf(settings, url)
+        )
+      : credentialsInTheClear(
+          settings,
+          packageAddress(registryFor(settings, source), source)
+        );
   return {
-    addressOf: source => shownRegistry(addressAsked(source)),
-    inTheClear: source =>
-      refusedBeforeAsking(settings, addressAsked(source))?.kind === "not-https",
+    addressOf: source =>
+      shownRegistry(
+        WEB_ADDRESS.test(source) ? source : registryFor(settings, source)
+      ),
+    inTheClear,
     async read(name) {
       try {
+        // Refused rather than asked without the credentials: a registry that
+        // wants them answers as if it had no such package.
+        if (inTheClear(name)) return { kind: "not-https" };
         const address = registryFor(settings, name);
-        const refused = refusedBeforeAsking(settings, address);
-        if (refused !== undefined) return refused;
-        const response = await request(packageAddress(address, name), address);
+        const fault = registryAddressFault(address);
+        if (fault !== undefined) return { kind: "unreachable", reason: fault };
+        const response = await request(packageAddress(address, name));
         if (response.status === 404) return { kind: "missing" };
         if (!response.ok) {
           return {
@@ -383,10 +407,7 @@ export function pluginRegistry(
       // Only npm's public registry reports downloads; another one is not asked.
       if (registryFor(settings, name) !== NPM_REGISTRY) return undefined;
       try {
-        const response = await request(
-          `${NPM_DOWNLOADS}${name}`,
-          NPM_DOWNLOADS
-        );
+        const response = await request(`${NPM_DOWNLOADS}${name}`);
         if (!response.ok) return undefined;
         const body: unknown = await response.json();
         return isRecord(body) && typeof body.downloads === "number"
