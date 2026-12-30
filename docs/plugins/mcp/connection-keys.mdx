@@ -52,7 +52,7 @@ read -rs NEXTLY_API_KEY && export NEXTLY_API_KEY
 In PowerShell on Windows:
 
 ```powershell
-$env:NEXTLY_API_KEY = Read-Host "Key"
+$env:NEXTLY_API_KEY = [Net.NetworkCredential]::new('', (Read-Host 'Key' -AsSecureString)).Password
 ```
 
 Paste the key and press Enter. The variable is there until you close that terminal. An app you open from an icon doesn't see it.
