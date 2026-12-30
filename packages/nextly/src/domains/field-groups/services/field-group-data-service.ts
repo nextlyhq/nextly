@@ -83,6 +83,11 @@ export class FieldGroupDataService {
     return (await this.getComponentDefinition(slug, executor))?.fields ?? null;
   }
 
+  /** See `FieldGroupRegistryService.getColumnsNamedApart`. */
+  getColumnsNamedApart(): Promise<readonly string[] | undefined> {
+    return this.registryService.getColumnsNamedApart();
+  }
+
   /**
    * The component's own definition, from one registry read: whether it is
    * localized, and its fields. {@link getComponentFields} and
