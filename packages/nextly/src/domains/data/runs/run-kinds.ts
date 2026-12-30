@@ -185,6 +185,13 @@ export interface RunAsNeeds {
    * key they started on) must still hold for each step to run.
    */
   permissions: readonly string[];
+  /**
+   * Take a starter whose sign-in carries claims of its own, such as a tenant
+   * or a plan. The run keeps none, so its steps act as them without: a rule
+   * that decides on a claim finds it missing. Left out, such a person can't
+   * start the run.
+   */
+  withoutClaims?: true;
 }
 
 /** A kind of long data run. */
@@ -285,6 +292,7 @@ function checkedRunAs(
   }
   return Object.freeze({
     permissions: Object.freeze([...new Set(permissions)]),
+    ...(runAs.withoutClaims === true ? { withoutClaims: true as const } : {}),
   });
 }
 

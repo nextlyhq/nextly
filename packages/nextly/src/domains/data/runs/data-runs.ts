@@ -32,6 +32,7 @@ import { enqueueInTransaction } from "../../jobs/jobs-repository";
 
 import { DATA_RUN_JOB_SLUG, handedToPass } from "./data-run-job";
 import {
+  carriesClaims,
   liveRunAsReads,
   runAsResolver,
   starterOf,
@@ -225,6 +226,14 @@ export class DataRuns {
       };
     }
     const starter = starterOf(request.as);
+    // Said rather than dropped: a rule that decides on a claim would judge
+    // the run's steps by somebody the sign-in never described.
+    if (kind.runAs.withoutClaims !== true && carriesClaims(request.as)) {
+      throw NextlyError.invalidInput({
+        message: `A run of "${kind.kind}" can't be started by someone whose sign-in carries claims of its own: the run keeps none, so its steps would act without them.`,
+        logContext: { reason: "run-starter-carries-claims", kind: kind.kind },
+      });
+    }
     const answer = await this.runAs.resolve(starter, kind.runAs);
     if (!answer.stands) {
       throw NextlyError.forbidden({

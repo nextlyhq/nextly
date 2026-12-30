@@ -109,7 +109,7 @@ function plugins(taken: Taken[]) {
         // Its step reads as its starter, naming only the person.
         defineRunKind<Record<string, never>, { i: number }>({
           kind: "test-runs.reading",
-          runAs: { permissions: ["read-posts"] },
+          runAs: { permissions: ["read-posts"], withoutClaims: true },
           start: async () => ({
             position: { i: 0 },
             stage: "reading",
@@ -631,6 +631,36 @@ describe.each(getConfiguredTestDialects())(
           ).toBe("INVALID_INPUT");
         }
         expect(await site.runs.list()).toEqual([]);
+      });
+
+      it("is not started by somebody whose sign-in carries claims, unless the kind takes them without", async () => {
+        const site = await install(dialect);
+        const claimed = () =>
+          readCaller({
+            userId: "ed",
+            authMethod: "session",
+            permissions: [],
+            roles: [],
+            claims: { tenant: "acme" },
+          });
+        expect(
+          await codeOf(
+            site.runs.start({
+              kind: "test-runs.count",
+              input: { total: 1 },
+              as: await claimed(),
+            })
+          )
+        ).toBe("INVALID_INPUT");
+        expect(await site.runs.list()).toEqual([]);
+
+        const taken = await site.runs.start({
+          kind: "test-runs.reading",
+          input: {},
+          as: await claimed(),
+        });
+        await site.runs.driveNow(taken.id);
+        expect((await site.runs.get(taken.id))?.state).toBe("done");
       });
 
       it("refuses caller input carrying the key core keeps for itself, and never shows a step that key", async () => {

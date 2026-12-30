@@ -15,6 +15,7 @@ import { buildUserContext } from "../../../../auth/user-context";
 import { agentKeyAttribution } from "../../../agent-access/caller/agent-key";
 import type { ApiKeyStanding } from "../../../auth/services/api-key-service";
 import {
+  carriesClaims,
   inputWithoutRunAs,
   RUN_AS_INPUT_KEY,
   runAsResolver,
@@ -274,6 +275,20 @@ describe("what a run keeps of its starter", () => {
     ];
     for (const input of unreadable) {
       expect(storedStarter(input), JSON.stringify(input)).toBeNull();
+    }
+  });
+
+  it("tells a caller whose sign-in carried claims from one it only named", () => {
+    const user = buildUserContext({
+      id: "u1",
+      name: "Ed",
+      email: undefined,
+      roles: ["editor"],
+    });
+    expect(carriesClaims({ user })).toBe(false);
+    for (const claims of [{ tenant: "acme" }, { restricted: false }]) {
+      const claimed = buildUserContext({ id: "u1", claims });
+      expect(carriesClaims({ user: claimed })).toBe(true);
     }
   });
 

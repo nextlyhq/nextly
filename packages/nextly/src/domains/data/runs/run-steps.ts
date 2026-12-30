@@ -46,6 +46,7 @@ import { NextlyError } from "../../../errors";
 
 import {
   inputWithoutRunAs,
+  keepsStarter,
   STARTER_FELL_ERROR,
   storedStarter,
   type RunAsResolver,
@@ -502,14 +503,18 @@ function savedWith(
  * Who a step of `kind` acts as, rebuilt from the run's record: nobody
  * for a kind that runs as nobody; `null` when the run's starter no longer
  * stands (or the run keeps none to act as, or nothing here can judge them),
- * so the step must not run.
+ * so the step must not run. Nor may it where the run was started to act as
+ * somebody and its kind no longer runs as its starter: its steps would go on
+ * as nobody, held to no one's rights.
  */
 async function stepStarter(
   deps: RunStepsDeps,
   kind: AnyRunKind,
   run: DataRunRow
 ): Promise<StandingStarter | undefined | null> {
-  if (kind.runAs === undefined) return undefined;
+  if (kind.runAs === undefined) {
+    return keepsStarter(run.input) ? null : undefined;
+  }
   const kept = storedStarter(run.input);
   if (run.startedBy === null || kept === null || deps.runAs === undefined) {
     return null;

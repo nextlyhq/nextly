@@ -1208,6 +1208,9 @@ describe("runSteps, for a kind that runs as its starter", () => {
       input: { total: 1, [RUN_AS_INPUT_KEY]: { keyId: "key-1" } },
     });
 
+  /** A run its person started for a kind that acts as nobody. */
+  const nobodys = () => row({ ...started(), input: { total: 1 } });
+
   it("hands each step the starter rebuilt from the run's record, and the input without core's key", async () => {
     const memory = memoryStore(started());
     const { runAs, asked } = resolver(true);
@@ -1308,12 +1311,40 @@ describe("runSteps, for a kind that runs as its starter", () => {
     }
   });
 
+  it("stops a run that keeps a starter once its kind runs as nobody, and takes the step of one that keeps none", async () => {
+    for (const [what, input, outcome] of [
+      ["a key", { [RUN_AS_INPUT_KEY]: { keyId: "key-1" } }, "failed"],
+      ["no key", { [RUN_AS_INPUT_KEY]: { keyId: null } }, "failed"],
+      ["another shape", { [RUN_AS_INPUT_KEY]: "key-1" }, "failed"],
+      ["none", { total: 1 }, "done"],
+    ] as const) {
+      const memory = memoryStore(row({ ...started(), input }));
+      const { runAs, asked } = resolver(true);
+      const { kinds, seen } = kindAnswering(() => ({
+        finished: { result: {} },
+      }));
+      const result = await runSteps(
+        { store: memory.store, kinds, heldEffects: heldEffects(), runAs },
+        { runId: "run-1", runner: runner("runner-1"), deadline: null }
+      );
+      expect(result.outcome, what).toBe(outcome);
+      expect(asked, what).toEqual([]);
+      expect(
+        seen.map(step => step.runAs),
+        what
+      ).toEqual(outcome === "done" ? [undefined] : []);
+      expect(memory.read().error, what).toBe(
+        outcome === "done" ? null : STARTER_FELL_ERROR
+      );
+    }
+  });
+
   /** What a call that names only a person is judged by, in the step's code and in its writes. */
   async function scopesInStep(
     caller: RunAsCaller | undefined,
     pinned: ReturnType<typeof apiKeyScopeFrom>
   ) {
-    const memory = memoryStore(started());
+    const memory = memoryStore(caller === undefined ? nobodys() : started());
     const scopes: unknown[] = [];
     const ask = (id: string) =>
       scopes.push(effectiveCallerScope(undefined, id));
@@ -1392,7 +1423,7 @@ describe("runSteps, for a kind that runs as its starter", () => {
     const note = () => actors.push(currentRouteActor());
     const taken = async (asStarter: boolean) => {
       actors.length = 0;
-      const memory = memoryStore(started());
+      const memory = memoryStore(asStarter ? started() : nobodys());
       const { kinds } = kindAnswering(
         () => {
           note();
@@ -1426,19 +1457,5 @@ describe("runSteps, for a kind that runs as its starter", () => {
     const starter = { userId: CALLER.user.id, actor: KEYS_ACTOR };
     expect(await taken(true)).toEqual([starter, starter]);
     expect(await taken(false)).toEqual([undefined, undefined]);
-  });
-
-  it("asks nothing of a kind that runs as nobody, and hands its step no caller", async () => {
-    const memory = memoryStore(started());
-    const { runAs, asked } = resolver(true);
-    const { kinds, seen } = kindAnswering(() => ({ finished: { result: {} } }));
-
-    await runSteps(
-      { store: memory.store, kinds, heldEffects: heldEffects(), runAs },
-      { runId: "run-1", runner: runner("runner-1"), deadline: null }
-    );
-
-    expect(asked).toEqual([]);
-    expect(seen[0].runAs).toBeUndefined();
   });
 });
