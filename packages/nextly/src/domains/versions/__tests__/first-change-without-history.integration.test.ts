@@ -55,6 +55,7 @@ const TYPES = [
   "loud-bare",
   "moved",
   "hidden",
+  "moving",
 ] as const;
 
 /**
@@ -232,7 +233,11 @@ describe.each(getConfiguredTestDialects())(
         );
 
       /** Live in every language, its history kept or, as before versions were, not. */
-      async function live(slug: string, history = false): Promise<Ref> {
+      async function live(
+        slug: string,
+        history = false,
+        status = "published"
+      ): Promise<Ref> {
         const content = {
           title: "en title",
           total: 10,
@@ -241,7 +246,7 @@ describe.each(getConfiguredTestDialects())(
           links: [target],
           card: { word: "Old", line: "en line" },
           cards: [{ word: "One", line: "en one" }],
-          status: "published",
+          status,
         };
         let ref: Ref = { slug, id: "" };
         if (kind === "entry") {
@@ -261,13 +266,13 @@ describe.each(getConfiguredTestDialects())(
             {
               title: "de title",
               card: { line: "de line" },
-              status: "published",
+              status,
             },
             "de"
           );
         }
         if (kind === "Single") {
-          ref = { slug, id: String((await read(ref)).id) };
+          ref = { slug, id: String((await read(ref, "en", true)).id) };
         }
         if (!history) {
           for (const table of ["nextly_version_pins", "nextly_versions"]) {
@@ -351,7 +356,9 @@ describe.each(getConfiguredTestDialects())(
 
         await save(ref, { status: "published" });
         expect(cardOf((await read(ref)).card).word).toBe("Newer");
-        // Published, the change needs it no longer: the cap of one removes it.
+        // Published, the change needs it no longer: the cap of one removes it
+        // with the next save.
+        await save(ref, { total: 13 });
         expect(await asLiveOf(ref)).toEqual([]);
       });
 
@@ -500,7 +507,8 @@ describe.each(getConfiguredTestDialects())(
       });
 
       it("leaves what a restore sets aside as it was: the whole live document, named so", async () => {
-        const ref = await live("recorded", true);
+        // Never published: a restore over a live document is held instead.
+        const ref = await live("recorded", true, "draft");
         const [source] = await versionsOf(ref);
         await save(ref, {
           title: "en second",
@@ -519,14 +527,14 @@ describe.each(getConfiguredTestDialects())(
         const aside = (await versionsOf(ref)).find(
           version => version.label === "Before restore"
         );
-        expect(aside).toMatchObject({ status: "published", locale: "en" });
+        expect(aside).toMatchObject({ status: "draft", locale: "en" });
         const held = parsed(aside?.snapshot);
         expect(held).toMatchObject({
           id: ref.id,
           title: "en second",
           total: 20,
           secret: "unread",
-          status: "published",
+          status: "draft",
         });
         expect(cardOf(held.card)).toEqual({
           word: "Second",
@@ -539,7 +547,34 @@ describe.each(getConfiguredTestDialects())(
         for (const kept of ["code", "created_by", "createdBy", "updated_at"]) {
           expect(held).not.toHaveProperty(kept);
         }
-        expect((await read(ref)).title).toBe("en title");
+        expect((await read(ref, "en", true)).title).toBe("en title");
+      });
+
+      it("still refuses a change whose live shared value has moved since it began", async () => {
+        const ref = await live("moving");
+        await save(ref, { card: { word: "New" } });
+        // What the change began from held another word than the one live now:
+        // the live one has moved, whoever moved it.
+        const [began] = await asLiveOf(ref);
+        const snapshot = parsed(began?.snapshot);
+        await t.adapter.update(
+          "nextly_versions",
+          {
+            snapshot: JSON.stringify({
+              ...snapshot,
+              card: { ...(snapshot.card as Doc), word: "Before" },
+            }),
+          },
+          { and: [{ column: "id", op: "=", value: began?.id as string }] }
+        );
+
+        await expect(
+          (async () => save(ref, { status: "published" }))()
+        ).rejects.toMatchObject({
+          publicData: { reason: "shared-fields-out-of-date", fields: ["card"] },
+        });
+
+        expect(cardOf((await read(ref)).card).word).toBe("Old");
       });
 
       it("gives the live content back when that version is restored", async () => {
@@ -561,27 +596,27 @@ describe.each(getConfiguredTestDialects())(
       });
 
       if (locales.length === 2) {
-        it("still refuses to put back what another language published after it began", async () => {
+        it("keeps the shared word another language published meanwhile, beside its own text", async () => {
           const ref = await live("others");
           await save(ref, { card: { line: "en edited" } }, "en");
           // Another editor publishes the group's shared word in German.
           await save(ref, { card: { word: "German" } }, "de");
           await save(ref, { status: "published" }, "de");
-          expect(cardOf((await read(ref, "de")).card).word).toBe("German");
-
-          await expect(
-            (async () => save(ref, { status: "published" }, "en"))()
-          ).rejects.toMatchObject({
-            publicData: {
-              reason: "shared-fields-out-of-date",
-              fields: ["card"],
-            },
+          expect(cardOf((await read(ref, "de")).card)).toEqual({
+            word: "German",
+            line: "de line",
           });
 
-          expect(cardOf((await read(ref, "de")).card).word).toBe("German");
-          expect(cardOf((await read(ref, "en")).card).line).toBe("en line");
-          // Each language's change began from the one version.
-          expect(await asLiveOf(ref)).toHaveLength(1);
+          await save(ref, { status: "published" }, "en");
+
+          expect(cardOf((await read(ref, "en")).card)).toEqual({
+            word: "German",
+            line: "en edited",
+          });
+          expect(cardOf((await read(ref, "de")).card)).toEqual({
+            word: "German",
+            line: "de line",
+          });
         });
 
         it.skipIf(dialect === "sqlite")(
