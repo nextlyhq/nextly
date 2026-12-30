@@ -286,10 +286,13 @@ export class DataRuns {
    * the current step, keeping what was done.
    */
   async cancel(id: string): Promise<DataRunView> {
-    const run = await this.row(id);
-    assertRunMove(run.state, "cancelled");
+    assertRunMove((await this.row(id)).state, "cancelled");
     const now = this.now();
     await this.repo.requestCancel(id, now);
+    // Read again once the request is recorded: a step that ended in between
+    // may have left the run paused or waiting, where no runner comes to see
+    // the request. One that ends after it sees the request itself.
+    const run = await this.row(id);
     if (cancelStopsAtOnce(run, now)) {
       // Fenced on the run as read: if a runner took it up or saved a step
       // in the meantime, this matches nothing and releases nothing, and that
@@ -426,8 +429,8 @@ async function queuePass(
     slug: DATA_RUN_JOB_SLUG,
     input: { runId },
     runAt: null,
-    // The pass acts as nobody: what a run may do was decided when it was
-    // started and planned, and the run's own record says who started it.
+    // The pass itself acts as nobody. A step of a kind that runs as its
+    // starter acts as them, judged again before it (`run-as`).
     runAsUserId: null,
     now,
   });

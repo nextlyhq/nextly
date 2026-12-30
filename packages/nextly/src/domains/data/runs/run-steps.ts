@@ -35,6 +35,8 @@
  * @module domains/data/runs/run-steps
  */
 
+import type { TransactionContext } from "@nextlyhq/adapter-drizzle/types";
+
 import {
   runDetachedFromRequest,
   runWithCallerScope,
@@ -107,6 +109,18 @@ export interface RunStepsDeps {
    * starter can't be found standing.
    */
   runAs?: RunAsResolver;
+  /**
+   * Queues the pass a run waits for until `dueAt` and hands the run to it, in
+   * the transaction that saves the step that put it off, so a runner that
+   * stops right after has lost neither the step nor the wait. Answers the
+   * run's new holder. Absent where the caller of {@link runSteps} queues no
+   * pass: the run then stays this runner's.
+   */
+  passLater?: (
+    tx: TransactionContext,
+    runId: string,
+    dueAt: Date
+  ) => Promise<string>;
   now?: () => Date;
 }
 
@@ -147,8 +161,8 @@ export interface RunStepsInput {
  *   step and left the run as it was. During a rolling deploy an instance not
  *   replaced yet can meet a kind added since; the caller tries again later.
  * - `paused`: a step paused the run; it waits for someone to resume it.
- * - `later`: a step put the run's next pass off until `retryAt`; the caller
- *   queues it for then.
+ * - `later`: a step put the run's next pass off until `retryAt`, queued with
+ *   the step where the caller has passes (`RunStepsDeps.passLater`).
  */
 export type RunStepsOutcome =
   | "done"
@@ -228,7 +242,7 @@ async function afterStep(
     return { outcome: "lost", steps };
   }
   if (run.cancelRequestedAt !== null) {
-    return cancel(deps, run, runner, steps, now);
+    return cancel(deps, run, runner.id, steps, now);
   }
   return null;
 }
@@ -242,7 +256,7 @@ async function waiting(
   deps: RunStepsDeps,
   input: RunStepsInput,
   runId: string,
-  then: "paused" | { later: Date },
+  then: "paused" | Later,
   steps: number,
   now: () => Date
 ): Promise<RunStepsResult> {
@@ -250,7 +264,7 @@ async function waiting(
   const stopped = await cancelAskedMeanwhile(
     deps,
     runId,
-    input.runner,
+    then === "paused" ? null : then.holder,
     steps,
     now
   );
@@ -263,21 +277,23 @@ async function waiting(
 /**
  * After a step that paused its run or put it off: a cancel asked while the
  * step ran stops the run now, as it would have at the end of any step. `null`
- * when none was asked, or the run is no longer this runner's to stop.
+ * when none was asked, or the run moved on from how the step left it: paused,
+ * or running and held by `holder`, this runner or the pass it was handed to.
  */
 async function cancelAskedMeanwhile(
   deps: RunStepsDeps,
   runId: string,
-  runner: RunRunner,
+  holder: string | null,
   steps: number,
   now: () => Date
 ): Promise<RunStepsResult | null> {
   const run = await deps.store.get(runId);
   if (run === null || run.cancelRequestedAt === null) return null;
-  const ours =
-    run.state === "paused" ||
-    (run.state === "running" && run.runnerId === runner.id);
-  return ours ? cancel(deps, run, runner, steps, now) : null;
+  const asLeft =
+    holder === null
+      ? run.state === "paused"
+      : run.state === "running" && run.runnerId === holder;
+  return asLeft ? cancel(deps, run, holder, steps, now) : null;
 }
 
 /**
@@ -299,7 +315,7 @@ async function takeUp(
   // Stopping needs no step, so it needs no kind either: a run whose kind
   // this instance does not know is stopped here all the same.
   if (run.cancelRequestedAt !== null) {
-    return cancel(deps, run, input.runner, 0, now);
+    return cancel(deps, run, input.runner.id, 0, now);
   }
 
   // Not recorded as the run failing: the kind exists, on instances newer
@@ -391,7 +407,13 @@ function nextStepDeadline(
  * How a saved step left its run: going on (`null`), paused, or waiting for a
  * later pass.
  */
-type StepThen = null | "paused" | { later: Date };
+type StepThen = null | "paused" | Later;
+
+/** A run put off until `later`, and who holds it until then. */
+interface Later {
+  readonly later: Date;
+  readonly holder: string;
+}
 
 /**
  * A step's outcome as the run saves it, and what follows it. A pause keeps
@@ -404,7 +426,7 @@ type StepThen = null | "paused" | { later: Date };
 function savedOutcome(
   outcome: RunStepOutcome<RunJson>,
   now: Date
-): { saved: SavedStep; then: StepThen } {
+): { saved: SavedStep; then: null | "paused" | { later: Date } } {
   const asked = [
     outcome.finished !== undefined,
     outcome.pause !== undefined,
@@ -445,6 +467,35 @@ function savedOutcome(
     return { saved: base, then: { later } };
   }
   return { saved: base, then: null };
+}
+
+/**
+ * What a step's save writes beside the position, and how the run is left once
+ * it is saved: the step's own writes, then, for a run put off, its next pass
+ * and the hand-over to it.
+ */
+function savedWith(
+  deps: RunStepsDeps,
+  runId: string,
+  runnerId: string,
+  outcome: RunStepOutcome<RunJson>,
+  then: null | "paused" | { later: Date }
+): { write: RunStepOutcome<RunJson>["write"]; left: () => StepThen } {
+  const { passLater } = deps;
+  if (then === null || then === "paused") {
+    return { write: outcome.write, left: () => then };
+  }
+  let holder = runnerId;
+  return {
+    write:
+      passLater === undefined
+        ? outcome.write
+        : async tx => {
+            await outcome.write?.(tx);
+            holder = await passLater(tx, runId, then.later);
+          },
+    left: () => ({ later: then.later, holder }),
+  };
 }
 
 /**
@@ -534,15 +585,16 @@ async function takeStep(
         ...(starter === undefined ? {} : { runAs: starter.caller }),
       });
       const { saved, then } = savedOutcome(outcome, now());
+      const { write, left } = savedWith(deps, run.id, runnerId, outcome, then);
       const committed = await deps.store.commitStep(
         run.id,
         run.step,
         runnerId,
         saved,
-        outcome.write,
+        write,
         now()
       );
-      return committed ? then : "lost";
+      return committed ? left() : "lost";
     });
   } catch (error) {
     // A step that throws fails the run, keeping what earlier steps did; it
@@ -564,12 +616,12 @@ async function takeStep(
  * Stop a run a person asked to stop: mark it cancelled, and release what it
  * held for the work it did in the same transaction, once the mark has
  * landed (`markCancelled`). A queued run is stopped from queued; a running
- * one only by the runner holding it.
+ * one only while `holder` holds it.
  */
 async function cancel(
   deps: RunStepsDeps,
   run: DataRunRow,
-  runner: RunRunner,
+  holder: string | null,
   steps: number,
   now: () => Date
 ): Promise<RunStepsResult> {
@@ -578,7 +630,7 @@ async function cancel(
       id: run.id,
       step: run.step,
       states: [run.state],
-      ...(run.state === "running" ? { holder: runner.id } : {}),
+      ...(run.state === "running" ? { holder } : {}),
     },
     now(),
     tx => deps.heldEffects.endEarly(run.id, tx)

@@ -1115,6 +1115,56 @@ describe("runSteps, when a step pauses or puts off its run", () => {
     }
   });
 
+  it("queues the next pass in the step's own save, after its writes, and stops a run handed on when a cancel was asked", async () => {
+    for (const cancelled of [false, true]) {
+      const memory = memoryStore(row({ position: { i: 0 } }));
+      const order: string[] = [];
+      const { kinds } = kindAnswering(() => {
+        if (cancelled) memory.change({ cancelRequestedAt: new Date(START) });
+        return {
+          retryAt: new Date(START + 60_000),
+          write: async () => void order.push("the step's writes"),
+        };
+      });
+      const store: RunsStore = {
+        ...memory.store,
+        commitStep: async (id, step, by, saved, write, now) => {
+          const kept = await memory.store.commitStep(
+            id,
+            step,
+            by,
+            saved,
+            undefined,
+            now
+          );
+          await write?.({} as TransactionContext);
+          return kept;
+        },
+      };
+      const result = await runSteps(
+        {
+          store,
+          kinds,
+          heldEffects: heldEffects(),
+          now: clock().now,
+          passLater: async (_tx, id, dueAt) => {
+            order.push(`${id} at +${dueAt.getTime() - START}`);
+            memory.change({ runnerId: "job-2" });
+            return "job-2";
+          },
+        },
+        { runId: "run-1", runner: runner("runner-1"), deadline: null }
+      );
+      expect(order).toEqual(["the step's writes", "run-1 at +60000"]);
+      expect(result.outcome).toBe(cancelled ? "cancelled" : "later");
+      expect(memory.read()).toMatchObject({
+        state: cancelled ? "cancelled" : "running",
+        step: 1,
+        runnerId: "job-2",
+      });
+    }
+  });
+
   it("fails the run on a retryAt that is not a time", async () => {
     const memory = memoryStore(row({ position: { i: 0 } }));
     const { kinds } = kindAnswering(() => ({
