@@ -239,7 +239,7 @@ export const AI_CODES = defineCodes({
   },
   AI_MODEL_NOT_PRICED: {
     cause:
-      "A monthly AI budget applies to an AI task, and a model its role may call has no price, so its cost couldn't be estimated and it was refused before anything was read or sent to a model.",
+      "A monthly AI budget applies to an AI task, and a model its role may call has no price, so its cost couldn't be estimated and it was refused before anything was sent to a model.",
     from: from(
       "AI_MODEL_NOT_PRICED",
       "A budget is checked against each run's estimated cost, which needs the model's price per million tokens. The AI package ships prices for the models of OpenAI, Anthropic, Google and Mistral it lists; a model it doesn't list, a deployment's own name, or a model run locally has none until the owner gives it one.",

@@ -10,6 +10,7 @@ import {
 } from "./job";
 import { costOf, hasUnpriced, jobRuns } from "./ledger";
 import { failedCount } from "./progress";
+import type { LiveJob } from "./queue";
 import { waitingOf } from "./suggestions";
 import { failureWords } from "./words";
 
@@ -131,8 +132,20 @@ function newPriceOf(
   };
 }
 
-/** `job` as a list answers it. */
-export function jobView(job: Job): JobView {
+/**
+ * Whether another job of its task may be in front of `job`: it moves, and
+ * hasn't been given the turn.
+ */
+export const mayWait = ({ run, position }: Job): boolean =>
+  position.turn !== "taken" &&
+  (run.state === "queued" || run.state === "running");
+
+/**
+ * `job` as a list answers it, with the job `inFront` of it where there is one.
+ * One that found another in front waits until it has looked again; one that
+ * hasn't looked yet waits where it will find one.
+ */
+export function jobView(job: Job, inFront: LiveJob | null): JobView {
   const { run, input, position } = job;
   const progress = progressOf(position, input.entries.length);
   return {
@@ -142,8 +155,7 @@ export function jobView(job: Job): JobView {
     state: run.state,
     stopping: run.cancelRequested && run.state === "running",
     waitsForTurn:
-      position.turn === "waiting" &&
-      (run.state === "queued" || run.state === "running"),
+      mayWait(job) && (position.turn === "waiting" || inFront !== null),
     pause: pauseOf(run),
     newPrice: newPriceOf(job, progress.left),
     error: run.state === "failed" ? run.error : null,
@@ -171,10 +183,10 @@ export type JobDetail = JobView & {
   behindPaused: boolean;
 };
 
-/** What a job's detail says beside the job itself: of its reader, and of the job in front of it. */
-export type JobAround = Pick<
+/** What a job's detail says of whoever reads it. */
+export type JobReader = Pick<
   JobDetail,
-  "maySteer" | "managesSettings" | "startedByYou" | "behindPaused"
+  "maySteer" | "managesSettings" | "startedByYou"
 >;
 
 /** What the ledger says of a job now. */
@@ -194,12 +206,15 @@ export async function ledgerOfJob(
 export async function jobDetail(
   db: PluginContext["db"],
   job: Job,
-  around: JobAround
+  inFront: LiveJob | null,
+  reader: JobReader
 ): Promise<JobDetail> {
   const { startedAt } = job.position;
   return {
-    ...jobView(job),
+    ...jobView(job, inFront),
     ...(await ledgerOfJob(db, { id: job.run.id, startedAt })),
-    ...around,
+    ...reader,
+    // Whose job is in front isn't said, only whether both stand until it moves.
+    behindPaused: inFront?.run.state === "paused",
   };
 }

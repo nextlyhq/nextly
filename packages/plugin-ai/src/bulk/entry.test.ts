@@ -17,7 +17,7 @@ import {
 } from "../pipeline/errors";
 
 import { endOfFailure } from "./entry";
-import { budgetPause, pricePause } from "./words";
+import { budgetPause, pricePause, tooLongPause } from "./words";
 
 const asked = vi.hoisted(() => ({ status: vi.fn() }));
 vi.mock("@nextlyhq/plugin-sdk", async original => ({
@@ -80,10 +80,28 @@ describe("a failed run, as its job takes it", () => {
     expect(text).toContain("$0.0061 now");
     expect(text).toContain("was at $0.0042");
     expect(pricePause(4_200, null).text).toContain("a cost nobody knows");
-    for (const each of [text, pricePause(4_200, null).text]) {
+    // None was agreed to, so there is no earlier cost to name.
+    const first = pricePause(null, 6_100).text;
+    expect(first).toContain("had none when this was agreed to");
+    expect(first).toContain("$0.0061 now");
+    expect(first).not.toContain("was at");
+    for (const each of [text, pricePause(4_200, null).text, first]) {
       expect(each.length).toBeLessThanOrEqual(200);
     }
   });
+
+  it.each(["site", "person", "task"] as const)(
+    "doesn't call the %s budget used up where entries are too long for what is left of it",
+    budget => {
+      // The month with the longest name.
+      const { code, text } = tooLongPause(budget, new Date("2026-09-12"));
+      expect(code).toBe("entries_too_long");
+      expect(text).toContain("need more than is left of September 2026's");
+      expect(text).not.toContain("used up");
+      expect(text).not.toContain("$");
+      expect(text.length).toBeLessThanOrEqual(200);
+    }
+  );
 
   it("pauses where a model has no price, or the site can't run the task", async () => {
     expect(await end(modelNotPriced("t", "p", "m"))).toMatchObject({

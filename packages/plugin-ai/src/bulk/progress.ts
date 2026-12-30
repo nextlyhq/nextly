@@ -1,6 +1,6 @@
 import type { BudgetNamed } from "../pipeline/errors";
 
-import type { FailedEntries, JobPosition, RowEntry } from "./job";
+import type { FailedEntries, JobPosition, PutBack, RowEntry } from "./job";
 import { TOO_LONG } from "./words";
 
 /** How many failures alike in a row pause a job, their entries put back. */
@@ -29,10 +29,20 @@ interface Spent {
   readonly costMicroUsd: number;
 }
 
-/** The entry whose turn it is, by its place in the list, or null once none is left. */
+/**
+ * The entry whose turn it is, by its place in the list, or null once none is
+ * left: the first not begun, then those put back, so that entries which fail
+ * every time never keep the others from their turn.
+ */
 export function entryNow(position: JobPosition, total: number): number | null {
-  const index = position.again[0] ?? position.next;
-  return index < total ? index : null;
+  return position.next < total
+    ? position.next
+    : (position.again[0]?.index ?? null);
+}
+
+/** The entry `index`, whose turn it is, as it is put back: with how it failed before. */
+function turnOf({ next, again }: JobPosition, index: number): PutBack {
+  return (index === next ? undefined : again[0]) ?? { index, failed: null };
 }
 
 /** How many entries failed, of every kind. */
@@ -56,12 +66,16 @@ function withFailed(
   return now.entries > 0 ? { ...others, [code]: now } : others;
 }
 
-/** The position once the entry whose turn it was is taken off what is to come. */
-function past(position: JobPosition, spent: Spent): JobPosition {
+/** The position once the entry `index`, whose turn it was, is taken off what is to come. */
+function past(
+  position: JobPosition,
+  index: number,
+  spent: Spent
+): JobPosition {
   const taken =
-    position.again.length > 0
-      ? { again: position.again.slice(1) }
-      : { next: position.next + 1 };
+    index === position.next
+      ? { next: index + 1 }
+      : { again: position.again.slice(1) };
   return { ...position, ...taken, ...spent };
 }
 
@@ -77,10 +91,11 @@ const alike = (a: string, b: string): boolean =>
  * Failures that may be no fault of their entries are kept aside while they
  * come in a row, all of the provider or all of a budget near its end. Fewer
  * than {@link FAILURES_IN_A_ROW} are failures of their entries. That many
- * pause the job: `pause` is true, and those entries are put back to be run
- * again, since nothing was wrong with them. A saved answer, or a refusal
- * before the provider was asked, says nothing of either and leaves the row as
- * it is.
+ * pause the job: `pause` is true, and those entries are put back behind the
+ * others, since nothing need be wrong with them. One that then fails alike a
+ * second time is a failure of its own, and joins no row. A saved answer, or a
+ * refusal before the provider was asked, says nothing of either and leaves the
+ * row as it is.
  */
 export function afterEntry(
   position: JobPosition,
@@ -88,7 +103,7 @@ export function afterEntry(
   settled: EntrySettled,
   spent: Spent
 ): { readonly position: JobPosition; readonly pause: boolean } {
-  const at = past(position, spent);
+  const at = past(position, index, spent);
   if (settled.end === "done") {
     return {
       position: {
@@ -108,7 +123,8 @@ export function afterEntry(
     unpriced: unpriced ? 1 : 0,
   };
   const failed = withFailed(at.failed, entry, 1);
-  if (!inARow) {
+  const { failed: before } = turnOf(position, index);
+  if (!inARow || (before !== null && alike(before, code))) {
     return {
       position: { ...at, failed, row: answered ? [] : at.row },
       pause: false,
@@ -122,7 +138,10 @@ export function afterEntry(
     position: {
       ...at,
       failed: row.reduce((rest, each) => withFailed(rest, each, -1), failed),
-      again: [...row.map(each => each.index), ...at.again],
+      again: [
+        ...at.again,
+        ...row.map(each => ({ index: each.index, failed: each.code })),
+      ],
       row: [],
     },
     pause: true,
@@ -141,8 +160,8 @@ export function heldBack(
   spent: Spent
 ): JobPosition {
   return {
-    ...past(position, spent),
-    held: [...position.held, index],
+    ...past(position, index, spent),
+    held: [...position.held, turnOf(position, index)],
     heldFor: budget,
   };
 }
@@ -151,7 +170,7 @@ export function heldBack(
 export function heldPutBack(position: JobPosition): JobPosition {
   return {
     ...position,
-    again: [...position.held, ...position.again],
+    again: [...position.again, ...position.held],
     held: [],
     heldFor: null,
   };

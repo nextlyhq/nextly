@@ -2,7 +2,8 @@
  * Whether a job goes on at an entry's cost now, and what a changed price asks.
  *
  * What separates a right rule from a plausible wrong one: a dearer model that
- * is used because only the start was held to the estimate, a resume that agrees
+ * is used because only the start was held to the estimate, a job started at a
+ * cost nobody knew that never says what it comes to cost, a resume that agrees
  * to more than was shown, and a cheaper price that stops a job.
  */
 import { describe, expect, it } from "vitest";
@@ -16,7 +17,7 @@ describe("a job's price before its next entry", () => {
   it.each([
     ["the same", 100, 100],
     ["less", 100, 40],
-    ["known now, having been agreed to as unknown", null, 900],
+    ["known now to be nothing, having been unknown", null, 0],
     ["still unknown", null, null],
     ["not to be told, which the entry's own run says", 100, undefined],
   ])("goes on where it is %s", (_what, was, now) => {
@@ -30,6 +31,18 @@ describe("a job's price before its next entry", () => {
     expect(priceBefore(agreed(100), now)).toEqual({
       agreed: 100,
       asked: { entryCost: now },
+    });
+  });
+
+  it("asks once a price that was unknown is known, and again at each that is more", () => {
+    const asked = priceBefore(agreed(null), 900);
+    expect(asked).toEqual({ agreed: null, asked: { entryCost: 900 } });
+    expect(priceBefore(asked, 900)).toEqual(agreed(900));
+    // Gone on with at a price nobody knew any more: one that comes back is new.
+    const unknown = priceBefore(agreed(100), null);
+    expect(priceBefore(unknown, 100)).toEqual({
+      agreed: null,
+      asked: { entryCost: 100 },
     });
   });
 

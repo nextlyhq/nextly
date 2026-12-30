@@ -40,7 +40,12 @@ import { waitsBehind } from "./queue";
 import { bulkSiteOf, type BulkSite } from "./started";
 import { keptBy } from "./suggestions";
 import { ledgerOfJob, progressOf } from "./view";
-import { budgetPause, outagePause, pricePause } from "./words";
+import {
+  budgetPause,
+  outagePause,
+  pricePause,
+  tooLongPause,
+} from "./words";
 
 /** How long a job waits before it asks again whether its turn has come. */
 const TURN_RETRY_MS = 30_000;
@@ -178,12 +183,12 @@ async function takeEntry(
   return paused(after.position, total, pauseOfRow(end, step.now));
 }
 
-/** Why several failures alike in a row paused a job: a budget near its end, or the provider. */
+/** Why several failures alike in a row paused a job: entries too long for what a budget has left, or the provider. */
 function pauseOfRow(last: EntryEnd, now: Date): RunPauseReason {
   if (last.end !== "failed") return outagePause("");
   return last.budget === undefined
     ? outagePause(last.code)
-    : budgetPause(last.budget, now);
+    : tooLongPause(last.budget, now);
 }
 
 /**

@@ -32,6 +32,7 @@ describe("a job's step that fails unforeseen", () => {
         target: { collection: "posts", field: "summary" },
         entries: ["1"],
         confirm: "c",
+        startId: "s",
         startedOn: null,
         entryCost: null,
       },

@@ -41,7 +41,7 @@ POST /admin/api/plugins/@nextlyhq/plugin-ai/bulk/jobs
 { "task": …, "target": …, "entries": […], "confirm": "<confirm>" }
 ```
 
-Where the entries, the task, the model or its price differ from what was estimated, the start is refused with `409` and nothing is started. One estimate starts one job: its `confirm` sent again, at the same instant too, answers the job it started.
+Where the entries, the task, the model or its price differ from what was estimated, the start is refused with `409` and nothing is started. One estimate starts one job: its `confirm` sent again, at the same instant too, answers the job it started. Another estimate of the same job answers the one you have going, unless that one was asked to stop. A job you started on an API key and one you started signed in are two.
 
 ## Follow and steer a job
 
@@ -57,7 +57,7 @@ A job says how many entries are `done`, `failed` and `left`, which always add up
 
 A job moves when something drains the site's jobs queue, as other background work does. Where nothing does, `noRunner` names the page that says how to set that up. A page that watches a job can move it along with `/advance`, a few entries a call; a call takes as long as its last entry does.
 
-One job of a task works at a time. The next one waits (`waitsForTurn`) until it ends. A paused job keeps its turn until it is resumed or cancelled: `behindPaused` says that the job in front is one.
+One job of a task works at a time. The next one waits (`waitsForTurn`, from its start) until it ends. A paused job keeps its turn until it is resumed or cancelled: `behindPaused` says that the job in front is one.
 
 Where what ran a job stopped part-way, `runnerStopped` says so: resume it to go on, or cancel it.
 
@@ -65,19 +65,23 @@ Where what ran a job stopped part-way, `runnerStopped` says so: resume it to go 
 
 A paused job keeps what is done and says why in `pause`. It never goes on by itself: put the cause right, then resume it.
 
-| Why                                                                    | Before you resume                                                      |
-| ---------------------------------------------------------------------- | ---------------------------------------------------------------------- |
-| A monthly budget is used up                                            | Wait for the 1st, or raise the budget. A resume is refused until then. |
-| The provider failed 5 times in a row, or refuses the requests          | Check the provider and its key. Those 5 entries are run again.         |
-| An entry costs more than was agreed to                                 | Agree to [the new price](#when-the-price-changes), or cancel.          |
-| A budget applies and the model has no price                            | Give the model a price.                                                |
-| AI can't run the task now: turned off, or no model for the task's role | Check the AI settings.                                                 |
+| Why                                                                                                          | `pause.code`                                                          | Before you resume                                                      |
+| ------------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------- | ---------------------------------------------------------------------- |
+| A monthly budget is used up                                                                                  | `site_budget_used_up`, `person_budget_used_up`, `task_budget_used_up` | Wait for the 1st, or raise the budget. A resume is refused until then. |
+| 5 entries in a row are longer than what is left of a budget, where one of the task's usual length still fits | `entries_too_long`                                                    | Raise the budget. Or resume as it is: those 5 are run again last.      |
+| The provider failed 5 times in a row                                                                         | `provider_not_answering`                                              | Check the provider. Those 5 entries are run again last.                |
+| The provider failed 5 times in a row, the last time by refusing the request                                  | `provider_refuses`                                                    | Check the provider's key. Those 5 entries are run again last.          |
+| An entry costs more than was agreed to, or has a price where none was known                                  | `price_changed`                                                       | Agree to [the new price](#when-the-price-changes), or cancel.          |
+| A budget applies and the model has no price                                                                  | `model_not_priced`                                                    | Give the model a price.                                                |
+| AI can't run the task now: turned off, or no model for the task's role                                       | `ai_not_available`                                                    | Check the AI settings.                                                 |
 
-An entry with a [saved answer](/docs/ai/cache) costs nothing, so a used-up budget doesn't stop it: the job does those first and then pauses with only the paid ones left. An entry longer than what is left of a budget, where one of the task's usual length still fits, fails alone and the job goes on. Five such in a row pause it, and are run again.
+An entry with a [saved answer](/docs/ai/cache) costs nothing, so a used-up budget doesn't stop it: the job does those first and then pauses with only the paid ones left. An entry longer than what is left of a budget, where one of the task's usual length still fits, fails alone and the job goes on. Five such in a row pause it.
+
+The 5 entries of a pause aren't counted as failed: they are run again once every other entry has had its turn. One that then fails the same way again is counted as failed, so entries that fail every time never keep a job from its end.
 
 ### When the price changes
 
-A job goes on at the price it was started at, or a lower one. Where the model of the task's role, or its price, changed and an entry is now estimated at more, or at a price nobody knows, the job pauses before it spends more. `newPrice` says what an entry costs now, what it was agreed to cost, and what the entries left come to. Say the entry's cost back to resume it:
+A job goes on at the price it was started at, or a lower one. Where the model of the task's role, or its price, changed and an entry is now estimated at more, or at a price nobody knows, the job pauses before it spends more. A job started while the model had no price pauses once it has one, unless that is zero, since nobody was shown what the entries cost. `newPrice` says what an entry costs now, what it was agreed to cost (`null` where no price was known), and what the entries left come to. Say the entry's cost back to resume it:
 
 ```http
 POST /admin/api/plugins/@nextlyhq/plugin-ai/bulk/jobs/<id>/resume

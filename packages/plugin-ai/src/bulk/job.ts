@@ -28,6 +28,8 @@ export type JobInput = {
   entries: string[];
   /** The estimate the starter confirmed, by its digest. */
   confirm: string;
+  /** The call that started it, so a start tells its own job from one it found. */
+  startId: string;
   /** The API key it was started on, by its id; null where its starter was signed in. */
   startedOn: string | null;
   /** What that estimate priced one entry at; null where the model had no price. */
@@ -41,6 +43,9 @@ export type JobInput = {
 export type FailedEntries = {
   [code: string]: { entries: number; costMicroUsd: number; unpriced: number };
 };
+
+/** An entry to run again, and the code it failed by before, where it did. */
+export type PutBack = { index: number; failed: string | null };
 
 /** An entry kept aside while it isn't known whether those after it fail alike. */
 export type RowEntry = {
@@ -61,13 +66,13 @@ export type JobPosition = {
   turn: "new" | "waiting" | "taken";
   /** The first entry not begun, by its place in the job's list. */
   next: number;
-  /** Entries to run again before it: those put back by a pause. */
-  again: number[];
+  /** Entries to run once every other has had its turn: those put back by a pause. */
+  again: PutBack[];
   /**
    * Entries passed over since a budget ran out, for the saved answers after
    * them, and which budget that was.
    */
-  held: number[];
+  held: PutBack[];
   heldFor: BudgetNamed | null;
   /** The failures alike in a row, up to the entry before this one. */
   row: RowEntry[];
@@ -90,11 +95,14 @@ export type JobPosition = {
 
 const COUNT = z.number().int().nonnegative();
 
+const PUT_BACK = z.object({ index: COUNT, failed: z.string().nullable() });
+
 const JOB_INPUT = z.object({
   task: z.object(TASK_NAMED),
   target: z.object({ collection: z.string(), field: z.string() }),
   entries: z.array(z.string()),
   confirm: z.string(),
+  startId: z.string(),
   startedOn: z.string().nullable(),
   entryCost: COUNT.nullable(),
 });
@@ -103,8 +111,8 @@ const JOB_POSITION = z.object({
   startedAt: z.string(),
   turn: z.enum(["new", "waiting", "taken"]),
   next: COUNT,
-  again: z.array(COUNT),
-  held: z.array(COUNT),
+  again: z.array(PUT_BACK),
+  held: z.array(PUT_BACK),
   heldFor: z.enum(["site", "person", "task"]).nullable(),
   row: z.array(
     z.object({

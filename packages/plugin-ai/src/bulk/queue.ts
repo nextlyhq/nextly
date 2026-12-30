@@ -101,11 +101,19 @@ export async function jobInFront(
   runs: Runs,
   own: Queued
 ): Promise<LiveJob | null> {
+  return frontOf(await liveJobs(runs, own.task), own);
+}
+
+/** The job of `live`, its task's jobs that aren't over, that `own` waits behind, or null. */
+export function frontOf(
+  live: readonly LiveJob[],
+  own: Omit<Queued, "task">
+): LiveJob | null {
   const place = ({ run, position }: LiveJob) => ({
     id: run.id,
     startedAt: position.startedAt,
   });
-  const before = (await liveJobs(runs, own.task))
+  const before = live
     .filter(
       each =>
         each.run.id !== own.id &&

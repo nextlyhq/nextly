@@ -3,8 +3,9 @@
  *
  * What separates a right count from a plausible wrong one: counts that stop
  * adding up to the job once an outage puts entries back, an outage that burns
- * its entries as failures, a row of failures broken by an entry the provider
- * was never asked about, and money a lost step spent left out.
+ * its entries as failures, entries that fail every time and keep the others
+ * from their turn, a row of failures broken by an entry the provider was never
+ * asked about, and money a lost step spent left out.
  */
 import { describe, expect, it } from "vitest";
 
@@ -23,7 +24,8 @@ import { TOO_LONG } from "./words";
 const TOTAL = 12;
 const DONE: EntrySettled = { end: "done", cached: false };
 const SAVED: EntrySettled = { end: "done", cached: true };
-const DOWN: EntrySettled = {
+type Failed = Extract<EntrySettled, { end: "failed" }>;
+const DOWN: Failed = {
   end: "failed",
   code: "AI_PROVIDER_FAILED",
   inARow: true,
@@ -45,7 +47,7 @@ const UNUSABLE: EntrySettled = {
   unpriced: false,
 };
 
-const LONG: EntrySettled = { ...DOWN, code: TOO_LONG };
+const LONG: Failed = { ...DOWN, code: TOO_LONG };
 
 /** Takes `ends` one after another, each entry costing `each`, holding the sums to the job at every one. */
 function take(
@@ -101,27 +103,65 @@ describe("a job's progress", () => {
     });
   });
 
-  it("puts back the entries of an outage, which are run again before the rest", () => {
+  /** Entries as a pause puts them back, with the code they failed by. */
+  const putBack = (indexes: readonly number[], { code }: Failed) =>
+    indexes.map(index => ({ index, failed: code }));
+
+  it("puts back the entries of an outage, which are run again once the others had their turn", () => {
     const down = take([DONE, REFUSED, ...times(FAILURES_IN_A_ROW, DOWN)]);
     expect(down.outages).toBe(1);
     expect(down.position).toMatchObject({
-      again: [2, 3, 4, 5, 6],
+      again: putBack([2, 3, 4, 5, 6], DOWN),
       next: 7,
       row: [],
       done: 1,
       failed: { FORBIDDEN: { entries: 1, costMicroUsd: 0, unpriced: 0 } },
     });
-    const back = take(times(6, DONE), { from: down.position });
-    expect(back.ran).toEqual([2, 3, 4, 5, 6, 7]);
-    expect(back.position.done).toBe(7);
+    const back = take(times(10, DONE), { from: down.position });
+    expect(back.ran).toEqual([7, 8, 9, 10, 11, 2, 3, 4, 5, 6]);
+    expect(back.position).toMatchObject({ again: [], done: 11 });
+    expect(entryNow(back.position, TOTAL)).toBeNull();
   });
 
-  it("puts back the same entries when the outage goes on, each once", () => {
+  it("puts back others when the outage goes on, each once", () => {
     const once = take(times(FAILURES_IN_A_ROW, DOWN));
     const twice = take(times(FAILURES_IN_A_ROW, DOWN), { from: once.position });
     expect(twice.outages).toBe(1);
-    expect(twice.position.again).toEqual([0, 1, 2, 3, 4]);
+    expect(twice.position.again.map(each => each.index)).toEqual([
+      0, 1, 2, 3, 4, 5, 6, 7, 8, 9,
+    ]);
     expect(twice.position.failed).toEqual({});
+  });
+
+  it.each<[string, Failed]>([
+    ["the provider's", DOWN],
+    ["too long for a budget", LONG],
+  ])(
+    "ends though five entries fail every time, each counted once it failed alike again (%s)",
+    (_what, end) => {
+      const first = take(times(FAILURES_IN_A_ROW, end), { each: 10 });
+      const { position, outages } = take(
+        [...times(TOTAL - FAILURES_IN_A_ROW, DONE), ...times(5, end)],
+        { from: first.position, each: 10 }
+      );
+      expect(outages).toBe(0);
+      expect(entryNow(position, TOTAL)).toBeNull();
+      expect(position.done).toBe(TOTAL - FAILURES_IN_A_ROW);
+      // What the first try cost is in the job's own cost, not the failure's.
+      expect(position.failed).toEqual({
+        [end.code]: { entries: 5, costMicroUsd: 50, unpriced: 0 },
+      });
+    }
+  );
+
+  it("takes another kind of failure of an entry put back for a first one", () => {
+    const first = take(times(FAILURES_IN_A_ROW, DOWN)).position;
+    const rest = take(times(TOTAL - FAILURES_IN_A_ROW, DONE), { from: first });
+    const { position, outages } = take(times(FAILURES_IN_A_ROW, LONG), {
+      from: rest.position,
+    });
+    expect(outages).toBe(1);
+    expect(position.again).toEqual(putBack([0, 1, 2, 3, 4], LONG));
   });
 
   it("counts fewer failures in a row as failures, once the provider answers again", () => {
@@ -150,7 +190,7 @@ describe("a job's progress", () => {
       DOWN,
     ]);
     expect(outages).toBe(1);
-    expect(position.again).toEqual([0, 2, 4, 5, 6]);
+    expect(position.again).toEqual(putBack([0, 2, 4, 5, 6], DOWN));
     expect(position.done).toBe(1);
   });
 
@@ -164,7 +204,7 @@ describe("a job's progress", () => {
     // One more alike is a budget near its end: those entries alone go back.
     const ended = take([LONG], { from: position });
     expect(ended.outages).toBe(1);
-    expect(ended.position.again).toEqual([4, 5, 6, 7, 8]);
+    expect(ended.position.again).toEqual(putBack([4, 5, 6, 7, 8], LONG));
     expect(ended.position.failed).toMatchObject({
       AI_PROVIDER_FAILED: { entries: FAILURES_IN_A_ROW - 1 },
     });
@@ -177,8 +217,26 @@ describe("a job's progress", () => {
     expect([held.done, failedCount(held)]).toEqual([1, 0]);
     const later = take([SAVED, SAVED], { from: held }).position;
     const back = heldPutBack(later);
-    expect(entryNow(back, TOTAL)).toBe(1);
-    expect(back).toMatchObject({ held: [], heldFor: null, done: 3, next: 4 });
+    expect(back).toMatchObject({
+      again: [{ index: 1, failed: null }],
+      held: [],
+      heldFor: null,
+      done: 3,
+      next: 4,
+    });
+    const rest = take(times(TOTAL - 3, DONE), { from: back });
+    expect(rest.ran.at(-1)).toBe(1);
+  });
+
+  it("remembers how an entry it passes over had failed before", () => {
+    const first = take(times(FAILURES_IN_A_ROW, DOWN)).position;
+    const { position } = take(times(TOTAL - FAILURES_IN_A_ROW, DONE), {
+      from: first,
+    });
+    const spent = { runs: position.runs, costMicroUsd: 0 };
+    const held = heldBack(position, 0, "site", spent);
+    expect(held.held).toEqual(putBack([0], DOWN));
+    expect(heldPutBack(held).again).toEqual(putBack([1, 2, 3, 4, 0], DOWN));
   });
 
   it("counts apart the failures whose cost nobody knows", () => {

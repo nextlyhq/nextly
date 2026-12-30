@@ -116,6 +116,11 @@ describe.each(getConfiguredTestDialects())(
     let reply: (count: number) => ScriptedReply | Promise<ScriptedReply>;
     /** Requests made before the case began. */
     let before = 0;
+    /** Called as a start is about to record its job, past its look for another. */
+    let recording: () => Promise<void> = () => Promise.resolve();
+    /** Called before each step, with where its job stands. */
+    let stepping: (position: unknown) => Promise<void> = () =>
+      Promise.resolve();
     let owner: Person;
     /** The one person shown the notes; read by their rule, so set apart from {@link owner}. */
     let ownerId = "";
@@ -314,6 +319,21 @@ describe.each(getConfiguredTestDialects())(
       return ids;
     };
     const waiting = () => plugin().db.select(suggestions).all();
+    /** Holds each start until `count` of them have looked and found no job. */
+    const holdStarts = (count: number) => {
+      let come = 0;
+      let letGo: () => void = () => undefined;
+      const all = new Promise<void>(resolve => (letGo = resolve));
+      recording = () => {
+        come += 1;
+        if (come === count) letGo();
+        return all;
+      };
+      return () => come;
+    };
+    /** Whether the model was just asked about an entry that holds `text`. */
+    const askedOf = (text: string) =>
+      JSON.stringify(server.requests.at(-1)?.body).includes(text);
     const budget = async (site: number | null) => {
       const { status } = await call("PUT", "../budgets", owner.as, {
         site,
@@ -353,6 +373,20 @@ describe.each(getConfiguredTestDialects())(
       );
       const captured: PluginDefinition = {
         ...ai,
+        contributes: {
+          ...ai.contributes,
+          runKinds: ai.contributes?.runKinds?.map(kind => ({
+            ...kind,
+            start: async (input, context) => {
+              await recording();
+              return kind.start(input, context);
+            },
+            step: async context => {
+              await stepping(context.position);
+              return kind.step(context);
+            },
+          })),
+        },
         init: async (started: PluginContext) => {
           await ai.init?.(started);
           ctx = started;
@@ -406,6 +440,8 @@ describe.each(getConfiguredTestDialects())(
 
     beforeEach(async () => {
       reply = () => ANSWER;
+      recording = () => Promise.resolve();
+      stepping = () => Promise.resolve();
       const { runs } = plugin().services;
       for (const run of await runs.list({
         kind: BULK_KIND,
@@ -719,6 +755,64 @@ describe.each(getConfiguredTestDialects())(
       SLOW
     );
 
+    it(
+      "ends though five entries fail every time: the others are done first, and those five are failures once they failed again",
+      async () => {
+        const bad = await posts(FAILURES_IN_A_ROW, "always fails");
+        const good = await posts(2);
+        const id = await start(runner.as, [...bad, ...good]);
+        reply = () => (askedOf("always fails") ? { status: 503 } : ANSWER);
+        await driveOn(id);
+        expect(await job(id)).toMatchObject({ state: "paused", done: 0 });
+        expect(asked()).toBe(FAILURES_IN_A_ROW);
+        expect((await steer(id, "resume", runner.as)).status).toBe(200);
+        await driveOn(id);
+        expect(await job(id)).toMatchObject({
+          state: "done",
+          done: good.length,
+          failed: bad.length,
+          left: 0,
+          failures: [{ code: "AI_PROVIDER_FAILED", entries: bad.length }],
+        });
+        expect(asked()).toBe(2 * bad.length + good.length);
+      },
+      SLOW
+    );
+
+    it(
+      "says that entries are too long for what a budget has left, not that it is used up, and fails those still too long",
+      async () => {
+        const long = await posts(FAILURES_IN_A_ROW, "x".repeat(8_000));
+        const [usual = ""] = await posts(1);
+        // Room for an entry of the usual length, and no longer one.
+        const room = ESTIMATED + 500_000;
+        await budget(room / 1_000_000);
+        const id = await start(runner.as, [...long, usual]);
+        await driveOn(id);
+        expect(await job(id)).toMatchObject({
+          state: "paused",
+          pause: { code: "entries_too_long" },
+          failed: 0,
+          left: 6,
+        });
+        expect(asked()).toBe(0);
+        // The same room again, once the usual one is paid for.
+        reply = async () => {
+          await budget((COST + room) / 1_000_000);
+          return ANSWER;
+        };
+        expect((await steer(id, "resume", runner.as)).status).toBe(200);
+        await driveOn(id);
+        expect(await job(id)).toMatchObject({
+          state: "done",
+          done: 1,
+          failures: [{ code: "TOO_LONG_FOR_BUDGET", entries: long.length }],
+        });
+        expect(asked()).toBe(1);
+      },
+      SLOW
+    );
+
     /** How a starter comes to lose the right, while their second entry is asked about. */
     const falls: readonly [string, (who: Person) => Promise<unknown>][] = [
       [
@@ -883,6 +977,22 @@ describe.each(getConfiguredTestDialects())(
         const entries = await posts(4);
         const first = await start(runner.as, entries.slice(0, 2));
         const second = await start(runner.as, entries.slice(2));
+        // Said from the start, before it has had a step to find out.
+        const listed = async () =>
+          Object.fromEntries(
+            (
+              (await call("GET", "jobs", runner.as)).body["items"] as Doc[]
+            ).map(each => [each["id"], each["waitsForTurn"]])
+          );
+        expect(await listed()).toMatchObject({
+          [first]: false,
+          [second]: true,
+        });
+        expect(await job(first)).toMatchObject({ waitsForTurn: false });
+        expect(await job(second)).toMatchObject({
+          state: "queued",
+          waitsForTurn: true,
+        });
         await driveOn(second);
         expect(await job(second)).toMatchObject({
           waitsForTurn: true,
@@ -935,9 +1045,12 @@ describe.each(getConfiguredTestDialects())(
         });
         const windows = [await confirmed(), await confirmed()];
         expect(windows[0]?.confirm).not.toBe(windows[1]?.confirm);
+        // Neither records its job until both have looked for one.
+        const come = holdStarts(2);
         const started = await Promise.all(
           windows.map(body => call("POST", "jobs", runner.as, body))
         );
+        expect(come()).toBe(2);
         for (const { status } of started) expect([200, 201]).toContain(status);
         const left = await open();
         expect(left).toHaveLength(1);
@@ -945,6 +1058,84 @@ describe.each(getConfiguredTestDialects())(
         await driveOn(id);
         expect(await job(id)).toMatchObject({ state: "done", done: 2 });
         expect(asked()).toBe(2);
+      },
+      SLOW
+    );
+
+    it(
+      "starts one job for one estimate though both starts looked and found none",
+      async () => {
+        const entries = await posts(2);
+        const { body } = await estimate(runner.as, entries);
+        const come = holdStarts(2);
+        const press = () =>
+          call("POST", "jobs", runner.as, {
+            ...ask(entries),
+            confirm: body["confirm"],
+          });
+        const pressed = await Promise.all([press(), press()]);
+        expect(come()).toBe(2);
+        expect(pressed.map(each => each.status).sort()).toEqual([200, 201]);
+        const left = await open();
+        expect(left).toHaveLength(1);
+        expect(left[0]?.cancelRequested).toBe(false);
+      },
+      SLOW
+    );
+
+    it(
+      "keeps a job started on a key and the person's own of the same entries, started at the same instant or one after the other",
+      async () => {
+        const mine = await keyOf(runner, "beside its person");
+        const entries = await posts(1);
+        const confirmed = async (as: Who) => ({
+          ...ask(entries),
+          confirm: (await estimate(as, entries)).body["confirm"],
+        });
+        const both = [runner.as, mine] as const;
+        const bodies = [await confirmed(both[0]), await confirmed(both[1])];
+        const come = holdStarts(2);
+        const started = await Promise.all(
+          both.map((as, at) => call("POST", "jobs", as, bodies[at]))
+        );
+        expect(come()).toBe(2);
+        expect(started.map(each => each.status)).toEqual([201, 201]);
+        const left = await open();
+        expect(left).toHaveLength(2);
+        expect(left.some(run => run.cancelRequested)).toBe(false);
+
+        // Asked for again, each finds its own.
+        for (const [at, as] of both.entries()) {
+          const again = await call("POST", "jobs", as, await confirmed(as));
+          expect(again.status).toBe(200);
+          expect((again.body["item"] as Doc)["id"]).toBe(
+            (started[at]?.body["item"] as Doc)["id"]
+          );
+        }
+      },
+      SLOW
+    );
+
+    it(
+      "starts the same job again while the one before it still stops",
+      async () => {
+        const entries = await posts(2);
+        const id = await start(runner.as, entries);
+        let next = "";
+        reply = async count => {
+          if (count === 1) {
+            const { body } = await steer(id, "cancel", runner.as);
+            expect(body["item"]).toMatchObject({ stopping: true });
+            next = await start(runner.as, entries);
+            expect(await job(next)).toMatchObject({ waitsForTurn: true });
+          }
+          return ANSWER;
+        };
+        await driveOn(id);
+        expect(await job(id)).toMatchObject({ state: "cancelled", done: 1 });
+        expect(next).not.toBe(id);
+        await driveOn(next);
+        expect(await job(next)).toMatchObject({ state: "done", done: 2 });
       },
       SLOW
     );
@@ -1054,6 +1245,36 @@ describe.each(getConfiguredTestDialects())(
     );
 
     it(
+      "asks once a price is known, where it was started at a cost nobody knew",
+      async () => {
+        await price(0);
+        const id = await start(runner.as, await posts(3));
+        reply = async count => {
+          if (count === 1) await price();
+          return ANSWER;
+        };
+        await driveOn(id);
+        expect(await job(id)).toMatchObject({
+          state: "paused",
+          pause: { code: "price_changed" },
+          done: 1,
+          newPrice: {
+            entryMicroUsd: ESTIMATED,
+            wasMicroUsd: null,
+            leftMicroUsd: 2 * ESTIMATED,
+          },
+        });
+        expect(asked()).toBe(1);
+        expect((await steer(id, "resume", runner.as)).status).toBe(409);
+        const known = { entryMicroUsd: ESTIMATED };
+        expect((await steer(id, "resume", runner.as, known)).status).toBe(200);
+        await driveOn(id);
+        expect(await job(id)).toMatchObject({ state: "done", done: 3 });
+      },
+      SLOW
+    );
+
+    it(
       "fails an entry too long for what a budget has left, alone, and goes on with those that fit",
       async () => {
         const [first = "", last = ""] = await posts(2);
@@ -1098,6 +1319,34 @@ describe.each(getConfiguredTestDialects())(
         expect((await steer(id, "resume", runner.as)).status).toBe(200);
         await driveOn(id);
         expect(await job(id)).toMatchObject({ state: "done", done: 4 });
+        expect(asked()).toBe(4);
+      },
+      SLOW
+    );
+
+    it(
+      "goes on with the entries it passed over, nobody resuming it, where the budget has room by the time they are all that is left",
+      async () => {
+        const entries = await posts(4);
+        const saved = entries.filter((_, at) => at % 2 === 1);
+        await driveOn(await start(runner.as, saved, "kept"));
+        await budget(1);
+        const id = await start(runner.as, entries, "kept");
+        let passedOver = 0;
+        stepping = async position => {
+          const { held } = position as { held: readonly unknown[] };
+          passedOver = Math.max(passedOver, held.length);
+          // Before the last saved answer, with both paid ones passed over.
+          if (held.length === 2) await budget(5_000);
+        };
+        await driveOn(id);
+        expect(passedOver).toBe(2);
+        expect(await job(id)).toMatchObject({
+          state: "done",
+          done: 4,
+          saved: 2,
+          failed: 0,
+        });
         expect(asked()).toBe(4);
       },
       SLOW

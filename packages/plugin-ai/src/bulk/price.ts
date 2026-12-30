@@ -71,10 +71,13 @@ export async function entryCostNow(
 
 /**
  * Whether an entry costs more now than was agreed to. A price nobody knows any
- * more may be more; one that wasn't known to begin with was agreed to as that.
+ * more may be more. Where none was known, whoever agreed was shown no cost, so
+ * any is more, but for a model that is priced at nothing.
  */
 function isDearer(agreed: EntryCost, now: EntryCost): boolean {
-  return agreed !== null && (now === null || now > agreed);
+  return agreed === null
+    ? now !== null && now > 0
+    : now === null || now > agreed;
 }
 
 /**

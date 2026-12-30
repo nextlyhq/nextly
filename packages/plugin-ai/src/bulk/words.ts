@@ -20,6 +20,18 @@ export function budgetPause(budget: BudgetNamed, now: Date): RunPauseReason {
   };
 }
 
+/**
+ * Why a job paused after several entries in a row, each longer than its task's
+ * estimate, needed more than `budget` has left, where one of the usual length
+ * would still fit.
+ */
+export function tooLongPause(budget: BudgetNamed, now: Date): RunPauseReason {
+  return {
+    code: "entries_too_long",
+    text: `Several entries need more than is left of ${monthName(monthOf(now))}'s ${BUDGET_NAMES[budget]}. Raise it and resume, or just resume: the others go first, and one still too long fails.`,
+  };
+}
+
 /** What a pause over a changed price is known by. */
 export const PRICE_CHANGED = "price_changed";
 
@@ -31,13 +43,17 @@ export function pricePause(
   agreed: number | null,
   now: number | null
 ): RunPauseReason {
-  return {
-    code: PRICE_CHANGED,
-    text:
-      now === null
-        ? "The price changed: the model has none any more. Resume to go on at a cost nobody knows, or give it a price in the AI settings first."
-        : `The price changed. An entry is estimated at $${microToUsd(now)} now${agreed === null ? "" : `, and was at $${microToUsd(agreed)}`}. Resume to go on at the new price.`,
-  };
+  return { code: PRICE_CHANGED, text: priceText(agreed, now) };
+}
+
+function priceText(agreed: number | null, now: number | null): string {
+  if (now === null) {
+    return "The price changed: the model has none any more. Resume to go on at a cost nobody knows, or give it a price in the AI settings first.";
+  }
+  const cost = `An entry is estimated at $${microToUsd(now)} now`;
+  return agreed === null
+    ? `The model has a price now, and had none when this was agreed to. ${cost}. Resume to go on at that price.`
+    : `The price changed. ${cost}, and was at $${microToUsd(agreed)}. Resume to go on at the new price.`;
 }
 
 /** Why a job paused where a budget applies and a model has no price. */

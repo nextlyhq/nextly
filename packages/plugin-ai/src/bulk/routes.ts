@@ -1,3 +1,5 @@
+import { randomUUID } from "node:crypto";
+
 import {
   NextlyError,
   respondDoc,
@@ -30,10 +32,24 @@ import {
   estimateJob,
   planOf,
 } from "./estimate";
-import { BULK_KIND, jobInputOf, type JobTask } from "./job";
+import { BULK_KIND, jobInputOf, type JobInput } from "./job";
 import { costKept } from "./price";
-import { jobInFront, liveJobs, startedBefore } from "./queue";
-import { jobDetail, jobOf, jobView, type Job, type JobDetail } from "./view";
+import {
+  frontOf,
+  jobInFront,
+  liveJobs,
+  startedBefore,
+  type LiveJob,
+} from "./queue";
+import {
+  jobDetail,
+  jobOf,
+  jobView,
+  mayWait,
+  type Job,
+  type JobDetail,
+  type JobView,
+} from "./view";
 
 /** A job is its starter's and the managers' to see: no cache keeps an answer. */
 const PRIVATE = { headers: { "Cache-Control": "private, no-store" } };
@@ -69,55 +85,67 @@ async function detailOf(
     });
   }
   const reader = readerOf(ctx);
-  // Whose job is in front isn't said, only whether both stand until it moves.
-  const inFront = jobView(job).waitsForTurn
+  const inFront = mayWait(job)
     ? await jobInFront(ctx.services.runs, {
         id: run.id,
         task: job.input.task,
         startedAt: job.position.startedAt,
       })
     : null;
-  return jobDetail(ctx.db, job, {
+  return jobDetail(ctx.db, job, inFront, {
     maySteer: await maySteerJob(reader, run),
     managesSettings: await managesSettings(reader),
     startedByYou: run.startedBy === reader.id,
-    behindPaused: inFront?.run.state === "paused",
   });
 }
 
 /**
- * The one job of those `person` started for the same estimate that goes on:
- * the first. Two estimates of one job can be confirmed at the same instant, as
- * from two windows, and neither start then finds the other's. Each looks again
- * once its own is recorded, so the later look finds both, and cancels every one
- * but the first.
+ * The jobs `person` has going for the same estimate as `asked`, on the same API
+ * key or signed in alike, the first started first. One asked to stop isn't
+ * among them: it does no more than the entry under way.
+ */
+async function sameJobs(
+  ctx: PluginRouteContext,
+  person: string | null,
+  asked: JobInput
+): Promise<readonly RunView[]> {
+  const place = ({ run, position }: LiveJob) => ({
+    id: run.id,
+    startedAt: position.startedAt,
+  });
+  return (await liveJobs(ctx.services.runs, asked.task))
+    .filter(({ run }) => {
+      const input = jobInputOf(run.input);
+      return (
+        run.startedBy === person &&
+        !run.cancelRequested &&
+        input?.confirm === asked.confirm &&
+        input.startedOn === asked.startedOn
+      );
+    })
+    .sort((a, b) => (startedBefore(place(a), place(b)) ? -1 : 1))
+    .map(({ run }) => run);
+}
+
+/**
+ * The one job that goes on of those started for the same estimate: the first.
+ * Two estimates of one job can be confirmed at the same instant, as from two
+ * windows, and neither start then finds the other's. Each looks again once its
+ * own is recorded, so the later look finds both, and cancels every one but the
+ * first.
  */
 async function onlyOne(
   ctx: PluginRouteContext,
   started: RunView,
-  asked: { readonly task: JobTask; readonly shown: string }
+  asked: JobInput
 ): Promise<RunView> {
-  const twins = (await liveJobs(ctx.services.runs, asked.task))
-    .filter(
-      ({ run }) =>
-        run.startedBy === started.startedBy &&
-        jobInputOf(run.input)?.confirm === asked.shown
-    )
-    .sort((a, b) =>
-      startedBefore(
-        { id: a.run.id, startedAt: a.position.startedAt },
-        { id: b.run.id, startedAt: b.position.startedAt }
-      )
-        ? -1
-        : 1
-    );
-  const [first, ...others] = twins;
+  const [first, ...others] = await sameJobs(ctx, started.startedBy, asked);
   if (first === undefined) return started;
-  for (const { run } of others) {
+  for (const { id } of others) {
     // One that ended meanwhile, or that the other start cancelled, is over.
-    await ctx.services.runs.cancel(run.id).catch(() => undefined);
+    await ctx.services.runs.cancel(id).catch(() => undefined);
   }
-  return first.run;
+  return first;
 }
 
 /**
@@ -125,7 +153,7 @@ async function onlyOne(
  * they were shown, and where a budget applies to a model with no price, since
  * its first entry would be. The same job asked for twice is started once: by
  * one estimate for good, at the same instant too, and by another while the
- * first job isn't over.
+ * first job goes on.
  */
 async function startJob(
   req: Request,
@@ -154,29 +182,29 @@ async function startJob(
     );
     if (budgets.some(each => each.applies)) throw plan.entryCost;
   }
-  const same = (await liveJobs(ctx.services.runs, asked.task)).find(
-    ({ run }) =>
-      run.startedBy === caller.user.id && jobOf(run)?.input.confirm === shown
-  );
+  const input: JobInput = {
+    ...asked,
+    confirm: shown,
+    startId: randomUUID(),
+    startedOn: ctx.caller?.apiKeyId ?? null,
+    entryCost: costKept(plan.entryCost),
+  };
+  const [same] = await sameJobs(ctx, caller.user.id, input);
   if (same !== undefined) {
-    return { detail: await detailOf(ctx, same.run), started: false };
+    return { detail: await detailOf(ctx, same), started: false };
   }
   const run = await ctx.services.runs.start({
     kind: BULK_KIND,
-    input: {
-      ...asked,
-      confirm: shown,
-      startedOn: ctx.caller?.apiKeyId ?? null,
-      entryCost: costKept(plan.entryCost),
-    },
+    input,
     as: caller,
     once: confirm,
   });
-  // One found under this estimate may be well on its way, or over.
-  if (run.state !== "queued") {
+  // One found under this estimate may be well on its way, or over. Its own,
+  // which a runner may have taken up already, is held to the others.
+  if (jobInputOf(run.input)?.startId !== input.startId) {
     return { detail: await detailOf(ctx, run), started: false };
   }
-  const first = await onlyOne(ctx, run, { task: asked.task, shown });
+  const first = await onlyOne(ctx, run, input);
   return { detail: await detailOf(ctx, first), started: first.id === run.id };
 }
 
@@ -207,7 +235,7 @@ async function resumeJob(
       logContext: { reason: "ai-bulk-resume-invalid" },
     });
   }
-  const { newPrice } = jobView(job);
+  const { newPrice } = jobView(job, null);
   if (newPrice !== null && said.data.entryMicroUsd !== newPrice.entryMicroUsd) {
     throw NextlyError.conflict({
       reason: "state",
@@ -264,6 +292,28 @@ async function listJobs(
   return jobs.slice(0, LIST_MOST);
 }
 
+/** `jobs` as a list answers them, the queue of each task read once. */
+async function viewsOf(
+  ctx: PluginRouteContext,
+  jobs: readonly Job[]
+): Promise<JobView[]> {
+  const queues = new Map<string, readonly LiveJob[]>();
+  const views: JobView[] = [];
+  for (const job of jobs) {
+    if (!mayWait(job)) {
+      views.push(jobView(job, null));
+      continue;
+    }
+    const { task } = job.input;
+    const key = JSON.stringify([task.owner, task.name]);
+    const live = queues.get(key) ?? (await liveJobs(ctx.services.runs, task));
+    queues.set(key, live);
+    const { startedAt } = job.position;
+    views.push(jobView(job, frontOf(live, { id: job.run.id, startedAt })));
+  }
+  return views;
+}
+
 /**
  * The routes of AI jobs over many entries:
  *
@@ -315,7 +365,7 @@ export function bulkRoutes(runtime: AIRuntime): PluginRoute[] {
       path: "/bulk/jobs",
       checksAccess: true,
       handler: async (req, ctx) => {
-        const jobs = (await listJobs(req, ctx)).map(jobView);
+        const jobs = await viewsOf(ctx, await listJobs(req, ctx));
         return respondList(
           jobs,
           {
