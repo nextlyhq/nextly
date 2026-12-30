@@ -19,8 +19,10 @@ export const ABOUT_CONNECTING =
 
 /** Beside the button and in its dialog, while no app could get in. */
 export const WAITS: Readonly<Partial<Record<AppsMay, string>>> = {
-  nothing: "Connecting will wait until someone who manages AI access turns it on.",
-  paused: "Connecting will wait until someone who manages AI access lets agents go on.",
+  nothing:
+    "Connecting will wait until someone who manages AI access turns it on.",
+  paused:
+    "Connecting will wait until someone who manages AI access lets agents go on.",
 };
 export const ROLE_MAY_NOT =
   "Your role can’t connect AI apps by signing in. Ask someone who manages AI access.";

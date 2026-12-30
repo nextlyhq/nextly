@@ -27,10 +27,7 @@ const copied = (tab: AppTab | undefined) =>
 /** How each app connects, by its id. */
 const ways = (signIn: "on" | "off", address?: string) =>
   Object.fromEntries(
-    Object.entries(tabs(signIn, address)).map(([id, tab]) => [
-      id,
-      tab.shown.by,
-    ])
+    Object.entries(tabs(signIn, address)).map(([id, tab]) => [id, tab.shown.by])
   );
 
 describe("a site's short name", () => {
@@ -146,7 +143,9 @@ describe("the steps with a key", () => {
 
   it("say where one key serves everyone, and to make that one read-only", () => {
     const shared = appTabs({ address: ADDRESS, signIn: "off" })
-      .filter(tab => /everyone uses the same key, so make it read-only/.test(said(tab)))
+      .filter(tab =>
+        /everyone uses the same key, so make it read-only/.test(said(tab))
+      )
       .map(tab => tab.id);
     expect(shared).toEqual(["claude", "perplexity"]);
   });
@@ -253,7 +252,9 @@ describe("the admin a key is made in, and an app added in", () => {
 
   it("is named where it is another", () => {
     const at = "https://harborcafe.com";
-    expect(says(at, "codex", "off")).toContain(`In the admin at \`${at}\`, open`);
+    expect(says(at, "codex", "off")).toContain(
+      `In the admin at \`${at}\`, open`
+    );
     expect(says(at, "gemini-cli", "on")).toContain(
       `on this page of the admin at \`${at}\`, with`
     );

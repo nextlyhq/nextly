@@ -333,7 +333,9 @@ describe("what it may do", () => {
       true
     );
     expect(
-      levels.getByRole("radio", { name: /^Read, write drafts and submit for review/ })
+      levels.getByRole("radio", {
+        name: /^Read, write drafts and submit for review/,
+      })
     ).toHaveProperty("checked", false);
   });
 
@@ -372,7 +374,9 @@ describe("what it may do", () => {
     await open(asks({ asked: { level: "read" }, aboveAsked: ["draft"] }));
     expect(
       screen
-        .getByRole("radio", { name: /^Read, write drafts and submit for review/ })
+        .getByRole("radio", {
+          name: /^Read, write drafts and submit for review/,
+        })
         .closest("label")
     ).toHaveTextContent("Claude asked only to read.");
     expect(
@@ -432,7 +436,9 @@ describe("what it can see", () => {
     fireEvent.click(screen.getByRole("checkbox", { name: "Pages" }));
     expect(page()).toContain("2 of 3 collections and Singles");
     fireEvent.click(
-      screen.getByRole("radio", { name: /^Read, write drafts and submit for review/ })
+      screen.getByRole("radio", {
+        name: /^Read, write drafts and submit for review/,
+      })
     );
     fireEvent.click(button("Allow"));
 

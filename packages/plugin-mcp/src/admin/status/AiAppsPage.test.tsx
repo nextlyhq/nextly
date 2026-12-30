@@ -304,10 +304,9 @@ describe("while signing in is off", () => {
     expect(
       dialog.getByText(/This app connects with an API key\./)
     ).toBeVisible();
-    expect(dialog.getByRole("link", { name: /^Open API Keys/ })).toHaveAttribute(
-      "href",
-      API_KEYS_PAGE
-    );
+    expect(
+      dialog.getByRole("link", { name: /^Open API Keys/ })
+    ).toHaveAttribute("href", API_KEYS_PAGE);
     fireEvent.mouseDown(dialog.getByRole("tab", { name: "ChatGPT" }), {
       button: 0,
     });
@@ -396,13 +395,15 @@ describe("the site's address", () => {
 
   it("is warned about before an app is added by hand, too", () => {
     open(on({ address: LIVE }));
-    expect(openDialog("Add an app by hand").getByRole("note")).toHaveTextContent(
-      "open the admin there"
-    );
+    expect(
+      openDialog("Add an app by hand").getByRole("note")
+    ).toHaveTextContent("open the admin there");
   });
 
   it("names no hosts where only the port differs", () => {
-    open(on({ address: `http://${window.location.hostname}:4100/admin/api/mcp` }));
+    open(
+      on({ address: `http://${window.location.hostname}:4100/admin/api/mcp` })
+    );
     const note = openDialog("Connect an AI app").getByRole("note");
     expect(note).not.toHaveTextContent("allowedHosts");
   });
@@ -526,9 +527,12 @@ describe("adding an app by hand", () => {
     fireEvent.change(dialog.getByRole("textbox", { name: "Name" }), {
       target: { value: "Desk" },
     });
-    fireEvent.change(dialog.getByRole("textbox", { name: "Return addresses" }), {
-      target: { value: addresses },
-    });
+    fireEvent.change(
+      dialog.getByRole("textbox", { name: "Return addresses" }),
+      {
+        target: { value: addresses },
+      }
+    );
   };
 
   it("is offered to whoever manages AI access, and to nobody else", () => {
@@ -629,7 +633,9 @@ describe("adding an app by hand", () => {
     fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
     expect(screen.getByRole("dialog")).toBeVisible();
     await act(async () => answer({ message: "Added.", item: DESK }));
-    expect(screen.getByRole("heading", { name: "Desk is added" })).toBeVisible();
+    expect(
+      screen.getByRole("heading", { name: "Desk is added" })
+    ).toBeVisible();
   });
 
   it("says that the answer didn't arrive, and that adding it again is safe", async () => {
@@ -670,7 +676,9 @@ describe("the apps added by hand", () => {
     expect(list.getAllByText(/localhost:8787/)).toHaveLength(2);
     unmount();
     open(on({ manages: false }));
-    expect(screen.queryByRole("list", { name: "Apps added by hand" })).toBeNull();
+    expect(
+      screen.queryByRole("list", { name: "Apps added by hand" })
+    ).toBeNull();
     expect(said()).not.toContain(LAMP.clientId);
   });
 
@@ -726,16 +734,19 @@ describe("the apps added by hand", () => {
       Object.assign(new Error("The database is away."), { status: 503 }),
       "The database is away.",
     ],
-  ])("keep one that couldn't be removed, and say why: %s", async (error, why) => {
-    sdk.write.mockRejectedValue(error);
-    answers.apps = listing(DESK);
-    open(on());
-    const question = remove("Desk");
-    fireEvent.click(question.getByRole("button", { name: "Remove" }));
-    expect(await question.findByRole("alert")).toHaveTextContent(why);
-    expect(said()).not.toContain("Failed to fetch");
-    expect(sdk.relist).not.toHaveBeenCalled();
-  });
+  ])(
+    "keep one that couldn't be removed, and say why: %s",
+    async (error, why) => {
+      sdk.write.mockRejectedValue(error);
+      answers.apps = listing(DESK);
+      open(on());
+      const question = remove("Desk");
+      fireEvent.click(question.getByRole("button", { name: "Remove" }));
+      expect(await question.findByRole("alert")).toHaveTextContent(why);
+      expect(said()).not.toContain("Failed to fetch");
+      expect(sdk.relist).not.toHaveBeenCalled();
+    }
+  );
 
   it("can be asked for again where they couldn't be read, and leave the rest of the page as it is", () => {
     answers.apps = { error: new TypeError("Failed to fetch") };
@@ -845,7 +856,11 @@ it("tells a colour of its own from a token", () => {
 });
 
 it.each([
-  ["the page and an app that signs in", on({ may: "nothing", address: LIVE }), CONNECT],
+  [
+    "the page and an app that signs in",
+    on({ may: "nothing", address: LIVE }),
+    CONNECT,
+  ],
   ["signing in off, and an app with a key", off(), CONNECT],
   ["adding an app by hand", on({ address: LIVE }), "Add an app by hand"],
   ["removing one", on(), "Remove Desk"],

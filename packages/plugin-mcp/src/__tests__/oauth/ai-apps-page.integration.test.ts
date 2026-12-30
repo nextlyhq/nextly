@@ -79,9 +79,7 @@ interface PeopleApi {
 
 /** Somebody with an account and no role on the site. */
 async function customerOf(handle: TestNextly): Promise<Credential> {
-  const { item } = await (
-    handle.nextly as unknown as PeopleApi
-  ).users.create({
+  const { item } = await (handle.nextly as unknown as PeopleApi).users.create({
     data: {
       email: "customer@example.com",
       password: "Password123!",
@@ -322,9 +320,9 @@ describe.each(getConfiguredTestDialects())(
           tools: TOOLS,
         },
       });
-      expect(
-        (await told(site, await customerOf(site.handle))).status
-      ).toBe(403);
+      expect((await told(site, await customerOf(site.handle))).status).toBe(
+        403
+      );
     });
 
     it.each([

@@ -429,7 +429,10 @@ const APPS: readonly App[] = [
             label: "settings.json",
             value: json({
               mcpServers: {
-                [site.name]: { httpUrl: site.address, headers: headers(THE_KEY) },
+                [site.name]: {
+                  httpUrl: site.address,
+                  headers: headers(THE_KEY),
+                },
               },
             }),
           },

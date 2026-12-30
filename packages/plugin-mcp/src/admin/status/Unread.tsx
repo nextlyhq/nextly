@@ -6,13 +6,7 @@
  * @module admin/status/Unread
  */
 import { Button } from "@nextlyhq/plugin-sdk/admin";
-import {
-  useEffect,
-  useRef,
-  useState,
-  type JSX,
-  type RefObject,
-} from "react";
+import { useEffect, useRef, useState, type JSX, type RefObject } from "react";
 
 import * as words from "./words";
 
@@ -55,10 +49,7 @@ export function Unread({
   const shown = error ?? retried;
   if (shown === null) {
     return (
-      <p
-        role="status"
-        className={`text-sm text-muted-foreground ${className}`}
-      >
+      <p role="status" className={`text-sm text-muted-foreground ${className}`}>
         {words.LOADING}
       </p>
     );
