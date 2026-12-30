@@ -32,6 +32,7 @@
 import type { ChangeEvent, JSX, KeyboardEvent } from "react";
 import { useController, type Control } from "react-hook-form";
 
+import { isComposingKey } from "@admin/lib/composing-key";
 import { cn } from "@admin/lib/utils";
 
 /**
@@ -102,7 +103,7 @@ function submitAsSingleLine(form: HTMLFormElement | null): void {
 
 function onKeyDown(event: KeyboardEvent<HTMLTextAreaElement>): void {
   // An Enter that accepts a word being composed is the keyboard's own.
-  if (event.key !== "Enter" || event.nativeEvent.isComposing) return;
+  if (event.key !== "Enter" || isComposingKey(event.nativeEvent)) return;
   event.preventDefault();
   submitAsSingleLine(event.currentTarget.form);
 }

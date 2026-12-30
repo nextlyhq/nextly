@@ -111,15 +111,18 @@ describe("the document's title", () => {
     expect(save).toHaveBeenCalledTimes(1);
   });
 
-  it("leaves an Enter that accepts a word being composed to the keyboard", () => {
-    render(<Titled />);
-    const taken = !fireEvent.keyDown(title(), {
-      key: "Enter",
-      isComposing: true,
-    });
-    expect(taken).toBe(false);
-    expect(save).not.toHaveBeenCalled();
-  });
+  it.each([
+    ["says so", { isComposing: true }],
+    ["reports it as key code 229 alone", { keyCode: 229 }],
+  ])(
+    "leaves an Enter that accepts a composed word to the keyboard where the browser %s",
+    (_how, signal) => {
+      render(<Titled />);
+      const taken = !fireEvent.keyDown(title(), { key: "Enter", ...signal });
+      expect(taken).toBe(false);
+      expect(save).not.toHaveBeenCalled();
+    }
+  );
 
   it("can be read and not typed in where it is locked", async () => {
     render(<Titled locked />);
