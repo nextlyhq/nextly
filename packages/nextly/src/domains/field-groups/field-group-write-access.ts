@@ -656,12 +656,12 @@ interface InstancesWritten {
 
 /**
  * What the field groups' own rules refuse of `data`, an update of `stored`, or a new document where
- * none is given: each field an instance it holds sends, stored in its own table or inline, at any depth, as the save of it would ask them, by its
- * place in `data` (`["zone", 2, "price"]`). A value sent as the writer is shown it is none, nor is
- * one left out. An instance put in place of a stored one that holds what the writer may not change
- * is refused whole, by its own place: the save puts the stored one back. `shown` is the document as
- * the writer reads it, null where they may not; asked at most once, and only where a refused field
- * is sent. `data` is left as it is.
+ * none is given: each field an instance it holds sends, stored in its own table or inline, at any
+ * depth, as the save of it would ask them, by its place in `data` (`["zone", 2, "price"]`). A value
+ * sent as the writer is shown it is none, nor is one left out. An instance put in place of a stored
+ * one that holds what the writer may not change is refused whole, by its own place: the save puts
+ * the stored one back. `shown` is the document as the writer reads it, null where they may not;
+ * asked at most once, and only where a refused field is sent. `data` is left as it is.
  */
 export async function fieldGroupWritesRefused(
   params: Pick<InstancesWritten, "data" | "fields" | "source" | "access"> & {

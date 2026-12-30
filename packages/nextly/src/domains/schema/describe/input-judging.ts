@@ -5,6 +5,11 @@
  *
  * @module domains/schema/describe/input-judging
  */
+import {
+  registeredWriteLanguagesFor,
+  withRuleLanguage,
+} from "../../../auth/access/rule-language";
+import type { ValidatableField } from "../../../shared/lib/entry-validation";
 import type { callerAccessGrants } from "../../../shared/lib/field-level-registry";
 
 import {
@@ -55,6 +60,10 @@ export interface Entity {
    * that one; an item of a field group in a field of its own is saved by itself.
    */
   readonly inline: boolean;
+  /** Whether it is an item saved by itself, or is held by one: a draft's leave to wait isn't its. */
+  readonly inOwnRow: boolean;
+  /** The field that holds an item, as it is stored; none for the entry. */
+  readonly heldBy?: ValidatableField;
 }
 
 /** An entity as it was given, completed. */
@@ -123,6 +132,20 @@ export interface Judging {
   readonly problems: InputProblem[];
   readonly links: LinkGiven[];
 }
+
+/** Asks field rules, told the language that is written, as the save tells them. */
+export const inWriteLanguage = <T>(
+  { locale }: Judging,
+  ask: () => Promise<T>
+): Promise<T> => withRuleLanguage(registeredWriteLanguagesFor(locale), ask);
+
+/** Who the rules are asked about. */
+export const writerOf = ({ grants, asked: { caller } }: Judging) => ({
+  grants,
+  ...(caller === undefined
+    ? {}
+    : { user: caller.user, authenticatedScope: caller.authenticatedScope }),
+});
 
 export const stepsTo = ({ entity, steps }: Place): Steps => [
   ...entity.at,

@@ -9,6 +9,7 @@
 import { isRichTextValue } from "@nextlyhq/blocks-engine";
 
 import { isVirtualField } from "../../../collections/fields/virtual";
+import type { ValidatableField } from "../../../shared/lib/entry-validation";
 import { isFieldGroupFieldType } from "../../field-groups/storage/field-group-field-type";
 import { getFieldType } from "../field-types/field-type-registry";
 
@@ -53,8 +54,8 @@ const ROW_KEYS: ReadonlySet<string> = new Set([
 interface Items {
   /** The fields an item has, by what it says it is. */
   readonly levelFor: (item: Item) => Level | undefined;
-  /** Its items are a field group's, which has rules of its own. */
-  readonly fieldGroup: boolean;
+  /** The field, as it is stored, where its items are a field group's, which has rules of its own. */
+  readonly fieldGroup: ValidatableField | undefined;
   readonly needs: string;
 }
 
@@ -99,7 +100,9 @@ async function judgedValue(
   }
   const items: Items = {
     levelFor: levelsOf(inside),
-    fieldGroup: isFieldGroupFieldType(each.field.type),
+    fieldGroup: isFieldGroupFieldType(each.field.type)
+      ? (each.stored as ValidatableField)
+      : undefined,
     needs,
   };
   if (told.many) return judgedRows(given, seen, place, judging, items);
@@ -185,7 +188,7 @@ async function judgedItem(
   const level = levelOfItem(given, seen, place, judging, items);
   if (level === undefined) return undefined;
   const slug = level.within?.component;
-  if (!items.fieldGroup || slug === undefined) {
+  if (items.fieldGroup === undefined || slug === undefined) {
     return judgedLevel(level, given, seen, place, judging);
   }
   if (givesAListAsText(level, seen)) {
@@ -198,13 +201,16 @@ async function judgedItem(
     return undefined;
   }
   const named = place.steps.filter(step => typeof step === "string");
+  const inline = place.entity.inline || named.length > 1;
   const entity: Entity = {
     kind: "fieldGroup",
     slug,
     at: stepsTo(place),
     fields: level.fields,
     made: new Map(),
-    inline: place.entity.inline || named.length > 1,
+    inline,
+    inOwnRow: place.entity.inOwnRow || !inline,
+    heldBy: items.fieldGroup,
   };
   return judgedEntity(entity, level, given, seen, judging);
 }
