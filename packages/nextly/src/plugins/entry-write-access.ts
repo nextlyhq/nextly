@@ -68,7 +68,10 @@ import {
   withoutHidden,
 } from "../runtime/routing/declared-fields";
 import type { CollectionsHandler } from "../services/collections-handler";
-import { fieldWritesRefused } from "../shared/lib/field-level-registry";
+import {
+  fieldWritesRefused,
+  type FieldPlace,
+} from "../shared/lib/field-level-registry";
 
 import type { PluginRouteIdentity } from "./routes/route-types";
 
@@ -183,12 +186,13 @@ export async function mayChangeField(
     if (!(await entryGates(identity, change, undefined, undefined))) {
       return false;
     }
-    const refused = await refusedPaths(
+    const refused = await refusedPlaces(
       identity,
       { collection, id },
       { fields: [field], data: { [field]: value } }
     );
-    return !refused.has(field);
+    // The field itself, not a part of it: the save keeps a part back.
+    return !refused.some(place => place.length === 1 && place[0] === field);
   });
 }
 
@@ -301,20 +305,20 @@ async function fieldsKept(
 ): Promise<boolean> {
   const named = new Set(fieldsSent(write));
   if (named.size === 0) return true;
-  const refused = await refusedPaths(identity, asked, write);
-  return ![...refused].some(path => named.has(path.split(".")[0] ?? path));
+  const refused = await refusedPlaces(identity, asked, write);
+  return !refused.some(([at]) => named.has(String(at)));
 }
 
 /**
- * What the field update rules an update applies refuse of a write, each by its path: the same pass
+ * What the field update rules an update applies refuse of a write, each by its place: the same pass
  * the write runs, as the person, over the body the write would send (see the module docblock). The
  * body is copied first, since the pass removes what it refuses from the object it is handed.
  */
-async function refusedPaths(
+async function refusedPlaces(
   identity: PluginRouteIdentity,
   asked: AskedDocument,
   write: AskedWrite
-): Promise<ReadonlySet<string>> {
+): Promise<readonly FieldPlace[]> {
   const sent = write.data ?? {};
   const fields = fieldsSent(write);
   const data: Record<string, unknown> = {

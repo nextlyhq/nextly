@@ -1,0 +1,388 @@
+/**
+ * `nextly.fields.check` of what a save makes, a new entry or a new item of a field group: judged
+ * as the save judges it, each answer beside the save itself.
+ *
+ * - a rule on a new entry's field reads the defaults of the fields left out, as does one on a new
+ *   item's, whose rules the save asks before it fills them in as well;
+ * - a default the rules take away leaves its field empty, a required one among them;
+ * - an item of a field that needs none, with nothing in it, is left out, whatever it requires;
+ * - a draft's required fields wait for publishing, but not those of an item saved by itself, or of
+ *   what that holds;
+ * - a decimal of an item is read as its own row holds it.
+ *
+ * What separates a correct check from a plausible broken one: each of these is a create that goes
+ * through where a check by the given values alone refuses it, or the other way round.
+ */
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+
+import { perLanguageStorageSuite } from "../../../../__tests__/storage-layout";
+import {
+  account,
+  makeSuperAdmin,
+  minute,
+} from "../../../../cli/__tests__/helpers/local-people";
+import {
+  checkbox,
+  defineCollection,
+  defineFieldGroup,
+  fieldGroup,
+  group,
+  number,
+  text,
+} from "../../../../config";
+import { Nextly } from "../../../../direct-api/nextly";
+import { NextlyError } from "../../../../errors/nextly-error";
+import {
+  createTestNextly,
+  getConfiguredTestDialects,
+  type TestNextly,
+} from "../../../../plugins/test-nextly";
+import {
+  giveRole,
+  role,
+} from "../../../workflows/__tests__/helpers/step-harness";
+
+perLanguageStorageSuite();
+
+type Item = Record<string, unknown>;
+type Asker = { user: { id?: unknown } | null; data?: Item };
+
+const RULED = "cnt-ruled";
+const BLOCKS = "cnt-blocks";
+const DRAFTS = "cnt-drafts";
+const RULED_ITEM = "cnt-ruled-item";
+const CARD = "cnt-card";
+const WRAP = "cnt-wrap";
+const NOT_YOURS = "FIELD_NOT_YOURS_TO_CHANGE";
+
+/** A field with a default, one its rule gives where that is left, and one it doesn't. */
+const ruled = () => [
+  text({ name: "sort", defaultValue: "public" }),
+  text({
+    name: "ifPublic",
+    access: { create: ({ data }: Asker) => data?.sort === "public" },
+  } as never),
+  text({
+    name: "unlessPublic",
+    access: { create: ({ data }: Asker) => data?.sort !== "public" },
+  } as never),
+];
+
+describe.each(getConfiguredTestDialects())(
+  "a check of what a save makes (%s)",
+  dialect => {
+    let t: TestNextly;
+
+    beforeAll(async () => {
+      t = await createTestNextly({
+        dialect,
+        fieldGroups: [
+          defineFieldGroup({ slug: RULED_ITEM, fields: ruled() }),
+          defineFieldGroup({
+            slug: CARD,
+            fields: [
+              text({ name: "word", required: true }),
+              text({ name: "short", maxLength: 4 }),
+              text({ name: "tone", defaultValue: "calm" }),
+              checkbox({ name: "wide" }),
+              number({
+                name: "rate",
+                dbType: "decimal",
+                precision: 20,
+                scale: 19,
+                min: 0.000986,
+              } as never),
+            ],
+          }),
+          defineFieldGroup({
+            slug: WRAP,
+            fields: [
+              text({ name: "note" }),
+              group({
+                name: "part",
+                fields: [
+                  fieldGroup({ name: "held", component: CARD } as never),
+                ],
+              }),
+            ],
+          }),
+        ],
+        collections: [
+          defineCollection({
+            slug: RULED,
+            dbName: "cnt_ruled",
+            fields: [
+              text({ name: "title" }),
+              ...ruled(),
+              text({
+                name: "needed",
+                required: true,
+                defaultValue: "n",
+                access: { create: ({ data }: Asker) => data?.title !== "none" },
+              } as never),
+              fieldGroup({ name: "one", component: RULED_ITEM } as never),
+              fieldGroup({
+                name: "many",
+                component: RULED_ITEM,
+                repeatable: true,
+              } as never),
+              group({
+                name: "box",
+                fields: [
+                  fieldGroup({ name: "held", component: RULED_ITEM } as never),
+                ],
+              }),
+            ],
+          }),
+          defineCollection({
+            slug: DRAFTS,
+            dbName: "cnt_drafts",
+            status: true,
+            versions: { drafts: true },
+            fields: [
+              text({ name: "title" }),
+              fieldGroup({ name: "wrap", component: WRAP } as never),
+              group({
+                name: "box",
+                fields: [
+                  fieldGroup({ name: "held", component: CARD } as never),
+                ],
+              }),
+            ],
+          }),
+          defineCollection({
+            slug: BLOCKS,
+            dbName: "cnt_blocks",
+            fields: [
+              text({ name: "title" }),
+              fieldGroup({ name: "hero", component: CARD } as never),
+              fieldGroup({
+                name: "cards",
+                component: CARD,
+                repeatable: true,
+              } as never),
+              group({
+                name: "box",
+                fields: [
+                  fieldGroup({ name: "held", component: CARD } as never),
+                ],
+              }),
+            ],
+          }),
+        ],
+      });
+      await account(t, "ada", "Ada", minute(1));
+      await makeSuperAdmin(t, "ada");
+      await account(t, "ed", "Ed", minute(2));
+      const may = [RULED, BLOCKS, DRAFTS].flatMap(
+        (slug): [string, string][] => [
+          ["read", slug],
+          ["create", slug],
+          ["update", slug],
+        ]
+      );
+      await giveRole(t, "ed", await role(t, "cnt-editor", may));
+    }, 180_000);
+    afterAll(async () => {
+      await t?.destroy();
+    });
+
+    const ed = () => new Nextly({ user: { id: "ed" } });
+    const stored = async (collection: string, id: string): Promise<Item> =>
+      JSON.parse(
+        JSON.stringify(
+          await t.nextly.findByID({
+            collection,
+            id,
+            depth: 0,
+            status: "all",
+            overrideAccess: true,
+          })
+        )
+      ) as Item;
+
+    /** What the check tells of, and what the save then stores or refuses. */
+    async function both(collection: string, data: Item, id?: string) {
+      const answer = await ed().fields.check({
+        collection,
+        data,
+        ...(id === undefined ? {} : { id }),
+      });
+      if (answer.kind !== "checked") throw new Error(answer.kind);
+      const told = answer.problems.map(({ path, code }) => [path, code]);
+      try {
+        const { item } =
+          id === undefined
+            ? await ed().create({ collection, data: answer.data })
+            : await ed().update({
+                collection,
+                id,
+                data: { ...answer.data, _overwrite: true },
+              });
+        const { id: savedId } = item as { id: unknown };
+        return { told, saved: await stored(collection, String(savedId)) };
+      } catch (error) {
+        if (!NextlyError.is(error)) throw error;
+        const { errors } = error.publicData as {
+          errors: { path: string; code: string }[];
+        };
+        return { told, refused: errors.map(({ path, code }) => [path, code]) };
+      }
+    }
+
+    it("asks a new entry's rules with the defaults of what is left out", async () => {
+      const both1 = await both(RULED, { title: "T", ifPublic: "x" });
+      expect(both1).toMatchObject({
+        told: [],
+        saved: { sort: "public", ifPublic: "x" },
+      });
+      const both2 = await both(RULED, { title: "T", unlessPublic: "x" });
+      expect(both2).toMatchObject({
+        told: [["unlessPublic", NOT_YOURS]],
+        saved: { sort: "public", unlessPublic: null },
+      });
+      // Given, the value itself is what they read.
+      const given = { title: "T", sort: "own", unlessPublic: "x" };
+      expect(await both(RULED, given)).toMatchObject({
+        told: [],
+        saved: { unlessPublic: "x" },
+      });
+      expect(
+        await both(RULED, { title: "T", sort: "own", ifPublic: "x" })
+      ).toMatchObject({
+        told: [["ifPublic", NOT_YOURS]],
+        saved: { ifPublic: null },
+      });
+    });
+
+    it("tells of a required field whose default the rules take away", async () => {
+      expect(await both(RULED, { title: "none" })).toEqual({
+        told: [["needed", "REQUIRED"]],
+        refused: [["needed", "REQUIRED"]],
+      });
+    });
+
+    it("asks a new item's rules before its defaults are filled in, and after", async () => {
+      const values = { ifPublic: "x", unlessPublic: "x" };
+      const { told, saved } = await both(RULED, {
+        title: "T",
+        one: values,
+        many: [
+          values,
+          { sort: "public", ...values },
+          { sort: "own", ...values },
+        ],
+      });
+      expect(told).toEqual([
+        ["one.ifPublic", NOT_YOURS],
+        ["one.unlessPublic", NOT_YOURS],
+        ["many[0].ifPublic", NOT_YOURS],
+        ["many[0].unlessPublic", NOT_YOURS],
+        ["many[1].unlessPublic", NOT_YOURS],
+        ["many[2].ifPublic", NOT_YOURS],
+      ]);
+      expect(saved).toMatchObject({
+        one: { sort: "public", ifPublic: null, unlessPublic: null },
+        many: [
+          { ifPublic: null, unlessPublic: null },
+          { ifPublic: "x", unlessPublic: null },
+          { ifPublic: null, unlessPublic: "x" },
+        ],
+      });
+      // The same of an entry that is there, which the save gives an item.
+      const { item } = await t.nextly.create({
+        collection: RULED,
+        data: { title: "T" },
+      });
+      const { id } = item as { id: unknown };
+      expect(await both(RULED, { one: values }, String(id))).toMatchObject({
+        told: [
+          ["one.ifPublic", NOT_YOURS],
+          ["one.unlessPublic", NOT_YOURS],
+        ],
+        saved: { one: { ifPublic: null, unlessPublic: null } },
+      });
+    });
+
+    it("asks the rules of an item held in a group by what is given alone", async () => {
+      const held = { ifPublic: "x", unlessPublic: "x" };
+      const { told, saved } = await both(RULED, { title: "T", box: { held } });
+      expect(told).toEqual([["box.held.ifPublic", NOT_YOURS]]);
+      const now = (saved?.box as Item).held as Item;
+      expect(now.ifPublic ?? null).toBeNull();
+      expect(now.unlessPublic).toBe("x");
+    });
+
+    it("asks nothing of an item with nothing in it, where the field needs none", async () => {
+      for (const blank of [
+        {},
+        { word: "" },
+        { word: null, short: "", tone: "calm", wide: false },
+      ]) {
+        const { told, saved } = await both(BLOCKS, {
+          title: "T",
+          hero: blank,
+          box: { held: blank },
+        });
+        expect(told).toEqual([]);
+        expect(saved?.hero ?? null).toBeNull();
+      }
+      const { item } = await t.nextly.create({
+        collection: BLOCKS,
+        data: { title: "T" },
+      });
+      const id = String((item as { id: unknown }).id);
+      expect((await both(BLOCKS, { hero: { word: "" } }, id)).told).toEqual([]);
+    });
+
+    it("asks what is required of an item with a value in it, and of every row", async () => {
+      const missing = ["REQUIRED"];
+      const value = { short: "s" };
+      for (const [data, paths] of [
+        [{ hero: value }, ["hero.word"]],
+        [{ hero: { tone: "loud" } }, ["hero.word"]],
+        [{ box: { held: value } }, ["box.held.word"]],
+        [{ cards: [{}, { word: "w" }] }, ["cards[0].word"]],
+      ] as const) {
+        const { told, refused } = await both(BLOCKS, { title: "T", ...data });
+        expect(told).toEqual(paths.map(path => [path, ...missing]));
+        expect(refused).toHaveLength(paths.length);
+      }
+    });
+
+    it("lets a draft's required fields wait, but none of what an item's own row holds", async () => {
+      const held = { short: "s" };
+      const waits = await both(DRAFTS, { title: "T", box: { held } });
+      expect(waits.told).toEqual([]);
+      expect(waits.saved).toBeDefined();
+      const asked = await both(DRAFTS, {
+        title: "T",
+        wrap: { note: "n", part: { held } },
+      });
+      expect(asked.told).toEqual([["wrap.part.held.word", "REQUIRED"]]);
+      expect(asked.refused).toHaveLength(1);
+    });
+
+    it("reads an item's decimal as its own row holds it", async () => {
+      // The bound as a database that keeps a floating-point number reads it back.
+      const rate = "0.0009859999999999999";
+      const answer = await both(BLOCKS, {
+        title: "T",
+        hero: { word: "w", rate },
+      });
+      // Exact elsewhere, where this is below the bound.
+      if (dialect === "sqlite") {
+        expect(answer.told).toEqual([]);
+        expect(answer.saved).toBeDefined();
+      } else {
+        expect(answer.told).toEqual([["hero.rate", "TOO_LOW"]]);
+        expect(answer.refused).toHaveLength(1);
+      }
+      // In a group it is one JSON value, exact on every database.
+      const held = { word: "w", rate };
+      const inGroup = await both(BLOCKS, { title: "T", box: { held } });
+      expect(inGroup.told).toEqual([["box.held.rate", "TOO_LOW"]]);
+      expect(inGroup.refused).toHaveLength(1);
+    });
+  }
+);
