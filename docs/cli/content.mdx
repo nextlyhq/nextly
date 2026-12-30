@@ -1,19 +1,21 @@
 ---
 title: nextly content
-description: Read your entries and Singles from the terminal, and see which fields they have, on your machine or on a saved site.
+description: Read your entries and Singles from the terminal, see which fields they have, and save changes as drafts, on your machine or on a saved site.
 ---
 
 <Callout type="warn">
-  Experimental. `nextly content list`, `get` and `describe`, each collection's
-  own commands and their output may change in a later release.
+  Experimental. `nextly content list`, `get`, `describe`, `create` and
+  `update`, each collection's own commands and their output may change in a
+  later release.
 </Callout>
 
-`nextly content` reads the entries of your collections and your Singles, and says which fields they have. It changes nothing. Inside a project, every collection and Single of your configuration has the same commands under its own name:
+`nextly content` reads the entries of your collections and your Singles, says which fields they have, and saves new entries and changes as drafts. It never publishes. Inside a project, every collection and Single of your configuration has the same commands under its own name:
 
 ```bash
 nextly posts list
 nextly posts get <id>
 nextly posts describe
+nextly posts create --data '{"fields":{"title":"Spring menu"}}'
 nextly site-settings get
 ```
 
@@ -98,11 +100,66 @@ A field is shown only to someone who may read it on every entry. One whose rule 
 
 Labels and help texts are shown as they are written, so put nothing confidential in them: what is recognised is the name or the label of a field the reader may not read, and the name of such a collection or Single, but not its label.
 
+## `content create`
+
+A new entry, saved as a draft: visitors don't see it until a person publishes it.
+
+```bash
+nextly posts create --data '{"fields":{"title":"Spring menu","body":"## Starters\n\nPea soup."}}'
+```
+
+`fields` takes the values by name: rich text as Markdown, a link as the ID of the entry it leads to, a group as an object, a list as an array. `nextly posts describe` says what each field takes. `--locale <code>` saves one language.
+
+Everything wrong with the values is told at once, each with its path and what is needed there, and nothing is saved then. The answer gives the new entry's ID, its revision, the required fields that still have no value, and where to open it in the admin.
+
+After a lost answer, look for the entry with `nextly posts list --status draft` before you create it again.
+
+## `content update`
+
+A change of an entry or a Single, saved as a draft. What is published stays as it is until a person publishes the change.
+
+```bash
+nextly posts get <id> --draft --json
+nextly posts update <id> --rev <_rev> --data '{"fields":{"title":"Summer menu"}}'
+nextly site-settings update --rev <_rev> --data '{"fields":{"tagline":"Open all summer"}}'
+```
+
+Read it with `--draft` first and give the `_rev` of that read as `--rev`: where somebody saved it since, the change is refused, so nobody's work is overwritten. For a Single nobody has opened yet, give `--rev new`.
+
+`fields` takes only what changes, by name:
+
+- **A group** is given as its parts that change. The others stay.
+- **A list** is given with all its rows: one it has as its `id` and the parts that change, a new one without an `id`. A row left out is refused unless `removeRows` names its ID.
+- **Rich text** is given as Markdown, the whole text. To change a part of one, use `richText` instead, by the text's path:
+
+```json
+{
+  "richText": {
+    "body": { "edits": [{ "find": "Munday", "replace": "Monday" }] }
+  }
+}
+```
+
+Each `find` is Markdown that stands in the text exactly once, and the edits are made in their order, all or none. What they don't touch stays as it is stored, with formatting that Markdown can't write. `markdown` in place of `edits` gives the whole new text, and `removeBlocks` the numbers of blocks to take out, as the text's Markdown gives them. The answer says which formatting a rewritten text lost.
+
+`--dry-run` checks a change and shows what it would save, and saves nothing.
+
+## What is refused
+
+Nothing is saved, and the message says why:
+
+- **It would be live at once.** An entry can only be saved here where Draft/Published is on for its collection, and a published one only where its changes wait as drafts (`versions: { drafts: true }`). A Single likewise.
+- **Somebody has it open in the admin.** The message names them.
+- **It has changed since your read.** The message gives its revision now, and who changed it where you may know.
+- **You may not.** Each needs your own create or update permission, and a field its rule keeps from you is refused by its path.
+
+These end with code 2, and wrong values with code 1. An approval doesn't change that: neither command ever publishes.
+
 ## A collection's own name
 
 - **They follow your configuration.** A new collection has its commands on the next run, and a misspelt name is answered with the nearest one. `nextly commands` lists them all.
 - **Some names are taken.** Where a word already leads a command, such as `jobs`, use `nextly content jobs list`. That form works for every collection.
-- **A collection named `list`, `get`, `describe` or `help`** is reached with `--collection`: `nextly content list --collection list`.
+- **A collection named after a command**, such as `list` or `update`, or `help`, is reached with `--collection`: `nextly content list --collection list`.
 - **One made in the admin has none.** Use `nextly content list --collection <slug>`.
 - **Your configuration is loaded** to find them. Where a pipe or a file takes the output, what it prints goes to standard error, so standard output holds the result alone.
 

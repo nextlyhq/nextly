@@ -20,6 +20,8 @@ export type ValidationPublicData = {
     message: string;
     /** The language the issue is in, where it is about one language's own value. */
     locale?: string;
+    /** What to give there instead, where that can be said. */
+    needs?: string;
   }>;
   /**
    * What a description was made from, where it was refused for want of approval alone: the

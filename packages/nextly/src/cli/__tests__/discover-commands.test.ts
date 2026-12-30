@@ -267,16 +267,26 @@ export default defineConfig({
         expect(
           content.map(({ command, id }) => [command.join(" "), id])
         ).toEqual([
+          ["content create", "content.create"],
           ["content footer get", "content.get"],
+          ["content footer update", "content.update"],
           ["content get", "content.get"],
+          ["content jobs create", "content.create"],
           ["content jobs get", "content.get"],
           ["content jobs list", "content.list"],
+          ["content jobs update", "content.update"],
           ["content list", "content.list"],
+          ["content menu-items create", "content.create"],
           ["content menu-items get", "content.get"],
           ["content menu-items list", "content.list"],
+          ["content menu-items update", "content.update"],
+          ["content update", "content.update"],
           ["footer get", "content.get"],
+          ["footer update", "content.update"],
+          ["menu-items create", "content.create"],
           ["menu-items get", "content.get"],
           ["menu-items list", "content.list"],
+          ["menu-items update", "content.update"],
         ]);
         const entry = (words: string) =>
           content.find(each => each.command.join(" ") === words);
@@ -539,10 +549,10 @@ describe("a bare nextly", () => {
         "fixture-site · <project>/data/nextly.db · SQLite (on this machine)
 
         Content
-          authors                          get | list | describe
-          content                          Read the entries of a collection or a Single, and see its fields (experimental)
-          posts                            get | list | describe
-          site-settings                    get | describe
+          authors                          create | get | list | update | describe
+          content                          Read entries and Singles, see their fields, and save changes as drafts (experimental)
+          posts                            create | get | list | update | describe
+          site-settings                    get | update | describe
 
         Core
           commands                         List every command, show one in full, or find commands by words
@@ -573,7 +583,7 @@ describe("a bare nextly", () => {
         "No Nextly project in <empty>: core's commands only. Content and plugin commands appear inside a project.
 
         Content
-          content                          Read the entries of a collection or a Single, and see its fields (experimental)
+          content                          Read entries and Singles, see their fields, and save changes as drafts (experimental)
 
         Core
           commands                         List every command, show one in full, or find commands by words

@@ -358,6 +358,7 @@ import {
   type SharedDiscardDone,
 } from "../../versions/discard-shared-edits";
 import {
+  DOCUMENT_VERSION_KEY,
   bumpDocumentRevision,
   documentVersionOn,
   mainRowBump,
@@ -479,11 +480,13 @@ import {
   certainlyStale,
   type DecodedVersion,
   type DocumentRevisionState,
+  firstDocumentCheck,
   givenOf,
   judgedLanguage,
   judgedLanguageStates,
   languagesJudged,
   movedSinceJudged,
+  NEW_DOCUMENT_VERSION,
   type PartState,
   poolRevisionReader,
   readDocumentRevision,
@@ -3718,6 +3721,8 @@ export class SingleMutationService extends BaseService {
     // here, before the version and `_overwrite` are dropped below. A release
     // run's own write is exempt, and nothing a caller sends can make it so.
     let versionCheck: VersionCheck;
+    // Whether it may only make the Single's first document.
+    const onlyFirst = data[DOCUMENT_VERSION_KEY] === NEW_DOCUMENT_VERSION;
     // The fields the save names as restored, read before the key is dropped
     // with the version below: as server code stated them, or as the body's
     // `_restoredFrom` names them. Malformed, it is refused as a version is.
@@ -3729,9 +3734,16 @@ export class SingleMutationService extends BaseService {
     // What the body claims about where its translated values came from.
     let bodyClaims: ProvenanceClaims | undefined;
     try {
-      versionCheck = versionCheckFor(data, {
-        exempt: releaseRunExemptFor({ scopeKind: "single", scopeSlug: slug }),
-      });
+      versionCheck = onlyFirst
+        ? firstDocumentCheck(
+            this.localization?.locales.map(({ code }) => code) ?? []
+          )
+        : versionCheckFor(data, {
+            exempt: releaseRunExemptFor({
+              scopeKind: "single",
+              scopeSlug: slug,
+            }),
+          });
       restoredFrom = rawOptions.restoredFrom ?? restoredFromOf(data);
       withoutReview = withoutReviewOfBody(data);
       // Read before the key is dropped with the version below.
@@ -5474,10 +5486,13 @@ export class SingleMutationService extends BaseService {
           // plain read answers from the transaction's first snapshot, where a
           // save committed since is not yet made.
           const current = lockingReads(tx, this.adapter.dialect);
+          // The row this save inserted is the first document it may make.
+          const judgedBy: VersionCheck =
+            onlyFirst && insertedHere ? { kind: "unjudged" } : versionCheck;
           const mainBefore = await refuseIfMainMoved(
             current,
             this.adapter.dialect,
-            versionCheck,
+            judgedBy,
             {
               table: singleMeta.tableName,
               id: existingDoc.id,
@@ -7335,7 +7350,7 @@ export class SingleMutationService extends BaseService {
               const judged = await refuseIfLanguageMoved(
                 tx,
                 this.adapter.dialect,
-                versionCheck,
+                judgedBy,
                 {
                   table: singleMeta.tableName,
                   id: existingDoc.id,

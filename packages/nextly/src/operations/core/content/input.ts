@@ -241,3 +241,176 @@ export const LIST_OUTPUT = z.object({
 });
 
 export type ListOutput = z.infer<typeof LIST_OUTPUT>;
+
+// ============================================================
+// Writes
+// ============================================================
+
+/** The most characters one input may have, as JSON. */
+const INPUT_MOST = 1_000_000;
+
+/** One rich text's change; that it is whole or in parts, never both, is judged with the fields. */
+const RICH_TEXT_CHANGE = z
+  .object({
+    markdown: z.string().optional().describe("The whole new text"),
+    edits: z
+      .array(
+        z
+          .object({
+            find: z
+              .string()
+              .describe("Markdown that stands in the text exactly once"),
+            replace: z.string(),
+          })
+          .strict()
+      )
+      .max(100)
+      .optional()
+      .describe("Parts to change instead, in this order, all or none"),
+    removeBlocks: z
+      .array(z.number().int().min(1))
+      .max(1_000)
+      .optional()
+      .describe(
+        "The numbers of blocks to take out, as the text's Markdown gives them"
+      ),
+  })
+  .strict();
+
+const LOCALE = z
+  .string()
+  .min(1)
+  .max(35)
+  .optional()
+  .describe("One language, by its code");
+
+/** Refuses an input over the bound, which no entry's content comes near. */
+const withinMost = (
+  input: object,
+  issues: { addIssue(issue: { code: "custom"; message: string }): void }
+): void => {
+  if (JSON.stringify(input).length <= INPUT_MOST) return;
+  issues.addIssue({
+    code: "custom",
+    message: `is larger than ${INPUT_MOST.toLocaleString("en-US")} characters; save a part of it first`,
+  });
+};
+
+export const CREATE_INPUT = z
+  .object({
+    collection: SLUG.describe("The collection, by its slug"),
+    fields: z
+      .record(z.string(), z.unknown())
+      .describe(
+        "The values, by field name; rich text as Markdown. content.describe says what each takes"
+      ),
+    locale: LOCALE,
+  })
+  .strict()
+  .superRefine(withinMost);
+
+export type CreateInput = z.infer<typeof CREATE_INPUT>;
+
+export const UPDATE_INPUT = z
+  .object({
+    collection: SLUG.optional().describe("The collection, by its slug"),
+    single: SLUG.optional().describe("The Single, by its slug"),
+    id: ENTRY_ID.optional().describe("The entry's ID, for a collection"),
+    rev: z
+      .string()
+      .min(1)
+      .max(500)
+      .optional()
+      .describe(
+        "The _rev of the read with draft this change is made from; new for a Single nobody has opened"
+      ),
+    fields: z
+      .record(z.string(), z.unknown())
+      .optional()
+      .describe(
+        "What changes, by field name: a group as its changed parts, a list as all its rows, one it has as its id and the changed parts; rich text as Markdown"
+      ),
+    richText: z
+      .record(z.string(), RICH_TEXT_CHANGE)
+      .optional()
+      .describe(
+        "Rich texts not among fields, by path, such as body or rows[0].text: whole, or in parts"
+      ),
+    removeRows: z
+      .array(z.string().min(1).max(200))
+      .max(1_000)
+      .optional()
+      .describe(
+        "The ids of rows to remove: a list left without one is refused"
+      ),
+    locale: LOCALE,
+  })
+  .strict()
+  .superRefine((input, issues) => {
+    withinMost(input, issues);
+    if (input.collection !== undefined && input.id === undefined) {
+      issues.addIssue({
+        code: "custom",
+        path: ["id"],
+        message: "is needed to change an entry of a collection",
+      });
+    }
+    if (input.collection === undefined && input.id !== undefined) {
+      issues.addIssue({
+        code: "custom",
+        path: ["id"],
+        message:
+          "names an entry of a collection; give the collection too, and no ID for a Single",
+      });
+    }
+    if (input.fields === undefined && input.richText === undefined) {
+      issues.addIssue({
+        code: "custom",
+        path: ["fields"],
+        message: "or richText is needed: neither says what to change",
+      });
+    }
+  });
+
+export type UpdateInput = z.infer<typeof UPDATE_INPUT>;
+
+/** What a save answers. Every name in it is of a field the person may read. */
+export const SAVED_OUTPUT = z.object({
+  collection: z.string().optional(),
+  single: z.string().optional(),
+  id: z.string(),
+  locale: z.string().optional(),
+  saved: z
+    .enum(["draft", "nothing"])
+    .describe("nothing where the entry says all of it already"),
+  _rev: z
+    .string()
+    .optional()
+    .describe("The revision to make the next change from, as rev"),
+  changed: z.array(z.string()).describe("The fields that are different now"),
+  missing: z
+    .array(z.string())
+    .describe("Required fields with no value yet, needed before publishing"),
+  lost: z
+    .array(
+      z.object({
+        field: z.string(),
+        formatting: z.string(),
+        count: z.number(),
+        words: z.string().optional(),
+        line: z.number().optional(),
+      })
+    )
+    .describe("Formatting Markdown can't say, that a rewritten text lost"),
+  removed: z.array(
+    z.object({
+      field: z.string(),
+      number: z.number(),
+      kind: z.string(),
+      words: z.string(),
+    })
+  ),
+  adminPath: z.string().describe("Where the admin shows it, to publish it"),
+});
+
+export type SavedOutput = z.infer<typeof SAVED_OUTPUT>;

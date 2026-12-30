@@ -34,6 +34,9 @@ const DELETES_NO_ROWS: readonly string[] = [
   // Read a collection's entries, and one entry or a Single.
   "content.list",
   "content.get",
+  // Create an entry, and change one or a Single: a list's rows that are named go from its column.
+  "content.create",
+  "content.update",
 ];
 
 /** What of an operation the check reads. */

@@ -297,6 +297,8 @@ class TextsReader {
   ): Promise<Found> {
     let into = fields;
     let held: unknown = entry;
+    // What the text stands in that isn't given, put there with it alone.
+    const holders: (() => void)[] = [];
     let level: Level | undefined = top;
     for (let at = 0; at < steps.length; at += 1) {
       const field: Told | undefined =
@@ -313,6 +315,7 @@ class TextsReader {
           text: {
             stored: stored as RichTextValue | null | undefined,
             put: value => {
+              for (const place of holders) place();
               last[name] = value;
             },
           },
@@ -332,6 +335,7 @@ class TextsReader {
       if (isRow) at += 1;
       level = this.#levelIn(field, step.into, step.held);
       ({ into, held } = step);
+      if (step.place) holders.push(step.place);
     }
     return { refusal: NO_TEXT };
   }
@@ -451,15 +455,29 @@ function wrongShape(asked: unknown): Refusal | undefined {
 
 /** Something on the way to a text: what of it is given, and what is stored of it. */
 type Step =
-  | { readonly into: Item; readonly held: unknown }
+  | {
+      readonly into: Item;
+      readonly held: unknown;
+      /** Puts it where it belongs, where it isn't given. */
+      readonly place?: () => void;
+    }
   | { readonly refusal: Refusal };
 
-/** The group `name` of `into`, made there where it isn't given: a part of one is given as it is. */
-function groupAt(into: Item, name: string, held: unknown): Step {
-  const given: unknown = Object.hasOwn(into, name) ? into[name] : {};
-  if (!isItem(given)) return { refusal: NO_TEXT };
-  into[name] = given;
-  return { into: given, held: Array.isArray(held) ? held[0] : held };
+/** The group `name` of `into`: a part of one is given as it is. */
+function groupAt(into: Item, name: string, value: unknown): Step {
+  const held: unknown = Array.isArray(value) ? value[0] : value;
+  if (Object.hasOwn(into, name)) {
+    const given = into[name];
+    return isItem(given) ? { into: given, held } : { refusal: NO_TEXT };
+  }
+  const made: Item = {};
+  return {
+    into: made,
+    held,
+    place: () => {
+      into[name] = made;
+    },
+  };
 }
 
 /**
@@ -478,8 +496,13 @@ function rowAt(into: Item, name: string, held: unknown, at: number): Step {
   const ids = stored.map(rowId);
   if (ids.includes(undefined)) return { refusal: NO_ROW_IDS };
   const rows: Item[] = ids.map(id => ({ id }));
-  into[name] = rows;
-  return { into: rows[at], held: stored[at] };
+  return {
+    into: rows[at],
+    held: stored[at],
+    place: () => {
+      into[name] = rows;
+    },
+  };
 }
 
 /** What a problem with a text says, with the line where it has one. */

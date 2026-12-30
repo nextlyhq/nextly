@@ -81,6 +81,12 @@ export const LETTERS = "cr-letters";
 export const SETTINGS = "cr-settings";
 /** A Single that keeps a change as a draft. */
 export const BANNER = "cr-banner";
+/** The same, which nobody has opened. */
+export const BLANK = "cr-blank";
+/** As the news, with a field needed before publishing and a hidden one in a group. */
+export const PAPERS = "cr-papers";
+/** Its own hook publishes whatever is saved. */
+export const EAGER = "cr-eager";
 /** A Single nobody has opened, so it has no document. */
 export const UNOPENED = "cr-unopened";
 
@@ -295,6 +301,42 @@ const collections = [
     fields: [text({ name: "title" }), text({ name: "author" })],
   }),
   defineCollection({
+    slug: PAPERS,
+    dbName: "cr_papers",
+    status: true,
+    localized: true,
+    versions: { drafts: true },
+    fields: [
+      text({ name: "title", localized: true }),
+      richText({ name: "body", localized: true }),
+      number({ name: "stars" }),
+      text({
+        name: "secret",
+        access: { read: ({ user }) => user?.id === "ada" },
+      }),
+      text({ name: "summary", required: true, localized: true }),
+      group({
+        name: "seo",
+        fields: [
+          text({ name: "line" }),
+          text({ name: "quiet", admin: { hidden: true } }),
+        ],
+      }),
+    ],
+  }),
+  defineCollection({
+    slug: EAGER,
+    dbName: "cr_eager",
+    status: true,
+    versions: { drafts: true },
+    hooks: {
+      beforeChange: [
+        ({ data }: { data?: object }) => ({ ...data, status: "published" }),
+      ],
+    } as never,
+    fields: [text({ name: "title" })],
+  }),
+  defineCollection({
     slug: TAGS,
     dbName: "cr_tags",
     fields: [text({ name: "title" })],
@@ -312,6 +354,12 @@ const singles = [
   }),
   defineSingle({
     slug: BANNER,
+    status: true,
+    versions: { drafts: true },
+    fields: [text({ name: "headline" })],
+  }),
+  defineSingle({
+    slug: BLANK,
     status: true,
     versions: { drafts: true },
     fields: [text({ name: "headline" })],
@@ -347,8 +395,9 @@ export interface ContentSite {
   /** A run as `reader`. */
   run(
     reader: Reader,
-    operation: "content.list" | "content.get",
-    input: unknown
+    operation: `content.${"list" | "get" | "create" | "update"}`,
+    input: unknown,
+    more?: { readonly dryRun?: boolean; readonly approval?: ApprovalDecider }
   ): Promise<OperationRunOutcome>;
   destroy(): Promise<void>;
 }
@@ -368,6 +417,7 @@ const READS: [string, string][] = [
   ["read", ADDED],
   ["read", NOTED],
   ["read", NEWS],
+  ["read", PAPERS],
   ["read", LETTERS],
   ["read", BANNER],
   ["read", SETTINGS],
@@ -402,6 +452,14 @@ export async function contentSite(dialect: TestDialect): Promise<ContentSite> {
       ["publish", NEWS],
       ["update", LETTERS],
       ["update", BANNER],
+      ["create", PAPERS],
+      ["update", PAPERS],
+      ["create", MANY],
+      ["create", EAGER],
+      ["read", EAGER],
+      ["read", BLANK],
+      ["update", BLANK],
+      ["update", UNOPENED],
     ])
   );
   await account(t, "vi", NAMES.vi, minute(3));
@@ -468,10 +526,16 @@ export async function contentSite(dialect: TestDialect): Promise<ContentSite> {
       if (key === null || "statusCode" in key) throw new Error("no key");
       return { ...(await actorFor({ kind: "api-key", key })), door: "site" };
     },
-    run: ({ caller, door, site }, operation, input) =>
+    run: ({ caller, door, site }, operation, input, more = {}) =>
       operations.run(
-        { operation, input, door, caller },
-        { activity: NO_ROWS, approval: EVERY_RUN, site }
+        {
+          operation,
+          input,
+          door,
+          caller,
+          ...(more.dryRun === true ? { dryRun: true } : {}),
+        },
+        { activity: NO_ROWS, approval: more.approval ?? EVERY_RUN, site }
       ),
     destroy: () => t.destroy(),
   };

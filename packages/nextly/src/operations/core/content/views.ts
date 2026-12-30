@@ -114,7 +114,12 @@ function viewInput(
     shape[name] = field;
   }
   const names = shownFields(entity);
-  if (shape.fields !== undefined && names.length > 0) {
+  // What a read returns; a write's `fields` are the values it saves.
+  if (
+    operation.content === "read" &&
+    shape.fields !== undefined &&
+    names.length > 0
+  ) {
     shape.fields = shape.fields.describe(
       `Return only these fields, such as ${names.join(", ")}`
     );

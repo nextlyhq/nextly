@@ -31,6 +31,7 @@ import {
   type FieldsCaller,
 } from "../../../runtime/routing/visitor-fields";
 import { registeredContentSnapshot } from "../../../services/lib/registered-content-slugs";
+import { sameStoredValue } from "../../../shared/lib/same-stored-value";
 import {
   documentIdOf,
   readDocumentIn,
@@ -64,6 +65,8 @@ export type CheckedInput =
       readonly problems: readonly InputProblem[];
       /** What became of each rich text that was given as Markdown or changed in part. */
       readonly texts: readonly ChangedText[];
+      /** Whether `data` holds anything else than the entry does. */
+      readonly isChanged: boolean;
     }
   /** No such source, or one the caller may read nothing of. */
   | { readonly kind: "no-such-source" }
@@ -298,6 +301,9 @@ export async function checkInput(input: InputToCheck): Promise<CheckedInput> {
     kind: "checked",
     data,
     texts: read.texts,
+    isChanged: Object.entries(data).some(
+      ([name, value]) => !sameStoredValue(entry?.seen[name], value, "json")
+    ),
     problems: [
       ...read.problems,
       ...read.placesGiven(problems.filter(({ path }) => !unread.has(path))),

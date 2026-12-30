@@ -1,0 +1,471 @@
+/**
+ * What `content.create` and `content.update` do: each looks at the entry as the person, has the
+ * input checked against it, and saves what the check completed, as a draft. That it stays one is
+ * held by the handle the run is given (`savesDraftsOnly`), and here only told earlier where it is
+ * certain already.
+ *
+ * An update names the revision it was made from. It is refused where the entry has moved on, or
+ * where somebody has it open in the admin: a look alone, since no save reads the editing lock. The
+ * save itself is held to the revision the plan read, by the run path.
+ *
+ * Every value in an answer comes from the reads here, never from what the check completed, which
+ * can hold fields that are hidden.
+ *
+ * Loaded when one of the two is planned or runs, never with the command line.
+ *
+ * @module operations/core/content/write
+ * @experimental
+ */
+import { printable } from "../../../cli/render/printable";
+import { container } from "../../../di/container";
+import { getService } from "../../../di/service-access";
+import type { DocumentLockService } from "../../../domains/document-lock";
+import type { CheckedInput } from "../../../domains/schema/describe/check-input";
+import type { InputProblem } from "../../../domains/schema/describe/input-places";
+import { changesSinceStartedFrom } from "../../../domains/versions/recovery-point-changes";
+import {
+  NEW_DOCUMENT_VERSION,
+  storedVersionOf,
+} from "../../../domains/versions/stale-version";
+import { NextlyError } from "../../../errors/nextly-error";
+import type { StaleVersionPublicData } from "../../../errors/public-data";
+import { isPublicState } from "../../../lib/content-states";
+import type { OperationContext, OperationPlanDraft } from "../../definition";
+import { refusal } from "../../run/refusal";
+
+import { declaredNames, type DeclaredNames } from "./field-names";
+import type {
+  ContentItem,
+  CreateInput,
+  SavedOutput,
+  UpdateInput,
+} from "./input";
+import {
+  asJson,
+  contentOf,
+  isNotTheirs,
+  languageOf,
+  noSuchContent,
+  PLAINLY,
+  readOne,
+  THE_DRAFT,
+  type Content,
+  type Named,
+} from "./read";
+import {
+  changedFields,
+  changeLines,
+  lostFormatting,
+  removedBlocks,
+} from "./saved-changes";
+
+/** How many problems one answer tells; it says how many more there are. */
+const PROBLEMS_SAID = 20;
+
+type Input = CreateInput | (UpdateInput & { readonly fields?: ContentItem });
+
+/** What is to be saved, and what it is saved over. */
+interface Looked {
+  readonly nextly: Content;
+  readonly named: Named;
+  readonly names: DeclaredNames;
+  readonly locale: { readonly locale?: string };
+  /** The entry as the person reads it, its waiting draft in place; none for a new one. */
+  readonly before: ContentItem | undefined;
+  readonly checked: Extract<CheckedInput, { kind: "checked" }>;
+  /** The fields that must have a value before it can be published. */
+  readonly required: readonly string[];
+}
+
+const namedOf = (input: Input): Named =>
+  "single" in input && input.single !== undefined
+    ? { single: input.single }
+    : {
+        collection: input.collection,
+        ...("id" in input && input.id !== undefined ? { id: input.id } : {}),
+      };
+
+/** The entry or Single as the person reads it, its waiting draft in place, or none. */
+async function readNow(
+  nextly: Content,
+  named: Named,
+  locale: Looked["locale"]
+): Promise<ContentItem | undefined> {
+  try {
+    const found = await readOne(nextly, named, {
+      ...PLAINLY,
+      ...locale,
+      ...THE_DRAFT,
+      fallbackLocale: false,
+    });
+    return found === null ? undefined : asJson(found);
+  } catch (error) {
+    throw isNotTheirs(error) ? noSuchContent(named) : error;
+  }
+}
+
+const idOf = (item: object | undefined): string => {
+  const { id } = (item ?? {}) as { id?: unknown };
+  return typeof id === "string" ? id : "";
+};
+
+const revOf = (item: ContentItem | undefined): string | undefined =>
+  typeof item?._rev === "string" ? item._rev : undefined;
+
+/** `at` as a person reads it: the time, with the day where it isn't today. */
+function timeOf(at: Date, now = new Date()): string {
+  const [day, time] = at.toISOString().split("T");
+  const isToday = day === now.toISOString().split("T")[0];
+  return `${isToday ? "" : `${day} `}${time.slice(0, 5)} UTC`;
+}
+
+// ============================================================
+// Why nothing is saved
+// ============================================================
+
+const READ_AGAIN =
+  "Read it again with draft, then make your change on that and give its _rev.";
+
+/** Refuses a change that names no revision, or another than the entry has now. */
+async function assertRevision(
+  context: OperationContext,
+  input: UpdateInput,
+  names: DeclaredNames,
+  before: ContentItem | undefined
+): Promise<void> {
+  const { rev, locale } = input;
+  const current = revOf(before);
+  if (rev === undefined) {
+    throw refusal(
+      new NextlyError({
+        code: "VERSION_REQUIRED",
+        publicMessage:
+          before === undefined
+            ? `Nobody has opened this Single yet. Give ${NEW_DOCUMENT_VERSION} as rev to make its first draft.`
+            : "Read it with draft first and give its _rev as rev, so that no later change of somebody else is overwritten.",
+        logContext: { reason: "content-update-without-rev" },
+      })
+    );
+  }
+  if (rev === (before === undefined ? NEW_DOCUMENT_VERSION : current)) return;
+  const id = typeof before?.id === "string" ? before.id : undefined;
+  const given = storedVersionOf(rev);
+  const change =
+    id === undefined || given === undefined
+      ? undefined
+      : await changesSinceStartedFrom(getService("adapter"), {
+          scopeKind: names.source.kind,
+          slug: names.source.slug,
+          entryId: id,
+          given,
+          locale: locale ?? Object.keys(given.languages)[0] ?? null,
+          reader: { trusted: false, ...readerOf(context) },
+        });
+  throw refusal(staleRevision(rev, current, change));
+}
+
+/** Who is told of a change: the person the run acts as. */
+const readerOf = ({ access }: OperationContext) => ({
+  user: access.kind === "person" ? { id: access.person.id } : undefined,
+});
+
+function staleRevision(
+  rev: string,
+  current: string | undefined,
+  change: StaleVersionPublicData | undefined
+): NextlyError {
+  const { changedBy, changedAt } = change ?? {};
+  const who =
+    typeof changedBy?.name === "string" ? `${changedBy.name} changed` : "";
+  const when =
+    changedAt === undefined ? "" : ` at ${timeOf(new Date(changedAt))}`;
+  const what =
+    current === undefined
+      ? "It has no content yet, so it has no such revision."
+      : `${who === "" ? `It has changed since then${when}` : `${who} it${when}`}, and its revision is ${current} now.`;
+  return new NextlyError({
+    code: "STALE_VERSION",
+    publicMessage: `This change was made from revision ${rev}. ${what} ${READ_AGAIN}`,
+    ...(change === undefined ? {} : { publicData: change }),
+    logContext: { reason: "content-update-stale" },
+  });
+}
+
+/** Refuses a change of an entry that somebody has open in the admin. */
+async function assertNotOpen(
+  { access }: OperationContext,
+  { source }: DeclaredNames,
+  before: ContentItem | undefined
+): Promise<void> {
+  if (typeof before?.id !== "string") return;
+  const locks = container.get<DocumentLockService>("documentLockService");
+  const holder = await locks.read({
+    scopeKind: source.kind,
+    slug: source.slug,
+    entryId: before.id,
+  });
+  if (holder === undefined) return;
+  const isOwn = access.kind === "person" && holder.ownerId === access.person.id;
+  const since = timeOf(new Date(Date.now() - holder.heldForSeconds * 1_000));
+  const name = printable(holder.ownerLabel ?? "Somebody");
+  throw refusal(
+    NextlyError.conflict({
+      reason: "state",
+      message: isOwn
+        ? `You have it open in the admin since ${since}. Close it there, then try again.`
+        : `${name} has it open in the admin since ${since}. Try later, or ask them to close it.`,
+      logContext: { reason: "locked" },
+    })
+  );
+}
+
+/** Refuses a save that is certain to change what visitors see. */
+function assertStaysDraft(
+  source: { readonly publishes: boolean; readonly keepsDrafts: boolean },
+  before: ContentItem | undefined
+): void {
+  const { status } = before ?? {};
+  const isLive = typeof status === "string" && isPublicState(status);
+  if (source.publishes && (!isLive || source.keepsDrafts)) return;
+  throw refusal(
+    NextlyError.conflict({
+      reason: "state",
+      message: source.publishes
+        ? "This entry is published, and changes of published entries aren't kept as drafts here, so visitors would see this one at once. Only drafts can be saved this way: change it in the admin, or turn drafts on for it."
+        : "Nothing can be saved as a draft here: Draft/Published is off, so visitors would see the change at once. Change it in the admin, or turn Draft/Published on.",
+      logContext: { reason: "save-would-go-live" },
+    })
+  );
+}
+
+/** A problem's place as the input was given: what isn't of `fields` stands beside them. */
+const placeIn = (path: string): string =>
+  /^(richText|removeRows)\[/.test(path)
+    ? path
+    : path === ""
+      ? "fields"
+      : `fields.${path}`;
+
+/** The refusal of an input with something wrong in it, each thing by its place. */
+function refusedInput(problems: readonly InputProblem[]): NextlyError {
+  const errors = problems
+    .slice(0, PROBLEMS_SAID)
+    .map(({ path, code, message, needs }) => ({
+      path: placeIn(path),
+      code,
+      message,
+      ...(needs === undefined ? {} : { needs }),
+    }));
+  const more = problems.length - errors.length;
+  return NextlyError.validation({
+    errors:
+      more > 0
+        ? [
+            ...errors,
+            {
+              path: "",
+              code: "MORE_PROBLEMS",
+              message: `There are ${more} more. Correct these first.`,
+            },
+          ]
+        : errors,
+    logContext: { reason: "content-input-refused" },
+  });
+}
+
+// ============================================================
+// Looking, and saving
+// ============================================================
+
+/** Looks at what is there, and has the input checked against it: nothing is changed. */
+async function look(context: OperationContext, input: Input): Promise<Looked> {
+  const nextly = contentOf(context);
+  const named = namedOf(input);
+  const source =
+    named.single === undefined
+      ? { collection: named.collection ?? "" }
+      : { single: named.single };
+  const names = await declaredNames(
+    named.single === undefined
+      ? { kind: "collection", slug: named.collection ?? "" }
+      : { kind: "single", slug: named.single }
+  );
+  const locale = languageOf(input.locale);
+  const isNew = named.single === undefined && named.id === undefined;
+  const before = isNew ? undefined : await readNow(nextly, named, locale);
+  if (!isNew) {
+    const update = input as UpdateInput;
+    await assertRevision(context, update, names, before);
+    await assertNotOpen(context, names, before);
+  }
+  const described = await nextly.fields.describe(source);
+  if (described.kind !== "described") throw noSuchContent(named);
+  assertStaysDraft(described.source, before);
+  const { richText, removeRows } = input as UpdateInput;
+  const checked = await nextly.fields.check({
+    ...source,
+    ...(named.id === undefined ? {} : { id: named.id }),
+    ...locale,
+    data: input.fields ?? {},
+    ...(richText === undefined ? {} : { richText }),
+    ...(removeRows === undefined ? {} : { removeRows }),
+  } as Parameters<Content["fields"]["check"]>[0]);
+  if (checked.kind === "not-allowed") {
+    throw refusal(
+      NextlyError.forbidden({
+        logContext: { reason: "content-save-not-allowed" },
+      })
+    );
+  }
+  if (checked.kind !== "checked") throw noSuchContent(named);
+  if (checked.problems.length > 0) throw refusedInput(checked.problems);
+  return {
+    nextly,
+    named,
+    names,
+    locale,
+    before,
+    checked,
+    required: described.source.fields.flatMap(field =>
+      field.required === true ? [field.name] : []
+    ),
+  };
+}
+
+/** What is saved, in a line: the entry or Single, and the language where one was named. */
+function whatIsSaved({ named, names, before, locale }: Looked): string {
+  const { slug } = names.source;
+  const what =
+    named.single !== undefined
+      ? `the Single ${slug}`
+      : before === undefined
+        ? `a new entry of ${slug}`
+        : `the entry ${named.id} of ${slug}`;
+  return locale.locale === undefined ? what : `${what} in ${locale.locale}`;
+}
+
+/** What the save would do, from the same look the save itself makes first. */
+export async function planSave(
+  context: OperationContext,
+  input: Input
+): Promise<OperationPlanDraft> {
+  const looked = await look(context, input);
+  const { named, names, before, checked } = looked;
+  const { slug } = names.source;
+  const rev = revOf(before);
+  const what = whatIsSaved(looked);
+  const { isChanged, texts, data } = checked;
+  return {
+    steps: isChanged
+      ? [
+          `Save ${what} as a draft. Visitors don't see it until a person publishes it.`,
+          ...changeLines({
+            changed: Object.keys(data),
+            lost: lostFormatting(texts),
+            removed: removedBlocks(texts),
+          }),
+        ]
+      : [`Save nothing: ${what} says all of this already.`],
+    triggers: [],
+    target: { ...named, rev: rev ?? null, locale: input.locale ?? null },
+    ...(rev === undefined
+      ? {}
+      : {
+          version:
+            named.single === undefined
+              ? { collection: slug, id: named.id ?? "", rev }
+              : { single: named.single, rev },
+        }),
+    removesForGood: false,
+    summary: {
+      action: before === undefined ? "Create" : "Change",
+      count: 1,
+      unit: { one: "draft", other: "drafts" },
+      detail: printable(what),
+    },
+  };
+}
+
+/** The codes of a save's refusals that something named would put right. */
+const PUT_RIGHT: ReadonlySet<string> = new Set([
+  "STALE_VERSION",
+  "VERSION_REQUIRED",
+  "CONFLICT",
+]);
+
+/** Saves what `looked` holds, and answers the entry's ID. */
+async function save(looked: Looked): Promise<string> {
+  const { nextly, named, locale, checked, before } = looked;
+  const { data } = checked;
+  try {
+    if (named.single !== undefined) {
+      const { item } = await nextly.updateSingle({
+        slug: named.single,
+        // The run path hands over the version of one that is there. Of one that isn't, the save
+        // makes the first document, and refuses where somebody made it in between.
+        data:
+          before === undefined ? { ...data, _rev: NEW_DOCUMENT_VERSION } : data,
+        ...locale,
+      });
+      return idOf(item);
+    }
+    const collection = named.collection ?? "";
+    const { item } =
+      before === undefined
+        ? await nextly.create({ collection, data, ...locale })
+        : await nextly.update({
+            collection,
+            id: named.id ?? "",
+            data,
+            ...locale,
+          });
+    return idOf(item);
+  } catch (error) {
+    // Nothing was written: what was found by the look has changed since, or the save knows more.
+    if (NextlyError.is(error) && PUT_RIGHT.has(error.code)) {
+      throw refusal(error);
+    }
+    throw error;
+  }
+}
+
+const isEmpty = (value: unknown): boolean =>
+  value === undefined ||
+  value === null ||
+  value === "" ||
+  (Array.isArray(value) && value.length === 0);
+
+/** Creates or changes an entry, or a Single, as a draft. */
+export async function saveContent(
+  context: OperationContext,
+  input: Input
+): Promise<SavedOutput> {
+  const looked = await look(context, input);
+  const { nextly, named, names, locale, before, checked, required } = looked;
+  const { isChanged, texts } = checked;
+  const { kind, slug } = names.source;
+  const id = isChanged ? await save(looked) : idOf(before);
+  const after = isChanged
+    ? await readNow(
+        nextly,
+        kind === "single" ? named : { ...named, id },
+        locale
+      )
+    : before;
+  const rev = revOf(after);
+  return {
+    [kind]: slug,
+    id,
+    ...locale,
+    saved: isChanged ? "draft" : "nothing",
+    ...(rev === undefined ? {} : { _rev: rev }),
+    changed: changedFields(names.fields, before ?? {}, after ?? {}),
+    missing: required.filter(name => isEmpty(after?.[name])),
+    lost: lostFormatting(texts),
+    removed: removedBlocks(texts),
+    adminPath:
+      kind === "single"
+        ? `/admin/singles/${slug}`
+        : `/admin/collections/${slug}/${encodeURIComponent(id)}`,
+  };
+}

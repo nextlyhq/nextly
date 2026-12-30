@@ -2,8 +2,8 @@
  * The commands made for each collection and Single: which verbs each gets, under which words, and
  * that every one is a view of the one operation for its verb rather than an operation of its own.
  *
- * The write verbs are fixtures: the generator makes a command for whichever content operations it
- * is handed, so it is shown on all seven here.
+ * Deleting and publishing are fixtures: the generator makes a command for whichever content
+ * operations it is handed, so it is shown on all eight here.
  */
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
@@ -49,7 +49,7 @@ const write = (verb: string): OperationDefinition =>
 
 const ALL = [
   ...CONTENT_OPERATIONS,
-  ...["create", "update", "delete", "publish", "unpublish"].map(write),
+  ...["delete", "publish", "unpublish"].map(write),
 ] as readonly OperationDefinition[];
 
 const ENTITIES = contentEntities({
@@ -135,8 +135,14 @@ describe("the commands of each collection and Single", () => {
 
   it("makes only the commands of the operations there are", () => {
     const views = viewsOf(CORE_OPERATIONS);
-    expect(verbsUnder(views, "posts")).toEqual(["describe", "get", "list"]);
-    expect(verbsUnder(views, "footer")).toEqual(["describe", "get"]);
+    expect(verbsUnder(views, "posts")).toEqual([
+      "create",
+      "describe",
+      "get",
+      "list",
+      "update",
+    ]);
+    expect(verbsUnder(views, "footer")).toEqual(["describe", "get", "update"]);
   });
 
   it("leaves a word of core's, and a plugin's noun, to them, and reaches the collection under content", () => {
@@ -173,6 +179,8 @@ describe("the commands of each collection and Single", () => {
       ["content.list", "find_entries"],
       ["content.get", "get_entry"],
       ["content.describe", "describe_collection"],
+      ["content.create", "create_draft"],
+      ["content.update", "update_draft"],
     ]);
     for (const view of viewsOf()) {
       const verb = view.command.at(-1);

@@ -15,7 +15,7 @@ import type { ChangedText } from "../../../domains/schema/describe/given-texts";
 import type { SensitiveFieldSource } from "../../../domains/webhooks/sensitive-fields";
 import { canonicalJson } from "../../../shared/lib/canonical-json";
 
-import type { ContentItem } from "./input";
+import type { ContentItem, SavedOutput } from "./input";
 
 type Fields = readonly SensitiveFieldSource[];
 
@@ -145,5 +145,23 @@ export function changeLines({
       "Formatting that is gone:",
       lost.map(loss => `${loss.field}: ${loss.formatting}${whereLost(loss)}`)
     ),
+  ];
+}
+
+/** What a person reads of a save that is done. */
+export function savedLines(result: SavedOutput): string[] {
+  const { saved, locale, changed, missing, lost, removed, adminPath } = result;
+  const language = locale === undefined ? "" : ` in ${locale}`;
+  return [
+    ...(saved === "draft"
+      ? [
+          `Saved ${result.single ?? result.id} as a draft${language}. Visitors don't see it until a person publishes it.`,
+        ]
+      : []),
+    ...changeLines({ changed, lost, removed }),
+    ...(missing.length === 0
+      ? []
+      : [`Still needed before publishing: ${printable(missing.join(", "))}.`]),
+    `Open it in the admin: ${adminPath}`,
   ];
 }
