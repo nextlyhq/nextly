@@ -62,11 +62,13 @@ Each step starts from the position the last saved step returned, does a bounded 
 | `list({ kind, states })`          | Your runs, newest first, 20 at a time unless told (at most 100).                                                             |
 | `cancel(id)`                      | Stops the run: at once when no step is under way, otherwise at the end of the current one. What it did is kept.              |
 | `resume(id)`                      | Goes on with a paused or failed run, or one whose runner stopped, from where it stopped.                                     |
-| `driveNow(id, { maxDurationMs })` | Runs the pass the run waits on now, from the request that asked, for at most 20 seconds. `ran` is false when no pass is due. |
+| `driveNow(id, { maxDurationMs })` | Runs the pass the run waits on now, from the request that asked, starting steps for at most 20 seconds. `ran` is false when no pass is due. |
 
 A run of another plugin's kind, or of Nextly's own, reads as not there: `get` answers `null`, `list` leaves it out, and `cancel`, `resume` and `driveNow` refuse it as `NOT_FOUND`. Starting a kind that isn't yours is refused as `FORBIDDEN`.
 
-Passes run when something drains the jobs queue: a scheduler calling the jobs route. On a site with none, `driveNow` lets a page that is watching a run move it along, one bounded pass per call, as nobody; once the page closes, the scheduler (if any) carries on.
+Passes run when something drains the jobs queue: a scheduler calling the jobs route. On a site with none, `driveNow` lets a page that is watching a run move it along, one pass per call, as nobody; once the page closes, the scheduler (if any) carries on. A step under way isn't cut off, so a call can take as much longer as its last step does.
+
+While the site has other jobs due, a run takes at most half of a pass before they run, and what is left of it once they have.
 
 ## Pause, or wait
 
@@ -111,15 +113,15 @@ The run keeps only who started it: the person's id and, for a caller on an API k
 
 What a step calls is held to its starter too. On an API key, a call that names only the person (`{ as: "user", user: runAs.user }`) is judged by the key, as in a route, and what it writes is recorded as the key's. For a key marked as an agent's, the agent is recorded behind it.
 
-A step's caller carries no claims, since the run keeps none. So an access rule that decides on a claim must treat a missing one as a no: a rule that lets everybody in but those with `user.restricted` lets such a step in too.
+The run keeps none of the claims a sign-in carries, such as a tenant or a plan. So somebody whose sign-in carries any can't start such a run: it is refused (`INVALID_INPUT`), and nothing is recorded. A kind whose steps need none of them says so with `runAs: { permissions: [...], withoutClaims: true }`, and takes such a person. Its steps then act without the claims, and an access rule that decides on one finds it missing: a rule that lets everybody in but those with `user.restricted` lets such a step in too.
 
 Once they no longer stand, the run fails before the step, with no work done for it, and its error begins `RUN_STARTER_NO_LONGER_STANDS`. A run started by someone who doesn't stand, or lacks a permission, is refused when it is started (`FORBIDDEN`), and nothing is recorded.
 
-The same holds for a run that was started before its kind declared `runAs`: it keeps nobody to act as, so it stops before its next step. Start it again.
+The same holds for a run whose kind changed under it. One started before its kind declared `runAs` keeps nobody to act as, and one started to act as somebody can't go on once its kind no longer declares it: each stops before its next step. Start it again.
 
 ## Who may steer a run
 
-From the command line, `nextly jobs cancel` and `nextly jobs resume` first decide who may follow a run: anyone with `manage-background-jobs`. A kind may then narrow who may steer its runs, on top of that:
+`nextly jobs cancel` and `nextly jobs resume` first decide who may follow a run: for a plugin's own kind, anyone with `manage-background-jobs`. A kind may then narrow who may steer its runs, on top of that:
 
 ```ts
 defineRunKind({
@@ -134,6 +136,22 @@ defineRunKind({
 });
 ```
 
-`maySteer` can only restrict: someone who may not follow the run still can't steer it, and a check that answers false or throws refuses the steer with [`BACKGROUND_RUN_STEER_REFUSED`](/docs/cli/errors/background-run-steer-refused). A kind that declares none is steered by whoever may follow it. Your own routes, which steer through `ctx.services.runs`, make their own checks.
+`maySteer` can only restrict: someone who may not follow the run still can't steer it, and a check that throws, or answers anything but `true`, refuses the steer with [`BACKGROUND_RUN_STEER_REFUSED`](/docs/cli/errors/background-run-steer-refused). A kind that declares none is steered by whoever may follow it. Your own routes, which steer through `ctx.services.runs`, make their own checks.
 
-It is asked about the run, by a site that knows its kind. Someone with `manage-background-jobs` can still retry or cancel the background job that takes the run's next steps, and can steer a run whose plugin is off or gone, so that such a run can always be stopped.
+The check covers the run, not the background job that takes its next steps: someone with `manage-background-jobs` can retry or cancel that job whatever the kind answers. While your plugin is off or gone there is no check to ask, and whoever may follow the run may steer it.
+
+## Who may read what a run made
+
+Whoever may follow a run sees its state, its stage and how far it got. Its result, and the names of what it counts, can say more: your step may have read things they may not. So anywhere but on your own machine, `nextly jobs` leaves both out unless the kind says the person may read them:
+
+```ts
+defineRunKind({
+  kind: "acme-media.alt-text",
+  // ...
+  async mayRead(reader, run) {
+    return reader.id === run.startedBy || (await reader.holds("read-media"));
+  },
+});
+```
+
+A kind that declares none shows them to nobody there, nor does a check that throws or answers anything but `true`. The stage is always shown, so keep it to what anyone who manages background jobs may read. What your own routes answer from `ctx.services.runs` is yours to check.

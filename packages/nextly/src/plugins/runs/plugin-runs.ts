@@ -118,11 +118,13 @@ export interface PluginRunsService {
   resume(id: string): Promise<RunView>;
   /**
    * Run the pass one of the plugin's runs waits on now, from the request
-   * that asked, for at most `maxDurationMs` (capped at
-   * {@link PLUGIN_RUN_DRIVE_NOW_MAX_MS}). `ran` is false when no pass is due
-   * (the run is paused, over, or put off until later) or another runner
-   * holds it. Runs as nobody, never as the request's caller; a kind that
-   * runs as its starter acts as them in its steps. `NOT_FOUND` for another's.
+   * that asked, starting steps for at most `maxDurationMs` (capped at
+   * {@link PLUGIN_RUN_DRIVE_NOW_MAX_MS}); a step under way is not cut off, so
+   * the call can take as much longer as that step does. `ran` is false when
+   * no pass is due (the run is paused, over, or put off until later) or
+   * another runner holds it. Runs as nobody, never as the request's caller; a
+   * kind that runs as its starter acts as them in its steps. `NOT_FOUND` for
+   * another's.
    */
   driveNow(
     id: string,
