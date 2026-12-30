@@ -62,6 +62,20 @@ describe("a content save a site refused", () => {
   });
 
   it.each([
+    ["an edit of a rich text", 'richText["seo.intro"].edits[0].find'],
+    ["a row to remove", "removeRows[0]"],
+  ])("knows %s by its place, where nothing else is wrong", (_, path) => {
+    const error = answered(400, {
+      code: "VALIDATION_ERROR",
+      message: "Validation failed.",
+      data: { errors: [{ path, code: "WRONG", message: "Line 3: no." }] },
+    });
+    expect(error.code).toBe("CONTENT_INPUT_NOT_VALID");
+    expect(error.why).toBe(`${path}: Line 3: no.`);
+    expect(siteRefusalExitCode(error)).toBe(1);
+  });
+
+  it.each([
     [
       "VALIDATION_ERROR",
       {

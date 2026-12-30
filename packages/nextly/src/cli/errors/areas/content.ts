@@ -33,7 +33,7 @@ export const CONTENT_INPUT_REFUSED = "content-input-refused";
  * The places a content save's input has: what a problem of one is told by where the error names no
  * reason, as a site's answer doesn't. A place in a list of field definitions (`fields[0]`) is none.
  */
-const INPUT_PLACE = /^(fields|richText|removeRows)\.[A-Za-z_]/;
+const INPUT_PLACE = /^(fields\.[A-Za-z_]|(richText|removeRows)[.[])/;
 
 /** The problems an error's data lists; none for one that lists none. */
 export const problemsIn = (
