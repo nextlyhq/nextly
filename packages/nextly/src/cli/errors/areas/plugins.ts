@@ -827,6 +827,20 @@ export const PLUGIN_CODES = defineCodes({
           };
         },
       },
+      {
+        // A plugin that ships modules, none of which creates a table it declares
+        // (`assertDeclaredTablesProduced`): "Plugin "x" declares the table t, which none of its
+        // migration modules creates. Nothing was run: …. Generate a module for it with …, then run
+        // again."
+        code: "PLUGIN_MIGRATIONS_UNAVAILABLE",
+        reason: "declared-table-without-module",
+        describe: error => {
+          const [what = error.publicMessage, why = "", ...next] = sentences(
+            error.publicMessage
+          );
+          return { what, why, next: next.join(" ") };
+        },
+      },
     ],
   },
   MIGRATION_CHECKSUM_MISMATCH: {
