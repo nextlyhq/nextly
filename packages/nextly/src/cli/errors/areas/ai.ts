@@ -212,7 +212,7 @@ export const AI_CODES = defineCodes({
   },
   AI_RESULT_TARGET_UNAVAILABLE: {
     cause:
-      "An AI task keeps its result as a draft or a suggestion, and the site's Nextly gives its run no place for one, so nothing was sent to a model and nothing was written.",
+      "An AI task keeps its result as a suggestion or a draft, which this version of the AI package can't write yet, so nothing was sent to a model and nothing was written.",
     from: from(
       "AI_RESULT_TARGET_UNAVAILABLE",
       "A task's result is kept only where core gives the run a place for it, judged before a model is asked: one field of one entry, as the person the run is for, and never published. The site's Nextly gives this run none, as one older than its AI package does.",

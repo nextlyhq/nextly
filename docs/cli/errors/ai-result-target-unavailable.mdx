@@ -1,11 +1,11 @@
 ---
 title: AI_RESULT_TARGET_UNAVAILABLE
-description: "An AI task keeps its result as a draft or a suggestion, and the site's Nextly gives its run no place for one, so nothing was sent to a model and nothing was written."
+description: "An AI task keeps its result as a suggestion or a draft, which this version of the AI package can't write yet, so nothing was sent to a model and nothing was written."
 ---
 
 ## Cause
 
-An AI task keeps its result as a draft or a suggestion, and the site's Nextly gives its run no place for one, so nothing was sent to a model and nothing was written.
+An AI task keeps its result as a suggestion or a draft, which this version of the AI package can't write yet, so nothing was sent to a model and nothing was written.
 
 A task declares where its result goes: back to the caller, [a draft](/docs/plugins/ai-tasks#keep-a-result-as-a-draft) written as the person the run is for, or [a suggestion](/docs/ai/suggestions) beside the field. For the last two, Nextly judges the place and hands it to the AI package with the run. Where the two are of different versions and it hands none, the run is refused before its content is read or sent, so it costs nothing.
 
