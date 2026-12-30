@@ -391,43 +391,71 @@ export async function bindIssuedTokens(
     );
 
     for (const [userId, ids] of bindTo) {
-      if (!(await holdsAccount(tx, tables, dialect, userId))) {
-        remove.push(...ids);
-        continue;
-      }
-      try {
-        result.bound += affectedRowCount(
-          await tx
-            .update(table)
-            .set({ userId })
-            .where(and(inArray(table.id, ids), isNull(table.userId))),
-          dialect
-        );
-      } catch (error) {
-        // The account was deleted after it was read; its tokens go with it.
-        // Any other failure stops the step with the tokens as they were, so a
-        // dropped connection never reads as a reason to remove them.
-        if (toDbError(dialect, error).kind !== "fk-violation") throw error;
-        remove.push(...ids);
-      }
+      const bound = await bindToAccount(tx, tables, dialect, table, {
+        userId,
+        ids,
+      });
+      if (bound === "account-gone") remove.push(...ids);
+      else result.bound += bound;
     }
-
-    for (let i = 0; i < remove.length; i += LOOKUP_BATCH) {
-      result.removed += affectedRowCount(
-        await tx
-          .delete(table)
-          .where(
-            and(
-              inArray(table.id, remove.slice(i, i + LOOKUP_BATCH)),
-              isNull(table.userId)
-            )
-          ),
-        dialect
-      );
-    }
+    result.removed += await removeUnbound(tx, dialect, table, remove);
   }
 
   return result;
+}
+
+/**
+ * Bind the tokens `ids` to the account `userId`, held first (`holdsAccount`),
+ * and answer how many were; "account-gone" where it was deleted meanwhile, so
+ * its tokens go with it.
+ */
+async function bindToAccount(
+  tx: TokenBindingDb,
+  tables: Pick<Tables, "users">,
+  dialect: SupportedDialect,
+  table: TokenTable,
+  { userId, ids }: { userId: string; ids: number[] }
+): Promise<number | "account-gone"> {
+  if (!(await holdsAccount(tx, tables, dialect, userId))) return "account-gone";
+  try {
+    return affectedRowCount(
+      await tx
+        .update(table)
+        .set({ userId })
+        .where(and(inArray(table.id, ids), isNull(table.userId))),
+      dialect
+    );
+  } catch (error) {
+    // The account was deleted after it was read. Any other failure stops the
+    // step with the tokens as they were, so a dropped connection never reads
+    // as a reason to remove them.
+    if (toDbError(dialect, error).kind !== "fk-violation") throw error;
+    return "account-gone";
+  }
+}
+
+/** Remove the tokens `ids` that still have no account, and answer how many. */
+async function removeUnbound(
+  tx: TokenBindingDb,
+  dialect: SupportedDialect,
+  table: TokenTable,
+  ids: readonly number[]
+): Promise<number> {
+  let removed = 0;
+  for (let i = 0; i < ids.length; i += LOOKUP_BATCH) {
+    removed += affectedRowCount(
+      await tx
+        .delete(table)
+        .where(
+          and(
+            inArray(table.id, ids.slice(i, i + LOOKUP_BATCH)),
+            isNull(table.userId)
+          )
+        ),
+      dialect
+    );
+  }
+  return removed;
 }
 
 /**

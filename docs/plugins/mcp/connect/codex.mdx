@@ -1,0 +1,46 @@
+---
+title: Codex
+description: Connect Codex and the ChatGPT desktop app to your Nextly project on your own computer, and to your live site with an API key.
+---
+
+The Codex command line, its editor extension and the ChatGPT desktop app share one configuration on your computer, so what you add once works in all three.
+
+ChatGPT on the web doesn't use that configuration, and has no place for a key: it can't connect to your site this way.
+
+## Your project, on your computer
+
+1. In your project's folder, run:
+
+   ```bash
+   npx --no nextly agents setup --tools codex
+   ```
+
+2. Read the plan it shows, and answer yes. It writes `.codex/config.toml` and Codex's rules: [what it writes](/docs/cli/agents-setup).
+3. Open the project in Codex and trust it. Codex reads a project's own configuration only then.
+
+To check it, type `/mcp` in Codex: `nextly` is in the list. Then ask:
+
+> Use nextly to list the newest posts.
+
+## Your live site
+
+1. [Make a key](/docs/plugins/mcp/connection-keys) and [put it in your terminal](/docs/plugins/mcp/connection-keys#keep-the-key-out-of-files) as `NEXTLY_API_KEY`.
+2. Open `~/.codex/config.toml`, the `.codex` folder in your home folder, and add:
+
+   ```toml
+   [mcp_servers.my-site]
+   url = "https://cms.example.com/admin/api/mcp"
+   bearer_token_env_var = "NEXTLY_API_KEY"
+   ```
+
+   Write the variable's name here, never the key.
+
+3. Start `codex` in the same terminal and type `/mcp`: `my-site` is in the list.
+
+In the ChatGPT desktop app, the server is under **Settings > MCP servers**. The app must be able to read `NEXTLY_API_KEY` too.
+
+## If it doesn't connect
+
+- **`401`:** Codex goes on without a key where it can't find the variable. Start it from the terminal that has the key.
+- **`nextly` isn't in the list:** the project isn't trusted yet.
+- **Anything else:** see [Troubleshooting](/docs/plugins/mcp/troubleshooting).
