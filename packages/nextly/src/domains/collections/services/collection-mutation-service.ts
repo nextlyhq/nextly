@@ -16837,6 +16837,30 @@ export class CollectionMutationService extends BaseService {
   }
 
   /**
+   * Whether a save that names no status keeps the entry a draft, a new one
+   * where none is named, so its required fields may wait for publishing: the
+   * save's own answer ({@link writeKeepsDraft}).
+   *
+   * @experimental
+   */
+  async saveKeepsDraft(params: {
+    collectionName: string;
+    entryId?: string;
+  }): Promise<boolean> {
+    const { collectionName, entryId } = params;
+    return this.writeKeepsDraft(
+      await this.collectionService.getCollection(collectionName),
+      undefined,
+      entryId === undefined
+        ? undefined
+        : async () => {
+            const row = await this.storedEntry(collectionName, entryId);
+            return row && this.storedLiveStatus(collectionName, entryId, row);
+          }
+    );
+  }
+
+  /**
    * Whether this user may update the entry, decided without writing as
    * {@link canUpdateEntry} decides it, and again of its row once a transaction
    * has locked it: each filter the gate answered is matched there as an update

@@ -142,7 +142,7 @@ const CHOICE = z.union([
 ]);
 
 /** One level of fields: the source's own, a container's, or a field group's. */
-interface Level {
+export interface Level {
   readonly fields: readonly unknown[];
   readonly path: readonly string[];
   readonly within: ComponentLevel | undefined;
@@ -151,7 +151,7 @@ interface Level {
 }
 
 /** A field the caller may read, and what of it has a value for each language. */
-interface Told extends ReadableField {
+export interface Told extends ReadableField {
   /** The field itself has. */
   readonly translated: boolean;
   /** What is inside it has. */
@@ -159,7 +159,7 @@ interface Told extends ReadableField {
 }
 
 /** What is inside a field: nothing, one level, or a level for each field group an item may be. */
-type Inside =
+export type Inside =
   | { readonly kind: "nothing" }
   | { readonly kind: "level"; readonly level: Level }
   | { readonly kind: "zone"; readonly members: ReadonlyMap<string, Level> };
@@ -175,7 +175,7 @@ const CONTAINERS: ReadonlySet<string> = new Set(["group", "repeater"]);
  * are in. Where an item may be one of several field groups, each one's fields
  * stand under its name, as the expansion of the definitions tags them.
  */
-function insideOf(told: Told): Inside {
+export function insideOf(told: Told): Inside {
   const { field, stored, path, within, translates } = told;
   const fields = field.fields;
   if (fields === undefined) return NOTHING;
@@ -217,7 +217,7 @@ function insideOf(told: Told): Inside {
 }
 
 /** The fields of `level` the caller may read. */
-async function readableAt(
+export async function readableAt(
   level: Level,
   readable: FieldReadable
 ): Promise<Told[]> {
@@ -444,7 +444,7 @@ async function targetsOf(
 }
 
 /** Everything describing a field asks. */
-interface Asked {
+export interface Asked {
   readonly caller: FieldsCaller | undefined;
   readonly readable: FieldReadable;
   readonly tellable: Tellable;
@@ -488,7 +488,11 @@ function fieldFlags(
   };
 }
 
-async function described(each: Told, asked: Asked): Promise<DescribedField> {
+/** `each` as the caller of `asked` is told of it. */
+export async function described(
+  each: Told,
+  asked: Asked
+): Promise<DescribedField> {
   const { field, stored } = each;
   const { tellable, readable, caller } = asked;
   const extras = EXTRAS.parse(stored);
@@ -580,6 +584,59 @@ async function recordOf(source: SourceEntity) {
   };
 }
 
+/**
+ * The top level of a source as `caller`, or the anonymous visitor where none is named, may read it,
+ * and its record. Undefined where there is no such source, or they may read nothing of it.
+ */
+async function topOf(source: SourceEntity, caller: FieldsCaller | undefined) {
+  const visible = await fieldsReadableBy(source, caller);
+  const record = visible === undefined ? undefined : await recordOf(source);
+  if (visible === undefined || record === undefined) return undefined;
+  const { fields, readable } = visible;
+  const top: Level = {
+    fields,
+    path: [],
+    within: undefined,
+    translates: await translatedInDocument(fields, record.localized),
+  };
+  return { top, record, readable };
+}
+
+/** Every field `caller` may read beneath `top`, and what a question about one of them asks. */
+async function askedOf(
+  top: Level,
+  readable: FieldReadable,
+  caller: FieldsCaller | undefined
+) {
+  const mine = await everyReadable(top, readable);
+  const asked: Asked = {
+    caller,
+    readable,
+    tellable: await tellableTo(top, mine, caller),
+  };
+  return { mine, asked };
+}
+
+/** A source opened for questions about its fields. */
+export interface OpenedSource {
+  readonly top: Level;
+  readonly asked: Asked;
+  /** A change of a published entry is kept as a draft until it is published. */
+  readonly keepsDrafts: boolean;
+}
+
+/** A source `caller` may read, opened for questions about its fields. */
+export async function openedSource(
+  source: SourceEntity,
+  caller: FieldsCaller | undefined
+): Promise<OpenedSource | undefined> {
+  const found = await topOf(source, caller);
+  if (found === undefined) return undefined;
+  const { top, readable, record } = found;
+  const { asked } = await askedOf(top, readable, caller);
+  return { top, asked, keepsDrafts: record.keepsDrafts };
+}
+
 /** The answer to a question about a source: its description, or that it has no such field. */
 export type SourceDescription =
   | { readonly kind: "described"; readonly source: DescribedSource }
@@ -659,38 +716,28 @@ function reportedLanguages(
 }
 
 /**
- * Describes `source` for `caller`, or for the anonymous visitor where none is
+ * Describes the source `named` for `caller`, or for the anonymous visitor where none is
  * named: all of its fields, or what is inside the one at the path `field`. A
  * path that names no field and one that names a field kept from the caller are
  * answered alike.
  */
 export function describeSource(
-  source: SourceEntity,
+  named: SourceEntity,
   caller: FieldsCaller | undefined,
   field?: string
 ): Promise<SourceDescription> {
   // Every language at once, as a read that names none is judged.
   return inReadLanguage(undefined, async (): Promise<SourceDescription> => {
-    const visible = await fieldsReadableBy(source, caller);
-    const record = visible === undefined ? undefined : await recordOf(source);
-    if (visible === undefined || record === undefined) {
-      return { kind: "no-such-source" };
-    }
-    const { readable } = visible;
-    const top: Level = {
-      fields: visible.fields,
-      path: [],
-      within: undefined,
-      translates: await translatedInDocument(visible.fields, record.localized),
-    };
+    const source = await topOf(named, caller);
+    if (source === undefined) return { kind: "no-such-source" };
+    const { top, record, readable } = source;
     const opened =
       field === undefined
         ? { level: top }
         : await openedAt(top, field.split("."), readable);
     if (opened === undefined) return { kind: "no-such-field" };
-    const mine = await everyReadable(top, readable);
-    const tellable = await tellableTo(top, mine, caller);
-    const asked = { caller, readable, tellable };
+    const { mine, asked } = await askedOf(top, readable, caller);
+    const { tellable } = asked;
     const fields = await openedFields(opened, readable, asked);
     const { label, publishes, keepsDrafts, system } = record;
     // One not marked translated has languages in a field group that is, and
@@ -699,7 +746,7 @@ export function describeSource(
     return {
       kind: "described",
       source: {
-        ...source,
+        ...named,
         ...(label !== undefined && label !== "" && tellable(label)
           ? { label }
           : {}),

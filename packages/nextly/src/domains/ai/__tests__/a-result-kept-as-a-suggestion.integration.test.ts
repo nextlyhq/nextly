@@ -150,6 +150,13 @@ const fields = () => [
   // Shown whole to everybody, with a part nobody may change.
   fieldGroup({ name: "fixedCard", component: "aisfixed" }),
   group({
+    name: "fixedGroup",
+    fields: [
+      text({ name: "words" }),
+      text({ name: "part", access: { update: () => false } }),
+    ],
+  }),
+  group({
     name: "heldCard",
     fields: [fieldGroup({ name: "card", component: "aisruled" })],
   }),
@@ -378,6 +385,9 @@ describeEachDialect("an AI result kept as a suggestion", dialect => {
         [READER]: "nothing",
       });
       expect(await toldOf(id, "locked", "From AI")).toEqual(NOBODY);
+      // A part of it nobody may change is the save's to keep back.
+      const told = await toldOf(id, "fixedGroup", { words: "w", part: "p" });
+      expect(told[NARROW]).toHaveProperty("current");
     });
 
     it.each(KEPT_FROM_SOMEBODY)(
