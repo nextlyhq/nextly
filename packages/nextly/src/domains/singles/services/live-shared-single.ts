@@ -52,6 +52,7 @@ import {
 import {
   resolveComponentFieldMap,
   tagComponentTypes,
+  tagNestedComponentTypes,
 } from "../../versions/tag-component-types";
 
 /**
@@ -136,6 +137,17 @@ async function liveComponentsIn(
   );
 }
 
+/** The Single's live document as a version holds it, and how another copy is compared with it. */
+export interface LiveSharedSingle extends SharedComparison {
+  live: Record<string, unknown>;
+  /**
+   * A document as a version records it: each field group tagged with its type, one held in a group
+   * or a repeater too, whose value is on the Single's own row. What `live` went through, and so what
+   * a copy compared with it goes through.
+   */
+  asRecorded: (document: Record<string, unknown>) => Record<string, unknown>;
+}
+
 /**
  * Read the Single's live document under the row lock the caller holds.
  *
@@ -157,7 +169,7 @@ export async function liveSharedSingle(
     locale: string | null;
     translated: ReadonlySet<string>;
   }
-): Promise<SharedComparison & { live: Record<string, unknown> }> {
+): Promise<LiveSharedSingle> {
   const { singleMeta, entryId } = args;
   const fields = singleMeta.fields;
   const service = deps.fieldGroupDataService;
@@ -171,9 +183,14 @@ export async function liveSharedSingle(
         service.getComponentFields(slug, executor)
       )
     : new Map<string, FieldConfig[]>();
-  // Components live in tables of their own, tagged as a snapshot holds them.
-  const components = tagComponentTypes(
-    await readComponentSubtrees({
+  const asRecorded = (document: Record<string, unknown>) =>
+    tagNestedComponentTypes(document, fields, slug =>
+      componentFields.get(slug)
+    ) as Record<string, unknown>;
+  const live = asRecorded({
+    ...deps.deserialize(convertTimestampsToCamelCase({ ...(row ?? {}) })),
+    // Components live in tables of their own.
+    ...(await readComponentSubtrees({
       fieldGroupDataService: service,
       tx,
       entryId,
@@ -182,16 +199,11 @@ export async function liveSharedSingle(
       locale: args.locale ?? undefined,
       reason: "shared-publish-base-component-read",
       logContext: { single: singleMeta.slug },
-    }),
-    fields,
-    slug => componentFields.get(slug)
-  );
-  const live = {
-    ...deps.deserialize(convertTimestampsToCamelCase({ ...(row ?? {}) })),
-    ...components,
-  };
+    })),
+  });
   return {
     live,
+    asRecorded,
     ...(await sharedComparison({
       fields,
       translated: args.translated,

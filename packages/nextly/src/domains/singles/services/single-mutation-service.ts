@@ -551,7 +551,7 @@ import {
 } from "./ensure-runtime-table";
 import {
   liveSharedSingle,
-  type SharedComparison,
+  type LiveSharedSingle,
   withLiveStructures,
 } from "./live-shared-single";
 import {
@@ -915,7 +915,7 @@ export class SingleMutationService extends BaseService {
     entryId: string,
     companion: CompanionSchema | null,
     locale: string | null
-  ): Promise<SharedComparison & { live: Record<string, unknown> }> {
+  ): Promise<LiveSharedSingle> {
     return liveSharedSingle(
       tx,
       {
@@ -963,9 +963,7 @@ export class SingleMutationService extends BaseService {
         links: Record<string, string[]>;
       };
       /** The live document's read, shared by every check of one save; read here if not given. */
-      liveShared?: () => Promise<
-        SharedComparison & { live: Record<string, unknown> }
-      >;
+      liveShared?: () => Promise<LiveSharedSingle>;
       /**
        * The field groups the save sends as the field-group save stores them, each child its
        * writer may not set kept at its value in `stored`, so a value kept is no change; as sent
@@ -1025,7 +1023,7 @@ export class SingleMutationService extends BaseService {
     }
   ): Promise<string[]> {
     const { values, touched } = args;
-    const { live, shared, views } = args.liveShared
+    const { live, asRecorded, shared, views } = args.liveShared
       ? await args.liveShared()
       : await this.liveSharedDocument(
           tx,
@@ -1041,15 +1039,18 @@ export class SingleMutationService extends BaseService {
     const components = args.fieldGroupsAsSaved
       ? await args.fieldGroupsAsSaved(args.save.components, base, live)
       : args.save.components;
-    const intended = mergeComponentPatches(
-      { ...base, ...values },
-      tagComponentTypes(
-        components,
+    // As the live document and a held draft hold it, its field groups inside containers too.
+    const intended = asRecorded(
+      mergeComponentPatches(
+        { ...base, ...values },
+        tagComponentTypes(
+          components,
+          args.fieldConfigs,
+          slug => args.componentSchemas?.get(slug)?.fields
+        ),
         args.fieldConfigs,
-        slug => args.componentSchemas?.get(slug)?.fields
-      ),
-      args.fieldConfigs,
-      args.componentSchemas
+        args.componentSchemas
+      )
     );
     // Each structured container by its shared structure alone: its text is its language's.
     return [
@@ -1061,24 +1062,14 @@ export class SingleMutationService extends BaseService {
         live,
         views
       ),
-      // Each container's shape read with the components it places, as the write splits it, and
-      // both copies with the field groups inside their containers tagged with their types, as a
-      // held draft records them.
+      // Each container's shape read with the components it places, as the write splits it.
       ...structuredSharesChanged(
         await withComponentShapes(
           args.companion?.localizedFields ?? [],
           tx.getDrizzle()
         ),
-        tagNestedComponentTypes(
-          intended,
-          args.fieldConfigs,
-          slug => args.componentSchemas?.get(slug)?.fields
-        ) as Record<string, unknown>,
-        tagNestedComponentTypes(
-          live,
-          args.fieldConfigs,
-          slug => args.componentSchemas?.get(slug)?.fields
-        ) as Record<string, unknown>,
+        intended,
+        live,
         judged
       ),
     ];
@@ -5923,9 +5914,7 @@ export class SingleMutationService extends BaseService {
           const lockedSingleId = existingDoc.id;
           // One read of the live document for every shared check of this save, made only where
           // one needs it.
-          let liveSharedRead:
-            | Promise<SharedComparison & { live: Record<string, unknown> }>
-            | undefined;
+          let liveSharedRead: Promise<LiveSharedSingle> | undefined;
           const liveShared = () =>
             (liveSharedRead ??= this.liveSharedDocument(
               tx,
