@@ -150,6 +150,9 @@ describe("a miss in a new process", () => {
     const answer = await handler.get("/[[...slug]]", { kind: "APP_PAGE" });
     expect(answer).not.toBeNull();
     expect(resumeDataTags(answer?.value)).toEqual([]);
+    expect((answer?.value as { postponed: string }).postponed).toMatch(
+      /^14:11\["slug"\]null/
+    );
   });
 
   it("is expired by a write made since the build", async () => {
@@ -268,6 +271,19 @@ describe("a miss while the start has not yet connected", () => {
     expect((answer?.value as { postponed: string }).postponed).toMatch(
       /^14:11\["slug"\]null/
     );
+  });
+
+  it("is a miss for an empty shell whose own tags name content", async () => {
+    built.read.mockResolvedValue({
+      lastModified: BUILT_AT,
+      value: {
+        ...fallbackShell(""),
+        headers: { "x-next-cache-tags": `_N_T_/layout,${SITE_STYLE}` },
+      },
+    });
+    const handler = new IncrementalHandler({ fs, serverDistDir: "/app/.next" });
+
+    expect(await handler.get("/[[...slug]]", { kind: "APP_PAGE" })).toBeNull();
   });
 
   it("is a miss when no start is under way to connect", async () => {

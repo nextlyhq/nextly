@@ -18,6 +18,7 @@ import {
   type NextlyLogger,
 } from "../../../observability/logger";
 import IncrementalHandler from "../incremental-cache-handler";
+import { LEDGER_RETENTION_MS } from "../tag-expiry-ledger";
 import {
   expireTags,
   publishTagExpiryLedger,
@@ -58,7 +59,8 @@ const read = (text: string, tags: string[]) =>
 
 interface ShellOptions {
   reads?: Record<string, [text: string, tags: string[]]>;
-  fetches?: Record<string, string[]>;
+  /** Reads by `unstable_cache` or a cached `fetch`, by key: their bodies. */
+  fetches?: Record<string, string>;
   compressed?: boolean;
   html?: string;
   tags?: string;
@@ -76,8 +78,13 @@ async function shell({
   for (const [key, [text, named]] of Object.entries(reads)) {
     held.cache.set(key, read(text, named) as never);
   }
-  for (const [key, named] of Object.entries(fetches)) {
-    held.fetch.set(key, { kind: "FETCH", data: {}, tags: named } as never);
+  for (const [key, body] of Object.entries(fetches)) {
+    // As `unstable_cache` keeps one: its tags are told to the cache alone.
+    held.fetch.set(key, {
+      kind: "FETCH",
+      data: { headers: {}, body, status: 200, url: "" },
+      revalidate: 31_536_000,
+    } as never);
   }
   held.encryptedBoundArgs.set("action", "bound");
   const postponed = await getDynamicHTMLPostponedState(
@@ -147,7 +154,6 @@ describe("an empty shell whose stored read expired", () => {
     async compressed => {
       const stored = await shell({
         reads: { ...TWO, plain: ["No tag", []] },
-        fetches: { "https://x/a": ["posts"], "https://x/b": ["menus"] },
         compressed,
       });
       await new IncrementalHandler().set(KEY, stored);
@@ -164,7 +170,7 @@ describe("an empty shell whose stored read expired", () => {
       expect(answer).not.toBeNull();
       expect(await resumed(answer?.value, compressed)).toEqual({
         texts: { menu: "Home", plain: "No tag" },
-        fetches: ["https://x/b"],
+        fetches: [],
         bound: ["action"],
         data: before.data,
       });
@@ -175,6 +181,28 @@ describe("an empty shell whose stored read expired", () => {
       });
     }
   );
+
+  it("holds no read whose tags Next.js doesn't keep with it, from the start", async () => {
+    // Nothing says which write expires one, and Next.js would show it for good.
+    const stored = await shell({ reads: TWO, fetches: { titles: "Old" } });
+    expect((await resumed(stored)).fetches).toEqual(["titles"]);
+    await new IncrementalHandler().set(KEY, stored);
+    const answer = await resumed((await get())?.value);
+    expect(answer.fetches).toEqual([]);
+    expect(answer.texts).toEqual({ post: "The old text", menu: "Home" });
+  });
+
+  it("outlives the time an expiry is kept for, without the reads that may have expired", async () => {
+    await new IncrementalHandler().set(
+      KEY,
+      await shell({ reads: { ...TWO, plain: ["No tag", []] } })
+    );
+    vi.advanceTimersByTime(LEDGER_RETENTION_MS + 1);
+    const answer = await get();
+    expect((await resumed(answer?.value)).texts).toEqual({ plain: "No tag" });
+    // Every visit after it as well, which takes nothing apart again.
+    expect((await get())?.value).toBe(answer?.value);
+  });
 
   it("loses a read made of another one whose tag alone expired", async () => {
     // Next.js gives an outer read the tags of every read made inside it.
@@ -261,6 +289,18 @@ describe("an empty shell whose stored read expired", () => {
 });
 
 describe("an empty shell that can't be served so", () => {
+  it("is refused past the time an expiry is kept for when its own tags name content", async () => {
+    await new IncrementalHandler().set(
+      KEY,
+      await shell({ tags: "_N_T_/blog/[slug]/page,site-code" })
+    );
+    // A fill no read began is dated a minute back.
+    vi.advanceTimersByTime(LEDGER_RETENTION_MS - 120_000);
+    expect(await get()).not.toBeNull();
+    vi.advanceTimersByTime(120_000);
+    expect(await get()).toBeNull();
+  });
+
   it("is refused when a tag of its own expired", async () => {
     await new IncrementalHandler().set(
       KEY,

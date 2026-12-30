@@ -165,6 +165,16 @@ async function renamePost(slug: string, to: string): Promise<string> {
   return to;
 }
 
+/** Writes a post through the admin's route, so a page no build knew of has its first visit. */
+async function writePost(slug: string): Promise<void> {
+  if (admin === undefined) throw new Error("not signed in");
+  const response = await admin.post("/admin/api/collections/posts/entries", {
+    headers: await changeHeaders(),
+    data: { title: slug, slug },
+  });
+  expect(response.status(), await response.text()).toBeLessThan(300);
+}
+
 test.beforeAll(async () => {
   // A production build of the fixture, with its database readied first.
   test.setTimeout(12 * 60 * 1000);
@@ -237,6 +247,8 @@ test.describe("the SEO plugin on a production build of a site", () => {
   });
 
   test.describe("a route that waits for its address without saying so", () => {
+    /** The second instance, once a test has started it. */
+    let other: Awaited<ReturnType<SeoSite["another"]>> | undefined;
     /** A page's text, with the markers React puts between its parts left out. */
     const textOf = (body: string) => body.replace(/<!--.*?-->/g, "");
 
@@ -265,6 +277,9 @@ test.describe("the SEO plugin on a production build of a site", () => {
           expect(text, `${path}, ${visited}`).toContain(
             `Contents: ${title}, second post`
           );
+          expect(text, `${path}, ${visited}`).toContain(
+            `Older: ${title} and second post`
+          );
           expect(text, `${path}, ${visited}`).not.toContain("first post");
         }
       }
@@ -288,9 +303,9 @@ test.describe("the SEO plugin on a production build of a site", () => {
     test("answers with the new text on another instance too", async ({
       request,
     }) => {
-      const other = await started().another(OTHER_PORT);
+      const { url: otherUrl } = (other = await started().another(OTHER_PORT));
       const ask = async (path: string) => {
-        const response = await request.get(`${other.url}${path}`, {
+        const response = await request.get(`${otherUrl}${path}`, {
           headers: { cookie: "" },
         });
         return {
@@ -319,25 +334,40 @@ test.describe("the SEO plugin on a production build of a site", () => {
       expect([...statuses]).toEqual([200]);
     });
 
-    test("answers after a tag is marked stale with a profile", async ({
+    test("gives a page first opened after a tag is marked stale the new text", async ({
       request,
     }) => {
+      await writePost(`later-${run}`);
       const marked = await request.post(`${started().url}/api/revalidate`, {
-        data: { tag: "nextly:posts" },
+        data: { word: run },
       });
       expect(marked.status()).toBe(200);
-      for (const path of ["/notes/first-post", "/notes/second-post"]) {
-        for (const visited of ["first", "second"]) {
-          const page = await visit(request, path);
-          expect(page.status, `${path}, ${visited}`).toBe(200);
-          expect(textOf(page.body)).toContain(`Contents: Shared ${run}`);
-        }
-      }
+      // Marked stale, the old word may be shown while the new one is read: a
+      // page that is kept says when it has been.
+      await expect
+        .poll(
+          async () => {
+            const page = await visit(request, "/notes/first-post");
+            expect(page.status).toBe(200);
+            return textOf(page.body);
+          },
+          { timeout: 20_000, intervals: [250] }
+        )
+        .toContain(`Word: ${run}`);
+      // The shell held the word as it was at the build.
+      const first = await visit(request, `/notes/later-${run}`);
+      expect(first.status).toBe(200);
+      expect(textOf(first.body)).toContain(`Word: ${run}`);
+      expect(textOf(first.body)).not.toContain("Word: unset");
     });
 
     test("was never asked to be drawn as a shell", () => {
       // Next.js names the route when it refuses to draw its empty shell.
-      expect(started().serverLog()).not.toContain('Route "/notes/[slug]"');
+      for (const log of [started().serverLog(), other?.log() ?? ""]) {
+        // Something was logged, so a log that could not be read is no pass.
+        expect(log).toContain("Next.js");
+        expect(log).not.toContain('Route "/notes/[slug]"');
+      }
     });
   });
 

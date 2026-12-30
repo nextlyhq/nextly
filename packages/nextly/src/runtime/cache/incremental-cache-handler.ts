@@ -38,6 +38,7 @@ import {
 import {
   entryState,
   localNow,
+  outlivesExpiries,
   refreshTagExpiries,
   tagExpiryLedgerPublished,
   whenTagExpiryLedgerPublished,
@@ -219,6 +220,26 @@ function sizeOf(value: unknown, seen = new WeakSet<object>()): number {
 function isEmptyShell(value: unknown): boolean {
   const page = value as { html?: unknown; postponed?: unknown } | null;
   return page?.html === "" && typeof page.postponed === "string";
+}
+
+/** Whether `tag` names content, not a path Next.js derives a tag from. */
+const isContentTag = (tag: string) => !tag.startsWith(NEXT_IMPLICIT_TAG_PREFIX);
+
+/**
+ * What is stored of `value`, and the tags of the reads it holds only to be
+ * resumed from. An empty shell is stored without the reads that name no tags
+ * (`withoutExpiredReads`), since it outlives the writes that expire them.
+ */
+function asStored(value: unknown): { value: unknown; readTags: string[] } {
+  if (isEmptyShell(value)) {
+    try {
+      const { value: shell, tags } = withoutExpiredReads(value, () => false);
+      return { value: shell, readTags: tags };
+    } catch {
+      // In a form not known here: judged by its own tags, as below.
+    }
+  }
+  return { value, readTags: resumeDataTags(value) };
 }
 
 /** Whether a shell whose reads could not be taken out was reported in this process. */
@@ -451,6 +472,8 @@ export default class NextlyIncrementalCacheHandler {
    * time cannot be served stale, so a mark refuses it, as an expiry would.
    * An empty shell is gone by its own tags alone: a read it holds for its
    * resumption is taken out once a tag of that read expired or went stale.
+   * Older than an expiry is kept for, it loses every read that names one, and
+   * stays while its own tags name no content: nothing else in it can be old.
    */
   private async freshEntry(
     key: string,
@@ -473,15 +496,22 @@ export default class NextlyIncrementalCacheHandler {
     await refreshTagExpiries(tags);
     const state = entryState(tags, stored.begunAt);
     if (state !== "fresh" && isEmptyShell(stored.value)) {
-      const ownState = entryState(own, stored.begunAt);
+      const undatable = outlivesExpiries(stored.begunAt);
+      const ownState = !undatable
+        ? entryState(own, stored.begunAt)
+        : own.some(isContentTag)
+          ? "gone"
+          : "fresh";
       if (ownState !== "gone") {
-        const kept =
-          entryState(stored.readTags, stored.begunAt) === "fresh"
-            ? stored
-            : withoutReads(
-                stored,
-                named => entryState(named, stored.begunAt) !== "fresh"
-              );
+        const readsHold =
+          stored.readTags.length === 0 ||
+          entryState(stored.readTags, stored.begunAt) === "fresh";
+        const kept = readsHold
+          ? stored
+          : withoutReads(
+              stored,
+              named => entryState(named, stored.begunAt) !== "fresh"
+            );
         if (kept === undefined) {
           entries().deleteIf(key, stored);
           return undefined;
@@ -523,7 +553,7 @@ export default class NextlyIncrementalCacheHandler {
     if (!built) return undefined;
     // The reads the copy holds for its resumption, which its own header can
     // miss: a route's fallback shell is filled from another page of the route.
-    const readTags = resumeDataTags(built.value);
+    const { value, readTags } = asStored(built.value);
     // A build copy naming a content tag is served only once what expired
     // since the build can be asked: before the ledger is published, a write
     // another process recorded would go unseen, and the stale page could be
@@ -532,20 +562,18 @@ export default class NextlyIncrementalCacheHandler {
     // it is served at once; every later read asks about those tags as well.
     // Where it can't be asked, an empty shell is served without its tagged
     // reads instead: Next.js may not be able to draw it (`isEmptyShell`).
-    const isContent = (tag: string) =>
-      !tag.startsWith(NEXT_IMPLICIT_TAG_PREFIX);
-    const named = [...headerTags(built.value), ...(ctx?.tags ?? [])].some(
-      isContent
+    const named = [...headerTags(value), ...(ctx?.tags ?? [])].some(
+      isContentTag
     );
     const unasked =
-      (named || readTags.some(isContent)) && !(await expiriesCanBeAsked());
-    if (unasked && (named || !isEmptyShell(built.value))) return undefined;
+      (named || readTags.some(isContentTag)) && !(await expiriesCanBeAsked());
+    if (unasked && (named || !isEmptyShell(value))) return undefined;
     // A page stored while the disk was read is newer than the build's copy
     // (a regeneration another request finished first), so it stands.
     const storedMeanwhile = entries().get(key);
     if (storedMeanwhile !== undefined) return storedMeanwhile;
     const whole: StoredEntry = {
-      value: built.value,
+      value,
       lastModified: built.lastModified,
       begunAt: built.lastModified,
       tags: [],
@@ -553,7 +581,7 @@ export default class NextlyIncrementalCacheHandler {
       cacheControl: built.cacheControl ?? ctx?.cacheControl,
     };
     const entry = unasked
-      ? withoutReads(whole, tagsOfRead => tagsOfRead.some(isContent))
+      ? withoutReads(whole, tagsOfRead => tagsOfRead.some(isContentTag))
       : whole;
     if (entry !== undefined) entries().set(key, entry, sizeOf(entry.value));
     return entry;
@@ -566,19 +594,20 @@ export default class NextlyIncrementalCacheHandler {
     if (data === undefined) {
       entries().delete(key);
     } else {
+      // Read once here rather than on every get: a page's postponed state is
+      // compressed, and its reads' tags never change.
+      const { value, readTags } = asStored(data);
       entries().set(
         key,
         {
-          value: data,
+          value,
           lastModified: Date.now(),
           begunAt: fillBegan(key),
-          // Read once here rather than on every get: a page's postponed
-          // state is compressed, and its reads' tags never change.
           tags: ctx?.tags ?? [],
-          readTags: resumeDataTags(data),
+          readTags,
           cacheControl: ctx?.cacheControl,
         },
-        sizeOf(data)
+        sizeOf(value)
       );
     }
     return Promise.resolve();

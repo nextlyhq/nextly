@@ -86,7 +86,7 @@ function readResumeData(value: unknown): ResumeData | undefined {
 const cacheReadTags = (read: unknown): string[] =>
   strings((read as { entry?: { tags?: unknown } } | null)?.entry?.tags);
 
-/** The tags a cached fetch's read names. */
+/** The tags a cached fetch's read names: none as Next.js 16.5.1 keeps it. */
 const fetchReadTags = (read: unknown): string[] =>
   strings((read as { tags?: unknown } | null)?.tags);
 
@@ -124,8 +124,12 @@ export function resumeDataTags(value: unknown): string[] {
 
 /**
  * `value` without the reads `expired` says of by the tags they name, and the
- * tags of those left. A read that names no tag stays: no write expires it. All
- * else in the state is kept as it was. `value` itself where it holds no reads.
+ * tags of those left. A cached function's read that names no tag stays: no
+ * write expires it. Every read of `unstable_cache` or a cached `fetch` goes:
+ * Next.js tells their tags to the cache alone and keeps none here, so nothing
+ * would say that one expired. Made again, it is asked of the cache, which
+ * judges it. All else in the state is kept as it was, and `value` is itself
+ * where nothing goes.
  *
  * Throws where the state can't be taken apart or written again, so a caller
  * never hands on a page that may hold an expired read.
@@ -136,17 +140,19 @@ export function withoutExpiredReads<T>(
 ): { value: T; tags: string[] } {
   const read = readResumeData(value);
   if (read === undefined) return { value, tags: [] };
-  const kept = (reads: unknown, tagsIn: (read: unknown) => string[]) =>
-    Object.fromEntries(
-      Object.entries(objectOr(reads)).filter(([, one]) => {
-        const tags = tagsIn(one);
-        return tags.length === 0 || !expired(tags);
-      })
-    );
+  const cached = Object.entries(objectOr(read.data.store?.cache));
+  const left = cached.filter(([, one]) => {
+    const tags = cacheReadTags(one);
+    return tags.length === 0 || !expired(tags);
+  });
+  const fetched = Object.keys(objectOr(read.data.store?.fetch));
+  if (left.length === cached.length && fetched.length === 0) {
+    return { value, tags: tagsOf(read.data.store) };
+  }
   const store = {
     ...read.data.store,
-    cache: kept(read.data.store?.cache, cacheReadTags),
-    fetch: kept(read.data.store?.fetch, fetchReadTags),
+    cache: Object.fromEntries(left),
+    fetch: {},
   };
   const text = JSON.stringify({ ...read.data, store });
   const resumeData = read.compressed

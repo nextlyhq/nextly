@@ -856,6 +856,15 @@ function latestAgain(view: ViewState, tag: string): number {
 }
 
 /**
+ * Whether something begun at `begunAt` (this process's clock) is older than the
+ * ledger keeps an expiry, so that nothing can say any more whether a tag of it
+ * expired since.
+ */
+export function outlivesExpiries(begunAt: number): boolean {
+  return Date.now() - begunAt > LEDGER_RETENTION_MS;
+}
+
+/**
  * What may be done with an entry begun at `begunAt` (this process's clock)
  * carrying `tags`: `"gone"` when one of its tags expired after it began, a
  * stale mark's window over it has ended, or it is older than the ledger keeps
@@ -868,7 +877,7 @@ export function entryState(
   tags: Iterable<string>,
   begunAt: number
 ): StaleVerdict {
-  if (Date.now() - begunAt > LEDGER_RETENTION_MS) return "gone";
+  if (outlivesExpiries(begunAt)) return "gone";
   const view = state();
   let found: StaleVerdict = "fresh";
   for (const tag of tags) {
