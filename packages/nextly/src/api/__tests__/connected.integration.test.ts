@@ -113,6 +113,7 @@ describeEachDialect("connected apps and devices", dialect => {
   let editor: Person;
   /** A person whose role holds Manage AI access and nothing of API keys. */
   let steward: Person;
+  let stewardRole: string;
   /** An active account with no role. */
   let customer: Person;
 
@@ -242,7 +243,8 @@ describeEachDialect("connected apps and devices", dialect => {
         permissionIds: manages,
       },
     });
-    steward = await person("Sam Steward", String(role.item.id));
+    stewardRole = String(role.item.id);
+    steward = await person("Sam Steward", stewardRole);
     customer = await person("Cora Customer");
   }, 180_000);
 
@@ -613,6 +615,60 @@ describeEachDialect("connected apps and devices", dialect => {
     });
     expect(everybody.status).toBe(403);
     expect(await stands(theirs.signIn.credentialId)).toBe(true);
+  });
+
+  it("ends a person's own alone when they were asked about their own and may see everybody's by now", async () => {
+    const riser = await person("Rita Riser", await roleIdOf("editor"));
+    const mine = await computer(riser, "Rita's laptop");
+    const theirs = await computer(editor, "Eda's MacBook");
+    const { userRoles } = new ServiceContainer(t.adapter);
+    const asked = await ending(riser, "?of=mine");
+    expect(asked).toMatchObject({ of: "mine" });
+
+    await userRoles.assignRoleToUser(riser.id, stewardRole);
+    // Counted again, one's own is what is counted, though more may be seen.
+    expect(await ending(riser)).toMatchObject({ of: "everybody" });
+    expect(await ending(riser, "?of=mine")).toEqual(asked);
+    // The count of one's own confirms nobody else's.
+    const wider = await rest("POST", `${LIST}/end-all`, riser.headers, {
+      of: "everybody",
+      version: asked.version,
+    });
+    expect(wider.status, wider.text).toBe(409);
+    expect(await stands(theirs.signIn.credentialId)).toBe(true);
+
+    const done = await rest("POST", `${LIST}/end-all`, riser.headers, {
+      of: "mine",
+      version: asked.version,
+    });
+    expect(done.status, done.text).toBe(200);
+    expect(await stands(mine.signIn.credentialId)).toBe(false);
+    expect(await stands(theirs.signIn.credentialId)).toBe(true);
+  });
+
+  it("refuses everybody's, and ends nothing, when the person asked may see only their own by now", async () => {
+    const leaver = await person("Lena Leaver", await roleIdOf("editor"));
+    const { userRoles } = new ServiceContainer(t.adapter);
+    await userRoles.assignRoleToUser(leaver.id, stewardRole);
+    const mine = await computer(leaver, "Lena's laptop");
+    const theirs = await computer(editor, "Eda's MacBook");
+    const { version } = await ending(leaver, "?of=everybody");
+
+    await userRoles.unassignRoleFromUser(leaver.id, stewardRole);
+    const again = await rest(
+      "GET",
+      `${LIST}/ending?of=everybody`,
+      leaver.headers
+    );
+    expect(again.status, again.text).toBe(403);
+    const refused = await rest("POST", `${LIST}/end-all`, leaver.headers, {
+      of: "everybody",
+      version,
+    });
+    expect(refused.status, refused.text).toBe(403);
+    expect(await stands(mine.signIn.credentialId)).toBe(true);
+    expect(await stands(theirs.signIn.credentialId)).toBe(true);
+    expect(await endsOnRecord()).toEqual([]);
   });
 
   it("of two owners confirming at once, ends and records each connection once", async () => {
