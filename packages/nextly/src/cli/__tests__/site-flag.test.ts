@@ -537,7 +537,11 @@ describe("a command run on a saved site", () => {
     expect(run.stderr).toContain(code);
     expect(run.stderr).toContain(what);
     // `nextly ai` reads a site's refusals from a list of its own.
-    const refusal = new CliError(code, { what, why: "Counted.", next: "Wait." });
+    const refusal = new CliError(code, {
+      what,
+      why: "Counted.",
+      next: "Wait.",
+    });
     expect(aiRefusalExitStatus(refusal)).toBe(2);
   });
 
