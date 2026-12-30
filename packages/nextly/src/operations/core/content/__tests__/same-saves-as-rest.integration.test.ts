@@ -211,7 +211,7 @@ describe.each(getConfiguredTestDialects())(
           status => [person, status] as const
         )
       )
-    )("changes for the %s an entry that is %s alike", async (person, status) => {
+    )("changes for the %s a %s entry alike", async (person, status) => {
       const was = { title: "Old", summary: "Short" };
       const [forRest, forRun] = [
         await made(site, PAPERS, { ...was, status }),

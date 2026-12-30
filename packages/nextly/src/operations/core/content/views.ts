@@ -110,10 +110,7 @@ function shownFields(entity: ContentEntity): ShownField[] {
 }
 
 /** What a flag for one value of a field of each type carries. Any other type is given as JSON. */
-const FLAG_KINDS: ReadonlyMap<unknown, ValueFlag["kind"]> = new Map<
-  unknown,
-  ValueFlag["kind"]
->([
+const FLAG_KINDS = new Map<unknown, ValueFlag["kind"]>([
   ["text", "string"],
   ["textarea", "string"],
   ["email", "string"],
