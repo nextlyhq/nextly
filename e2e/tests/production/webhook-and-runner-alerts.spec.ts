@@ -18,7 +18,8 @@ import { test } from "../support/visible";
  * - "Webhook disabled: {name}" for an endpoint the site disabled, with Enable
  *   opening the endpoint; enabling it clears the alert by itself.
  * - Account settings › Notifications shows "Webhook disabled" with its email
- *   locked on and the reason.
+ *   locked on and the reason, once the site can send email. Until then it says
+ *   in words that email isn't set up, and offers no switch.
  *
  * Production only: under `next dev` scheduled work is never reported. The
  * database is written because nothing a request does makes a release
@@ -111,6 +112,24 @@ function leaveDisabledBySite(id: string): void {
   }
 }
 
+/**
+ * Leaves the site without the email provider this file set up, as it was: the
+ * API refuses to delete the default one, which a site's only one is.
+ */
+function removeEmailProvider(id: string): void {
+  const db = openDatabase();
+  try {
+    writeOne(
+      db,
+      "DELETE FROM email_providers WHERE id = ?",
+      [id],
+      `email provider ${id} was not removed`
+    );
+  } finally {
+    db.close();
+  }
+}
+
 const inboxButton = (page: Page) => page.getByTestId("inbox-button");
 
 /** The Inbox popover, opened on its Alerts tab. */
@@ -125,6 +144,7 @@ async function openAlerts(page: Page) {
 let admin: Page;
 let missed = "";
 let endpoint = "";
+let emailProvider = "";
 const NAME = `Stock sync ${Date.now().toString(36)}`;
 
 // Serial: the scheduled work state is the site's own. Each test loads admin
@@ -166,6 +186,8 @@ test.afterAll(async () => {
   // then what this file made.
   const api = admin?.request;
   if (api !== undefined) {
+    // First, so the pass below sends nothing through it.
+    if (emailProvider !== "") removeEmailProvider(emailProvider);
     await api.post(`${API}/jobs/run`, {
       headers: { Origin: new URL(admin.url()).origin },
     });
@@ -232,18 +254,56 @@ test("the scheduled work alert is critical, with Run now in it, and clears itsel
   ).toHaveCount(0, { timeout: 30_000 });
 });
 
-test("Notifications shows the Webhook disabled email locked on, with why", async () => {
+/** Account settings › Notifications, loaded anew, and the alert's row in it. */
+async function openWebhookDisabledRow() {
+  await admin.goto("/admin");
   await admin.goto("/admin/account#notifications");
-  const email = admin.getByRole("switch", { name: "Webhook disabled: Email" });
-  await expect(email).toBeVisible({ timeout: 60_000 });
+  const row = admin.getByRole("row", { name: /Webhook disabled/ });
+  await expect(row).toBeVisible({ timeout: 60_000 });
+  return row;
+}
+
+const emailSwitch = (kind: string) =>
+  admin.getByRole("switch", { name: `${kind}: Email` });
+
+test("Notifications offers no email switch while the site can't send email, and says so", async () => {
+  const row = await openWebhookDisabledRow();
+  await expect(row).toContainText("Email isn't set up on this site");
+  await expect(emailSwitch("Webhook disabled")).toHaveCount(0);
+  // The alert still reaches the Inbox, whose switch is there as ever.
+  await expect(
+    row.getByRole("switch", { name: "Webhook disabled: In the app" })
+  ).toBeVisible();
+});
+
+test("Notifications shows the Webhook disabled email locked on, with why, once the site can send email", async () => {
+  // A mail server on this machine's loopback, at a port nothing answers on:
+  // enough for the site to have email set up, and nothing leaves the machine.
+  const { item } = await ok<{ item: { id: string } }>(
+    await admin.request.post(`${API}/email-providers`, {
+      data: {
+        name: `Loopback ${NAME}`,
+        type: "smtp",
+        fromEmail: "alerts@nextly-e2e.test",
+        configuration: {
+          host: "127.0.0.1",
+          port: 9,
+          auth: { user: "", pass: "" },
+        },
+        isDefault: true,
+      },
+    })
+  );
+  emailProvider = item.id;
+
+  const row = await openWebhookDisabledRow();
+  const email = emailSwitch("Webhook disabled");
+  await expect(email).toBeVisible();
   await expect(email).toBeChecked();
   await expect(email).toBeDisabled();
-  await expect(
-    admin.getByText(
-      "Always sent: a disabled webhook's missed events can expire before they're resent."
-    )
-  ).toBeVisible();
-  await expect(
-    admin.getByRole("switch", { name: "Scheduled work isn't running: Email" })
-  ).not.toBeChecked();
+  await expect(row).toContainText(
+    "Always sent: a disabled webhook's missed events can expire before they're resent."
+  );
+  await expect(row).not.toContainText("Email isn't set up on this site");
+  await expect(emailSwitch("Scheduled work isn't running")).not.toBeChecked();
 });
