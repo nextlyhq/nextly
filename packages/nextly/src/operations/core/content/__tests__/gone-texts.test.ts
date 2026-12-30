@@ -120,7 +120,12 @@ describe("the texts a change takes away", () => {
   });
 
   it("are told by the row's removal, and by the list where a row is only left out", () => {
-    const stored = { it: [{ id: "a", t: one }, { id: "b", hidden: two }] };
+    const stored = {
+      it: [
+        { id: "a", t: one },
+        { id: "b", hidden: two },
+      ],
+    };
     expect(placesOf(stored, { it: [] }, LIST, ["x", "b"])).toEqual([
       ["it", false],
       ["removeRows[1]", false],
@@ -146,7 +151,12 @@ describe("how much of a text is left", () => {
   it.each<[string, unknown, unknown, number]>([
     ["nothing, where it is cleared", blocks("one two"), null, 0],
     ["nothing, where other words are there", blocks("one two"), blocks("x"), 0],
-    ["all of it, in another order and case", blocks("One two"), blocks("two", "one"), 1],
+    [
+      "all of it, in another order and case",
+      blocks("One two"),
+      blocks("two", "one"),
+      1,
+    ],
     ["half, by its words", blocks("one two"), blocks("one more"), 0.5],
     ["a word as often as it is there", blocks("a a a a"), blocks("a"), 0.25],
     [
@@ -155,7 +165,12 @@ describe("how much of a text is left", () => {
       blocks({ src: "/a.png" }),
       0.5,
     ],
-    ["each sign of a script without spaces", "\u8336\u6e6f", "\u8336\u8336", 0.5],
+    [
+      "each sign of a script without spaces",
+      "\u8336\u6e6f",
+      "\u8336\u8336",
+      0.5,
+    ],
   ])("is %s", (_, was, now, share) => {
     expect(shareLeft(was, now)).toBe(share);
   });

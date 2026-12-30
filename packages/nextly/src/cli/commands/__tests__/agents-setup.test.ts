@@ -226,9 +226,10 @@ describe("nextly agents setup", () => {
       string[]
     >;
     for (const words of ["posts create", "content posts update"]) {
-      expect(ask.filter(rule => rule.includes(` ${words} `)), words).not.toEqual(
-        []
-      );
+      expect(
+        ask.filter(rule => rule.includes(` ${words} `)),
+        words
+      ).not.toEqual([]);
     }
     expect(allow.join("\n")).not.toContain("posts");
     // From the same configuration as the operations.

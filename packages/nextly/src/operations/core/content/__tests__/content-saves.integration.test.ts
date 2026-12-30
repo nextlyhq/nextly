@@ -406,9 +406,9 @@ describe.each(getConfiguredTestDialects())("saving content (%s)", dialect => {
     });
     const { error } = outcome as { error: NextlyError };
     expect(error.publicData).toMatchObject({ changedBy: { name: "Ada" } });
-    expect(JSON.stringify([error.publicMessage, error.publicData])).not.toContain(
-      current
-    );
+    expect(
+      JSON.stringify([error.publicMessage, error.publicData])
+    ).not.toContain(current);
     // The control: a person is told it.
     expect(endOf(await site.run(ed, "content.update", input)).says).toContain(
       `its revision is ${current} now`
@@ -823,7 +823,9 @@ describe.each(getConfiguredTestDialects())("saving content (%s)", dialect => {
       POSTS,
     ]);
     for (const dryRun of [true, false]) {
-      const end = endOf(await site.run(ed, "content.update", input, { dryRun }));
+      const end = endOf(
+        await site.run(ed, "content.update", input, { dryRun })
+      );
       expect(end).toMatchObject({ status: "refused", exitCode: 2 });
       expect(end.says).toContain("shows this entry to visitors already");
     }

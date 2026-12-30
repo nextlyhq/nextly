@@ -647,7 +647,8 @@ async function look(context: OperationContext, input: Input): Promise<Looked> {
       }
     ),
     goesLiveAt:
-      before && (await plannedToGoLive(names.source, idOf(before), input.locale)),
+      before &&
+      (await plannedToGoLive(names.source, idOf(before), input.locale)),
   };
 }
 

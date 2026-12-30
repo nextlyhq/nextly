@@ -225,11 +225,16 @@ describe("the rules' sets, from the operation list", () => {
     ];
     const without = ruleSetsOf(list.operations);
     expect(
-      sets.siteChanges.filter(words => !without.siteChanges.includes(words)).sort()
+      sets.siteChanges
+        .filter(words => !without.siteChanges.includes(words))
+        .sort()
     ).toEqual([...own].sort());
     const { allow, ask } = claudeRules(sets);
     for (const words of own) {
-      expect(ask.some(rule => rule.includes(` ${words} `)), words).toBe(true);
+      expect(
+        ask.some(rule => rule.includes(` ${words} `)),
+        words
+      ).toBe(true);
     }
     // Reading them shows what the site holds, so no rule lets that through unasked.
     expect(allow.join("\n")).not.toMatch(/posts|site-intro/);

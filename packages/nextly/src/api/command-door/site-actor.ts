@@ -193,9 +193,7 @@ export function personHolds(
  * rule that answers with a filter is a yes, for the handle applies it to every
  * read; a write's is a no, as it names no entry here.
  */
-function mayPerformAs(
-  acting: Pick<Acting, "userId" | "roles" | "scope">
-): (
+function mayPerformAs(acting: Pick<Acting, "userId" | "roles" | "scope">): (
   action: EntityPermissionAction,
   slug: string,
   /** `anyEntry`: whether they may on any entry at all, for the words of a refusal alone. */
