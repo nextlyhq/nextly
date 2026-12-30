@@ -45,6 +45,8 @@ A preview has an address of its own, which is new each time.
 - **Without it,** on Vercel, the endpoint answers on the preview's own addresses.
 - **On another host,** pass the preview's address in `allowedHosts`, from the variable your host sets.
 
+**Vercel can ask for a sign-in of its own** before a request reaches your preview. An AI app can't pass it, and gets Vercel's page in place of an answer from Nextly. Turn that protection off for the preview, or have the app send Vercel's [bypass header](https://vercel.com/docs/deployment-protection/methods-to-bypass-deployment-protection/protection-bypass-automation) beside the key, where the app can send two headers.
+
 A preview that works on the production database gives an agent the production content. Give such an agent a read-only key.
 
 ## Requests from a browser

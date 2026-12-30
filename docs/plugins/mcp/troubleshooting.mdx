@@ -3,7 +3,15 @@ title: Troubleshooting
 description: What each refusal of the MCP endpoint and of nextly mcp means, and what to do about it.
 ---
 
-Start with the HTTP status the agent reports. If it shows none, ask the endpoint yourself, as [Check that it works](/docs/plugins/mcp/connection-keys#check-that-it-works) shows, or use the [MCP Inspector](/docs/plugins/mcp/inspector).
+In short, for your live site:
+
+- **`401`:** the key is missing or no longer good. Check it, or make a new one.
+- **`403`:** AI access is Off, or the site doesn't know the address you used.
+- **`429`:** too many requests. Wait, then go on.
+- **`400` or `404`, from the first request on:** the address is wrong, or the plugin is off.
+- **A sign-in page in place of an answer:** your host protects this address, as Vercel can do for [previews](/docs/plugins/mcp/allowed-hosts#preview-deployments).
+
+The tables below say what to do for each. Start with the HTTP status the agent reports. If it shows none, ask the endpoint yourself, as [Check that it works](/docs/plugins/mcp/connection-keys#check-that-it-works) shows, or use the [MCP Inspector](/docs/plugins/mcp/inspector).
 
 ## The endpoint on your site
 
@@ -15,6 +23,7 @@ Start with the HTTP status the agent reports. If it shows none, ask the endpoint
 | `403`  | `AGENT_KEY_AI_ACCESS_OFF`                                        | AI access is Off, and the key is marked as an agent's. Someone who manages AI access can turn it on in **Settings › AI › Access**. If AI is turned off for the whole site, by `NEXTLY_AI=off` or `ai: "off"` in the config, that has to go first. |
 | `403`  | `Invalid Host`                                                   | The endpoint doesn't know the hostname the message names. Set `NEXT_PUBLIC_APP_URL` or [`allowedHosts`](/docs/plugins/mcp/allowed-hosts). Behind a proxy, check that it passes the original `Host` on.                                            |
 | `403`  | `Invalid Origin`                                                 | A web page on another hostname sent the request. Use an agent that isn't a web page, or [allow the page's hostname](/docs/plugins/mcp/allowed-hosts#requests-from-a-browser).                                                                     |
+| `404`  | Your site's own "not found" page                                 | The request reached your site, but not Nextly. Correct the address: it ends in `/admin/api/mcp` in a scaffolded project, not in `/mcp` alone.                                                                                                     |
 | `405`  | `Method not allowed`                                             | A `GET` or a `DELETE`. Some agents try one and go on, and then nothing is wrong. An agent that stops here expects the older SSE transport: choose Streamable HTTP.                                                                                |
 | `406`  | `Client must accept both application/json and text/event-stream` | Send `Accept: application/json, text/event-stream`. This mostly happens with a request written by hand.                                                                                                                                           |
 | `413`  | `Payload Too Large`                                              | One request may hold 4 MiB. Send less at a time.                                                                                                                                                                                                  |
