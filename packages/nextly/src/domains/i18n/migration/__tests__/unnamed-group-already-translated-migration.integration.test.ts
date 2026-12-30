@@ -34,6 +34,8 @@ import { createLogger } from "../../../../cli/utils/logger";
 import { installRegistryResolver } from "../../../../cli/utils/registry-resolver";
 import { loadDialectTables } from "../../../../database/dialect-tables";
 import { forgetFieldGroupStorageNames } from "../../../field-groups/storage/resolve-storage-names";
+import { resolveTransitionStore } from "../transition-recorder";
+import { recordI18nSeededFromMain } from "../transition-state";
 import { reconcileCore } from "../../../schema/migrate/core-reconcile";
 import {
   buildDesiredSnapshotFromConfig,
@@ -358,6 +360,75 @@ for (const entry of DIALECTS) {
           `SELECT ${q("subtitle")} AS subtitle FROM ${q(main)} WHERE ${q("id")} = 'e1'`
         );
         expect(row?.subtitle).toBe("Sub");
+      });
+
+      // A start added the field's translations column without a file — the unattended reconcile
+      // runs ahead of any migration — copied the default language's value into it and recorded
+      // the copy. The author cleared that value, and then the field's `joins` file, written from
+      // snapshots that never saw the column, applies: its ADD names a column that is already
+      // there, and its copy carries the main value the column's cleared cell must not take back.
+      // The file runs without the ADD of a column the table holds and without the copy of one a
+      // record names, the main file drops the main column behind it, and the cleared value stays
+      // cleared.
+      it("applies the joins file over a column the start added without a file, keeping a value cleared since", async () => {
+        const main = `dc_docs${tag}`;
+        const companion = `${main}_locales`;
+        const slug = `docs${tag}`;
+        const entity: MinimalConfigEntity = {
+          slug,
+          tableName: main,
+          localized: true,
+          fields: [
+            { name: "headline", type: "text" },
+            {
+              type: "group",
+              fields: [{ name: "subtitle", type: "text", localized: false }],
+            },
+          ] as unknown as MinimalConfigEntity["fields"],
+        };
+        await migrateCreate("collection", entity);
+        await migrate();
+        await insert(main, { id: "'e1'", subtitle: "'Kept'" });
+        await adapter.executeQuery(
+          `INSERT INTO ${q(companion)} (${q("_parent")}, ${q("_locale")}, ${q("headline")}) VALUES ('e1', 'en', 'Head')`
+        );
+
+        // The start's work, as a stopped-then-finished run leaves it: the column added, the
+        // default language's value copied in, the copy recorded. The author clears it.
+        await adapter.executeQuery(
+          `ALTER TABLE ${q(companion)} ADD COLUMN ${q("subtitle")} text`
+        );
+        await adapter.executeQuery(
+          `UPDATE ${q(companion)} SET ${q("subtitle")} = 'Kept' WHERE ${q("_parent")} = 'e1' AND ${q("_locale")} = 'en'`
+        );
+        const store = await resolveTransitionStore(
+          adapter as unknown as Parameters<typeof resolveTransitionStore>[0]
+        );
+        await recordI18nSeededFromMain(store, "collection", slug, ["subtitle"]);
+        await adapter.executeQuery(
+          `UPDATE ${q(companion)} SET ${q("subtitle")} = NULL WHERE ${q("_parent")} = 'e1' AND ${q("_locale")} = 'en'`
+        );
+
+        // The field becomes translated: the snapshots record it shared on main, so the change
+        // writes the `joins` file, whose UP adds the column and copies the main value, ahead of
+        // the main file that drops the column.
+        await migrateCreate("collection", {
+          ...entity,
+          fields: FIELDS,
+        });
+        await expect(migrate()).resolves.toBeGreaterThan(0);
+
+        // The file ran over the column that was already there, the cleared value stayed
+        // cleared, and the main column is gone.
+        const rows = await adapter.executeQuery<{
+          locale: string;
+          subtitle: unknown;
+        }>(
+          `SELECT ${q("_locale")} AS locale, ${q("subtitle")} AS subtitle FROM ${q(companion)} WHERE ${q("_parent")} = 'e1' ORDER BY ${q("_locale")}`
+        );
+        expect(rows).toEqual([{ locale: "en", subtitle: null }]);
+        const [mainAfter] = (await live([main])).tables;
+        expect(mainAfter?.columns.map(c => c.name)).not.toContain("subtitle");
       });
 
       it("renames the child's translations column instead of adding one anew", async () => {
