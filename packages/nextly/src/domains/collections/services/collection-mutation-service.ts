@@ -3357,6 +3357,31 @@ export class CollectionMutationService extends BaseService {
   }
 
   /**
+   * A create's field-level `beforeValidate` hooks, run on `data` in place, with each value they
+   * leave under its field's name before anything judges it ({@link settleColumnNames}).
+   */
+  private async runBeforeValidateOnCreate(
+    data: Record<string, unknown>,
+    of: {
+      collectionName: string;
+      user: UserContext | undefined;
+      fields: FieldDefinition[];
+      tableName: string;
+    }
+  ): Promise<void> {
+    const handed = new Set(Object.keys(data));
+    await runFieldHooks({
+      kind: "collection",
+      slug: of.collectionName,
+      phase: "beforeValidate",
+      data,
+      operation: "create",
+      user: of.user,
+    });
+    settleColumnNames(data, "collection", of.fields, of.tableName, handed);
+  }
+
+  /**
    * What the last hook left in `data`'s field groups, each value the site wrote under a column's
    * name put under the field's, in place, since the save finds a value by that name alone.
    */
@@ -10404,7 +10429,7 @@ export class CollectionMutationService extends BaseService {
       )
     );
 
-    let handed = new Set(Object.keys(seededBody));
+    const handed = new Set(Object.keys(seededBody));
     const beforeOpArgs =
       await this.hookService.hookRegistry.executeBeforeOperation({
         collection: params.collectionName,
@@ -10508,16 +10533,12 @@ export class CollectionMutationService extends BaseService {
 
     // Field-level beforeValidate hooks transform values ahead of the
     // validation gate (functions resolved via the field-level registry).
-    handed = new Set(Object.keys(finalData));
-    await runFieldHooks({
-      kind: "collection",
-      slug: params.collectionName,
-      phase: "beforeValidate",
-      data: finalData,
-      operation: "create",
+    await this.runBeforeValidateOnCreate(finalData, {
+      collectionName: params.collectionName,
       user: params.user,
+      fields,
+      tableName,
     });
-    settleColumnNames(finalData, "collection", fields, tableName, handed);
 
     return { data: finalData, defaults };
   }
@@ -27288,16 +27309,12 @@ export class CollectionMutationService extends BaseService {
       // hook can set `slug`, so re-sanitize after it so the validated and
       // stored value stays URL-safe.
       if (options.runHooks) {
-        handed = new Set(Object.keys(finalData));
-        await runFieldHooks({
-          kind: "collection",
-          slug: params.collectionName,
-          phase: "beforeValidate",
-          data: finalData,
-          operation: "create",
+        await this.runBeforeValidateOnCreate(finalData, {
+          collectionName: params.collectionName,
           user: params.user,
+          fields,
+          tableName,
         });
-        settleColumnNames(finalData, "collection", fields, tableName, handed);
         await this.reSanitizeSlug(
           finalData,
           isSlugTaken,

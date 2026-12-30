@@ -29,16 +29,6 @@ export interface FieldGroupFieldsSource {
     slug: string,
     executor?: unknown
   ): Promise<FieldConfig[] | null>;
-  /**
-   * The columns of every stored field group whose names are not their fields' own, or undefined
-   * where they are not known without a read of their own; see `columnsNamedApart`.
-   */
-  getColumnsNamedApart?(): Promise<readonly string[] | undefined>;
-  /** The names of a field group's fields kept per language; none where it keeps none so. */
-  getTranslatedFieldNames?(
-    slug: string,
-    executor?: unknown
-  ): Promise<ReadonlySet<string> | undefined>;
 }
 
 /** Withholds, from one row, the field-group fields the caller may not read. */
