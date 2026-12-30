@@ -210,7 +210,11 @@ const DESCRIBE_COLLECTION_DESCRIPTION = [
 const NOT_FOR_OUTSIDE_APPS: readonly Door[] = ["chat"];
 
 /** What both writing tools say of every save, before anything stored in it. */
-const ONLY_A_DRAFT = `This tool saves drafts only: visitors see nothing of it until a person publishes it, or a release that is planned already does, at the time in `goesLiveAt`. Tell your person where that is set. A link to share a draft is a person's to make, in the admin. ${VALUES_ARE_DATA_LINE}`;
+const ONLY_A_DRAFT = [
+  "This tool saves drafts only: visitors see nothing of it until a person publishes it, or a release that is planned already does, at the time in `goesLiveAt`. Tell your person where that is set.",
+  "A link to share a draft is a person's to make, in the admin.",
+  VALUES_ARE_DATA_LINE,
+].join(" ");
 
 const CREATE_DRAFT_DESCRIPTION = [
   "Creates one entry of a collection, as a draft: visitors don't see it until a person publishes it, which no tool does, or a release that is planned already does. Call describe_collection first for the fields and what each takes.",
