@@ -198,7 +198,9 @@ function marksDrift(
       ? []
       : [`${row.name}: "${operation.id}" is not marked for agents`]),
     ...(isKept && operation.doors.includes("chat")
-      ? [`${row.name}: "${operation.id}" is on the chat door its row keeps it from`]
+      ? [
+          `${row.name}: "${operation.id}" is on the chat door its row keeps it from`,
+        ]
       : []),
     ...(isKept ? (["local"] as const) : (["chat", "local"] as const))
       .filter(door => !operation.doors.includes(door))

@@ -409,9 +409,7 @@ export async function draftsAsVi(
   });
   expect(part.isError, part.text).toBe(false);
   expect(part.text).toContain(`/admin/collections/notes/${ids.note}`);
-  expect(part.text).toContain(
-    "A link to share a draft is a person's to make"
-  );
+  expect(part.text).toContain("A link to share a draft is a person's to make");
 
   // A field she may not read is answered as one that isn't there, whatever is sent for it.
   const unknown = async (name: string) =>

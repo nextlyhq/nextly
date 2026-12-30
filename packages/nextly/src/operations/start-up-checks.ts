@@ -528,7 +528,9 @@ const codingToolsMarkProblems: DefinitionCheck = op => {
         ]
       : []),
     ...(kind === "maintenance" || kind === "project"
-      ? [`a ${kind} operation runs without access checks, so it is no agent's tool`]
+      ? [
+          `a ${kind} operation runs without access checks, so it is no agent's tool`,
+        ]
       : []),
   ];
 };

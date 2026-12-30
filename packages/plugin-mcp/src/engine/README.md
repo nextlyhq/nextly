@@ -53,14 +53,14 @@ one's tool name, and the engine that runs one for a caller.
 
 ## What a tool is made of
 
-| Part        | From                                                                                                                                  |
-| ----------- | ------------------------------------------------------------------------------------------------------------------------------------- |
+| Part        | From                                                                                                                                                                           |
+| ----------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | Served      | operations marked for agents (`chatExposed`, or `codingTools` for coding tools alone) that run on the door and that a row of the adapter's table names; others are passed over |
-| Name        | the operation list's name, which must have a row in the adapter's table (`TOOL_TABLE`) naming the operation                           |
-| Title       | the operation's summary                                                                                                               |
-| Description | the operation's description, or the table row's own where the tool doesn't take all the operation does                                |
-| Schemas     | the operation's input and output schemas as JSON Schema, plus `format` on every tool, and `page` on a list's output                   |
-| Hints       | all four, from the risk level and effects: read-only for a `read` that destroys nothing, destructive, idempotent, open-world          |
+| Name        | the operation list's name, which must have a row in the adapter's table (`TOOL_TABLE`) naming the operation                                                                    |
+| Title       | the operation's summary                                                                                                                                                        |
+| Description | the operation's description, or the table row's own where the tool doesn't take all the operation does                                                                         |
+| Schemas     | the operation's input and output schemas as JSON Schema, plus `format` on every tool, and `page` on a list's output                                                            |
+| Hints       | all four, from the risk level and effects: read-only for a `read` that destroys nothing, destructive, idempotent, open-world                                                   |
 
 A name is lower-case letters, digits and underscores, at most 64 characters,
 verb first (`find_entries`, `get_entry`). A tool renamed in a release keeps its
