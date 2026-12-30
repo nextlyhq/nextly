@@ -73,6 +73,63 @@ function assertPathUsable(pluginName: string, route: PluginRoute): void {
 }
 
 /**
+ * Refuse a route whose options it could not carry out, before it is registered.
+ */
+function assertOptionsUsable(
+  plugin: PluginDefinition,
+  route: PluginRoute,
+  kinds: ReturnType<typeof collectPrincipalKinds>
+): void {
+  const problem =
+    // An option that cannot mean what it says (a raw body on a method with no
+    // body, a rate-limit mode that does not exist, a CSRF opt-out on a public
+    // route) would otherwise look like a decision the route does not carry out.
+    validateRouteOptions(route) ??
+    handlerRulesProblem(plugin, route) ??
+    principalProblem(route, kinds);
+  if (problem !== null) {
+    throw routeInvalidOptionsError(
+      plugin.name,
+      route.method,
+      route.path,
+      problem
+    );
+  }
+}
+
+/**
+ * Why a route can't leave the counting to its handler for want of rules, or
+ * null. The rules are what the handler counts with: without one, a route that
+ * says its handler counts would take its sessions out of the REST limit and
+ * hold them to nothing.
+ */
+function handlerRulesProblem(
+  plugin: PluginDefinition,
+  route: PluginRoute
+): string | null {
+  if (route.rateLimit !== "handler") return null;
+  return Object.keys(plugin.contributes?.limits ?? {}).length > 0
+    ? null
+    : 'rateLimit: "handler" needs the rules the handler counts with, and the plugin declares none in contributes.limits';
+}
+
+/**
+ * Why nobody could ever be served by a route for a plugin's kind of person, or
+ * null. Refused rather than left to answer every request 401: a kind nobody
+ * registers recognises nobody, and a misspelt kind would look like a sign-in
+ * that fails.
+ */
+function principalProblem(
+  route: PluginRoute,
+  kinds: ReturnType<typeof collectPrincipalKinds>
+): string | null {
+  if (route.principal === undefined || kinds.has(route.principal.kind)) {
+    return null;
+  }
+  return `principal names the kind ${JSON.stringify(route.principal.kind)}, which no enabled plugin registers`;
+}
+
+/**
  * Refuse a pattern another plugin's already answers for.
  *
  * Compared with the matcher's own overlap rule rather than a hash of the path,
@@ -135,44 +192,7 @@ export function collectPluginRoutes(
     if (plugin.enabled === false) continue;
     for (const route of plugin.contributes?.routes ?? []) {
       assertPathUsable(plugin.name, route);
-      // Before the route is registered. An option that cannot mean what it
-      // says — a raw body on a method with no body, a rate-limit mode that
-      // does not exist, a CSRF opt-out on a public route — would otherwise
-      // look like a decision the route does not carry out.
-      const optionProblem = validateRouteOptions(route);
-      if (optionProblem) {
-        throw routeInvalidOptionsError(
-          plugin.name,
-          route.method,
-          route.path,
-          optionProblem
-        );
-      }
-      // The rules are what the handler counts with: without one, a route that
-      // says its handler counts would take its sessions out of the REST limit
-      // and hold them to nothing.
-      if (
-        route.rateLimit === "handler" &&
-        Object.keys(plugin.contributes?.limits ?? {}).length === 0
-      ) {
-        throw routeInvalidOptionsError(
-          plugin.name,
-          route.method,
-          route.path,
-          'rateLimit: "handler" needs the rules the handler counts with, and the plugin declares none in contributes.limits'
-        );
-      }
-      // Refused here rather than left to answer every request 401: a kind
-      // nobody registers recognises nobody, so the route could never serve
-      // anyone, and a misspelt kind would look like a sign-in that fails.
-      if (route.principal !== undefined && !kinds.has(route.principal.kind)) {
-        throw routeInvalidOptionsError(
-          plugin.name,
-          route.method,
-          route.path,
-          `principal names the kind ${JSON.stringify(route.principal.kind)}, which no enabled plugin registers`
-        );
-      }
+      assertOptionsUsable(plugin, route, kinds);
       // Resolved once, so the claim is checked against the same mount the
       // registry will file it under.
       const mount = route.mount ?? "plugin";

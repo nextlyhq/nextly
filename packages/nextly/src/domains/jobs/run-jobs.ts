@@ -72,8 +72,8 @@
 
 import { container } from "../../di/container";
 import type { Logger } from "../../services/shared";
+import { failureCode } from "../audit/failure-code";
 import {
-  failureCode,
   runInSystemRun,
   setAsideSystemRun,
   type SystemRun,

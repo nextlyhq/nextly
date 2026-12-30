@@ -65,8 +65,8 @@ import type { Command } from "commander";
 
 import { getDialectTables } from "../../database/index";
 import { SchemaRegistry } from "../../database/schema-registry";
+import { failureCode } from "../../domains/audit/failure-code";
 import {
-  failureCode,
   finishSystemRun,
   openSystemRun,
   runInSystemRun,

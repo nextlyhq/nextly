@@ -55,13 +55,13 @@ import {
   documentRecordingKey,
   useDocumentAutosave,
 } from "@admin/hooks/useDocumentAutosave";
-import { documentApiAddress } from "@admin/hooks/useEntryJSON";
 import { previewMessage, useEntryPreview } from "@admin/hooks/useEntryPreview";
 import { useLocalization } from "@admin/hooks/useLocalization";
 import { useTakeoverLayout } from "@admin/hooks/useTakeoverLayout";
 import { editsOffered, useUpdateAnswer } from "@admin/hooks/useUpdateAnswer";
 import { conditionFieldNames } from "@admin/lib/builder/takeoverLayout";
 import { collectionSingularLabel } from "@admin/lib/collection-label";
+import { documentApiAddress } from "@admin/lib/document-api-address";
 import {
   versionForLanguage,
   type ShownCopy,

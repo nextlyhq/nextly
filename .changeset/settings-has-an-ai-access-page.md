@@ -29,7 +29,7 @@
 "@nextlyhq/module-specifiers": patch
 ---
 
-Settings has an AI access page (`@experimental`): Settings › AI › Access. Someone who holds "Manage AI access" chooses there how far coding agents, AI apps and agents' API keys may reach the live site: Off, Read only, Drafts or Full, each with what it lets agents do. A choice is saved at once, Full after a question, and every change is recorded in the Activity log and emailed to every owner.
+Settings has an AI access page (`@experimental`): Settings › AI › Access. Someone who holds "Manage AI access" chooses there how far coding agents and AI apps may reach the live site: Off, Read only, Drafts or Full, each with what it lets agents do. An API key made for an agent is shut out at Off; through REST, at the other levels, its own permissions decide what it may do. A choice is saved at once, Full after a question, and every change is recorded in the Activity log and emailed to every owner.
 
 - Everyone with a role on the site can open the page and read the level, so an Editor or an Author now has Settings in the main menu. `GET /api/ai-access` answers them the level and whether AI is turned off (`{ level, turnedOff }`). The stored level, the switch holding it at Off and when it changed are answered to people who manage AI access; someone who may only read settings gets the short answer. An account with no role, an API key and an agent pass are refused.
 - The Settings menu's AI group is there with or without an AI package, with Access first and `@nextlyhq/plugin-ai`'s pages after it. While AI is turned off (`NEXTLY_AI=off`, or `ai: "off"` in the config), the group is gone, a plugin's pages in it included, and one line says so.

@@ -488,12 +488,23 @@ function localeOf(meta: VersionMeta | undefined): string | null {
   return meta === undefined ? null : meta.locale;
 }
 
-/** The language a choice of newer version opens: the chosen version's own, or the page's where its record holds none — choosing one in another language moves the page to that language. */
+/**
+ * The language a choice of newer version opens: the chosen version's own, or
+ * the page's where its record is not loaded, so choosing one in another
+ * language moves the page to that language. An address that names none means
+ * the default language, and a choice in that language leaves it as it is:
+ * naming it would be a change of language to the admin, which checks access
+ * again and draws the whole page anew, and the control just used would lose
+ * the focus.
+ */
 function chosenLocale(
   chosen: VersionMeta | undefined,
-  locale: string | undefined
+  locale: string | undefined,
+  defaultLocale: string
 ): string | null | undefined {
-  return chosen === undefined ? locale : chosen.locale;
+  if (chosen === undefined) return locale;
+  if (locale === undefined && chosen.locale === defaultLocale) return undefined;
+  return chosen.locale;
 }
 
 /** The comparison the page has drawn, or none yet. */
@@ -975,12 +986,12 @@ export function VersionComparePage({
           { from: nextFrom, to: versionNo },
           // Its own record's language, none included: a shared version holds
           // no language, and the address's earlier one would no longer fit.
-          chosenLocale(chosen, locale),
+          chosenLocale(chosen, locale, defaultLocale),
           view
         )
       );
     },
-    [metaOf, from, to, shown, scope, locale, view]
+    [metaOf, from, to, shown, scope, locale, defaultLocale, view]
   );
 
   // The older side: a baseline, or a version by number.

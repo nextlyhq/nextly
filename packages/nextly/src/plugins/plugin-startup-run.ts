@@ -14,9 +14,9 @@
  *
  * @module plugins/plugin-startup-run
  */
+import { failureCode } from "../domains/audit/failure-code";
 import {
   appSystemRunTarget,
-  failureCode,
   finishSystemRun,
   openSystemRun,
   runInSystemRun,

@@ -388,7 +388,8 @@ export function buildMcpPlugin(
               }),
               ...(aiApps?.routes ?? []),
             ],
-            // What the endpoint counts calls by, with or without sign-in.
+            // What the endpoint counts calls by, with or without sign-in,
+            // whose own rules come with its part.
             limits: CALL_LIMIT_RULES,
             ...(aiApps === null ? {} : { admin: aiApps.admin }),
           },
