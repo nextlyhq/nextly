@@ -455,6 +455,7 @@ export function describeAIContract(dialect: TestDialect): void {
               owner: "@test/ai",
               name: "alt-text",
               role: "vision",
+              bulk: false,
               available: false,
               reason: "missing-permission",
               permission: "update-posts",

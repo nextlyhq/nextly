@@ -26,6 +26,9 @@ import { gitKeepsIn, writeKeyLine } from "../ai-setup-env-file";
 /** An obviously fake key, never a real provider's. */
 const FAKE_KEY = "sk-FAKE-q7Zr2xW9mN4pL8vT3bY6cA1d";
 
+/** Windows keeps no permission bits: every file reads 0666 there, whatever is set. */
+const KEEPS_BITS = process.platform !== "win32";
+
 let root: string;
 const noGit = () => null;
 
@@ -230,7 +233,9 @@ describe("writing a key into the env file", () => {
 
   it("makes a new file the owner's alone", () => {
     writeKeyLine(root, "OPENAI_API_KEY", FAKE_KEY, noGit);
-    expect(statSync(join(root, ".env")).mode & 0o777).toBe(0o600);
+    const file = join(root, ".env");
+    expect(readFileSync(file, "utf8")).toContain(`OPENAI_API_KEY=${FAKE_KEY}`);
+    if (KEEPS_BITS) expect(statSync(file).mode & 0o777).toBe(0o600);
   });
 
   it("names the file beside it so env ignore rules cover it, and removes it when the rename fails", () => {

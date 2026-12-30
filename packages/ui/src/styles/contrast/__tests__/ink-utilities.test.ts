@@ -1010,7 +1010,8 @@ describe("ink utilities are readable on the surfaces they land on", () => {
       `Ink declared for one surface is painted on another. Use the fill its ` +
         `token names, or an ink token declared for the fill actually used.`
     ).toEqual([]);
-  });
+    // Reads every scanned source again, so its time is the machine's.
+  }, 60_000);
 
   it("keeps on-fill ink legible while the fill changes state", () => {
     // A `hover:bg-*` swaps the surface and leaves the label where it is, so the
@@ -1078,7 +1079,8 @@ describe("ink utilities are readable on the surfaces they land on", () => {
         `press. Pick a state fill that moves away from the label in BOTH ` +
         `modes, or give the label a matching state variant.`
     ).toEqual([]);
-  });
+    // Reads every scanned source again, so its time is the machine's.
+  }, 60_000);
 
   it("paints no ink that fails its minimum on a surface it can land on", () => {
     const worst = new Map<string, Miss>();

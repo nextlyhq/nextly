@@ -146,6 +146,8 @@ export function altTextTask(
     reads: ["title", "body"],
     resultGoesTo: "caller",
     cacheable: false,
+    bulk: false,
+    costHint: null,
     abilities: { structuredOutput: false, imageInput: false },
     ...overrides,
   };
