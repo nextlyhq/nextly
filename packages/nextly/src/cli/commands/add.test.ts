@@ -2195,6 +2195,11 @@ export default defineConfig({ plugins });
         {},
         { optionalDependencies: { "@acme/helper": "^1.0.0" } },
       ],
+      [
+        "a dependency under another name",
+        {},
+        { dependencies: { helper: "npm:@acme/helper@^1.0.0" } },
+      ],
     ])(
       "refuses %s from a registry whose credentials would travel over http, though the plugin's own is https",
       async (_what, declared, manifest) => {
@@ -2229,6 +2234,29 @@ export default defineConfig({ plugins });
         expect(await config()).toBe(CONFIG);
       }
     );
+
+    it("plans a plugin whose dependency of such a registry's scope comes from elsewhere", async () => {
+      registry = fixtureRegistry({
+        packages: {
+          "@acme/p": {
+            name: "@acme/p",
+            "dist-tags": { latest: "1.0.0" },
+            versions: {
+              "1.0.0": {
+                ...PLAIN.manifest,
+                dependencies: {
+                  "@acme/helper": "https://files.acme.example/helper-1.0.0.tgz",
+                },
+              },
+            },
+          },
+        },
+        notHttps: "http://npm.acme.example/",
+        notHttpsFor: ["@acme/helper"],
+      });
+      const { plan } = await run("@acme/p", { plan: true, json: true });
+      expect(plan.packages.map(each => each.name)).toEqual(["@acme/p"]);
+    });
 
     it.each(["@acme/p", "seo"])(
       "refuses %s where the registry's credentials would travel over http, naming the registry and installing nothing",

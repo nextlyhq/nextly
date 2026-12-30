@@ -40,6 +40,7 @@ import {
 } from "../plugins-add/registration";
 import {
   newestInRange,
+  packageAskedFor,
   publisherOf,
   type PluginRegistry,
 } from "../plugins-add/registry-read";
@@ -59,8 +60,9 @@ import type { ReadPackage } from "./read-package";
  * whose credentials can't be sent (`PluginRegistry.inTheClear`): a companion
  * the declaration names, or a dependency of the plugin's own, which may come
  * from another registry than the plugin does. The package manager reads the
- * same settings and would send them. Nothing is asked where nothing is
- * installed (`--skip-install`).
+ * same settings and would send them. A dependency that comes from no registry
+ * (`packageAskedFor`) is not judged, and nothing is where nothing is installed
+ * (`--skip-install`).
  */
 export function refuseInstallInTheClear(
   check: PluginFitCheck,
@@ -75,9 +77,11 @@ export function refuseInstallInTheClear(
       : undefined;
   for (const packages of [companions, dependencies, optionalDependencies]) {
     if (typeof packages !== "object" || packages === null) continue;
-    const refused = Object.keys(packages).find(name =>
-      registry.inTheClear(name)
-    );
+    const refused = Object.entries(packages)
+      .map(([name, spec]) =>
+        typeof spec === "string" ? packageAskedFor(name, spec) : undefined
+      )
+      .find(name => name !== undefined && registry.inTheClear(name));
     if (refused !== undefined) {
       throw pluginRegistryNotHttps(refused, registry.addressOf(refused));
     }

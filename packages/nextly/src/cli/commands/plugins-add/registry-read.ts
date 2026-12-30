@@ -382,6 +382,26 @@ export function pluginRegistry(
   };
 }
 
+/** An alias, which installs another package under a dependency's name: `npm:@acme/helper@^1`. */
+const ALIAS = /^npm:((?:@[^/@]+\/)?[^/@]+)(?:@.*)?$/;
+
+/**
+ * The package a registry is asked for where a manifest names the dependency
+ * `name` as `spec`: `name` itself for a version, a range or a tag, and the
+ * other package for an alias. Undefined for one that comes from no registry: a
+ * file or folder, a web address or a repository, which hold a `:` or a `/` no
+ * version, range or tag has, or name an archive.
+ */
+export function packageAskedFor(
+  name: string,
+  spec: string
+): string | undefined {
+  const given = spec.trim();
+  const alias = ALIAS.exec(given)?.[1];
+  if (alias !== undefined) return alias;
+  return /[:/\\]|\.(?:tgz|tar|tar\.gz)$/i.test(given) ? undefined : name;
+}
+
 /** The published versions of `found`, newest first. */
 export function versionsNewestFirst(found: RegistryPackage): string[] {
   return Object.keys(found.versions)

@@ -17,6 +17,7 @@ import { FIXTURE_REGISTRY } from "../__tests__/fixtures/plugins/registry";
 import {
   NPM_REGISTRY,
   newestInRange,
+  packageAskedFor,
   pluginRegistry,
   publisherOf,
   registryPackageOf,
@@ -423,6 +424,34 @@ describe("pluginRegistry", () => {
       }).weeklyDownloads("nextly-plugin-seo")
     ).toBeUndefined();
     expect(own.asked).toEqual([]);
+  });
+});
+
+describe("packageAskedFor", () => {
+  it.each([
+    ["^1.0.0", "@acme/helper"],
+    [">=1 <3 || 4.x", "@acme/helper"],
+    ["1.0.0-beta.1+build.5", "@acme/helper"],
+    ["latest", "@acme/helper"],
+    ["*", "@acme/helper"],
+    ["", "@acme/helper"],
+    // An alias is asked for by the package it stands for.
+    ["npm:other@^1.0.0", "other"],
+    ["npm:@other/helper@^1.0.0", "@other/helper"],
+    ["npm:@other/helper", "@other/helper"],
+    // From no registry.
+    ["file:../helper", undefined],
+    ["link:../helper", undefined],
+    ["../helper", undefined],
+    ["~/helper", undefined],
+    ["helper-1.0.0.tgz", undefined],
+    ["https://files.acme.example/helper-1.0.0.tgz", undefined],
+    ["git+ssh://git@github.com/acme/helper.git#v1", undefined],
+    ["github:acme/helper", undefined],
+    ["acme/helper#semver:^1.0.0", undefined],
+    ["workspace:^", undefined],
+  ])("reads %j", (spec, asked) => {
+    expect(packageAskedFor("@acme/helper", spec)).toBe(asked);
   });
 });
 
