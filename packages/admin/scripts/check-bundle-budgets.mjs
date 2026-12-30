@@ -87,7 +87,15 @@ export const BUDGETS = {
   // rich-text toolbar kept in reach while writing (#6384, 2.0 KB), plugins' own pages in Settings
   // (#6396, 1.5 KB) and recent entries in the content panel and palette (#6199, 1.3 KB); the rest
   // are smaller steps. 1,700 is the 1% rule.
-  totalGzipKB: 1700,
+  // Measured again at 1,704.3 KB on 2026-12-30, 27.2 KB above 2026-12-23, and 5.9 KB above `dev`
+  // the same day (1,698.4 KB in CI): the code languages, one file until then, are nine, which
+  // compress less well apart and spare each code field the other eight. Between CI's builds since
+  // 2026-12-29 (1,682.0 KB), the steps and the largest change in each: 6.6 KB with the translation
+  // queue by text (#6672) and the AI access page (#6671), 3.1 KB with pins in the Content panel
+  // (#6562), 2.1 KB with the menu that stays still while a page opens (#6749), 1.4 KB up to loading
+  // the pins' move and the Inbox's popover later (#6767), and 3.2 KB with the connected apps and
+  // devices (#6764). 1,720 is inside the 1% rule, which would give 1,721.
+  totalGzipKB: 1720,
   // The shared shell, measured at 140.3 KB gzipped on 2026-11-13 once the
   // root entry exported only what an application mounts (it was 331 KB), the
   // form library and zod's classic API left it, and the packages
