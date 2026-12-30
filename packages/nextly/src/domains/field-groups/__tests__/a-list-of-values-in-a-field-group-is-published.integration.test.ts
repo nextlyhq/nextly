@@ -35,6 +35,7 @@ import {
   select,
   text,
   textarea,
+  type FieldConfig,
 } from "../../../config";
 import { describeEachDialect } from "../../../plugins/__tests__/helpers/dialect-matrix";
 import {
@@ -302,7 +303,12 @@ describeEachDialect("a field of each kind in a field group", dialect => {
   beforeAll(async () => {
     const drafts = { status: true, versions: { drafts: true } };
     const listOf = (list: (typeof LISTS)[number], localized: boolean) =>
-      list.field({ name: "v", hasMany: true, localized } as never);
+      // One signature for the three makers, whose own don't fit each other.
+      (list.field as (config: never) => FieldConfig)({
+        name: "v",
+        hasMany: true,
+        localized,
+      } as never);
     const several = (name: string, component: string) =>
       fieldGroup({ name, component, repeatable: true });
     t = await createTestNextly({

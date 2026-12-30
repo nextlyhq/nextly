@@ -60,7 +60,6 @@ describe("whether a value is written as JSON", () => {
   });
 
   it("goes by what a contributed type stores, whatever `hasMany` says", () => {
-    const surfaces = ["entries", "singles", "components"] as const;
     for (const [type, storage] of [
       ["tally", "number"],
       ["handle", "text"],
@@ -70,7 +69,7 @@ describe("whether a value is written as JSON", () => {
         type,
         storage,
         component: `@acme/fields/admin#${type}`,
-        surfaces: [...surfaces],
+        surfaces: ["entries"],
       });
     }
     const answer = (type: string, hasMany: boolean) =>
