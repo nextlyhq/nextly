@@ -7,13 +7,17 @@
  */
 import type { ToolsDo } from "../admin/contract";
 
-/** What tools of these names do. */
-export function toolsDo(names: ReadonlySet<string>): ToolsDo {
-  const has = (...tools: string[]) => tools.every(tool => names.has(tool));
+import { SUBMIT_FOR_REVIEW_TOOL } from "./changing";
+
+/** What the tools `served` names do: `declaredInputs`, or any set of names. */
+export function toolsDo(served: {
+  readonly has: (name: string) => boolean;
+}): ToolsDo {
+  const has = (...tools: string[]) => tools.every(tool => served.has(tool));
   return {
     readContent: has("find_entries", "get_entry"),
     listMedia: has("list_media"),
-    submitForReview: has("submit_for_review"),
+    submitForReview: has(SUBMIT_FOR_REVIEW_TOOL),
     writeDrafts: has("create_draft", "update_draft"),
     uploadMedia: has("upload_media"),
   };

@@ -92,7 +92,7 @@ import {
   type RowActor,
   type SecurityActorColumns,
 } from "./actor-kinds";
-import { ATTRIBUTION_DOORS } from "./attribution";
+import { ATTRIBUTION_DOORS, storedName } from "./attribution";
 import {
   activityRowFacts,
   activityRowFactsAt,
@@ -104,11 +104,13 @@ import {
 import {
   publishedPluginAuditFilters,
   type PluginAuditFilterChoice,
+  type PublishedPluginAuditFilter,
 } from "./plugin-audit-filters";
 import { publishedPluginAuditKindReadings } from "./plugin-audit-kinds";
 import { principalMark } from "./principal-mark";
 import {
   activeAuditRetention,
+  agentReadsMaxAgeMs,
   type ResolvedAuditRetentionConfig,
 } from "./retention-config";
 import { SECURITY_KINDS } from "./security-kinds";
@@ -1436,9 +1438,8 @@ export interface ActivityLogRetention {
   /** Sign-ins and security (`audit_log`). */
   securityMaxAgeMs: number | false;
   /**
-   * Agents' reads. They are content activity rows, pruned with the rest of
-   * `activity_log`, so this is the window that applies to them now, not a
-   * window of their own: none prunes them apart yet.
+   * Agents' reads: rows of `activity_log` with a window of their own, never
+   * longer than the log's (`agentReadsMaxAgeMs`).
    */
   agentReadsMaxAgeMs: number | false;
 }
@@ -1451,11 +1452,10 @@ function retentionOf(
   built: ResolvedAuditRetentionConfig | undefined
 ): ActivityLogRetention {
   const policy = activeAuditRetention(built);
-  const activityMaxAgeMs = policy?.activityMaxAgeMs ?? false;
   return {
-    activityMaxAgeMs,
+    activityMaxAgeMs: policy?.activityMaxAgeMs ?? false,
     securityMaxAgeMs: policy?.authMaxAgeMs ?? false,
-    agentReadsMaxAgeMs: activityMaxAgeMs,
+    agentReadsMaxAgeMs: policy ? agentReadsMaxAgeMs(policy) : false,
   };
 }
 
@@ -1675,6 +1675,22 @@ async function listChoicesOf(
   return { people, keys, roles };
 }
 
+/**
+ * A plugin's choices, as rows store them: an agent's name in the one spelling
+ * kept, and none for a name no row keeps (one too long, or one that holds a
+ * credential), whose rows name the agent another way.
+ */
+function storedChoices(
+  column: PublishedPluginAuditFilter["column"],
+  choices: readonly PluginAuditFilterChoice[]
+): PluginAuditFilterChoice[] {
+  if (column !== "agentName") return [...choices];
+  return choices.flatMap(choice => {
+    const value = storedName(choice.value);
+    return value === undefined ? [] : [{ ...choice, value }];
+  });
+}
+
 /** The agent filter's choices: its doors, agents and the plugins' filters. */
 async function agentFilterChoicesOf(
   adapter: DrizzleAdapter,
@@ -1697,7 +1713,12 @@ async function agentFilterChoicesOf(
       parameter: filter.parameter,
       label: filter.label,
       ...(filter.choices
-        ? { choices: [...(await filter.choices({ userId, owner }))] }
+        ? {
+            choices: storedChoices(
+              filter.column,
+              await filter.choices({ userId, owner })
+            ),
+          }
         : {}),
     }))
   );

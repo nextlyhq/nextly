@@ -461,6 +461,16 @@ export interface CliCredentialService {
     asker: AiAppPassAsker
   ): Promise<void>;
   /**
+   * The id of the credential each of these AI-app connections was issued, by
+   * the connection's own id, ended ones included: the id the activity log
+   * names a connection's calls by. Only for passes `plugin` issued; a
+   * connection of another plugin, or none, is left out.
+   */
+  credentialsOfAiApps(
+    connectionIds: readonly string[],
+    plugin: string
+  ): Promise<ReadonlyMap<string, string>>;
+  /**
    * End the connection of an AI-app pass by one of its own tokens: an access
    * token, a refresh token or its one-use code, one this site issued for a
    * pass {@link CliCredentialService.endAiAppConnection} would end for the
@@ -569,6 +579,22 @@ async function readAccessToken(
     return refused("invalid");
   }
   return { purpose, sub, cid, aud, expiresAt: new Date(exp * 1000) };
+}
+
+/**
+ * The id of the AI-app pass `accessToken` was signed for at `audience`, or null
+ * for any other token: read from the token alone, with no database. It says
+ * whose calls to count and admits nothing: whether the pass still stands is
+ * `verifyAiAppPass`'s to answer. The id stays the same for as long as the
+ * connection does, whatever token of it is presented.
+ */
+export async function aiAppPassIdOf(
+  accessToken: string,
+  audience: string,
+  secret: string
+): Promise<string | null> {
+  const claims = await readAccessToken(accessToken, "ai-app", secret);
+  return "ok" in claims || claims.aud !== audience ? null : claims.cid;
 }
 
 /**
@@ -879,9 +905,9 @@ export function createCliCredentialService(
 
   /**
    * Whether an AI-app pass's person still holds every role they held when
-   * they consented, read from their assignments in force on every call: a
-   * role removed, or one whose assignment has lapsed, ends the connection,
-   * so a later reassignment brings none of it back.
+   * they consented, read from their assignments in force when a call is made.
+   * One made while a role is gone, removed or lapsed, ends the connection, and
+   * a later reassignment brings none of it back.
    */
   async function roleRefusal(
     row: CliCredentialRow
@@ -1476,6 +1502,19 @@ export function createCliCredentialService(
     async endAiAppConnection(connectionId, reason, asker) {
       if (typeof connectionId !== "string" || connectionId === "") return;
       await endConnectionFor(asker, connectionId, reason);
+    },
+
+    async credentialsOfAiApps(connectionIds, plugin) {
+      const asked = new Set(connectionIds);
+      const found = await store.findForConnections(connectionIds);
+      return new Map(
+        found.flatMap(({ connectionId, issuedBy, id }) =>
+          // MySQL takes two ids that differ in letter case alone for one.
+          connectionId !== null && asked.has(connectionId) && issuedBy === plugin
+            ? [[connectionId, id] as const]
+            : []
+        )
+      );
     },
 
     async revokeAiAppToken(token, asker) {

@@ -107,6 +107,49 @@ describe("the Agents box", () => {
     );
   });
 
+  it("narrows to one connection beside its app, and lets either go alone", async () => {
+    const app = "nextlyhq-plugin-mcp.app";
+    const connection = "nextlyhq-plugin-mcp.connection";
+    const offered = choices({
+      plugins: [
+        {
+          parameter: app,
+          label: "AI app",
+          choices: [{ value: "Menu assistant", label: "Menu assistant" }],
+        },
+        {
+          parameter: connection,
+          label: "Connection",
+          choices: [
+            {
+              value: "ncc_1",
+              label:
+                "Menu assistant (menu.example.com), 2026-12-30 16:29 UTC",
+            },
+          ],
+        },
+      ],
+    });
+    const held: ActivityLogFilters = {
+      ...AGENTS,
+      plugins: { [app]: "Menu assistant" },
+    };
+    const onChange = renderBox(offered, held);
+    await userEvent.click(screen.getByLabelText("Connection"));
+    await userEvent.click(
+      screen.getByRole("option", { name: /2026-12-30 16:29 UTC/ })
+    );
+    const both = onChange.mock.calls[0][0] as ActivityLogFilters;
+    const read = readParamsOf(both, "UTC", new Date());
+    expect(read.get(app)).toBe("Menu assistant");
+    expect(read.get(connection)).toBe("ncc_1");
+
+    await userEvent.click(screen.getByLabelText("AI app"));
+    await userEvent.click(screen.getByRole("option", { name: "Any ai app" }));
+    const neither = onChange.mock.calls[1][0] as ActivityLogFilters;
+    expect(neither.plugins).toEqual({});
+  });
+
   it("is not offered while AI is off, when the read offers no agents", () => {
     const {
       agents: _a,

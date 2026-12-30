@@ -148,6 +148,20 @@ export function collectPluginRoutes(
           optionProblem
         );
       }
+      // The rules are what the handler counts with: without one, a route that
+      // says its handler counts would take its sessions out of the REST limit
+      // and hold them to nothing.
+      if (
+        route.rateLimit === "handler" &&
+        Object.keys(plugin.contributes?.limits ?? {}).length === 0
+      ) {
+        throw routeInvalidOptionsError(
+          plugin.name,
+          route.method,
+          route.path,
+          'rateLimit: "handler" needs the rules the handler counts with, and the plugin declares none in contributes.limits'
+        );
+      }
       // Refused here rather than left to answer every request 401: a kind
       // nobody registers recognises nobody, so the route could never serve
       // anyone, and a misspelt kind would look like a sign-in that fails.

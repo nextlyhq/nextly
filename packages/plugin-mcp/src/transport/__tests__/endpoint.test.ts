@@ -9,6 +9,7 @@ import type { PluginRoute, PluginRouteContext } from "@nextlyhq/plugin-sdk";
 import { describe, expect, it } from "vitest";
 
 import { mcpPlugin } from "../../plugin";
+import { CHANGING_TOOLS } from "../../tools/changing";
 import { whileServing } from "../caller";
 import { buildServer } from "../endpoint";
 
@@ -407,5 +408,43 @@ describe("a protocol server is only ever built for a caller", () => {
     );
 
     expect(built).toBeInstanceOf(McpServer);
+  });
+});
+
+describe("the tools the endpoint counts as changes", () => {
+  /** Every tool the endpoint registers, as it lists them. */
+  async function listed() {
+    const response = await routeFor("POST").handler(
+      new Request(ENDPOINT, {
+        method: "POST",
+        headers: {
+          host: "cms.example.com",
+          "content-type": "application/json",
+          accept: "application/json, text/event-stream",
+          "mcp-protocol-version": "2025-11-25",
+        },
+        body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }),
+      }),
+      SOME_CALLER
+    );
+    const text = await response.text();
+    const body = JSON.parse(/^data: (.*)$/m.exec(text)?.[1] ?? text) as {
+      result: {
+        tools: { name: string; annotations?: { readOnlyHint?: boolean } }[];
+      };
+    };
+    return body.result.tools;
+  }
+
+  it("are every tool that isn't marked read-only, and no other", async () => {
+    // A tool that writes and is missing from the set would be counted as a read.
+    const tools = await listed();
+    expect(tools.length).toBeGreaterThan(1);
+    expect(
+      tools
+        .filter(tool => tool.annotations?.readOnlyHint !== true)
+        .map(tool => tool.name)
+        .sort()
+    ).toEqual([...CHANGING_TOOLS].sort());
   });
 });

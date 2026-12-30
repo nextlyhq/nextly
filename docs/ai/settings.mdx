@@ -23,6 +23,7 @@ The package's pages come from its admin entry, `@nextlyhq/plugin-ai/admin`, whic
 | **Full**      | What their person can do. Publishing, changes to people, roles and keys, and sending data out or changing security settings wait for that person's approval. AI apps get at most Drafts for now. |
 
 - **Refused at every level:** on a staging or live site, a run that deletes for good or changes more than 25 items at once, whoever asks. See [`SAFETY_COPY_NOT_AVAILABLE`](/docs/cli/errors/safety-copy-not-available).
+- **API keys made for agents** are shut out at Off and keep their own permissions above it. At Read only the [MCP endpoint](/docs/plugins/mcp) takes no change from one: it can read, and not submit for review.
 - **Who changes it:** people who hold **Manage AI access**, which only super admins do until an owner gives it to a custom role. A choice is saved at once, except Full, which asks first. Each change is recorded in the Activity log and emailed to every owner.
 - **Who sees it:** everyone who may use the admin reads the level there. An account with no role on the site doesn't.
 - **With the keyboard:** the arrow keys move between the levels without choosing one, and Space chooses.

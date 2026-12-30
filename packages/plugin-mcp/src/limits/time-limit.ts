@@ -3,11 +3,14 @@
  * app cancelling the call.
  *
  * The adapter can stop waiting for an operation, not stop one that runs: the
- * operation engine takes no signal. So a call that ends early leaves a started
- * operation to finish unheard, and one that has not started yet is told, by
+ * operation engine takes no signal, and neither does a service. So a call that
+ * ends early leaves a started operation to finish unheard, and one that has not started yet is told, by
  * the signal its work is handed, never to start.
  *
- * @module time-limit
+ * Apart from the engine, since the tools the endpoint registers itself are held
+ * to it too, for an AI app.
+ *
+ * @module limits/time-limit
  * @experimental
  */
 
@@ -18,6 +21,16 @@
  * and what to do about it, rather than giving up in the same second.
  */
 export const TOOL_TIME_LIMIT_MS = 55_000;
+
+/** What a call that ran longer than `limitMs` is told. */
+export function tookTooLongText(limitMs: number): string {
+  const seconds = limitMs / 1000;
+  return `The call took longer than ${seconds} second${seconds === 1 ? "" : "s"}, the most one may take, so it was ended without its answer.`;
+}
+
+/** What it is told besides, where it may have changed something. */
+export const MAY_STILL_FINISH =
+  "The action may still finish, so don't call it again to be sure: check what changed with a read tool first.";
 
 /** How a call's wait ended: with its answer, at the limit, or cancelled by the app. */
 export type EndOfWait<T> =

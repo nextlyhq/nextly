@@ -254,6 +254,15 @@ export const SETTINGS_ACTIVITY_KINDS = {
   // The door it came through, the credential's id and the agent are the
   // row's attribution, not facts. Read by whoever may read the site's
   // settings, as the system runs are.
+  //
+  // And one row per call of a tool a plugin's route serves to agents, reads
+  // and refusals included (`operations/run/tool-call`): the `tool`, how it
+  // ended, its level and code, the names of the `inputs` it was sent that the
+  // tool declares and how many `otherInputs` came with them, the document it
+  // named as `member`, shown only as far as a reader may read it, the
+  // `requestId` the caller was given, how long it took, how many `calls` the
+  // row stands for where a request was refused whole, and the checked
+  // `address` of the app. Never what an input held.
   "operation-runs": {
     type: "data",
     label: "Operation runs",
@@ -265,6 +274,14 @@ export const SETTINGS_ACTIVITY_KINDS = {
       "reason",
       "request",
       "credential",
+      "tool",
+      "inputs",
+      "otherInputs",
+      "member",
+      "requestId",
+      "durationMs",
+      "calls",
+      "address",
     ],
     readWith: "read-settings",
   },

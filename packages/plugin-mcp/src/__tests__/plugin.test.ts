@@ -6,6 +6,7 @@ import { iconsTheAdminCannotDraw } from "@nextlyhq/plugin-sdk/testing/admin";
 
 import { AI_APPS_PAGE, CONSENT_PAGE } from "../admin/contract";
 import { BLOCKS_AUDIT, blockedAppsRoutes } from "../blocks/routes";
+import { CALL_LIMIT_RULES } from "../limits/call-limits";
 import { APPS_AUDIT, appsByHandRoutes } from "../oauth/apps-by-hand";
 import { FORGET_SCHEDULE, forgetJob } from "../oauth/document-rows";
 import { CLIENT_DOCUMENT_LIMIT_RULES } from "../oauth/registry";
@@ -133,7 +134,8 @@ describe("the plugin is published and inert", () => {
     const on = mcpPlugin({ enabled: true });
     expect(on.schemaVersion).toBeUndefined();
     expect(on.whenAllowed).toBeUndefined();
-    expect(Object.keys(on.contributes ?? {})).toEqual(["routes"]);
+    expect(Object.keys(on.contributes ?? {})).toEqual(["routes", "limits"]);
+    expect(on.contributes?.limits).toEqual(CALL_LIMIT_RULES);
     // A site must list a plugin that asks for AI-app passes before it starts.
     expect(on.capabilities).toBeUndefined();
     expect(on.init).toBeUndefined();
@@ -162,8 +164,11 @@ describe("the plugin is published and inert", () => {
     // page in Settings, which every reader is offered.
     expect(Object.keys(unlisted.contributes ?? {})).toEqual([
       "routes",
+      "limits",
       "admin",
     ]);
+    // What the endpoint counts its callers by, and none of sign-in's.
+    expect(unlisted.contributes?.limits).toEqual(CALL_LIMIT_RULES);
     expect(unlisted.contributes?.admin).toEqual({
       settingsGroups: [{ id: "ai", label: "AI", after: "people" }],
       settingsPages: [{ ...AI_APPS_PAGE, group: "ai" }],
@@ -202,6 +207,7 @@ describe("the plugin is published and inert", () => {
       },
     ]);
     expect(on.contributes?.limits).toEqual({
+      ...CALL_LIMIT_RULES,
       ...CLIENT_DOCUMENT_LIMIT_RULES,
       ...TOKEN_LIMIT_RULES,
     });
@@ -228,11 +234,30 @@ describe("the plugin is published and inert", () => {
       ...places(blockedAppsRoutes("/mcp", serving)),
     ]);
 
+    // The endpoint takes apps' passes with sign-in alone, on every method.
+    const doors = (from: ReturnType<typeof mcpPlugin>) =>
+      (from.contributes?.routes ?? [])
+        .filter(route => route.path === "/mcp")
+        .map(route => route.acceptsPass?.actsOnlyThroughAgent);
+    expect(doors(buildMcpPlugin({ enabled: true }, EVERY_PART))).toEqual([
+      true,
+      true,
+      true,
+    ]);
+    expect(doors(mcpPlugin({ enabled: true }))).toEqual([
+      undefined,
+      undefined,
+      undefined,
+    ]);
+
     // One part short is as good as none: the same definition as shipped.
     const { fetchDocument: _missing, ...short } = EVERY_PART;
     const without = buildMcpPlugin({ enabled: true }, short);
     expect(without.whenAllowed).toBeUndefined();
-    expect(Object.keys(without.contributes ?? {})).toEqual(["routes"]);
+    expect(Object.keys(without.contributes ?? {})).toEqual([
+      "routes",
+      "limits",
+    ]);
     expect(places(without.contributes?.routes)).toEqual(
       places(mcpPlugin({ enabled: true }).contributes?.routes)
     );

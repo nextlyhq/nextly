@@ -95,7 +95,7 @@ export const mayDo = ({
 /** In place of a level that leaves an agent's key what it holds. */
 export const AS_THE_KEY = "What the app’s key allows.";
 export const ABOUT_THE_KEY =
-  "An agent’s key keeps its own permissions at this level. It changes nothing at Read only, and is refused while AI access is Off or agents are paused.";
+  "An agent’s key keeps its own permissions at this level. At Read only an app can change nothing with it, and it is refused while AI access is Off or agents are paused.";
 /** Under a level that the setting holds agents' keys to, and no other key. */
 export const OTHER_KEYS =
   "This holds for apps that sign in and for keys marked as an agent’s. Any other key keeps its own permissions.";

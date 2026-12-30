@@ -26,7 +26,11 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { NextlyError } from "../errors/nextly-error";
 import { sharedAcrossCopies } from "../shared/lib/shared-across-copies";
 
-import { type AuthenticatedScope, keyOfScope } from "./authenticated-scope";
+import {
+  type AuthenticatedScope,
+  keyOfScope,
+  personOfScope,
+} from "./authenticated-scope";
 import { readAccessTokenCookie } from "./cookies/access-token-cookie";
 import { currentPrincipal } from "./principal-scope";
 import type { RequestActor } from "./request-actor";
@@ -382,11 +386,15 @@ function scopeInForce(
 /**
  * Who a change made with the key `scope` belongs to is recorded under: the
  * key by its id, as the request it authenticated names it where it did, with
- * the agent behind it. `undefined` for a scope that belongs to no key.
+ * the agent behind it. A scope that holds a person to less than they may do
+ * (`personScope`) records that person. `undefined` for a scope that belongs to
+ * neither.
  */
 export function actorOfKey(
   scope: AuthenticatedScope | undefined
 ): RequestActor | undefined {
+  const person = personOfScope(scope);
+  if (person !== undefined) return person.actor;
   const id = keyOfScope(scope)?.keyId;
   if (id === undefined) return undefined;
   const requests = currentRouteActor()?.actor ?? currentRequestCaller()?.actor;

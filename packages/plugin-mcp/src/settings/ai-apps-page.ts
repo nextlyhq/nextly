@@ -33,7 +33,7 @@ import { connectState, mayConnect } from "../oauth/sign-in/access";
 import { signInAddress, type SignInAddress } from "../oauth/sign-in/address";
 import type { SignInServing } from "../oauth/sign-in/serving";
 import { connections } from "../schema/tables";
-import { servedToolNames } from "../tools/served";
+import { declaredInputs } from "../tools/served";
 import { toolsDo } from "../tools/what-they-do";
 
 /** What AI apps may do at most, in the page's own terms. */
@@ -119,7 +119,7 @@ export function aiAppsPageRoute(
       const { parts, allowedHosts } = serving;
       const manages = (await ctx.caller?.can("manage", "ai-access")) === true;
       const may = await appsMay(ctx, serving);
-      const tools = toolsDo(servedToolNames(ctx));
+      const tools = toolsDo(declaredInputs(ctx));
       if (ctx.auth.aiAppPasses === undefined) {
         return respondData({
           signIn: "off",

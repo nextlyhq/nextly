@@ -6,7 +6,9 @@
  * Every call to `ctx.services.workflows` names the request's own user (`{ as: "user" }`) and the
  * key's scope where the request arrived on one, so the service judges the person or the key and
  * never the plugin: no call is made as the system, and none bypasses the access check. A request
- * with no user is refused before anything is asked.
+ * with no user is refused before anything is asked. For an AI app, each call is made as the
+ * person who allowed it, held to what they allowed, once its pass is found to stand
+ * ({@link asCaller}).
  *
  * ## What an answer may carry
  *
@@ -34,6 +36,17 @@ import {
   type ServiceOpts,
 } from "@nextlyhq/plugin-sdk";
 
+import {
+  MAY_STILL_FINISH,
+  TOOL_TIME_LIMIT_MS,
+  tookTooLongText,
+  withinLimit,
+} from "../limits/time-limit";
+import { requestIdNow } from "../transport/caller";
+
+import { CHANGING_TOOLS } from "./changing";
+import { withoutPeople } from "./without-people";
+
 /**
  * What the review tools take from the request's context: who is asking, the service they ask
  * through, and where an unexpected failure is logged. Narrower than the route context so that
@@ -41,9 +54,10 @@ import {
  */
 export type ToolCaller = Pick<
   PluginRouteContext,
-  "user" | "authenticatedScope" | "logger"
+  "user" | "authenticatedScope" | "agent" | "logger"
 > & {
   services: Pick<PluginRouteContext["services"], "workflows">;
+  caller?: PluginRouteContext["caller"];
 };
 
 /** The sentence an answer carries for a failure that is not a deliberate refusal. */
@@ -81,7 +95,8 @@ function callFramesOf(error: Error): string[] {
  * for anything else, logged with the id the answer names so an operator can find it.
  */
 function refused(logger: ToolCaller["logger"], error: unknown): CallToolResult {
-  const requestId = randomUUID();
+  // The endpoint's own for this request, so its answer, its refusals and its rows say one ID.
+  const requestId = requestIdNow() ?? randomUUID();
   if (NextlyError.is(error)) {
     return {
       content: [{ type: "text", text: REFUSED_TEXT }],
@@ -111,30 +126,111 @@ function refused(logger: ToolCaller["logger"], error: unknown): CallToolResult {
   };
 }
 
+/** Who one call is made as: the user, and the scope that travels with them where there is one. */
+export type CallIdentity = Pick<ServiceOpts, "authenticatedScope"> & {
+  user: NonNullable<ServiceOpts["user"]>;
+};
+
 /**
- * Answers with what `work` returns for the request's caller, or with the refusal for whatever
- * it threw. A request with no user is refused before `work` runs: answering for nobody would
- * be answering with no access check at all.
+ * Waits for `work`, what a tool itself does for an AI app, for as long as that may take: asking
+ * whether the call may be made, and waiting for the calls before it, are not in it. Work that
+ * outlasts it goes on unheard, so a call that changes something is told it may still finish.
+ */
+async function inTime<T>(work: () => Promise<T>, changes: boolean): Promise<T> {
+  const end = await withinLimit(
+    work,
+    TOOL_TIME_LIMIT_MS,
+    // Nothing here ends the wait early: a tool is handed no signal of the app's.
+    new AbortController().signal
+  );
+  if (end.kind === "answered") return end.answer;
+  throw new NextlyError({
+    code: "TOOL_TIMED_OUT",
+    statusCode: 504,
+    publicMessage: [
+      tookTooLongText(TOOL_TIME_LIMIT_MS),
+      ...(changes ? [MAY_STILL_FINISH] : []),
+    ].join(" "),
+  });
+}
+
+/**
+ * Refuses a change to an API key an admin marked as an agent's while the site lets agents read
+ * alone: what the setting says of agents holds for each of them, whatever its key's permissions.
+ */
+async function refuseAnAgentsChange(
+  caller: ToolCaller["caller"]
+): Promise<void> {
+  const level = await caller?.agentLevel?.();
+  if (level === undefined || level === "drafts" || level === "full") return;
+  throw new NextlyError({
+    code: "AI_ACCESS_LEVEL_EXCEEDED",
+    publicMessage:
+      "This site's AI access lets agents read and change nothing, and this API key is an agent's. Nothing was changed. Someone who manages AI access can change the level in Settings › AI › Access.",
+  });
+}
+
+/**
+ * Does `work`, a call of `tool`, as the request's caller. For an AI app that is the person behind
+ * its pass, which is asked again here, before every call and not once for a request, and a tool
+ * that changes something is refused where the app may only read, before the service is asked. For
+ * any other caller it is the user and key the request came with. The one place a tool learns whom
+ * it works for, so the test over every served tool holds each of them to it.
+ *
+ * @throws `AUTH_REQUIRED` for a request with no user, before `work` runs: answering for nobody
+ *   would be answering with no access check at all
+ */
+export async function asCaller<T>(
+  {
+    agent,
+    caller,
+    user,
+    authenticatedScope,
+  }: Pick<ToolCaller, keyof CallIdentity | "agent" | "caller">,
+  tool: string,
+  work: (as: CallIdentity) => Promise<T>
+): Promise<T> {
+  const changes = CHANGING_TOOLS.has(tool);
+  if (agent !== undefined) {
+    return agent.asPerson(as => inTime(() => work(as), changes), { changes });
+  }
+  if (!user) {
+    throw NextlyError.authRequired({
+      logContext: { reason: "mcp-tool-without-user" },
+    });
+  }
+  if (changes) await refuseAnAgentsChange(caller);
+  // A key is judged on its own grants, never its owner's: the scope travels with the user.
+  return work({ user, ...(authenticatedScope ? { authenticatedScope } : {}) });
+}
+
+/**
+ * Answers with what `work`, a call of `tool`, returns for the request's caller
+ * ({@link asCaller}), or with the refusal for whatever it threw. An AI app is told nothing of
+ * which people and roles the answer names (`without-people`).
  */
 export async function forCaller(
   caller: ToolCaller,
+  tool: string,
   work: (opts: ServiceOpts) => Promise<CallToolResult>
 ): Promise<CallToolResult> {
   try {
-    const user = caller.user;
-    if (!user) {
-      throw NextlyError.authRequired({
-        logContext: { reason: "mcp-tool-without-user" },
-      });
-    }
-    return await work({
-      as: "user",
-      user,
-      // A key is judged on its own grants, never its owner's: the scope travels with the user.
-      ...(caller.authenticatedScope
-        ? { authenticatedScope: caller.authenticatedScope }
-        : {}),
-    });
+    const answer = await asCaller(
+      caller,
+      tool,
+      ({ user, authenticatedScope }) =>
+        work({
+          as: "user",
+          user,
+          ...(authenticatedScope ? { authenticatedScope } : {}),
+        })
+    );
+    return caller.agent === undefined || answer.structuredContent === undefined
+      ? answer
+      : {
+          ...answer,
+          structuredContent: withoutPeople(answer.structuredContent),
+        };
   } catch (error) {
     return refused(caller.logger, error);
   }

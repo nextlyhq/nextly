@@ -44,13 +44,11 @@ export const DEFAULT_AUTH_MAX_AGE_MS = 180 * DAY_MS;
 /**
  * Agents' read rows: 30 days, built in rather than configured.
  *
- * Agents' reads aren't recorded yet; this is the window they are kept for
- * once they are. They are recorded so a person can see what was looked at,
- * and agents read far more often than anyone writes, which makes these the
- * largest rows the site will keep. A month answers "what did it look at" for
- * any session someone still remembers. The windows are read here and nowhere
- * else, so the pass that prunes these rows takes the number from this
- * constant.
+ * They are recorded so a person can see what was looked at, and agents read
+ * far more often than anyone writes, which makes these the most numerous rows
+ * a site keeps. A month answers "what did it look at" for any session someone
+ * still remembers. The window a site runs with is `agentReadsMaxAgeMs`'s
+ * answer, which reads this number.
  */
 export const DEFAULT_AGENT_READ_MAX_AGE_MS = 30 * DAY_MS;
 
@@ -86,6 +84,24 @@ export interface ResolvedAuditRetentionConfig {
   authMaxAgeMs: MaxAge;
   intervalMs: number;
   maxBatchesPerRun: number;
+}
+
+/**
+ * How long a site running `policy` keeps agents' reads: 30 days, or the
+ * activity log's own window where that is shorter, since they are rows of it.
+ *
+ * An activity log kept forever keeps them too. `false` is an operator saying
+ * that nothing is to be deleted from it, and deleted rows can't be put back.
+ *
+ * The one answer the pass prunes by, the Activity log page shows and a start
+ * records, so the three never name different windows.
+ */
+export function agentReadsMaxAgeMs(
+  policy: Pick<ResolvedAuditRetentionConfig, "activityMaxAgeMs">
+): MaxAge {
+  return policy.activityMaxAgeMs === false
+    ? false
+    : Math.min(policy.activityMaxAgeMs, DEFAULT_AGENT_READ_MAX_AGE_MS);
 }
 
 /**

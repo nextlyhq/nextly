@@ -30,7 +30,7 @@ import {
 } from "@nextlyhq/plugin-sdk";
 
 import type { ToolsDo } from "../../admin/contract";
-import { servedToolNames } from "../../tools/served";
+import { declaredInputs } from "../../tools/served";
 import { toolsDo } from "../../tools/what-they-do";
 
 import { returnToApp } from "./answers";
@@ -150,7 +150,7 @@ export async function consentRequest(
     levels,
     aboveAsked: levels.filter(level => !isWithinLevel(level, asked.level)),
     draftsWithheld,
-    tools: toolsDo(servedToolNames(ctx)),
+    tools: toolsDo(declaredInputs(ctx)),
     content: await labelled(ctx, content),
     mostContent: MAX_CEILING_COLLECTIONS,
     startAgain: beginAgain(held.request, address),

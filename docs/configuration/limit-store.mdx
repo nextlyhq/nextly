@@ -45,6 +45,7 @@ An app that already passes a store of the earlier `RateLimitStore` contract (`in
 | The REST API, per address, session, API key or person | The selected store | Let through, uncounted |
 | Plugin routes with `rateLimit: "general"` or their own `{ max, windowMs }` | The selected store | Let through, uncounted |
 | Each API key's own limit (`apiKeys.rateLimit`) | The selected store | Let through, uncounted |
+| Plugin routes with `rateLimit: "handler"` | The selected store, through the plugin's `ctx.limits` | The plugin decides; [the MCP endpoint](/docs/plugins/mcp#how-often-an-agent-may-call) refuses calls |
 
 An app's store of the earlier `RateLimitStore` contract, when configured, serves all of these instead.
 

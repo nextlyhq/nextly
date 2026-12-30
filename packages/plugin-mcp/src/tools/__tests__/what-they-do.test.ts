@@ -9,13 +9,15 @@ import { describe, expect, it } from "vitest";
 
 import { levelWords, withheldWords } from "../../admin/level-words";
 import { TOOL_TABLE } from "../../engine/names";
-import { servedToolNames } from "../served";
+import { CHANGING_TOOLS } from "../changing";
+import { declaredInputs } from "../served";
 import { toolsDo } from "../what-they-do";
 
 /** The registrations read nothing of a caller until a tool is called. */
 const NOBODY = {} as PluginRouteContext;
 
-const SERVED = servedToolNames(NOBODY);
+/** The registrations the record of a call reads its names from, too. */
+const SERVED: ReadonlySet<string> = new Set(declaredInputs(NOBODY).keys());
 
 /** What the words may promise, and the tools it takes. */
 const PROMISES: readonly (readonly [RegExp, readonly string[]])[] = [
@@ -60,6 +62,13 @@ describe("the words of an app's levels", () => {
     const tools = toolsDo(SERVED);
     expect(levelWords("read", tools).name).toBe("Read only");
     expect(levelWords("draft", tools).name).toBe("Read, and submit for review");
+  });
+
+  it("leave out no tool that changes something", () => {
+    const named = new Set(PROMISES.flatMap(([, tools]) => tools));
+    const changing = [...SERVED].filter(name => CHANGING_TOOLS.has(name));
+    expect(changing.length).toBeGreaterThan(0);
+    expect(changing.filter(name => !named.has(name))).toEqual([]);
   });
 
   it("promise no tool that is missing, whichever that is", () => {
