@@ -563,6 +563,26 @@ export const KEPT_TO_ROUTES = {
   "src/components/features/dashboard/system-health-model": [
     "page.dashboard.index",
   ],
+  // The code editor, about 150 KB gzipped: the code field, the email editor and
+  // the two API playgrounds draw it, the first two once they are on the page.
+  // The entry editor's index once exported a dialog nothing opened, which put
+  // it in the own code of every entry's page, with two grammars: 177 KB.
+  "@uiw/react-codemirror/": [
+    "CodeMirrorEditor",
+    "LiquidEditor",
+    "page.dashboard.entries._slug_.api",
+    "page.dashboard.singles._slug_.api",
+  ],
+  // The largest grammar, 33 KB: a code field or a version comparison loads its
+  // own language's file alone, and the languages that hold scripts read it too.
+  "@codemirror/lang-javascript/": [
+    "lang-javascript",
+    "lang-html",
+    "lang-markdown",
+    "LiquidEditor",
+    "page.dashboard.entries._slug_.api",
+    "page.dashboard.singles._slug_.api",
+  ],
 };
 
 /**

@@ -208,8 +208,23 @@ const BUILD_NODE_ENV = process.env.NODE_ENV ?? "production";
 /** Where the admin's pages live; a chunk whose entry is one of them is a route. */
 const PAGES_DIR = `${path.join(__dirname, "src", "pages")}${path.sep}`;
 
-/** A CodeMirror grammar, whose own entry is a `dist/index.js` like every other's. */
+/** A CodeMirror grammar's own module, a `dist/index.js` like every other's. */
 const GRAMMAR = /[\\/]@codemirror[\\/](lang-[\w-]+)[\\/]/;
+
+/**
+ * The one grammar a chunk that would be called `dist` holds, or undefined. Read
+ * from its modules: a grammar other pages import as well has no entry module.
+ */
+function grammarOf(chunk: {
+  name: string;
+  moduleIds: string[];
+}): string | undefined {
+  if (chunk.name !== "dist") return undefined;
+  const held = new Set(
+    chunk.moduleIds.flatMap(id => GRAMMAR.exec(id)?.[1] ?? [])
+  );
+  return held.size === 1 ? [...held][0] : undefined;
+}
 
 /**
  * A chunk's file name: `page.<path under src/pages>-<hash>.mjs` for a lazily
@@ -225,12 +240,12 @@ const GRAMMAR = /[\\/]@codemirror[\\/](lang-[\w-]+)[\\/]/;
 function chunkFileName(chunk: {
   name: string;
   facadeModuleId: string | null;
+  moduleIds: string[];
 }): string {
   const { facadeModuleId } = chunk;
   if (!facadeModuleId?.startsWith(PAGES_DIR)) {
-    const grammar = facadeModuleId ? GRAMMAR.exec(facadeModuleId)?.[1] : null;
-    if (grammar) return `${grammar}-[hash].mjs`;
-    return `${chunk.name.replace(/\.prod$/, "")}-[hash].mjs`;
+    const name = grammarOf(chunk) ?? chunk.name;
+    return `${name.replace(/\.prod$/, "")}-[hash].mjs`;
   }
   const page = facadeModuleId
     .slice(PAGES_DIR.length)

@@ -103,7 +103,16 @@ test("a code field is there to read and type in before its colours, which move n
     .toBeGreaterThan(2);
   const after = await lines(page);
   expect(after.text).toEqual(before.text);
-  expect(after.places).toEqual(before.places);
+  // Within half a pixel: the editor lays its columns out again, a hair apart.
+  expect(after.places).toHaveLength(before.places.length);
+  after.places.forEach((place, line) => {
+    for (const side of ["top", "left", "height"] as const) {
+      expect(place[side], `line ${line + 1}, ${side}`).toBeCloseTo(
+        before.places[line][side],
+        0
+      );
+    }
+  });
 
   // Typing goes on where it was.
   await page.keyboard.type(" // again");
