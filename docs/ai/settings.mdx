@@ -28,6 +28,24 @@ The package's pages come from its admin entry, `@nextlyhq/plugin-ai/admin`, whic
 - **With the keyboard:** the arrow keys move between the levels without choosing one, and Space chooses.
 - **Changed by somebody else meanwhile:** your change is not made. The page shows the new level and says so.
 
+### Connected apps and devices
+
+Under the level, **Settings → AI → Access** lists what can work on the site for somebody:
+
+- **Command-line sign-ins** made with `nextly login`, each with the agents that work through it.
+- **API keys made for agents.**
+- What a plugin connects, such as AI apps a person approved, under a heading of its own.
+
+Each row says what it may do and when it was last used. Nothing is kept of a single use of an agent that works through a sign-in, so its row says nothing of that.
+
+People with **Manage AI access** see and revoke everybody's. Everyone else sees and revokes their own.
+
+**Revoke** ends one at once: a sign-in with the agents working through it, an agent alone, or a key. **Revoke all** ends every one of them, the API keys made for agents included. It says how many of each it will end first, and asks again if that has changed when you confirm. API keys that were not made for an agent stay, and nobody is signed out of the admin.
+
+A person can sign in and connect again. An API key has to be made new. Revoking an API key also takes the permission to delete API keys; without it, the keys stay and the question says so.
+
+Agents that work on a copy on your own computer with `npx nextly mcp` aren't listed: they never reach the live site.
+
 ## Set AI up in the admin
 
 The steps [`nextly ai setup`](/docs/ai/setup) takes on the command line, done here instead, by someone who holds **Manage AI settings**:
