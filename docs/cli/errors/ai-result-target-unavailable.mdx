@@ -1,11 +1,11 @@
 ---
 title: AI_RESULT_TARGET_UNAVAILABLE
-description: "An AI task keeps its result where this site can't write it yet: as a suggestion, or as a draft on a Nextly too old to save one. Nothing was sent to a model or written."
+description: "An AI task keeps its result as a suggestion or a draft, which this version of the AI package can't write yet, so nothing was sent to a model and nothing was written."
 ---
 
 ## Cause
 
-An AI task keeps its result where this site can't write it yet: as a suggestion, or as a draft on a Nextly too old to save one. Nothing was sent to a model or written.
+An AI task keeps its result as a suggestion or a draft, which this version of the AI package can't write yet, so nothing was sent to a model and nothing was written.
 
 A task declares where its result goes: back to the caller, a suggestion beside its target, or a draft written as the person the run is for. This version of `@nextlyhq/plugin-ai` hands a result back to the caller or [saves it as a draft](/docs/plugins/ai-tasks#keep-a-result-as-a-draft), where the site's Nextly can. A task that keeps its result as a suggestion is refused before its content is read or sent, so the run costs nothing.
 
