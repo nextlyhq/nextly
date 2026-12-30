@@ -131,7 +131,7 @@ ai({
 
 Have the server answer with JSON in your task's `output` shape, and look at what it was sent to see what your task sends: the task's instructions in one message, and in another the run's input and the fields it reads, as JSON between `<site-content>` markers. `createTestNextly` from `@nextlyhq/plugin-sdk/testing` starts the site; see [Testing plugins](/docs/plugins/testing).
 
-The AI package is told each task's `bulk` mark and `costHint` with the rest of its declaration, so it can estimate a run's cost before it is sent. The site's AI status says of each task whether it may run in a bulk job (`bulk`), so a feature knows whether to offer one.
+The AI package is told each task's `bulk` mark and `costHint` with the rest of its declaration, so it can estimate a run's cost before it is sent. The site's AI status says of each task whether it may run in a bulk job (`bulk`), so a feature knows whether to offer one. [AI jobs over many entries](/docs/ai/jobs) shows how one is estimated and started.
 
 ## When a site starts
 

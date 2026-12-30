@@ -99,6 +99,59 @@ export async function startStubModelServer(
   return { requests, ...(await onLoopback(answerRequest)) };
 }
 
+/** What a scripted model server does with one request: answers it, saying what that used, or fails it. */
+export type ScriptedReply =
+  | {
+      readonly answer: unknown;
+      readonly tokensIn: number;
+      readonly tokensOut: number;
+    }
+  | { readonly status: number };
+
+/**
+ * Starts a model server that asks `reply` what to do with each request, by how
+ * many it has had, this one counted. A reply still to come holds its request,
+ * so a test can act while a model is asked.
+ */
+export async function startScriptedModelServer(
+  reply: (count: number) => ScriptedReply | Promise<ScriptedReply>
+): Promise<StubModelServer> {
+  const requests: StubRequest[] = [];
+  const served = await onLoopback((request, response) => {
+    void received(request, requests).then(async body => {
+      const said = await reply(requests.length);
+      response.setHeader("content-type", "application/json");
+      if ("status" in said) {
+        response.statusCode = said.status;
+        response.end(JSON.stringify({ error: { message: "scripted" } }));
+        return;
+      }
+      const { answer, tokensIn, tokensOut } = said;
+      response.end(
+        JSON.stringify({
+          id: "chatcmpl-scripted",
+          object: "chat.completion",
+          created: 1_764_720_000,
+          model: body.model ?? "",
+          choices: [
+            {
+              index: 0,
+              message: { role: "assistant", content: JSON.stringify(answer) },
+              finish_reason: "stop",
+            },
+          ],
+          usage: {
+            prompt_tokens: tokensIn,
+            completion_tokens: tokensOut,
+            total_tokens: tokensIn + tokensOut,
+          },
+        })
+      );
+    });
+  });
+  return { requests, ...served };
+}
+
 /**
  * Serves `handler` at `http://localhost:<port>/v1`. Configured as
  * `localhost`, the one name core's plugin transport sends plain http to, and

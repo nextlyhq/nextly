@@ -10,6 +10,7 @@
     "runs",
     "suggestions",
     "versions",
+    "jobs",
     "instructions",
     "cache",
     "usage"

@@ -3,7 +3,7 @@ title: Long-running work
 description: Declare kinds of run that do long work in steps on the jobs runner, pause and wait, run as the person who started them, and are steered only by those allowed.
 ---
 
-> **Alpha (`0.x`) — `@experimental`.** `defineRunKind`, `contributes.runKinds`, `ctx.services.runs` and the `Run*` types are new and may change once a first-party plugin uses them.
+> **Alpha (`0.x`) — `@experimental`.** `defineRunKind`, `contributes.runKinds`, `ctx.services.runs` and the `Run*` types are new and may change between alpha releases.
 
 Some work takes longer than one request, or one pass of the jobs runner, can: writing alt text for a thousand images, importing a large file, syncing with another system. A **run kind** is how a plugin declares such work. Nextly keeps each run as one record, takes its steps on the site's jobs runner a few at a time, and keeps its place between passes, so a run of any length finishes across many short passes, and a pass cut off part-way loses nothing.
 
