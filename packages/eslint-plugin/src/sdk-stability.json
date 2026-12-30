@@ -4,6 +4,7 @@
     "@nextlyhq/plugin-sdk": [
       "AIAccessLevel",
       "AISuggestionAsked",
+      "AISuggestionPlace",
       "AISuggestionToAccept",
       "AITaskAbilities",
       "AITaskContentReader",
@@ -426,6 +427,7 @@
       "addressOfRequest",
       "addressableFields",
       "aiSuggestionToAccept",
+      "aiSuggestionsLeftBehind",
       "aiSuggestionsShownTo",
       "callerReadOptions",
       "checkPluginPackageDeclaration",

@@ -11,6 +11,7 @@ import { getService } from "../../di/service-access";
 import { createErrorFromResult } from "../../direct-api/namespaces/helpers";
 import { NextlyError } from "../../errors/nextly-error";
 import { DOCUMENT_VERSION_KEY } from "../../lib/system-columns";
+import { fieldPartsHaveEditRules } from "../../plugins/field-parts-rules";
 import { runAsCalled, type ServiceOpts } from "../../plugins/service-opts";
 import { addressableFields } from "../../shared/addressable-fields";
 import { withCurrentLanguages } from "../i18n/configured-locales";
@@ -79,6 +80,19 @@ export async function fieldAt(
     );
   }
   return { view, declared };
+}
+
+/** Refuse a field that holds a field group whose own fields have edit rules. */
+export async function refusePartsWithEditRules(
+  { collection, field }: ResultPlace,
+  as: KeptAs
+): Promise<void> {
+  if (await fieldPartsHaveEditRules({ collection, field })) {
+    throw noPlace(
+      as,
+      `parts of "${field}" have edit rules of their own, which a result from AI can't be held to yet`
+    );
+  }
 }
 
 /** The entry as `caller` would edit it, any waiting draft in place, and the version it was read at. */

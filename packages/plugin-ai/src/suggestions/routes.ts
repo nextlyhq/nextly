@@ -102,6 +102,7 @@ async function acceptAsPerson(
       field: row.field,
       proposed: proposedOf(row),
       reads: readFieldsOf(row) ?? [],
+      madeFor: row.personId,
     }
   );
   if (found === null) throw notThere();

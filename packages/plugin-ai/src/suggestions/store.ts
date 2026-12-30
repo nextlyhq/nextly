@@ -1,7 +1,11 @@
 import { createHash } from "node:crypto";
 
-import type { PluginContext, PluginTransaction } from "@nextlyhq/plugin-sdk";
-import { asc, desc, eq, inArray, lt } from "@nextlyhq/plugin-sdk/db";
+import {
+  aiSuggestionsLeftBehind,
+  type PluginContext,
+  type PluginTransaction,
+} from "@nextlyhq/plugin-sdk";
+import { asc, desc, eq, gt, inArray, lt } from "@nextlyhq/plugin-sdk/db";
 import {
   isUniqueViolation,
   type InferRow,
@@ -214,6 +218,41 @@ export async function forgetAccepted(
       old.map(row => row.id)
     )
   );
+}
+
+/**
+ * Looks at up to `batch` waiting suggestions after the id `after`, in the
+ * order of their ids, and takes away those with nothing left to wait beside,
+ * their runs marked discarded. Answers the last id it looked at, or null once
+ * it has looked at every one.
+ */
+export async function discardLeftBehind(
+  db: Db,
+  after: string | null,
+  batch: number
+): Promise<string | null> {
+  const table = db.table(suggestions);
+  const waits = eq(table.state, WAITING);
+  const rows = await db
+    .select(suggestions)
+    .where(after === null ? waits : allOf(waits, gt(table.id, after)))
+    .orderBy(asc(table.id))
+    .limit(batch)
+    .all();
+  const left = await aiSuggestionsLeftBehind(
+    rows.map(({ collection, entryId, field }) => ({
+      collection,
+      id: entryId,
+      field,
+    }))
+  );
+  const gone = rows.filter((_row, at) => left[at] === true);
+  if (gone.length > 0) {
+    await db.transaction(async tx => {
+      for (const row of gone) await discard(tx, row);
+    });
+  }
+  return rows.length < batch ? null : (rows.at(-1)?.id ?? null);
 }
 
 /**

@@ -463,6 +463,27 @@ describe.each(getConfiguredTestDialects())(
     );
 
     it(
+      "is there only for the person it was made for while a field it was made from holds another value",
+      async () => {
+        await run();
+        const told = async () => ({
+          narrow: (await listed(who["narrow"] ?? null)).length,
+          editor: (await listed(who["editor"] ?? null)).length,
+          editorKey: (await listed(who["editorKey"] ?? null)).length,
+        });
+        const everybody = { narrow: 1, editor: 1, editorKey: 1 };
+        expect(await told()).toEqual(everybody);
+        await edit({ title: "Another heron" });
+        expect(await told()).toEqual({ narrow: 0, editor: 1, editorKey: 0 });
+        await edit({ title: "A heron" });
+        expect(await told()).toEqual(everybody);
+        // What is kept of the value is a mark of it.
+        expect(JSON.stringify(await kept())).not.toContain("A heron");
+      },
+      SLOW
+    );
+
+    it(
       "is dismissed by a person who is shown it, taken away at once with its run discarded, and dismissed once",
       async () => {
         const id = (await run()).suggestion?.id ?? "";
@@ -663,6 +684,29 @@ describe.each(getConfiguredTestDialects())(
         await pass(SUGGESTION_KEEP_DAYS - 1);
         expect(await kept()).toHaveLength(1);
         expect(await pass(SUGGESTION_KEEP_DAYS + 1)).toBe("done");
+        expect(await kept()).toEqual([]);
+        expect(await results()).toEqual(["discarded"]);
+      },
+      SLOW
+    );
+
+    it(
+      "goes with its entry once that is deleted for good, however new, and waits while it is in the trash",
+      async () => {
+        await run();
+        const pass = () => {
+          const now = new Date();
+          return suggestionsPass(db(), now, new Date(now.getTime() + 60_000));
+        };
+        await site.nextly.delete({
+          collection: "posts",
+          id: post,
+          overrideAccess: true,
+        });
+        expect(await pass()).toBe("done");
+        expect(await kept()).toHaveLength(1);
+        await site.nextly.trash.empty({ overrideAccess: true });
+        expect(await pass()).toBe("done");
         expect(await kept()).toEqual([]);
         expect(await results()).toEqual(["discarded"]);
       },
