@@ -20,6 +20,7 @@ import { ensureLocalizedCompanions } from "../../../cli/commands/dev-build";
 import type { CommandContext } from "../../../cli/program";
 import { createLogger } from "../../../cli/utils/logger";
 import { defineConfig } from "../../../config";
+import { dispatchCollections } from "../../../dispatcher/handlers/collection-dispatcher";
 import {
   createTestNextly,
   getConfiguredTestDialects,
@@ -119,6 +120,96 @@ describe.each(getConfiguredTestDialects())(
         `SELECT ${q("slides")} AS slides FROM ${q(`${TABLE}_locales`)} WHERE ${q("_parent")} = '${id}' AND ${q("_locale")} = 'en'`
       )) as { slides: unknown }[];
       expect(JSON.stringify(parsedValue(english?.slides))).toContain("Hello");
+    }, 120_000);
+
+    // An earlier release saw no translated field in a collection whose only one sits inside a
+    // group with no name, so it made no translations table at all, and kept the value on the main
+    // row. The pass makes the table, seeded with the default language's text from the main row.
+    it("makes the missing translations table of one whose only translated field is inside a group with no name, seeded from the main row", async () => {
+      const NOTES = "dc_bnotes";
+      t = await createTestNextly({
+        dialect,
+        basePath,
+        db: DB,
+        localization: LOCALIZATION,
+      });
+      const title = { name: "title", type: "text", localized: false };
+      await t.getService("collectionService").createCollection(
+        {
+          name: "bnotes",
+          label: "Note",
+          localized: true,
+          fields: [title],
+        } as Parameters<CollectionService["createCollection"]>[0],
+        {}
+      );
+      // The Builder's create refuses a group with no name; its change to the collection's fields
+      // takes one in, which is how a site comes to hold one.
+      await dispatchCollections(
+        {} as unknown as Parameters<typeof dispatchCollections>[0],
+        "applySchemaChanges",
+        { collectionName: "bnotes" },
+        {
+          fields: [
+            title,
+            { type: "group", fields: [{ name: "subtitle", type: "text" }] },
+          ],
+          confirmed: true,
+          schemaVersion: 1,
+        }
+      );
+      const created = await t.nextly.create({
+        collection: "bnotes",
+        locale: "en",
+        data: { title: "Note", subtitle: "Kept" },
+      });
+      const id = (created.item as { id: string }).id;
+
+      // As an earlier release left it: no translations table, the value on the main row.
+      const run = (statement: string) => t!.adapter.executeQuery(statement);
+      await run(`DROP TABLE ${q(`${NOTES}_locales`)}`);
+      const [mainBefore] = await t.adapter.executeQuery<{ n: number }>(
+        dialect === "sqlite"
+          ? `SELECT COUNT(*) AS n FROM pragma_table_info('${NOTES}') WHERE name = 'subtitle'`
+          : `SELECT COUNT(*) AS n FROM information_schema.columns WHERE table_name = '${NOTES}' AND column_name = 'subtitle'`
+      );
+      if (Number(mainBefore?.n) === 0) {
+        await run(`ALTER TABLE ${q(NOTES)} ADD COLUMN ${q("subtitle")} text`);
+      }
+      await run(
+        `UPDATE ${q(NOTES)} SET ${q("subtitle")} = 'Kept' WHERE ${q("id")} = '${id}'`
+      );
+
+      const logger = createLogger({ quiet: true });
+      await ensureLocalizedCompanions(
+        defineConfig({ localization: LOCALIZATION, collections: [] }) as never,
+        t.adapter as never,
+        { logger, options: {} } as unknown as CommandContext,
+        "afterApply",
+        { supervised: true }
+      );
+
+      const [english] = (await run(
+        `SELECT ${q("subtitle")} AS subtitle FROM ${q(`${NOTES}_locales`)} WHERE ${q("_parent")} = '${id}' AND ${q("_locale")} = 'en'`
+      )) as { subtitle: unknown }[];
+      expect(english?.subtitle).toBe("Kept");
+      // Each language now keeps its own value.
+      await t.nextly.update({
+        collection: "bnotes",
+        id,
+        locale: "es",
+        data: { subtitle: "Conservado", _overwrite: true },
+      });
+      const read = async (locale: string) =>
+        (
+          (await t!.nextly.findByID({
+            collection: "bnotes",
+            id,
+            locale,
+          })) as { subtitle?: unknown }
+        ).subtitle;
+      expect(await read("en")).toBe("Kept");
+      expect(await read("es")).toBe("Conservado");
     }, 120_000);
   }
 );
