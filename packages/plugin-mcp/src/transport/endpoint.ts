@@ -22,8 +22,7 @@ import type {
   RouteMethod,
 } from "@nextlyhq/plugin-sdk";
 
-import { registerInitialContext } from "../tools/initial-context";
-import { registerWorkflowTools } from "../tools/workflows";
+import { registerTools } from "../tools/served";
 
 import { callerNow, whileServing } from "./caller";
 import { refuseUnlessAddressedHere } from "./guard";
@@ -98,11 +97,9 @@ export function buildServer(options: EndpointOptions): McpServer {
   );
   // Registered per request, with THIS caller closed over. A tool reading the
   // ambient scope instead would run when the callback fires rather than when
-  // the server was built, and the two are not the same request.
-  registerInitialContext(server, ctx);
-  // The review tools, closed over the same caller: each calls
-  // `ctx.services.workflows` as this request's user and key.
-  registerWorkflowTools(server, ctx);
+  // the server was built, and the two are not the same request. Each review
+  // tool calls `ctx.services.workflows` as this request's user and key.
+  registerTools(server, ctx);
   return server;
 }
 

@@ -14,7 +14,6 @@
  * @module settings/ai-apps-page
  */
 import {
-  currentSiteOrigin,
   NextlyError,
   respondData,
   type PluginRoute,
@@ -34,6 +33,8 @@ import { connectState, mayConnect } from "../oauth/sign-in/access";
 import { signInAddress, type SignInAddress } from "../oauth/sign-in/address";
 import type { SignInServing } from "../oauth/sign-in/serving";
 import { connections } from "../schema/tables";
+import { servedToolNames } from "../tools/served";
+import { toolsDo } from "../tools/what-they-do";
 
 /** What AI apps may do at most, in the page's own terms. */
 async function appsMay(
@@ -46,14 +47,16 @@ async function appsMay(
 }
 
 /**
- * The endpoint at the site's own address, for apps that bring a key: held to
- * what sign-in holds its address to, since a key sent over plain http can be
- * read on the way as a token can.
+ * The endpoint at the site's configured address, for apps that bring a key. A
+ * request's own address is never taken for it: it can be a preview's, or one
+ * the site only answers on besides. Held to what sign-in holds its address to,
+ * since a key sent over plain http can be read on the way as a token can.
  */
 function addressForKeys(doorPath: string): SignInAddress | null {
-  const origin = currentSiteOrigin();
-  if (origin === null || !URL.canParse(origin)) return null;
-  return signInAddress(new URL(doorPath, origin).href);
+  // Read as `transport/allowed-hosts.ts` reads it.
+  const configured = process.env.NEXT_PUBLIC_APP_URL?.trim() ?? "";
+  if (!URL.canParse(configured)) return null;
+  return signInAddress(new URL(doorPath, configured).href);
 }
 
 /** The address to give an app, or null for one the endpoint doesn't answer on. */
@@ -116,12 +119,14 @@ export function aiAppsPageRoute(
       const { parts, allowedHosts } = serving;
       const manages = (await ctx.caller?.can("manage", "ai-access")) === true;
       const may = await appsMay(ctx, serving);
+      const tools = toolsDo(servedToolNames(ctx));
       if (ctx.auth.aiAppPasses === undefined) {
         return respondData({
           signIn: "off",
           manages,
           address: shownAddress(addressForKeys(doorPath), allowedHosts),
           may,
+          tools,
         } satisfies AiAppsFacts);
       }
       return respondData({
@@ -129,6 +134,7 @@ export function aiAppsPageRoute(
         manages,
         address: shownAddress(serving.address(), allowedHosts),
         may,
+        tools,
         mayConnect: await mayConnect(ctx, request, parts.mayConnect),
         connected: await connected(ctx, manages ? null : userId),
       } satisfies AiAppsFacts);

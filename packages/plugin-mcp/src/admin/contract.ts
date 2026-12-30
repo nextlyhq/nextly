@@ -67,16 +67,31 @@ export type AppsMay =
   /** The setting can't be read. */
   | "unread";
 
+/** What the tools the MCP endpoint serves let an AI app do. */
+export interface ToolsDo {
+  /** Find entries and read them. */
+  readonly readContent: boolean;
+  /** Look through the media library. */
+  readonly listMedia: boolean;
+  /** Submit a document for a person to review. */
+  readonly submitForReview: boolean;
+  /** Create drafts and change them. */
+  readonly writeDrafts: boolean;
+  readonly uploadMedia: boolean;
+}
+
 /** What the AI apps page draws. */
 export type AiAppsFacts = {
   /** Whether the person asking manages AI access. */
   readonly manages: boolean;
   /**
-   * The MCP endpoint's whole address, at the site's own configured one. Null
-   * where an app can't reach the endpoint there.
+   * The MCP endpoint's whole address at the site's configured one
+   * (`NEXT_PUBLIC_APP_URL`), and never at the request's. Null where none is
+   * configured, or an app can't reach the endpoint there.
    */
   readonly address: string | null;
   readonly may: AppsMay;
+  readonly tools: ToolsDo;
 } & (
   | {
       /** AI apps can't sign in to the site: they connect with a key. */
