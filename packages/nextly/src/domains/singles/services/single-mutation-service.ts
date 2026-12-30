@@ -6427,7 +6427,13 @@ export class SingleMutationService extends BaseService {
               // would be put back by this write, so the publish is refused,
               // naming it. Judged on the shared fields the change carries
               // (`sharedFieldsJudged`): every one, or kept by part, the
-              // language's copy of a translated component's shared parts.
+              // language's copy of a translated component's shared parts. Asked
+              // of a translated Single, as it is of a translated entry: in one
+              // without translations a change saved in another language has no
+              // base in this one, and would be taken for somebody else's. Text
+              // an earlier restore left in the shared part is no language's:
+              // the publish would drop it with the change, so it refuses, for
+              // every Single.
               if (companion) {
                 const { live, shared, views, byHand } =
                   await this.liveSharedDocument(
@@ -6481,22 +6487,25 @@ export class SingleMutationService extends BaseService {
                 // A request that retypes the live value of a field the
                 // change is behind on publishes nothing behind live, so it
                 // goes through in one step.
-                const stale = await outOfDateSharedFields(tx, {
-                  ref: {
-                    scopeKind: "single",
-                    scopeSlug: slug,
-                    entryId: existingDoc.id,
-                  },
-                  locale: singleDraftLocale ?? null,
-                  shared: sharedFieldsJudged(shared, byHand),
-                  live,
-                  pending: {
-                    ...snapshotRecord(pendingDraft.snapshot),
-                    ...currentData,
-                    ...promotedComponents,
-                  },
-                  views,
-                });
+                const stale =
+                  singleMeta.localized === true
+                    ? await outOfDateSharedFields(tx, {
+                        ref: {
+                          scopeKind: "single",
+                          scopeSlug: slug,
+                          entryId: existingDoc.id,
+                        },
+                        locale: singleDraftLocale ?? null,
+                        shared: sharedFieldsJudged(shared, byHand),
+                        live,
+                        pending: {
+                          ...snapshotRecord(pendingDraft.snapshot),
+                          ...currentData,
+                          ...promotedComponents,
+                        },
+                        views,
+                      })
+                    : [];
                 if (stale.length > 0) {
                   throw await sharedValuesConflict({
                     kind: "single",
@@ -8075,7 +8084,9 @@ export class SingleMutationService extends BaseService {
             // retention pass then keeps it.
             // Kept by part, the change begins when its language's draft does:
             // that draft keeps a copy of a translated component's shared
-            // parts, judged against this base when it is published.
+            // parts, judged against this base when it is published. Recorded for
+            // a Single without translations too: publishing every language at
+            // once judges its changes against it.
             const begins = singleParts
               ? singleParts.language === undefined
               : !existingDraft;
