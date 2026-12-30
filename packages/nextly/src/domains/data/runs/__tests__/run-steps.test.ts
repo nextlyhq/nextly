@@ -1199,12 +1199,43 @@ describe("runSteps, for a kind that runs as its starter", () => {
     });
   });
 
-  it("never runs such a step with nothing to judge the starter, or with no starter recorded", async () => {
+  it("asks about the person alone where the run was started on no key", async () => {
+    const memory = memoryStore(
+      row({
+        position: { i: 0 },
+        startedBy: "u1",
+        input: { [RUN_AS_INPUT_KEY]: { keyId: null } },
+      })
+    );
+    const { runAs, asked } = resolver(true);
+    const { kinds } = kindAnswering(() => ({ finished: { result: {} } }), {
+      runAs: { permissions: ["read-posts"] },
+    });
+    await runSteps(
+      { store: memory.store, kinds, heldEffects: heldEffects(), runAs },
+      { runId: "run-1", runner: runner("runner-1"), deadline: null }
+    );
+    expect(asked).toEqual([{ startedBy: "u1", keyId: null }]);
+  });
+
+  it("never runs such a step with nothing to judge the starter, or for a run that keeps none to act as", async () => {
     for (const [what, initial, runAs] of [
       ["no resolver", started(), undefined],
       [
         "no starter",
-        row({ position: { i: 0 }, startedBy: null }),
+        row({ ...started(), startedBy: null }),
+        resolver(true).runAs,
+      ],
+      [
+        // Started before its kind ran as its starter: nobody judged them, and
+        // whether they came on a key wasn't kept.
+        "a starter it was not started to act as",
+        row({ ...started(), input: { total: 1 } }),
+        resolver(true).runAs,
+      ],
+      [
+        "a key kept in another shape",
+        row({ ...started(), input: { [RUN_AS_INPUT_KEY]: "key-1" } }),
         resolver(true).runAs,
       ],
     ] as const) {

@@ -45,7 +45,7 @@ import { NextlyError } from "../../../errors";
 import {
   inputWithoutRunAs,
   STARTER_FELL_ERROR,
-  storedKeyId,
+  storedStarter,
   type RunAsResolver,
   type StandingStarter,
 } from "./run-as";
@@ -450,8 +450,8 @@ function savedOutcome(
 /**
  * Who a step of `kind` acts as, rebuilt from the run's record: nobody
  * for a kind that runs as nobody; `null` when the run's starter no longer
- * stands (or none was recorded, or nothing here can judge them), so the
- * step must not run.
+ * stands (or the run keeps none to act as, or nothing here can judge them),
+ * so the step must not run.
  */
 async function stepStarter(
   deps: RunStepsDeps,
@@ -459,9 +459,12 @@ async function stepStarter(
   run: DataRunRow
 ): Promise<StandingStarter | undefined | null> {
   if (kind.runAs === undefined) return undefined;
-  if (run.startedBy === null || deps.runAs === undefined) return null;
+  const kept = storedStarter(run.input);
+  if (run.startedBy === null || kept === null || deps.runAs === undefined) {
+    return null;
+  }
   const answer = await deps.runAs.resolve(
-    { startedBy: run.startedBy, keyId: storedKeyId(run.input) },
+    { startedBy: run.startedBy, keyId: kept.keyId },
     kind.runAs
   );
   return answer.stands ? answer : null;

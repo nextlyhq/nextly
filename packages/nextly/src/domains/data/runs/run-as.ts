@@ -10,6 +10,11 @@
  * when the run started, and the run would go on with it after it was taken
  * away.
  *
+ * The run says so either way: a run started by a person without a key keeps
+ * that there was none. So a run that says nothing, one started before its
+ * kind declared `runAs`, whose starter nobody judged and whose key nobody
+ * kept, is never taken for a person's own: it stops before its next step.
+ *
  * Before every step the caller is rebuilt from those two ids as
  * authentication would judge them NOW, and the step runs only while they
  * still stand ({@link runAsResolver}):
@@ -56,9 +61,10 @@ import { databaseRunAs, type UsersReadDb } from "../../jobs/job-run-as";
 import type { RunAsCaller, RunAsNeeds, RunJson } from "./run-kinds";
 
 /**
- * Where a run started on an API key keeps the key's id: a key of its input
- * that core sets and reads, refused in any input a caller hands in, and left
- * out of the input a step or a plugin is shown.
+ * Where a run that acts as its starter keeps the id of the API key it was
+ * started on, or that it was started on none: a key of its input that core
+ * sets and reads, refused in any input a caller hands in, and left out of the
+ * input a step or a plugin is shown.
  */
 export const RUN_AS_INPUT_KEY = "nextly:runAs";
 
@@ -261,28 +267,44 @@ export function starterOf(caller: ReadCaller): {
   return { startedBy, keyId };
 }
 
+/** What a run keeps of the starter its steps act as: their key's id, or that they used none. */
+export interface KeptStarter {
+  readonly keyId: string | null;
+}
+
 /**
- * The input a run is recorded with: the caller's own, with the key's id
- * where it was started on one. Input that already carries core's key is
- * refused, so no caller can name a key the run would act with.
+ * The input a run is recorded with: the caller's own, with what core keeps of
+ * the starter its steps act as, or as it is for a run that acts as nobody.
+ * Input that already carries core's key is refused, so no caller can name a
+ * key the run would act with.
  */
-export function storedInput(input: RunJson, keyId: string | null): RunJson {
+export function storedInput(
+  input: RunJson,
+  actsAs: KeptStarter | null
+): RunJson {
   if (Object.hasOwn(input, RUN_AS_INPUT_KEY)) {
     throw NextlyError.invalidInput({
       message: `A data run's input may not carry "${RUN_AS_INPUT_KEY}": core keeps it.`,
     });
   }
-  return keyId === null ? input : { ...input, [RUN_AS_INPUT_KEY]: { keyId } };
+  return actsAs === null
+    ? input
+    : { ...input, [RUN_AS_INPUT_KEY]: { keyId: actsAs.keyId } };
 }
 
-/** The key's id a run was started on, as its input keeps it, or `null`. */
-export function storedKeyId(input: RunJson | null): string | null {
+/**
+ * What a run's input keeps of the starter its steps act as, or `null` where
+ * it keeps none that can be read: such a run acts as nobody, and its starter
+ * is never taken for a person who used no key.
+ */
+export function storedStarter(input: RunJson | null): KeptStarter | null {
   const kept = input?.[RUN_AS_INPUT_KEY];
   if (typeof kept !== "object" || kept === null || Array.isArray(kept)) {
     return null;
   }
   const keyId = (kept as { keyId?: unknown }).keyId;
-  return typeof keyId === "string" && keyId !== "" ? keyId : null;
+  if (keyId === null) return { keyId };
+  return typeof keyId === "string" && keyId !== "" ? { keyId } : null;
 }
 
 /** A run's input as a step or a plugin is shown it: without core's key. */

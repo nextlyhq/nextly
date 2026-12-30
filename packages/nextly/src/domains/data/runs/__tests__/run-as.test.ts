@@ -20,10 +20,10 @@ import {
   runAsResolver,
   starterOf,
   storedInput,
-  storedKeyId,
+  storedStarter,
   type RunAsReads,
 } from "../run-as";
-import type { RunAsCaller } from "../run-kinds";
+import type { RunAsCaller, RunJson } from "../run-kinds";
 
 const NEEDS = { permissions: ["read-posts", "update-posts"] };
 
@@ -251,14 +251,30 @@ describe("judging a run's starter before a step", () => {
 });
 
 describe("what a run keeps of its starter", () => {
-  it("keeps the key's id on the input, under core's own key, and nothing for a person", () => {
+  it("keeps the key's id, or that there was none, under core's own key, and nothing for a run that acts as nobody", () => {
     expect(storedInput({ items: 3 }, null)).toEqual({ items: 3 });
-    const kept = storedInput({ items: 3 }, "key-1");
-    expect(kept).toEqual({ items: 3, [RUN_AS_INPUT_KEY]: { keyId: "key-1" } });
-    expect(storedKeyId(kept)).toBe("key-1");
-    expect(storedKeyId({ items: 3 })).toBeNull();
-    expect(storedKeyId({ [RUN_AS_INPUT_KEY]: "key-1" })).toBeNull();
-    expect(inputWithoutRunAs(kept)).toEqual({ items: 3 });
+    for (const keyId of ["key-1", null]) {
+      const kept = storedInput({ items: 3 }, { keyId });
+      expect(kept).toEqual({ items: 3, [RUN_AS_INPUT_KEY]: { keyId } });
+      expect(storedStarter(kept)).toEqual({ keyId });
+      expect(inputWithoutRunAs(kept)).toEqual({ items: 3 });
+    }
+  });
+
+  it("reads no starter from input that keeps none, or keeps it in another shape, rather than a person on no key", () => {
+    const unreadable: Array<RunJson | null> = [
+      null,
+      { items: 3 },
+      { [RUN_AS_INPUT_KEY]: "key-1" },
+      { [RUN_AS_INPUT_KEY]: null },
+      { [RUN_AS_INPUT_KEY]: {} },
+      { [RUN_AS_INPUT_KEY]: { keyId: "" } },
+      { [RUN_AS_INPUT_KEY]: { keyId: 1 } },
+      { [RUN_AS_INPUT_KEY]: ["key-1"] },
+    ];
+    for (const input of unreadable) {
+      expect(storedStarter(input), JSON.stringify(input)).toBeNull();
+    }
   });
 
   it("refuses input that already carries core's key, so no caller names a key the run acts with", () => {

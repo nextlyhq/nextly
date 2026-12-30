@@ -8,8 +8,8 @@
  *
  * - a kind that runs as its starter runs every step as them, and stops, with
  *   no work done for the next step, once they no longer stand: the person
- *   deactivated, the API key they started it on revoked, or the permission
- *   the kind needs taken from them;
+ *   deactivated or deleted, the API key they started it on revoked, or the
+ *   permission the kind needs taken from them or from the key alone;
  * - such a run begins only for a caller authentication made, and what its
  *   steps call is held to the key it was started on;
  * - a step that pauses leaves the run paused with its reason as the stage,
@@ -248,6 +248,7 @@ interface Direct {
       data: Record<string, unknown>;
     }): Promise<{ item: { id: string } }>;
     update(a: { id: string; data: Record<string, unknown> }): Promise<unknown>;
+    delete(a: { id: string }): Promise<unknown>;
   };
   roles: {
     setPermissions(a: {
@@ -336,6 +337,22 @@ async function edsKey(
   };
 }
 
+/** Takes every permission from the role `slug`, as an admin's save of it would. */
+async function emptyRole(
+  site: { t: TestNextly; direct: Direct },
+  slug: string
+): Promise<void> {
+  const roles = await site.t.nextly.roles.find({ limit: 100 });
+  const found = (roles.items as Array<{ id: string; slug: string }>).find(
+    each => each.slug === slug
+  );
+  if (found === undefined) throw new Error(`no role "${slug}"`);
+  await site.direct.roles.setPermissions({
+    roleId: found.id,
+    permissionIds: [],
+  });
+}
+
 async function codeOf(work: Promise<unknown>): Promise<unknown> {
   const error = await work.then(
     () => undefined,
@@ -413,15 +430,7 @@ describe.each(getConfiguredTestDialects())(
         expect(site.taken).toHaveLength(1);
 
         // Ed's own role, made by the harness, loses its one permission.
-        const roles = await site.t.nextly.roles.find({ limit: 100 });
-        const eds = (roles.items as Array<{ id: string; slug: string }>).find(
-          each => each.slug === "holds-ed"
-        );
-        if (eds === undefined) throw new Error("no role for Ed");
-        await site.direct.roles.setPermissions({
-          roleId: eds.id,
-          permissionIds: [],
-        });
+        await emptyRole(site, "holds-ed");
         expect(await site.runs.driveNow(run.id)).toEqual({ ran: true });
 
         expect(site.taken).toHaveLength(1);
@@ -430,6 +439,51 @@ describe.each(getConfiguredTestDialects())(
         expect(after?.error?.startsWith(RUN_STARTER_NO_LONGER_STANDS)).toBe(
           true
         );
+      });
+
+      it("stops before the next step once the key it was started on loses the permission, though its person holds it", async () => {
+        const site = await install(dialect);
+        const run = await site.runs.start({
+          kind: "test-runs.count",
+          input: { total: 5 },
+          as: (await edsKey(site.t)).as,
+        });
+        expect(await site.runs.driveNow(run.id)).toEqual({ ran: true });
+        expect(site.taken).toHaveLength(1);
+
+        // The key's own role; Ed's still reads the posts.
+        await emptyRole(site, "ed-key-role-false");
+        expect(await site.runs.driveNow(run.id)).toEqual({ ran: true });
+
+        expect(site.taken).toHaveLength(1);
+        const after = await site.runs.get(run.id);
+        expect(after?.state).toBe("failed");
+        expect(after?.error?.startsWith(RUN_STARTER_NO_LONGER_STANDS)).toBe(
+          true
+        );
+      });
+
+      it("stops before the next step once the person is deleted, and stays stopped when it is resumed", async () => {
+        const site = await install(dialect);
+        const run = await site.runs.start({
+          kind: "test-runs.count",
+          input: { total: 5 },
+          as: await signedIn("ed"),
+        });
+        expect(await site.runs.driveNow(run.id)).toEqual({ ran: true });
+        expect(site.taken).toHaveLength(1);
+
+        await site.direct.users.delete({ id: "ed" });
+        for (const again of [false, true]) {
+          if (again) await site.runs.resume(run.id);
+          expect(await site.runs.driveNow(run.id)).toEqual({ ran: true });
+          expect(site.taken).toHaveLength(1);
+          const after = await site.runs.get(run.id);
+          expect(after?.state).toBe("failed");
+          expect(after?.error?.startsWith(RUN_STARTER_NO_LONGER_STANDS)).toBe(
+            true
+          );
+        }
       });
 
       it("goes on to the end while the starter stands (control)", async () => {
@@ -609,6 +663,27 @@ describe.each(getConfiguredTestDialects())(
         expect(await site.runs.driveNow(run.id)).toEqual({ ran: true });
         expect(site.inputs).toEqual([{ total: 1 }]);
         expect((await site.runs.get(run.id))?.input).toEqual({ total: 1 });
+
+        // Started on no key, the run says so, and the plugin sees none of it.
+        const own = await site.runs.start({
+          kind: "test-runs.count",
+          input: { total: 1 },
+          as: await signedIn("ed"),
+        });
+        expect(own.input).toEqual({ total: 1 });
+        expect((await site.record.get(own.id))?.input).toEqual({
+          total: 1,
+          "nextly:runAs": { keyId: null },
+        });
+        // A kind that runs as nobody is given nobody to act as later.
+        const nobodys = await site.runs.start({
+          kind: "test-runs.pausing",
+          input: {},
+          as: key.as,
+        });
+        const plain = await site.record.get(nobodys.id);
+        expect(plain?.startedBy).toBe("ed");
+        expect(plain?.input).toEqual({});
       });
     });
 

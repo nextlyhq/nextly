@@ -156,7 +156,11 @@ export class DataRuns {
       });
     }
     const starter = await this.starter(kind, request);
-    const input = storedInput(request.input, starter?.keyId ?? null);
+    const actsAs =
+      kind.runAs === undefined || starter === null
+        ? null
+        : { keyId: starter.keyId };
+    const input = storedInput(request.input, actsAs);
     const id = crypto.randomUUID();
     const now = this.now();
     const begin = await kind.start(request.input, { runId: id, now });

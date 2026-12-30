@@ -40,7 +40,7 @@ const reindex = defineRunKind<{ ids: string[] }, { next: number }>({
 export default definePlugin({
   name: "@acme/search",
   version: "1.0.0",
-  nextly: ">=0.0.100",
+  nextly: ">=0.0.2-alpha.107",
   contributes: { runKinds: [reindex] },
 });
 ```
@@ -114,6 +114,8 @@ What a step calls is held to its starter too. On an API key, a call that names o
 A step's caller carries no claims, since the run keeps none. So an access rule that decides on a claim must treat a missing one as a no: a rule that lets everybody in but those with `user.restricted` lets such a step in too.
 
 Once they no longer stand, the run fails before the step, with no work done for it, and its error begins `RUN_STARTER_NO_LONGER_STANDS`. A run started by someone who doesn't stand, or lacks a permission, is refused when it is started (`FORBIDDEN`), and nothing is recorded.
+
+The same holds for a run that was started before its kind declared `runAs`: it keeps nobody to act as, so it stops before its next step. Start it again.
 
 ## Who may steer a run
 
