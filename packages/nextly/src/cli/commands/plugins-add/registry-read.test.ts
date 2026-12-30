@@ -332,7 +332,11 @@ describe("pluginRegistry", () => {
     const registry = pluginRegistry({
       env: {},
       cwd: withNpmrc(
-        "//npm.acme.example/:_authToken=t\n//localhost:4873/:_authToken=t"
+        [
+          "//npm.acme.example/:_authToken=t",
+          "//localhost:4873/:_authToken=t",
+          "//cdn.acme.example/h.tgz:_authToken=t",
+        ].join("\n")
       ),
       home: join(tmpdir(), "nextly-no-npmrc"),
     });
@@ -343,8 +347,11 @@ describe("pluginRegistry", () => {
         "http://files.acme.example/h.tgz",
         "http://localhost:4873/h.tgz",
         "http://sam:word@files.acme.example/h.tgz",
+        "http://cdn.acme.example/h.tgz",
+        "http://cdn.acme.example/h.tgz?of=1",
+        "http://cdn.acme.example/h.tgz.sig",
       ].map(registry.inTheClear)
-    ).toEqual([true, false, false, false, true]);
+    ).toEqual([true, false, false, false, true, true, true, false]);
     expect(registry.addressOf("http://sam:word@files.acme.example/h.tgz")).toBe(
       "http://files.acme.example/h.tgz"
     );

@@ -2169,6 +2169,16 @@ export default defineConfig({ plugins });
   });
 
   describe("without the registry", () => {
+    /** Puts `version` of the helper in the project's `node_modules`. */
+    async function helperInstalled(version: string): Promise<void> {
+      const dir = join(project, "node_modules", "@acme", "helper");
+      await mkdir(dir, { recursive: true });
+      await writeFile(
+        join(dir, "package.json"),
+        JSON.stringify({ name: "@acme/helper", version })
+      );
+    }
+
     it("checks an Official plugin against the declaration this release ships, and says so", async () => {
       registry = fixtureRegistry({ unreachable: true });
       const { plan } = await run("seo", { plan: true, json: true });
@@ -2205,9 +2215,30 @@ export default defineConfig({ plugins });
         {},
         { peerDependencies: { "@acme/helper": "^1.0.0" } },
       ],
+      [
+        "a peer the project has in a version the plugin does not take",
+        {},
+        { peerDependencies: { "@acme/helper": "^2.0.0" } },
+        "1.0.0",
+      ],
+      [
+        "a peer the project has in a prerelease its range leaves out",
+        {},
+        { peerDependencies: { "@acme/helper": "^1.0.0" } },
+        "1.1.0-beta.1",
+      ],
+      [
+        "an optional dependency its archive does not carry, though it carries the others,",
+        {},
+        {
+          bundleDependencies: true,
+          optionalDependencies: { "@acme/helper": "^1.0.0" },
+        },
+      ],
     ])(
       "refuses %s from a registry whose credentials would travel over http, though the plugin's own is https",
-      async (_what, declared, manifest) => {
+      async (_what, declared, manifest, has = "") => {
+        if (has !== "") await helperInstalled(has);
         registry = fixtureRegistry({
           packages: {
             "@acme/p": {
@@ -2257,6 +2288,21 @@ export default defineConfig({ plugins });
         },
       ],
       [
+        "is in the plugin's own archive with all its dependencies",
+        {
+          dependencies: { "@acme/helper": "^1.0.0" },
+          bundleDependencies: true,
+        },
+      ],
+      [
+        "is in the plugin's own archive with all its dependencies, and named as optional too",
+        {
+          dependencies: { "@acme/helper": "^1.0.0" },
+          optionalDependencies: { "@acme/helper": "^1.0.0" },
+          bundleDependencies: true,
+        },
+      ],
+      [
         "is named twice, and comes from elsewhere where it is optional",
         {
           dependencies: { "@acme/helper": "^1.0.0" },
@@ -2291,14 +2337,7 @@ export default defineConfig({ plugins });
           notHttps: "http://npm.acme.example/",
           notHttpsFor: ["@acme/helper"],
         });
-        if (has) {
-          const dir = join(project, "node_modules", "@acme", "helper");
-          await mkdir(dir, { recursive: true });
-          await writeFile(
-            join(dir, "package.json"),
-            JSON.stringify({ name: "@acme/helper", version: "1.0.0" })
-          );
-        }
+        if (has) await helperInstalled("1.0.0");
         const { plan } = await run("@acme/p", { plan: true, json: true });
         expect(plan.packages.map(each => each.name)).toEqual(["@acme/p"]);
       }

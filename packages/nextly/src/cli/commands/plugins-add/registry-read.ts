@@ -258,14 +258,17 @@ function headerFrom(found: Record<string, string>): string | undefined {
  * credentials wins, so a credential is sent to its own registry and to no
  * other, and a path's half-given one hides none of its host's. The address is
  * matched as it is written and as npm reads it, without a port that is its
- * scheme's own: `https://host:443/` is the registry `//host/` names.
+ * scheme's own: `https://host:443/` is the registry `//host/` names. What
+ * follows its path (`?`, `#`) is not compared, and a credential for one
+ * archive's exact path is matched too.
  */
 function authorizationFor(
   settings: Record<string, string>,
   registry: string
 ): string | undefined {
   const spellings = [registry, registryUrl(registry)?.href ?? registry].map(
-    address => withHostInLowerCase(address.replace(/^[a-z]+:/i, ""))
+    address =>
+      withSlash(withHostInLowerCase(address.replace(/^[a-z]+:|[?#].*$/gi, "")))
   );
   // Each registry prefix's credentials, by key. The setting's name is read in
   // lower case (one set in the environment comes that way) and so is the

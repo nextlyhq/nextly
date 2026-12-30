@@ -8,6 +8,8 @@
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 
+import satisfies from "semver/functions/satisfies.js";
+
 import { canPrompt } from "../../../domains/schema/migrate/can-prompt";
 import { pluginTierOf } from "../../../plugins/catalogue/tier";
 import type { PluginSiteFacts } from "../../../plugins/declaration/fits-site";
@@ -68,7 +70,9 @@ function textEntries(value: unknown): [string, string][] {
 
 /**
  * The peers of the plugin the package manager installs of itself: those the
- * plugin requires and the project has none of. Yarn installs none.
+ * plugin requires and the project has in no version it takes, by the package
+ * manager's own reading of a range, which leaves prereleases out. Yarn
+ * installs none.
  */
 async function peersInstalled(
   manifest: PackageManifest,
@@ -85,19 +89,25 @@ async function peersInstalled(
   const installed = await Promise.all(
     required.map(([name]) => findInstalledPackage(cwd, name))
   );
-  return required.filter((_, at) => installed[at] === undefined);
+  return required.filter(([, range], at) => {
+    const version = installed[at]?.manifest.version;
+    return typeof version !== "string" || !satisfies(version, range);
+  });
 }
 
 /**
  * The plugin's own dependencies, but those its archive carries, which nothing
- * is asked for. One named as optional too is fetched as that entry says.
+ * is asked for: the ones it names, or, where it says only that it carries
+ * them, each of `dependencies` and none that is optional alone, as npm reads
+ * it. One named as optional too is fetched as that entry says.
  */
 function dependenciesFetched(manifest: PackageManifest): [string, string][] {
+  const dependencies = textEntries(manifest.dependencies);
   const carried = manifest.bundleDependencies ?? manifest.bundledDependencies;
-  if (carried === true) return [];
-  const names: readonly unknown[] = Array.isArray(carried) ? carried : [];
+  const named: readonly unknown[] = Array.isArray(carried) ? carried : [];
+  const names = carried === true ? dependencies.map(([name]) => name) : named;
   const fetched = new Map([
-    ...textEntries(manifest.dependencies),
+    ...dependencies,
     ...textEntries(manifest.optionalDependencies),
   ]);
   return [...fetched].filter(([name]) => !names.includes(name));
