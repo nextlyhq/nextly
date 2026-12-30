@@ -5,7 +5,6 @@
  * @module domains/schema/describe/input-values
  */
 import type { FieldConfig } from "../../../collections/fields/types";
-import { registeredAdapter } from "../../../di/registered-adapter";
 import { getService } from "../../../di/service-access";
 import {
   NOT_AN_ENTRY_WRITE,
@@ -89,7 +88,7 @@ function issuesOf(
     write: NOT_AN_ENTRY_WRITE,
     componentFields,
     fieldGroupRow: isRow,
-    dialect: registeredAdapter()?.dialect,
+    dialect: getService("adapter").dialect,
   });
 }
 
