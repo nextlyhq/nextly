@@ -1,7 +1,7 @@
 import {
   aiSuggestionsShownTo,
   type AISuggestionShown,
-  type PluginRouteContext,
+  type PluginRouteIdentity,
 } from "@nextlyhq/plugin-sdk";
 import { z } from "zod";
 
@@ -49,22 +49,21 @@ export function readFieldsOf(
 }
 
 /**
- * Of `rows`, one entry's suggestions, those the route's caller is shown, each
+ * Of `rows`, one entry's suggestions, those `identity` is shown, each
  * beside its field's value now. Core judges each for them; one they aren't to
  * be told of is left out without a word.
  */
 export async function shownSuggestions(
-  ctx: PluginRouteContext,
+  identity: PluginRouteIdentity,
   entry: { readonly collection: string; readonly entryId: string },
   rows: readonly SuggestionRow[]
 ): Promise<{ row: SuggestionRow; view: AISuggestionView }[]> {
-  if (ctx.caller === null) return [];
   const asked = rows.flatMap(row => {
     const reads = readFieldsOf(row);
     return reads === undefined ? [] : [{ row, reads }];
   });
   const answers = await aiSuggestionsShownTo(
-    await ctx.caller.identity(),
+    identity,
     { collection: entry.collection, id: entry.entryId },
     asked.map(({ row, reads }) => ({
       field: row.field,

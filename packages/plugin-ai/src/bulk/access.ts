@@ -17,11 +17,13 @@ import { jobOf, type Job } from "./view";
 const slugOf = (key: AIPermissionKey): string =>
   `${AI_PERMISSION_REFS[key].action}-${AI_PERMISSION_REFS[key].resource}`;
 
-const BULK = slugOf("bulk");
+/** "Use AI" and "Run bulk AI jobs", spelled as stored. */
+export const USE_PERMISSION = slugOf("use");
+export const BULK_PERMISSION = slugOf("bulk");
 const MANAGE = slugOf("manage");
 
 /** What whoever starts, resumes or cancels a job holds, and each of its steps needs. */
-export const BULK_NEEDS: readonly string[] = [slugOf("use"), BULK];
+export const BULK_NEEDS: readonly string[] = [USE_PERMISSION, BULK_PERMISSION];
 
 /**
  * Whether `reader` is shown the job `run`: every job where they manage the AI
@@ -33,7 +35,7 @@ export async function mayReadJob(
   run: RunView
 ): Promise<boolean> {
   if (await reader.holds(MANAGE)) return true;
-  return reader.id === run.startedBy && reader.holds(BULK);
+  return reader.id === run.startedBy && reader.holds(BULK_PERMISSION);
 }
 
 /**

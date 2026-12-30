@@ -1,0 +1,664 @@
+/**
+ * AI tasks run as operations on a started site, on every configured dialect,
+ * against a model server on this machine: an estimate first, a run held to the
+ * budgets, a job that starts only once its estimate is agreed to, and a
+ * suggestion only a person accepts. Each operation's own code is called as the
+ * run path calls it; the last case goes the whole way, through the site's
+ * command door on a real API key.
+ *
+ * Every case counts what the model server was asked, since that is what the
+ * owner pays for. What separates a right operation from a plausible wrong one:
+ * a dry run that asks a model, a budget asked after the request, an estimate
+ * taken for the cost, a job started by whoever was told no price, and an accept
+ * by whoever acts for a person.
+ */
+process.env["NEXTLY_SECRET"] =
+  process.env["NEXTLY_SECRET"] ??
+  "test-secret-must-be-at-least-32-characters-long!!";
+
+import {
+  definePlugin,
+  type OperationAICaller,
+  type OperationDefinition,
+  type PluginContext,
+  type PluginDefinition,
+} from "@nextlyhq/plugin-sdk";
+import { isNotNull } from "@nextlyhq/plugin-sdk/db";
+import {
+  createTestNextly,
+  getConfiguredTestDialects,
+  type TestDialect,
+  type TestNextly,
+} from "@nextlyhq/plugin-sdk/testing";
+import { ServiceContainer } from "nextly";
+import { buildClaims, signAccessToken } from "nextly/auth";
+import { createDynamicHandlers } from "nextly/runtime";
+import {
+  afterAll,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vitest";
+import { z } from "zod";
+
+import { BULK_KIND } from "../../bulk/job";
+import { spendTable, usageTable } from "../../ledger/tables";
+import { pipelineSiteOf } from "../../pipeline/register";
+import { pipelineRunner } from "../../pipeline/runner";
+import { aiPlugin } from "../../plugin";
+import { cache, suggestions } from "../../schema/tables";
+import {
+  startScriptedModelServer,
+  type StubModelServer,
+} from "../../test-support/stub-model-server";
+
+const SLOW = 180_000;
+const ORIGIN = "http://localhost";
+const CSRF = "c".repeat(64);
+const OWNER = "@test/words";
+const WORDS = "test-words";
+
+/** The stub model's price in dollars per million tokens, and what a run is estimated at and costs. */
+const PRICE = { inUsdPerMillion: 1_000, outUsdPerMillion: 2_000 };
+const HINT = { inputTokens: 1_000, outputTokens: 100_000 };
+const ESTIMATED = 201_000_000;
+const ANSWER = {
+  answer: { alt: "From AI" },
+  tokensIn: 5,
+  tokensOut: 100_000,
+} as const;
+const COST = 200_005_000;
+
+type Doc = Record<string, unknown>;
+type Who = { cookie: string } | { bearer: string };
+interface Person {
+  readonly id: string;
+  readonly roleId: string;
+  readonly holds: readonly string[];
+  readonly cookie: string;
+}
+
+const EDITS = ["use-ai", "read-posts", "update-posts"] as const;
+const AGENT = { id: "pass-1", name: "Docs agent" };
+
+const task = (name: string, over: Doc = {}) => ({
+  name,
+  version: 1,
+  title: `Write ${name}`,
+  description: `The ${name} task.`,
+  input: z.object({}),
+  output: z.object({ alt: z.string() }),
+  role: "fast" as const,
+  instructions: "Describe the entry in one sentence.",
+  reads: ["title"],
+  resultGoesTo: "suggestion" as const,
+  bulk: true,
+  costHint: HINT,
+  toResult: (output: unknown) => (output as { alt: string }).alt,
+  ...over,
+});
+
+describe.each(getConfiguredTestDialects())(
+  "AI tasks as operations on %s",
+  (dialect: TestDialect) => {
+    let site: TestNextly;
+    let server: StubModelServer;
+    let ctx: PluginContext | undefined;
+    let operations: ReadonlyMap<string, OperationDefinition>;
+    let before = 0;
+    let owner: Person;
+    let editor: Person;
+    let bulkEditor: Person;
+    let reader: Person;
+    let made = 0;
+
+    const plugin = (): PluginContext => {
+      if (ctx === undefined) throw new Error("the AI plugin never started");
+      return ctx;
+    };
+    const asked = () => server.requests.length - before;
+    const ledger = () => plugin().db.select(usageTable).all();
+    const waiting = () => plugin().db.select(suggestions).all();
+    /** The jobs that aren't over. */
+    const jobs = () =>
+      plugin().services.runs.list({
+        kind: BULK_KIND,
+        states: ["queued", "running", "paused"],
+      });
+
+    const call = async (
+      method: "GET" | "PUT" | "PATCH" | "POST",
+      path: string,
+      as: Who,
+      sent?: unknown,
+      more: Record<string, string> = {}
+    ) => {
+      const headers: Record<string, string> = { origin: ORIGIN, ...more };
+      if (sent !== undefined) headers["content-type"] = "application/json";
+      if ("cookie" in as) {
+        headers["cookie"] = `${as.cookie}; nextly_csrf=${CSRF}`;
+        headers["x-csrf-token"] = CSRF;
+      } else headers["authorization"] = `Bearer ${as.bearer}`;
+      const response = await createDynamicHandlers()[method](
+        new Request(`${ORIGIN}/api/${path}`, {
+          method,
+          headers,
+          ...(sent === undefined ? {} : { body: JSON.stringify(sent) }),
+        }),
+        { params: Promise.resolve({ params: path.split("/") }) }
+      );
+      return { status: response.status, body: (await response.json()) as Doc };
+    };
+    const settings = async (path: string, sent: unknown) => {
+      const { status } = await call(
+        "PUT",
+        `plugins/@nextlyhq/plugin-ai/${path}`,
+        owner,
+        sent
+      );
+      expect(status).toBe(200);
+    };
+    const budget = (usd: number | null) =>
+      settings("budgets", { site: usd, perPerson: null, tasks: [] });
+
+    /** The context the run path hands an operation of the AI plugin's, run as `who`. */
+    const contextOf = (
+      who: Person,
+      agent: OperationAICaller["agent"] = null
+    ) => ({
+      door: "site" as const,
+      access: {
+        kind: "person" as const,
+        person: { id: who.id, name: "Somebody" },
+      },
+      site: null,
+      aiCaller: {
+        identity: () => Promise.resolve({ user: { id: who.id } }),
+        agent,
+        holds: (permission: string) =>
+          Promise.resolve(who.holds.includes(permission)),
+      },
+    });
+    type Context = ReturnType<typeof contextOf>;
+
+    const operation = (id: string): OperationDefinition => {
+      const found = operations.get(id);
+      if (found === undefined) throw new Error(`no operation ${id}`);
+      return found;
+    };
+    /** What a dry run of `id` answers. */
+    const dryRun = async (id: string, input: Doc, context: Context) => {
+      const op = operation(id);
+      const parsed = await op.input["~standard"].validate(input);
+      if (parsed.issues !== undefined) {
+        throw new Error(JSON.stringify(parsed.issues));
+      }
+      if (op.plan === undefined) throw new Error("it has no plan");
+      return op.plan(context, parsed.value);
+    };
+    /** A run of `id`: planned, then run, as the run path does it. */
+    const run = async (id: string, input: Doc, context: Context) => {
+      const op = operation(id);
+      const parsed = await op.input["~standard"].validate(input);
+      if (parsed.issues !== undefined) {
+        throw new Error(JSON.stringify(parsed.issues));
+      }
+      const plan = (await op.plan?.(context, parsed.value)) ?? null;
+      return (await op.run(
+        { ...context, plan: plan as never },
+        parsed.value
+      )) as Doc;
+    };
+    const taskId = (name: string) => `ai.tasks.${WORDS}.${name}`;
+    const jobId = (name: string) => `ai.jobs.${WORDS}.${name}`;
+    const on = (id: string) => ({ collection: "posts", id, field: "summary" });
+    const over = (entries: string[], confirm?: string) => ({
+      collection: "posts",
+      field: "summary",
+      entries,
+      ...(confirm === undefined ? {} : { confirm }),
+    });
+    /** What a job's dry run says to agree to. */
+    const confirmOf = async (entries: string[], context: Context) => {
+      const plan = await dryRun(jobId("alt"), over(entries), context);
+      return String((plan.target["planned"] as Doc)["confirm"]);
+    };
+
+    const person = async (slugs?: readonly string[]): Promise<Person> => {
+      made += 1;
+      const name = `person-${made}`;
+      const email = `${name}@operations.test`;
+      const created = await site.nextly.users.create({
+        email,
+        password: "Password123!",
+        data: { name, isActive: true },
+      });
+      const id = String((created.item as { id: string | number }).id);
+      let roleId = "";
+      if (slugs !== undefined) {
+        const { items } = await site.nextly.permissions.find({
+          overrideAccess: true,
+          limit: 1000,
+        });
+        const role = await site.nextly.roles.create({
+          data: {
+            name: `holds ${name}`,
+            slug: `holds-${name}`,
+            permissionIds: slugs.map(slug => {
+              const found = items.find(each => each.slug === slug);
+              if (found === undefined) throw new Error(`no permission ${slug}`);
+              return String(found.id);
+            }),
+          },
+        });
+        roleId = String(role.item.id);
+        const given = await new ServiceContainer(
+          site.adapter
+        ).userRoles.assignRoleToUser(id, roleId);
+        if (!given.success) throw new Error(given.message);
+      }
+      const token = await signAccessToken(
+        buildClaims({
+          userId: id,
+          email,
+          name,
+          image: null,
+          roleIds: [],
+          sessionEpoch: 0,
+        }),
+        process.env["NEXTLY_SECRET"] ?? ""
+      );
+      return {
+        id,
+        roleId,
+        holds: slugs ?? [],
+        cookie: `nextly_session=${token}`,
+      };
+    };
+    const posts = async (count: number) => {
+      const ids: string[] = [];
+      for (let at = 0; at < count; at += 1) {
+        const { item } = await site.nextly.create({
+          collection: "posts",
+          data: { title: `Post ${at}`, summary: "Before" },
+          overrideAccess: true,
+        } as never);
+        ids.push(String((item as { id: string | number }).id));
+      }
+      return ids;
+    };
+    const post = async () => String((await posts(1))[0]);
+    const summaryOf = async (id: string) =>
+      (
+        (await site.nextly.findByID({
+          collection: "posts",
+          id,
+          overrideAccess: true,
+          draft: true,
+        } as never)) as Doc
+      )["summary"];
+
+    beforeAll(async () => {
+      vi.stubEnv("AI_STUB_KEY", "sk-stub-operations");
+      server = await startScriptedModelServer(() => ANSWER);
+      const ai = aiPlugin(
+        {
+          providers: [
+            {
+              kind: "openai-compatible",
+              id: "stub",
+              baseURL: server.baseURL,
+              apiKeyEnv: "AI_STUB_KEY",
+            },
+          ],
+          roles: { fast: { provider: "stub", model: "small" } },
+        },
+        runtime =>
+          pipelineRunner(runtime, {
+            site: pipelineSiteOf(runtime),
+            limits: { retries: 0 },
+          })
+      );
+      const words = definePlugin({
+        name: OWNER,
+        version: "1.0.0",
+        nextly: ">=0.0.0",
+        contributes: {
+          aiTasks: [
+            task("alt"),
+            task("kept", { cacheable: true }),
+            task("fill", { resultGoesTo: "draft" }),
+            task("answer", { resultGoesTo: "caller", toResult: undefined }),
+          ] as never,
+        },
+      });
+      operations = new Map(
+        [
+          ...(ai.contributes?.operations ?? []),
+          ...(ai.contributes?.aiTaskOperations?.(
+            (words.contributes?.aiTasks ?? []).map(each => ({
+              ...each,
+              owner: OWNER,
+            }))
+          ) ?? []),
+        ].map(op => [op.id, op])
+      );
+      const captured: PluginDefinition = {
+        ...ai,
+        init: async (started: PluginContext) => {
+          await ai.init?.(started);
+          ctx = started;
+        },
+      };
+      site = await createTestNextly({
+        ...(dialect === "sqlite" ? {} : { dialect }),
+        seedPublic: true,
+        collections: [
+          {
+            slug: "posts",
+            status: true,
+            versions: { drafts: true },
+            fields: [
+              { name: "title", type: "text" as const },
+              { name: "summary", type: "text" as const },
+            ],
+          } as never,
+        ],
+        plugins: [words, captured],
+      });
+      // The site's first account is its super admin.
+      owner = await person();
+      editor = await person(EDITS);
+      bulkEditor = await person([...EDITS, "run-bulk-ai-jobs"]);
+      reader = await person(["use-ai", "read-posts"]);
+      await settings("prices", {
+        overrides: [{ provider: "stub", model: "small", ...PRICE }],
+      });
+    }, SLOW);
+
+    beforeEach(async () => {
+      for (const each of await jobs()) {
+        await plugin().services.runs.cancel(each.id);
+      }
+      const { db } = plugin();
+      for (const table of [suggestions, usageTable, spendTable, cache]) {
+        await db.delete(table).where(isNotNull(db.table(table).id));
+      }
+      await budget(null);
+      before = server.requests.length;
+    }, SLOW);
+
+    afterAll(async () => {
+      vi.unstubAllEnvs();
+      await site?.destroy();
+      await server?.close();
+    });
+
+    it(
+      "say what a run would cost with nothing sent, then run once and say what it cost",
+      async () => {
+        const entry = await post();
+        const as = contextOf(editor);
+        const plan = await dryRun(taskId("alt"), on(entry), as);
+        expect(plan.steps.join("\n")).toContain("$201 of the site's AI budget");
+        expect(asked()).toBe(0);
+        expect(await ledger()).toEqual([]);
+
+        const answer = await run(taskId("alt"), on(entry), as);
+        expect(asked()).toBe(1);
+        expect(answer).toMatchObject({
+          result: { alt: "From AI" },
+          draft: null,
+          estimate: {
+            provider: "stub",
+            model: "small",
+            costMicroUsd: ESTIMATED,
+            saved: false,
+          },
+          cost: { tokensIn: 5, tokensOut: 100_000, costMicroUsd: COST },
+        });
+        const [kept] = await waiting();
+        expect(answer["suggestion"]).toEqual({ id: kept?.id });
+        expect(await summaryOf(entry)).toBe("Before");
+        expect((await ledger()).map(row => row.startedBy)).toEqual(["cli"]);
+        expect(
+          operation(taskId("alt")).text?.(answer, { color: false, again: [] })
+        ).toEqual([
+          expect.stringContaining(String(kept?.id)),
+          expect.stringContaining("Cost: $200.005, estimated at $201"),
+        ]);
+      },
+      SLOW
+    );
+
+    it(
+      "keep a draft where the task's result is one, and answer what only answers",
+      async () => {
+        const entry = await post();
+        const as = contextOf(editor);
+        const filled = await run(taskId("fill"), on(entry), as);
+        expect(filled).toMatchObject({
+          suggestion: null,
+          draft: { keptBack: [] },
+        });
+        expect(await summaryOf(entry)).toBe("From AI");
+        const answered = await run(
+          taskId("answer"),
+          { collection: "posts", id: entry },
+          contextOf(reader)
+        );
+        expect(answered).toMatchObject({
+          result: { alt: "From AI" },
+          suggestion: null,
+          draft: null,
+        });
+      },
+      SLOW
+    );
+
+    it(
+      "are refused before anything is sent where a budget has no room, and use a saved answer all the same",
+      async () => {
+        const [first = "", second = ""] = await posts(2);
+        const as = contextOf(editor);
+        await run(taskId("kept"), on(first), as);
+        expect(asked()).toBe(1);
+        await budget(100);
+        for (const ask of [dryRun, run]) {
+          await expect(
+            ask(taskId("kept"), on(second), as)
+          ).rejects.toMatchObject({ code: "AI_BUDGET_USED_UP" });
+        }
+        expect(asked()).toBe(1);
+        const again = await run(taskId("kept"), on(first), as);
+        expect(again).toMatchObject({
+          estimate: { saved: true, costMicroUsd: 0 },
+        });
+        expect(asked()).toBe(1);
+      },
+      SLOW
+    );
+
+    it(
+      "are refused to whoever may not have the result, and record the agent that ran one",
+      async () => {
+        const entry = await post();
+        for (const ask of [dryRun, run]) {
+          await expect(
+            ask(taskId("alt"), on(entry), contextOf(reader))
+          ).rejects.toMatchObject({ code: "FORBIDDEN" });
+        }
+        expect(asked()).toBe(0);
+        await run(taskId("alt"), on(entry), contextOf(editor, AGENT));
+        expect(await ledger()).toMatchObject([
+          { startedBy: "agent", agentId: AGENT.id },
+        ]);
+      },
+      SLOW
+    );
+
+    it(
+      "start a job only once its estimate is agreed to, and that one once",
+      async () => {
+        const entries = await posts(3);
+        const as = contextOf(bulkEditor, AGENT);
+        const unasked = run(jobId("alt"), over(entries), as);
+        await expect(unasked).rejects.toMatchObject({
+          code: "INVALID_INPUT",
+          publicMessage: expect.stringMatching(
+            /3 entries .*\$603.*--confirm [0-9a-f]{64}\.[0-9a-f]{32}/
+          ) as string,
+        });
+        expect(await jobs()).toEqual([]);
+
+        const confirm = await confirmOf(entries, as);
+        await expect(
+          run(jobId("alt"), over(entries.slice(1), confirm), as)
+        ).rejects.toMatchObject({ code: "CONFLICT" });
+        expect(await jobs()).toEqual([]);
+
+        const started = await run(jobId("alt"), over(entries, confirm), as);
+        expect(started).toMatchObject({
+          started: true,
+          entries: 3,
+          estimate: { costMicroUsd: 3 * ESTIMATED },
+          costMicroUsd: 0,
+        });
+        expect(
+          await run(jobId("alt"), over(entries, confirm), as)
+        ).toMatchObject({ job: started["job"], started: false });
+        expect((await jobs()).map(each => each.id)).toEqual([started["job"]]);
+        expect(asked()).toBe(0);
+      },
+      SLOW
+    );
+
+    it(
+      "start no job for somebody who may not run bulk jobs",
+      async () => {
+        await expect(
+          dryRun(jobId("alt"), over([await post()]), contextOf(editor))
+        ).rejects.toMatchObject({ code: "FORBIDDEN" });
+        expect(await jobs()).toEqual([]);
+      },
+      SLOW
+    );
+
+    it(
+      "let a person alone accept what they made, as they were shown it",
+      async () => {
+        const entry = await post();
+        const person = contextOf(editor);
+        await run(taskId("alt"), on(entry), person);
+        const list = await run(
+          "ai.suggestions.list",
+          { collection: "posts", id: entry },
+          person
+        );
+        const [shown] = list["items"] as Doc[];
+        const said = { id: shown?.["id"], seenHash: shown?.["currentHash"] };
+        const onKey = {
+          ...person,
+          aiCaller: { ...person.aiCaller, apiKeyId: "key-1" },
+        };
+        for (const as of [contextOf(editor, AGENT), onKey]) {
+          for (const ask of [dryRun, run]) {
+            await expect(
+              ask("ai.suggestions.accept", said, as)
+            ).rejects.toMatchObject({ code: "FORBIDDEN" });
+          }
+        }
+        expect(await waiting()).toHaveLength(1);
+        await expect(
+          run(
+            "ai.suggestions.accept",
+            { ...said, seenHash: "0".repeat(64) },
+            person
+          )
+        ).rejects.toMatchObject({ code: "CONFLICT" });
+        expect(await summaryOf(entry)).toBe("Before");
+
+        expect(
+          await run("ai.suggestions.accept", said, person)
+        ).toMatchObject({ live: false, keptBack: [] });
+        expect(await waiting()).toEqual([]);
+        expect(await summaryOf(entry)).toBe("From AI");
+      },
+      SLOW
+    );
+
+    it(
+      "let an agent dismiss only what was made for its own person",
+      async () => {
+        const entry = await post();
+        await run(taskId("alt"), on(entry), contextOf(editor));
+        const id = (await waiting())[0]?.id;
+        await expect(
+          run("ai.suggestions.dismiss", { id }, contextOf(bulkEditor, AGENT))
+        ).rejects.toMatchObject({ code: "FORBIDDEN" });
+        expect(await waiting()).toHaveLength(1);
+        await run("ai.suggestions.dismiss", { id }, contextOf(editor, AGENT));
+        expect(await waiting()).toEqual([]);
+        expect(await summaryOf(entry)).toBe("Before");
+      },
+      SLOW
+    );
+
+    it(
+      "run through the site's command door on an API key, on its own grants, and an accept is refused there",
+      async () => {
+        const entry = await post();
+        const { key } = await site.nextly.apiKeys.create({
+          userId: editor.id,
+          name: "operations",
+          tokenType: "role-based",
+          roleId: editor.roleId,
+          expiresIn: "30d",
+        });
+        const { body: access } = await call("GET", "ai-access", owner);
+        if (access["level"] !== "drafts") {
+          const { status } = await call("PATCH", "ai-access", owner, {
+            from: access["level"],
+            to: "drafts",
+          });
+          expect(status).toBe(200);
+        }
+        const ask = (operationId: string, input: Doc) =>
+          call(
+            "POST",
+            "command",
+            { bearer: key },
+            { operation: operationId, input },
+            { "nextly-protocol-version": "1" }
+          );
+        const ran = await ask(taskId("alt"), on(entry));
+        expect(ran.status, JSON.stringify(ran.body)).toBe(200);
+        expect(ran.body["result"]).toMatchObject({
+          estimate: { costMicroUsd: ESTIMATED },
+          cost: { costMicroUsd: COST },
+        });
+        expect(asked()).toBe(1);
+
+        const [kept] = await waiting();
+        const accepted = await ask("ai.suggestions.accept", {
+          id: kept?.id,
+          seenHash: "0".repeat(64),
+        });
+        expect(accepted.status).toBe(403);
+        expect(await waiting()).toHaveLength(1);
+
+        await budget(100);
+        const refused = await ask(taskId("alt"), on(entry));
+        expect(refused.status).toBe(429);
+        expect(refused.body["error"]).toMatchObject({
+          code: "AI_BUDGET_USED_UP",
+        });
+        expect(asked()).toBe(1);
+      },
+      SLOW
+    );
+  }
+);

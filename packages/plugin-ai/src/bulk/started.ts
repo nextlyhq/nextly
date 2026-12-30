@@ -2,16 +2,18 @@ import { NextlyError, type PluginContext } from "@nextlyhq/plugin-sdk";
 
 import type { AIRuntime } from "../runtime";
 
-import type { Runs } from "./queue";
 
 /**
- * What a job's steps reach once the plugin has started: its database, its own
- * runs and its logger. Handed over at the start, since a step is given its
- * run, not the plugin's context.
+ * What a job's steps, and an operation that starts one, reach once the plugin
+ * has started: its database, its own runs and its logger. Handed over at the
+ * start, since neither is given the plugin's context.
  */
 export interface BulkSite {
   readonly db: PluginContext["db"];
-  readonly runs: Runs;
+  readonly runs: Pick<
+    PluginContext["services"]["runs"],
+    "list" | "start" | "cancel"
+  >;
   readonly logger: PluginContext["logger"];
 }
 
@@ -21,7 +23,11 @@ const started = new WeakMap<AIRuntime, BulkSite>();
 export function startBulk(runtime: AIRuntime, ctx: PluginContext): void {
   started.set(runtime, {
     db: ctx.db,
-    runs: { list: options => ctx.services.runs.list(options) },
+    runs: {
+      list: options => ctx.services.runs.list(options),
+      start: request => ctx.services.runs.start(request),
+      cancel: id => ctx.services.runs.cancel(id),
+    },
     logger: ctx.logger,
   });
 }

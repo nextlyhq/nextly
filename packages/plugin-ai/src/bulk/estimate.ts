@@ -46,10 +46,11 @@ const ASKED = {
   entries: z.array(z.string().min(1).max(64)).min(1).max(BULK_MAX_ENTRIES),
 };
 const ESTIMATE_BODY = z.strictObject(ASKED);
-const START_BODY = z.strictObject({
-  ...ASKED,
-  confirm: z.string().regex(/^[0-9a-f]{64}\.[0-9a-f]{32}$/),
+/** An estimate's `confirm`: the digest of what it showed, and what is its alone. */
+export const CONFIRM = z.string().regex(/^[0-9a-f]{64}\.[0-9a-f]{32}$/, {
+  message: "give it as the estimate gave it",
 });
+const START_BODY = z.strictObject({ ...ASKED, confirm: CONFIRM });
 
 const once = (entries: readonly string[]): string[] => [...new Set(entries)];
 
@@ -103,17 +104,34 @@ export function confirmedOf(body: unknown): JobConfirmed {
   };
 }
 
-/** The task `name` names, refused where it isn't one a job may run. */
-export function bulkTask(name: JobTask): AITaskDescribed {
+/** The task `name` names, refused where this site has none by that name. */
+export function knownTask(name: JobTask): AITaskDescribed {
   const task = describeAITask(name);
   if (task === undefined) {
     throw NextlyError.notFound({
       message: `There is no AI task "${name.owner}/${name.name}" on this site.`,
-      logContext: { reason: "ai-bulk-task-unknown" },
+      logContext: { reason: "ai-task-unknown-here" },
     });
   }
-  const { bulk, resultGoesTo } = task.declaration;
-  if (!bulk || resultGoesTo !== "suggestion") {
+  return task;
+}
+
+/**
+ * Whether a job may run a task: one that says it may run in bulk, and whose
+ * results wait for a person as suggestions.
+ */
+export function mayRunInBulk(task: {
+  readonly bulk?: boolean;
+  readonly resultGoesTo: string;
+}): boolean {
+  return task.bulk === true && task.resultGoesTo === "suggestion";
+}
+
+/** The task `name` names, refused where it isn't one a job may run. */
+export function bulkTask(name: JobTask): AITaskDescribed {
+  const task = knownTask(name);
+  const { bulk } = task.declaration;
+  if (!mayRunInBulk(task.declaration)) {
     throw NextlyError.invalidInput({
       message: bulk
         ? `The AI task "${name.owner}/${name.name}" can't run over many entries: only a task whose results wait for review as suggestions can.`

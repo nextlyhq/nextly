@@ -43,6 +43,8 @@ POST /admin/api/plugins/@nextlyhq/plugin-ai/bulk/jobs
 
 Where the entries, the task, the model or its price differ from what was estimated, the start is refused with `409` and nothing is started. One estimate starts one job: its `confirm` sent again, at the same instant too, answers the job it started. Another estimate of the same job answers the one you have going, unless that one was asked to stop. A job you started on an API key and one you started signed in are two.
 
+A script or a coding agent estimates and starts the same job as [an operation](/docs/ai/operations#over-many-entries).
+
 ## Follow and steer a job
 
 | Route                         | What it does                                                                                                            |

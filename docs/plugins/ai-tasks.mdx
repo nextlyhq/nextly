@@ -85,6 +85,8 @@ The run needs the person to hold "Use AI" and to be able to read the entry, and 
 
 The site chooses the model: your task names a role, and the site maps each role to one of its providers. Your plugin never sees a key or a provider.
 
+Each task you declare is also [an operation](/docs/ai/operations) of the site, named by your plugin and the task, with nothing for you to add: its `title` and `description` are what a script or a coding agent reads of it, and its shapes what it is told to send and expect.
+
 ## Keep a result as a draft
 
 A task with `resultGoesTo: "draft"` writes its result into one field of one entry, as the person the run is for. A run names both in its `target`:

@@ -6,7 +6,8 @@
  *   and a plugin's: planning or running, as a person or as schema upkeep.
  * - Who a run acts as for AI's own functions (`aiCaller`) is handed to the
  *   operations of the plugin that provides AI alone.
- * - None of core's says it spends the site's AI budget.
+ * - None of core's says it spends the site's AI budget, and one that does is
+ *   refused on the door outside AI apps use.
  *
  * And how a run AI's budget refused ends: refused, with 2, as a script tells a
  * used-up budget from a failure; every other error still ends it with 1.
@@ -23,7 +24,7 @@ import { CliError } from "../../cli/errors/cli-error";
 import type { Nextly } from "../../direct-api/nextly";
 import { NextlyError } from "../../errors/nextly-error";
 import { CORE_OPERATIONS } from "../core";
-import type { OperationAICaller, OperationContext } from "../definition";
+import type { Door, OperationAICaller, OperationContext } from "../definition";
 import { assembleOperationList } from "../list";
 import type { SiteHandles } from "../run/request";
 import { boundedSite } from "../run/site-boundary";
@@ -124,6 +125,38 @@ async function handed(sources: readonly string[]) {
   }
   return seen;
 }
+
+describe("an operation that spends the AI budget", () => {
+  const spends = (doors: readonly Door[], chatExposed: boolean) =>
+    assembleOperationList({
+      core: [
+        writeOperation({
+          doors,
+          chatExposed,
+          effects: {
+            destroys: false,
+            idempotent: false,
+            outside: true,
+            spendsAi: true,
+          },
+        }),
+      ],
+    });
+
+  it("can't be on the door outside AI apps use, marked for them or not", async () => {
+    for (const chatExposed of [true, false]) {
+      await expect(
+        spends(["local", "site", "chat"], chatExposed)
+      ).rejects.toMatchObject({
+        publicMessage: expect.stringContaining(
+          "it spends the site's AI budget and is open to chat apps"
+        ) as string,
+      });
+    }
+    const { operations } = await spends(["local", "site"], false);
+    expect(operations).toHaveLength(1);
+  });
+});
 
 describe("who a run acts as, for AI", () => {
   it("is handed to the AI plugin's operation, planning and running, and to no other plugin's", async () => {
