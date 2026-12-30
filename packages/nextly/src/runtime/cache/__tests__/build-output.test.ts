@@ -37,11 +37,11 @@ const SITE_STYLE = "nextly:single:site-style";
  * A route's shell the build filled from another page: its header names the
  * route alone, its postponed reads name the site style.
  */
-function fallbackShell(html: string = PAGE.html) {
+function fallbackShell(html: string = PAGE.html, life: object = {}) {
   const resumeData = JSON.stringify({
     store: {
       fetch: {},
-      cache: { styles: { entry: { value: "", tags: [SITE_STYLE] } } },
+      cache: { styles: { entry: { value: "", tags: [SITE_STYLE], ...life } } },
       encryptedBoundArgs: {},
     },
   });
@@ -137,6 +137,19 @@ describe("a miss in a new process", () => {
 
     await expireTags([SITE_STYLE]);
     expect(await handler.get("/[[...slug]]", { kind: "APP_PAGE" })).toBeNull();
+  });
+
+  it("serves an empty shell without a read whose own time passed since the build", async () => {
+    const life = { timestamp: BUILT_AT, revalidate: 30, expire: 3600 };
+    built.read.mockResolvedValue({
+      lastModified: BUILT_AT,
+      value: fallbackShell("", life),
+    });
+    const handler = new IncrementalHandler({ fs, serverDistDir: "/app/.next" });
+
+    const answer = await handler.get("/[[...slug]]", { kind: "APP_PAGE" });
+    expect(answer).not.toBeNull();
+    expect(resumeDataTags(answer?.value)).toEqual([]);
   });
 
   it("serves an empty shell without a read a write expired since the build", async () => {

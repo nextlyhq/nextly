@@ -364,8 +364,15 @@ test.describe("the SEO plugin on a production build of a site", () => {
       expect(first.status).toBe(200);
       expect(textOf(first.body)).toContain(`Word: ${run}`);
       expect(textOf(first.body)).not.toContain("Word: unset");
-      // Nor is a read that no write expires shown past its own time.
-      const readAt = /Read at: (\d+)/.exec(textOf(first.body))?.[1];
+    });
+
+    test("gives a page first opened no read past its own time", async ({
+      request,
+    }) => {
+      // The shell holds the read as the build made it, good for a second.
+      const page = await visit(request, "/moments/first-opened");
+      expect(page.status).toBe(200);
+      const readAt = /Read at: (\d+)/.exec(textOf(page.body))?.[1];
       expect(Number(readAt)).toBeGreaterThan(startedAt);
     });
 
