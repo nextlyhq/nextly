@@ -158,6 +158,10 @@ today:
   database goes by that, a preview site included.
 - **Connections are kept.** A connection's row says who connected which app, what they allowed and
   why it ended. It goes when the person's account is deleted.
+- **Taking the plugin's line out ends no connection.** While `auth.aiAppPassPlugins` doesn't name
+  the plugin, the tables stay, no app is let in and none is listed, and a connection that hasn't
+  ended by itself meanwhile stands again once the line is back, so block an app first if it is to
+  stay out.
 - **Names lose their joiners.** The zero-width joiner and non-joiner are taken out of an app's
   name, except inside an emoji, so Persian and Sinhala words that use them can show differently
   from how they were typed.
