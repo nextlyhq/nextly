@@ -27,10 +27,10 @@ export const SUGGESTIONS_CLEANUP_SCHEDULE: PluginSchedule = {
 };
 
 /** Where a pass that ran out of time stopped. */
-interface Stopped {
+type Stopped = {
   /** The last id it looked at, null before the first. */
   after: string | null;
-}
+};
 const STOPPED: z.ZodType<Stopped> = z.object({
   after: z.string().max(36).nullable(),
 });
