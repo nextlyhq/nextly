@@ -238,6 +238,30 @@ describeEachDialect("a plugin hears a Single's life", dialect => {
     expect(heard).toEqual([]);
   });
 
+  it("a change rolled back after plugins were told emits no event", async () => {
+    const t = await boot(dialect);
+    await dispatchSingles("createSingle", {}, { slug, label: "Home", fields });
+    await vi.waitFor(() => expect(heard).toEqual([`created ${slug}`]));
+    const registry = t.getService("singleRegistryService");
+
+    // The rename joins a transaction of the caller's, which fails after every
+    // handler has run: the hook was told inside it, and the event, held for
+    // the commit, never comes.
+    await expect(
+      t.adapter.transaction(async () => {
+        await registry.updateSingle(slug, { label: "Front page" });
+        throw new Error("the caller's transaction fails after the rename");
+      })
+    ).rejects.toThrow("the caller's transaction fails after the rename");
+
+    expect(told.slice(1)).toEqual([
+      `renamed ${slug}->${slug} "Home"->"Front page"`,
+    ]);
+    expect((await registry.getSingleForWrite(slug))?.label).toBe("Home");
+    await new Promise(resolve => setTimeout(resolve, 50));
+    expect(heard).toEqual([`created ${slug}`]);
+  });
+
   it("a delete a later plugin refuses keeps the Single, and no event is emitted", async () => {
     const t = await boot(dialect);
     await dispatchSingles("createSingle", {}, { slug, label: "Home", fields });
