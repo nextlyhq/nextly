@@ -180,6 +180,8 @@ describe.each(getConfiguredTestDialects())(
         body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }),
       });
       expect(called.status).toBe(401);
+      // As a site that never signed an app in: it says of nowhere to sign in.
+      expect(called.headers.get("www-authenticate")).toBeNull();
       const renewed = await call(unlisted, "POST", "/oauth/token", {
         type: "application/x-www-form-urlencoded",
         body: new URLSearchParams({

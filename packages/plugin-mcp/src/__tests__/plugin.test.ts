@@ -227,6 +227,22 @@ describe("the plugin is published and inert", () => {
       ...places(blockedAppsRoutes("/mcp", serving)),
     ]);
 
+    // The endpoint takes apps' passes with sign-in alone, on every method.
+    const doors = (from: ReturnType<typeof mcpPlugin>) =>
+      (from.contributes?.routes ?? [])
+        .filter(route => route.path === "/mcp")
+        .map(route => route.acceptsPass?.actsOnlyThroughAgent);
+    expect(doors(buildMcpPlugin({ enabled: true }, EVERY_PART))).toEqual([
+      true,
+      true,
+      true,
+    ]);
+    expect(doors(mcpPlugin({ enabled: true }))).toEqual([
+      undefined,
+      undefined,
+      undefined,
+    ]);
+
     // One part short is as good as none: the same definition as shipped.
     const { fetchDocument: _missing, ...short } = EVERY_PART;
     const without = buildMcpPlugin({ enabled: true }, short);

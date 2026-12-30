@@ -94,6 +94,24 @@ describe("what counts", () => {
   });
 });
 
+describe("an AI app", () => {
+  it("is counted by its connection, its requests and its calls alike, never as a person", async () => {
+    const { limits, asked } = limiter();
+    const app = {
+      user: null,
+      caller: null,
+      agent: { pass: { connectionId: "c-1", userId: "sara" } },
+      limits,
+    } as unknown as Caller;
+    expect(await waitOfRequests(app)).toBeNull();
+    expect(await refusalOfCalls(call("get_workflow"), app)).toBeNull();
+    expect(asked.flat().map(entry => entry.key)).toEqual([
+      "connection:c-1",
+      "connection:c-1",
+    ]);
+  });
+});
+
 describe("a request that holds more calls than one may", () => {
   const calls = (count: number) =>
     Array.from({ length: count }, (_, i) => call("get_workflow", i + 1));
