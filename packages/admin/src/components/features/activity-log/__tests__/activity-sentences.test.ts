@@ -1188,7 +1188,9 @@ describe("an agent's call of a tool", () => {
 
   it("says which tool and how it ended, a refused read as refused", () => {
     const tool = "get_review_state";
-    expect(said({ tool, outcome: "done" })).toBe("called get_review_state: done");
+    expect(said({ tool, outcome: "done" })).toBe(
+      "called get_review_state: done"
+    );
     expect(said({ tool, outcome: "refused", reason: "NOT_FOUND" })).toBe(
       "called get_review_state: refused (not found)"
     );

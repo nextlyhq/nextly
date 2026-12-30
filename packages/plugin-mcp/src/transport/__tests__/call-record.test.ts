@@ -59,7 +59,11 @@ function aCaller(room: "room" | "none" | "away" = "room") {
             const next = (used.get(id) ?? 0) + (entry.amount ?? 1);
             return { id, next, counted: next <= most, entry };
           });
-          if (fits.some(({ counted, entry }) => !counted && entry.enforce !== false)) {
+          if (
+            fits.some(
+              ({ counted, entry }) => !counted && entry.enforce !== false
+            )
+          ) {
             return { status: "refused", refusedBy: [], retryAfterMs: 1_000 };
           }
           for (const { id, next, counted } of fits) {
@@ -480,7 +484,10 @@ class Contexts implements ContextManager {
 }
 
 describe("a call in the site's own traces", () => {
-  const CALLER = { trace: "4bf92f3577b34da6a3ce929d0e0e4736", span: "00f067aa0ba902b7" };
+  const CALLER = {
+    trace: "4bf92f3577b34da6a3ce929d0e0e4736",
+    span: "00f067aa0ba902b7",
+  };
   const REQUEST = { trace: "a".repeat(32), span: "b".repeat(16) };
   /** Every span of the site's own tracer has this ID here. */
   const OWN = "1".repeat(16);
@@ -624,7 +631,11 @@ describe("a call in the site's own traces", () => {
       await send(
         ctx,
         { ...callOf(1, params), id: "planted-id" },
-        { traceparent: "planted", baggage: "planted=1", tracestate: "planted=1" }
+        {
+          traceparent: "planted",
+          baggage: "planted=1",
+          tracestate: "planted=1",
+        }
       );
     }
     expect(spans.map(({ name }) => name)).toEqual([

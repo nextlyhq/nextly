@@ -123,8 +123,7 @@ describe("the Agents box", () => {
           choices: [
             {
               value: "ncc_1",
-              label:
-                "Menu assistant (menu.example.com), 2026-12-30 16:29 UTC",
+              label: "Menu assistant (menu.example.com), 2026-12-30 16:29 UTC",
             },
           ],
         },
