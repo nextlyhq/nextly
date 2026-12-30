@@ -209,6 +209,26 @@ describe.each(getConfiguredTestDialects())(
       expect(reads).toHaveLength(1);
     }, 120_000);
 
+    it("lists an empty page past the end, through REST, with a lower bound of 0", async () => {
+      // A page that read no rows proves nothing about the rows before it,
+      // so its only true lower bound is 0; the marker says it isn't a count.
+      await bootWith(dialect, ENTRIES);
+
+      const { listed, reads } = await tableReadsOf(dialect, () =>
+        list(`?count=none&limit=${LIMIT}&page=4`)
+      );
+
+      expect(listed.status).toBe(200);
+      expect(listed.items).toEqual([]);
+      expect(listed.meta).toMatchObject({
+        hasNext: false,
+        totalSkipped: true,
+        total: 0,
+      });
+      expect(reads.filter(isCount)).toEqual([]);
+      expect(reads).toHaveLength(1);
+    }, 120_000);
+
     it("finds both pages through the Direct API without counting", async () => {
       const t = await bootWith(dialect, ENTRIES);
 
