@@ -2,6 +2,7 @@ import type { FieldConfig } from "../../../collections/fields/types";
 import { isVirtualField } from "../../../collections/fields/virtual";
 import type { FieldDefinition } from "../../../schemas/dynamic-collections";
 import { STORAGE_FORMAT } from "../../../schemas/storage-format";
+import { parsedValue } from "../../../shared/lib/json-column-value";
 import {
   classifyFieldKind,
   componentRelationshipStoresJson,
@@ -175,6 +176,28 @@ export function asComponentReferenceList(
     return [value];
   }
   return value;
+}
+
+/** Whether a component field holds a list of plain values, which its column keeps as one JSON list. */
+export function holdsListOfValues(field: FieldConfig): boolean {
+  return (
+    field.type === "chips" ||
+    ((field.type === "number" || field.type === "text") &&
+      "hasMany" in field &&
+      field.hasMany === true)
+  );
+}
+
+/**
+ * A list of plain values as the list it is, where it stands as its JSON text.
+ *
+ * SQLite keeps the list as text, and before these fields were read as lists that text was what a
+ * read answered, so a document's history holds it.
+ */
+export function asListOfValues(field: FieldConfig, value: unknown): unknown {
+  if (typeof value !== "string" || !holdsListOfValues(field)) return value;
+  const read = parsedValue(value);
+  return Array.isArray(read) ? read : value;
 }
 
 /**

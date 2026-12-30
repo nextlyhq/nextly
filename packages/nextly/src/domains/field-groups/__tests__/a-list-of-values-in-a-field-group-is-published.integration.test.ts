@@ -7,7 +7,9 @@
  * - a row already stored is updated, not only a new one inserted: each road binds a value its own way;
  * - a list of one item stays a list, and an empty one stays empty;
  * - a read answers the list, not its stored text, and what was read can be sent back;
- * - a list kept per language is stored and read the same way as one on the group's own row.
+ * - a list kept per language is stored and read the same way as one on the group's own row;
+ * - a change that waited since these lists were read as their text still goes live: the version it
+ *   began from holds that text.
  */
 import { afterAll, beforeAll, expect, it } from "vitest";
 
@@ -268,6 +270,14 @@ describeEachDialect("a field of each kind in a field group", dialect => {
             ...KINDS.map((_, i) => several(`kind${i}`, `kind-${i}`)),
           ],
         }),
+        ...LISTS.map((_, i) =>
+          defineCollection({
+            slug: `waiting-entry-${i}`,
+            localized: true,
+            ...drafts,
+            fields: [text({ name: "title" }), several("list", `shared-${i}`)],
+          })
+        ),
         defineCollection({
           slug: "lists",
           localized: true,
@@ -284,13 +294,22 @@ describeEachDialect("a field of each kind in a field group", dialect => {
         }),
       ],
       // One Single for each kind, so that a change that can't go live holds back no other row's.
-      singles: KINDS.map((_, i) =>
-        defineSingle({
-          slug: `thing-${i}`,
-          ...drafts,
-          fields: [text({ name: "title" }), several(`kind${i}`, `kind-${i}`)],
-        })
-      ),
+      singles: [
+        ...KINDS.map((_, i) =>
+          defineSingle({
+            slug: `thing-${i}`,
+            ...drafts,
+            fields: [text({ name: "title" }), several(`kind${i}`, `kind-${i}`)],
+          })
+        ),
+        ...LISTS.map((_, i) =>
+          defineSingle({
+            slug: `waiting-single-${i}`,
+            ...drafts,
+            fields: [text({ name: "title" }), several("list", `shared-${i}`)],
+          })
+        ),
+      ],
     } as never);
   }, 120_000);
   afterAll(() => t?.destroy());
@@ -419,6 +438,75 @@ describeEachDialect("a field of each kind in a field group", dialect => {
         await save(locale, await read(locale));
         expect((await read(locale)).v).toEqual(one);
       }
+    }
+  );
+
+  it.each(
+    LISTS.flatMap((list, i) =>
+      (["entry", "single"] as const).map(place => ({ ...list, i, place }))
+    )
+  )(
+    "goes live over a version that holds the list as its text: $name, $place",
+    async ({ i, place, one, several }) => {
+      const slug = `waiting-${place}-${i}`;
+      const first = { title: "old", list: [{ v: several }] };
+      const published = { ...first, status: "published" };
+      let id: unknown;
+      if (place === "entry") {
+        const made = await api().create!({ collection: slug, data: published });
+        id = (made.item as Doc).id;
+      } else {
+        await api().updateSingle!({
+          slug,
+          data: { ...published, _overwrite: true },
+        });
+      }
+      const read = async (): Promise<Doc> =>
+        place === "entry"
+          ? api().findByID!({ collection: slug, id, depth: 0 })
+          : api().findSingle!({ slug, depth: 0 });
+      const save = (data: Doc) =>
+        place === "entry"
+          ? api().update!({
+              collection: slug,
+              id,
+              data: { ...data, _overwrite: true },
+            })
+          : api().updateSingle!({ slug, data: { ...data, _overwrite: true } });
+      const live = await read();
+      const [stored] = live.list as Doc[];
+      await save({ title: "new", list: [{ ...stored, v: one }] });
+
+      // The published version as it was recorded while a read answered the text.
+      const versions = await t.adapter.select<Doc>("nextly_versions", {
+        where: {
+          and: [{ column: "entryId", op: "=", value: String(live.id) }],
+        },
+      });
+      let recorded = 0;
+      for (const version of versions) {
+        if (version.versionNo == null) continue;
+        const held = version.snapshot;
+        const snapshot = (
+          typeof held === "string" ? JSON.parse(held) : held
+        ) as { list: Doc[] };
+        for (const row of snapshot.list) row.v = JSON.stringify(row.v);
+        await t.adapter.update(
+          "nextly_versions",
+          { snapshot },
+          {
+            and: [{ column: "id", op: "=", value: String(version.id) }],
+          }
+        );
+        recorded += 1;
+      }
+      expect(recorded).toBeGreaterThan(0);
+
+      await save({ status: "published" });
+
+      const after = await read();
+      expect(after).toMatchObject({ title: "new" });
+      expect((after.list as Doc[]).map(row => row.v)).toEqual([one]);
     }
   );
 });

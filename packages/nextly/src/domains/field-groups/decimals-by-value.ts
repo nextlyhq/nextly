@@ -1,5 +1,6 @@
 /**
- * A field group's decimals, compared by the number they write.
+ * A field group's decimals, compared by the number they write, and its lists of plain values, by
+ * the list they hold.
  *
  * A decimal in a field group is a text in what a read gives (`"1.250000"`) and
  * in a document's history, and whatever the author typed (`1.25`) in a change
@@ -7,6 +8,9 @@
  * written two ways is no difference, and two numbers that differ in their last
  * digit are: both are read here by the group's own fields, so a text field
  * that happens to hold digits is still compared character by character.
+ *
+ * A list (chips, a number or a text of several values) may stand in a document's history as its
+ * JSON text, where a read gives the list itself: the same list is no difference either.
  *
  * @module domains/field-groups/decimals-by-value
  */
@@ -19,6 +23,10 @@ import {
 } from "../../shared/lib/decimal-text";
 import { storedAtThisLevel } from "../../shared/lib/field-level-registry";
 
+import {
+  asListOfValues,
+  holdsListOfValues,
+} from "./services/field-group-utils";
 import {
   extractFieldGroupReferences,
   isFieldGroupFieldType,
@@ -45,10 +53,10 @@ function groupsOf(field: FieldConfig): readonly string[] {
 }
 
 /**
- * A field group field's value with every decimal in it in one spelling, or
- * null where none of its groups holds a decimal, at any depth.
+ * A field group field's value with every decimal in it in one spelling and every list of values
+ * as a list, or null where none of its groups holds either, at any depth.
  */
-function decimalView(
+function groupView(
   field: FieldConfig,
   fieldsOf: ReadonlyMap<string, FieldConfig[]>,
   open: ReadonlySet<string> = new Set()
@@ -59,9 +67,11 @@ function decimalView(
     const inside = new Set([...open, slug]);
     const views = new Map<string, View>();
     for (const own of fieldsOfRow(fieldsOf.get(slug) ?? [])) {
-      const view = isDecimalField(own)
-        ? decimalByValue
-        : decimalView(own, fieldsOf, inside);
+      const view = holdsListOfValues(own)
+        ? (value: unknown) => asListOfValues(own, value)
+        : isDecimalField(own)
+          ? decimalByValue
+          : groupView(own, fieldsOf, inside);
       if (view) views.set(own.name as string, view);
     }
     if (views.size > 0) rows.set(slug, views);
@@ -86,7 +96,8 @@ function decimalView(
 /**
  * `views` with each field of `fields` that holds a decimal compared by its
  * decimals' values first, then through the view it has: a field group field,
- * a decimal field itself, and a group or a repeater holding one.
+ * a decimal field itself, and a group or a repeater holding one. A field
+ * group's lists of plain values are compared as lists.
  */
 export function withDecimalsByValue(
   views: ReadonlyMap<string, View>,
@@ -99,8 +110,7 @@ export function withDecimalsByValue(
     // A field group field's instances by their groups' own fields; any other field (a decimal, a
     // group or a repeater holding one) by the one walk the decimal writes and comparisons share.
     const decimals =
-      decimalView(field, componentFields) ??
-      decimalViewOf(field, decimalByValue);
+      groupView(field, componentFields) ?? decimalViewOf(field, decimalByValue);
     if (decimals === null) continue;
     const then = views.get(field.name);
     all.set(field.name, then ? value => then(decimals(value)) : decimals);
