@@ -74,6 +74,7 @@ import {
   asNotMigrated,
   collectionNotMigrated,
   collectionRowNotMigrated,
+  fieldNotMigrated,
 } from "../../../database/with-db-errors";
 // The public CollectionServiceResult shape is preserved because the legacy
 // CollectionEntryService facade and CollectionBulkService still consume it;
@@ -120,9 +121,11 @@ import {
   settleColumnNames,
   storedIn,
   stripImmutableSystemFields,
+  unmigratedFieldAmong,
   valueKeysOf,
   withoutContributedColumns,
   writableBodyOf,
+  type RefusedKeysAnswer,
   writeGateFor,
 } from "../../../lib/immutable-system-fields";
 import {
@@ -470,6 +473,7 @@ import { releaseTakenAddresses } from "../../public-addresses/trash-address-call
 import { stopReleasesHolding } from "../../releases/early-stop";
 import { poolCanSpareOne } from "../../schema/busy-table/watch-connection";
 import { liveColumnNames } from "../../schema/pipeline/diff/introspect-live";
+import { isHandedToBuilder } from "../../schema/pipeline/registered-collections";
 import {
   columnsDeclaredBy,
   fieldsStoredOnRow,
@@ -3330,6 +3334,38 @@ export class CollectionMutationService extends BaseService {
       fields,
       executor
     );
+  }
+
+  /**
+   * What a write refused for the keys it names is answered with where one of them names a field
+   * the running configuration declares and the collection's registry row does not hold: that the
+   * database is not migrated for it, naming the field only to trusted server code. A collection
+   * handed to the Schema Builder is the Builder's, whatever its old entry in code declares.
+   */
+  private unmigratedAnswer(
+    params: Parameters<typeof fieldTrustOf>[0] & { collectionName: string },
+    collection: unknown,
+    row: { fields: FieldDefinition[]; tableName: string }
+  ): RefusedKeysAnswer {
+    return keys => {
+      if (
+        isHandedToBuilder(collection as Parameters<typeof isHandedToBuilder>[0])
+      ) {
+        return undefined;
+      }
+      const entity = collectionRowNotMigrated(params.collectionName, row, {
+        trusted: fieldTrustOf(params),
+      });
+      const field = unmigratedFieldAmong(
+        keys,
+        "collection",
+        entity.declaredFields?.(),
+        row.fields
+      );
+      return field === undefined
+        ? undefined
+        : fieldNotMigrated(entity, field, row.tableName);
+    };
   }
 
   /** `body` with its field groups' values under their fields' names (`withDeclaredNamesInside`). */
@@ -10843,7 +10879,14 @@ export class CollectionMutationService extends BaseService {
             user: params.user,
           });
           settleColumnNames(validated, "collection", fields, tableName, handed);
-          refuseUnknownFields(validated, "collection", fields, tableName);
+          refuseUnknownFields(
+            validated,
+            "collection",
+            fields,
+            tableName,
+            "refuse",
+            this.unmigratedAnswer(params, collection, { fields, tableName })
+          );
           await this.nameWhatHooksLeft(validated, fields);
           return validated;
         })
@@ -20878,7 +20921,13 @@ export class CollectionMutationService extends BaseService {
       // its name: refused here, with access judged and before any hook, rather than left to fail
       // in the database. The keys a read adds are taken off, so a document sent back as it was
       // read still saves.
-      body = writableBodyOf(body, "collection", fields, tableName);
+      body = writableBodyOf(
+        body,
+        "collection",
+        fields,
+        tableName,
+        this.unmigratedAnswer(params, collection, { fields, tableName })
+      );
       // A field group's value may name its field by its column: moved to the declared name before a
       // rule, a validator or a hook reads it.
       body = await this.namedInside(body, fields);
@@ -27302,7 +27351,14 @@ export class CollectionMutationService extends BaseService {
         }
       }
       // Whatever the hooks did, and where none ran: a name that is no field's has no place to go.
-      refuseUnknownFields(finalData, "collection", fields, tableName);
+      refuseUnknownFields(
+        finalData,
+        "collection",
+        fields,
+        tableName,
+        "refuse",
+        this.unmigratedAnswer(params, collection, { fields, tableName })
+      );
       if (options.runHooks) {
         await this.nameWhatHooksLeft(finalData, fields, tx.getDrizzle());
       }
@@ -30094,7 +30150,14 @@ export class CollectionMutationService extends BaseService {
 
       // Whatever the hooks did, and where none ran: a name that is no field's has no place to go.
       // A hook's own value under a column's name keeps the column it names.
-      refuseUnknownFields(finalData, "collection", fields, tableName, "leave");
+      refuseUnknownFields(
+        finalData,
+        "collection",
+        fields,
+        tableName,
+        "leave",
+        this.unmigratedAnswer(params, collection, { fields, tableName })
+      );
       if (options.runHooks) {
         await this.nameWhatHooksLeft(finalData, fields, tx.getDrizzle());
       }
