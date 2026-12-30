@@ -286,6 +286,58 @@ describe("the endpoint speaks the protocol", () => {
   });
 });
 
+describe("a request addressed somewhere else is counted", () => {
+  /** A caller core authenticated by `authMethod`, and what was asked of its limits. */
+  function counted(authMethod: "session" | "api-key", room: boolean) {
+    const asked: unknown[] = [];
+    const caller = {
+      user: { id: "sara" },
+      caller: {
+        authMethod,
+        ...(authMethod === "api-key" ? { apiKeyId: "key-1" } : {}),
+      },
+      limits: {
+        reserve: async (entries: readonly unknown[]) => {
+          asked.push(...entries);
+          return room
+            ? { status: "admitted", reservation: {} }
+            : { status: "refused", retryAfterMs: 1_000, refusedBy: [] };
+        },
+      },
+    } as unknown as PluginRouteContext;
+    return { caller, asked };
+  }
+  const elsewhere = () => initialize({ host: "evil.example.com" });
+
+  it("once for a signed-in person, and still refused, unread", async () => {
+    const { caller, asked } = counted("session", true);
+    const request = elsewhere();
+    const response = await routeFor("POST").handler(request, caller);
+
+    expect(response.status).toBe(403);
+    expect(asked).toEqual([{ rule: "endpoint-requests", key: "person:sara" }]);
+    expect(request.bodyUsed).toBe(false);
+  });
+
+  it("and answered 429 past the person's limit, unread", async () => {
+    const { caller } = counted("session", false);
+    const request = elsewhere();
+    const response = await routeFor("POST").handler(request, caller);
+
+    expect(response.status).toBe(429);
+    expect(response.headers.get("retry-after")).toBe("1");
+    expect(request.bodyUsed).toBe(false);
+  });
+
+  it("not here for an API key, whose own limit has counted it", async () => {
+    const { caller, asked } = counted("api-key", false);
+    const response = await routeFor("POST").handler(elsewhere(), caller);
+
+    expect(response.status).toBe(403);
+    expect(asked).toEqual([]);
+  });
+});
+
 describe("what the plugin contributes, and when", () => {
   it("claims one path for the three methods it answers", () => {
     const routes = endpointRoutes();
