@@ -405,6 +405,15 @@ export const KEPT_OUT_OF_SHELL = [
   // in the shell says only the too-large sentence (`too-large-text.ts`), which
   // imports neither the accepted types nor `nextly/config`.
   "src/components/features/media-library/MediaUploadDropzone/upload-limits",
+  // The one-time move of pins a browser kept before they moved to the server:
+  // only a device that still keeps some fetches it. The shell keeps the
+  // question (`device-pins.ts`).
+  "src/hooks/move-this-devices-pins",
+  "src/lib/device-memory/move-device-pins",
+  // What the Inbox's popover draws: seen once a person opens it, and fetched
+  // as the pointer or the focus reaches the button (`LazyInboxPopover.tsx`).
+  "src/components/features/notifications/InboxPopover",
+  "src/components/features/notifications/InboxRow",
 ];
 
 /**

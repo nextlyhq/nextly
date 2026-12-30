@@ -85,8 +85,10 @@ export function RailColumn({
         // window and pushing its foot out of sight. On a window too short
         // even for the list's least height (two entries) beside the logo,
         // Search and the foot, the column itself scrolls, so the foot stays
-        // within reach rather than squeezing the entries out.
-        "flex min-h-0 flex-col overflow-y-auto py-4 bg-sidebar  border-r border-border z-50",
+        // within reach rather than squeezing the entries out. `scroll-py-1`, as
+        // the list has: an item the keyboard scrolls into view stops a ring's
+        // width inside the edge, so its focus ring is not cut off.
+        "flex min-h-0 flex-col overflow-y-auto scroll-py-1 py-4 bg-sidebar  border-r border-border z-50",
         named ? "w-64 items-stretch" : "w-[72px] items-center",
         "shrink-0"
       )}
@@ -133,7 +135,10 @@ export function RailColumn({
         <nav
           ref={listRef}
           onScroll={measure}
-          className="flex min-h-0 w-full flex-1 flex-col gap-4 overflow-y-auto px-3 py-1 [scrollbar-width:none]"
+          // `scroll-py-1`: an entry scrolled into view by the keyboard stops a
+          // ring's width inside the edge, so its focus ring (and the offset
+          // inside it) is never cut off by the scrolling list.
+          className="flex min-h-0 w-full flex-1 flex-col gap-4 overflow-y-auto px-3 py-1 scroll-py-1 [scrollbar-width:none]"
         >
           {children}
         </nav>
@@ -218,10 +223,11 @@ function useRailOverflow(entries: ReactNode): {
     // that fit the list with that height given back are all in view once the
     // slot goes, as a fresh load at this size shows them: measured as if the
     // slot were not there, or a window resized taller keeps More for nothing.
+    // However far the list is scrolled: a list scrolled before the window
+    // grew keeps a clamped offset until the slot goes, and the entries fit
+    // all the same.
     const slot = slotRef.current?.offsetHeight ?? 0;
-    const fits =
-      list.scrollTop <= EDGE_SLACK &&
-      list.scrollHeight <= list.clientHeight + slot + EDGE_SLACK;
+    const fits = list.scrollHeight <= list.clientHeight + slot + EDGE_SLACK;
     const above = !fits && list.scrollTop > EDGE_SLACK;
     const below =
       !fits &&
@@ -435,9 +441,30 @@ export function RailFootGhost({
 const PANEL_ROW_WIDTHS = [96, 120, 70, 104, 88, 112, 76, 100] as const;
 
 /**
- * Neutral rows in the place of a panel's links not known yet: an icon's
+ * One neutral row in the place of a panel's link not known yet: an icon's
  * square and a name's bar, at a link's height. `as="li"` inside a menu list.
  */
+export function PanelGhostRow({
+  as: Row = "div",
+  width = PANEL_ROW_WIDTHS[0],
+}: {
+  as?: "div" | "li";
+  /** The name's bar, in pixels. */
+  width?: number;
+}): JSX.Element {
+  return (
+    <Row
+      aria-hidden="true"
+      data-testid="panel-ghost-row"
+      className="flex h-8 items-center gap-2 p-2"
+    >
+      <Skeleton still className="size-4 shrink-0 rounded-sm" />
+      <Skeleton still className="h-3 max-w-full" style={{ width }} />
+    </Row>
+  );
+}
+
+/** Neutral rows in the place of a panel's links, as one row draws them. */
 export function PanelGhostRows({
   as: Row = "div",
 }: {
@@ -446,15 +473,7 @@ export function PanelGhostRows({
   return (
     <>
       {PANEL_ROW_WIDTHS.map(width => (
-        <Row
-          key={width}
-          aria-hidden="true"
-          data-testid="panel-ghost-row"
-          className="flex h-8 items-center gap-2 p-2"
-        >
-          <Skeleton still className="size-4 shrink-0 rounded-sm" />
-          <Skeleton still className="h-3 max-w-full" style={{ width }} />
-        </Row>
+        <PanelGhostRow key={width} as={Row} width={width} />
       ))}
     </>
   );

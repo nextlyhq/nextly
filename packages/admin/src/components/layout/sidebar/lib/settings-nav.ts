@@ -15,6 +15,7 @@ import type { ElementType } from "react";
 import { WORKFLOW_SETTINGS_READ } from "@admin/components/features/settings/workflows/workflow-permissions";
 import {
   Activity,
+  Bot,
   Key,
   Languages,
   ListTodo,
@@ -52,8 +53,9 @@ export type SettingsNavGate =
   | { kind: "anyOf"; permissions: readonly string[] }
   | { kind: "capability"; capability: "apiKeys" | "webhooks" }
   /**
-   * Shown to every signed-in reader: a page a plugin hosts in Settings that
-   * names no `requiredPermission`, which its route does not guard either.
+   * Shown to every signed-in reader: core's AI access page, which anyone who
+   * may use the admin may read, and a page a plugin hosts in Settings that
+   * names no `requiredPermission`. Neither's route is guarded either.
    */
   | { kind: "signedIn" }
   /**
@@ -86,6 +88,8 @@ export interface SettingsNavItem {
    * is a prefix of its siblings'.
    */
   exact?: boolean;
+  /** Set on a page a plugin hosts in Settings, placed among core's own. */
+  hosted?: true;
 }
 
 export interface SettingsNavGroup {
@@ -97,7 +101,25 @@ export interface SettingsNavGroup {
    * for plugins that asked to appear beside a particular section.
    */
   pluginPlacement?: "users";
+  /**
+   * Set where the group's other addresses are plugins' pages, though core has
+   * a page in it: an address under it that nothing answers is then said to
+   * need a plugin, as in a group core does not have.
+   */
+  otherPagesArePlugins?: true;
+  /**
+   * A line drawn in the group's place, with no heading, destination or link:
+   * why the whole group, plugins' pages in it included, is not there.
+   */
+  absent?: string;
 }
+
+/** The id of the AI group, which `@nextlyhq/plugin-ai` hosts its pages in too. */
+const AI_GROUP_ID = "ai";
+
+/** What stands in the AI group's place while AI is turned off. */
+export const AI_TURNED_OFF_LINE =
+  "AI is turned off where this site is deployed.";
 
 /**
  * The site itself first, then the people who use it, then the machinery that
@@ -105,6 +127,8 @@ export interface SettingsNavGroup {
  *
  * Site holds what an owner configures about the installation: its general
  * settings and the email it sends. People holds accounts and what they may do.
+ * AI holds how far AI agents reach into the site, ahead of the pages the AI
+ * plugins add. It is drawn by {@link settingsNavFor}, by whether AI is on.
  * Developers holds the integration surfaces (API keys, webhooks) and the job
  * queue an operator watches. Plugins' own settings follow all three.
  */
@@ -203,6 +227,22 @@ export const SETTINGS_NAV: readonly SettingsNavGroup[] = [
     ],
   },
   {
+    id: AI_GROUP_ID,
+    label: "AI",
+    otherPagesArePlugins: true,
+    items: [
+      {
+        id: "ai-access",
+        label: "Access",
+        icon: Bot,
+        href: ROUTES.SETTINGS_AI_ACCESS,
+        // Anyone who may use the admin reads the level, as its route answers;
+        // who may change it is decided on the page.
+        gate: { kind: "signedIn" },
+      },
+    ],
+  },
+  {
     id: "developers",
     label: "Developers",
     items: [
@@ -240,6 +280,35 @@ export const SETTINGS_NAV: readonly SettingsNavGroup[] = [
     ],
   },
 ];
+
+/**
+ * Core's panel on this site: with its AI group while AI is on; with one line
+ * in the group's place while AI is turned off; and with neither while the
+ * server has not said, so nothing drawn is taken back.
+ */
+export function settingsNavFor(
+  aiTurnedOff: boolean | undefined
+): readonly SettingsNavGroup[] {
+  if (aiTurnedOff === false) return SETTINGS_NAV;
+  return SETTINGS_NAV.flatMap(group => {
+    if (group.id !== AI_GROUP_ID) return [group];
+    return aiTurnedOff === true
+      ? [{ ...group, items: [], absent: AI_TURNED_OFF_LINE }]
+      : [];
+  });
+}
+
+/**
+ * Whether the panel lists a destination every signed-in reader may open, so
+ * Settings is shown to a reader whose grants reach nothing else in it.
+ */
+export function settingsOpenToEveryone(
+  nav: readonly SettingsNavGroup[]
+): boolean {
+  return nav.some(group =>
+    group.items.some(item => item.gate.kind === "signedIn")
+  );
+}
 
 export interface SettingsNavAccess {
   hasPermission: (permission: string) => boolean;
@@ -291,7 +360,7 @@ export function isSettingsNavItemActive(
  * A group carrying a plugin slot is kept even when its own destinations are all
  * hidden, because the slot's contents are gated by the plugin rather than by
  * this table and dropping the group would hide them on a permission they do not
- * depend on.
+ * depend on. A group standing as a line (`absent`) is kept for the line.
  */
 export function visibleSettingsNav(
   access: SettingsNavAccess,
@@ -302,7 +371,12 @@ export function visibleSettingsNav(
       ...group,
       items: group.items.filter(item => isSettingsNavItemVisible(item, access)),
     }))
-    .filter(group => group.items.length > 0 || group.pluginPlacement);
+    .filter(
+      group =>
+        group.items.length > 0 ||
+        group.pluginPlacement !== undefined ||
+        group.absent !== undefined
+    );
 }
 
 /**
@@ -359,6 +433,7 @@ function gateSlugs(gate: SettingsNavGate): readonly string[] {
       return gate.permissions;
     case "capability":
       return gate.capability === "apiKeys" ? API_KEY_SLUGS : WEBHOOK_SLUGS;
+    // A page open to every reader asks no grant: `settingsOpenToEveryone`.
     case "signedIn":
       return [];
     // No grant reaches an owners-only page: an owner holds every grant, so it
@@ -377,7 +452,7 @@ function gateSlugs(gate: SettingsNavGate): readonly string[] {
  * down. A group core does not have is placed after the group its `after`
  * names, core's or another hosted one, or, naming none the panel has, after
  * core's last group; several placed after one group keep the order they were
- * first declared in. A hosted group's heading and place come from the plugin
+ * first declared in. A core group standing as a line (`absent`) takes no page. A hosted group's heading and place come from the plugin
  * that declared it first, so a second plugin joining it changes neither.
  *
  * Each page's item is gated on the permission its route asks
@@ -409,7 +484,11 @@ export function settingsNavWithHosted(
   const place = (group: SettingsNavGroup): void => {
     if (placed.has(group.id)) return;
     placed.add(group.id);
-    ordered.push({ ...group, items: [...group.items, ...itemsOf(group.id)] });
+    ordered.push(
+      group.absent === undefined
+        ? { ...group, items: [...group.items, ...itemsOf(group.id)] }
+        : group
+    );
     for (const next of placedAfter.get(group.id) ?? []) {
       place({ id: next.id, label: next.label, items: [] });
     }
@@ -435,17 +514,19 @@ export function settingsNavWithHosted(
 }
 
 /**
- * Whether the reader may open any page plugins host in Settings, by the
- * panel's own gate: the hosted pages alone, placed in no core group. The
+ * Whether the reader may open any page plugins host in Settings, of those the
+ * panel lists: a page in a group standing as a line (`absent`) is not one. The
  * rail's Settings entry is those pages' only way in, so it is shown for them
  * as it is for core's destinations.
  */
 export function canOpenHostedSettings(
-  hosted: Pick<HostedSettings, "groups" | "pages">,
+  nav: readonly SettingsNavGroup[],
   access: SettingsNavAccess
 ): boolean {
-  return (
-    visibleSettingsNav(access, settingsNavWithHosted(hosted, [])).length > 0
+  return nav.some(group =>
+    group.items.some(
+      item => item.hosted === true && isSettingsNavItemVisible(item, access)
+    )
   );
 }
 
@@ -458,6 +539,7 @@ function hostedNavItem(page: HostedSettingsPage): SettingsNavItem {
       (page.icon === undefined ? undefined : iconByName(page.icon)) ?? Package,
     href: page.href,
     gate: hostedGate(page.requiredPermission),
+    hosted: true,
   };
 }
 

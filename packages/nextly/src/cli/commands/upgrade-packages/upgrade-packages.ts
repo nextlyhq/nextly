@@ -609,8 +609,9 @@ async function dryRun(args: UpgradePackagesArgs): Promise<void> {
 }
 
 /**
- * Runs the upgrade. Returns what it did, having moved the packages or found
- * nothing to move, or nothing for a dry run, which reports its plan through
+ * Runs the upgrade, saying each move as it goes. Returns what it did, for the
+ * command to print as its result, having moved the packages or found nothing
+ * to move, or nothing for a dry run, which reports its plan through
  * `report`; throws the refusal otherwise, with the project as it was.
  */
 export async function upgradePackages(
@@ -623,7 +624,6 @@ export async function upgradePackages(
   const { log } = args;
   const planned = await plan(args.projectDir, args.version);
   if (planned.kind === "nothing") {
-    for (const line of planned.lines) log(line);
     return {
       moved: false,
       version: planned.version ?? null,
@@ -650,12 +650,6 @@ export async function upgradePackages(
   // stops the next one as it starts, and what was written is put back.
   await holdingSignals(() => move(project, version, frameworks, log));
 
-  log(`Every Nextly package is at ${version}.`);
-  for (const note of frameworks.notes) log(note);
-  log(`Release notes: ${RELEASE_NOTES}${version}`);
-  log(
-    "Next: run `nextly migrate:create`, which captures a migration if this release changes your schema and says so if it does not, then `nextly migrate`."
-  );
   return {
     moved: true,
     version,

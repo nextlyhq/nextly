@@ -27,8 +27,12 @@ interface SlugGuardOptions {
   addressKind?: ResourceType;
 }
 
-async function findSlugOwner(
-  adapter: DrizzleAdapter,
+/**
+ * The collection or Single the database has under `slug`, or null where it has neither. The two
+ * share one set of slugs, so at most one does.
+ */
+export async function findSlugOwner(
+  adapter: Pick<DrizzleAdapter, "selectOne">,
   slug: string
 ): Promise<SlugOwner | null> {
   const collection = await adapter.selectOne<{ id: string }>(

@@ -57,6 +57,7 @@ import { wrapCollectionsForPlugin } from "../service-opts";
 import { runPluginRoute } from "./dispatch";
 import type { RouteMatch } from "./route-registry";
 import type { PluginRoute, PluginRouteContext } from "./route-types";
+import { grantsNamed } from "../../auth/__tests__/helpers/grants-named";
 
 const reqAuth = vi.mocked(requireAuthentication);
 const reqPerm = vi.mocked(requirePermission);
@@ -156,6 +157,7 @@ const sessionAuth = {
 const readOnlyKeyAuth = {
   userId: "u1",
   permissions: ["read-posts"],
+  grants: grantsNamed(["read-posts"]),
   roles: ["editor"],
   authMethod: "api-key" as const,
   apiKeyId: "key-1",

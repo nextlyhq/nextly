@@ -509,6 +509,10 @@ export class MediaService {
         // As `sanitizeMediaInput` left it above, so the stored alt text carries
         // no markup.
         altText: input.altText,
+        // The same for the caption and tags: sanitized above by the one
+        // function the update path also uses.
+        caption: input.caption,
+        tags: input.tags,
         contentDisposition:
           validated.isSvg && this.svgCsp ? "attachment" : undefined,
       },

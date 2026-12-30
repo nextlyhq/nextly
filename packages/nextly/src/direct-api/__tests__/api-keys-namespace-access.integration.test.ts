@@ -26,6 +26,7 @@ import {
   type TestNextly,
 } from "../../plugins/test-nextly";
 import { Nextly, nextly } from "../nextly";
+import { grantsNamed } from "../../auth/__tests__/helpers/grants-named";
 
 /** The part of the Direct API the set-up drives, typed where the shim is not. */
 interface Direct {
@@ -329,6 +330,7 @@ describe.each(getConfiguredTestDialects())(
         const actor: AuthenticatedScope = {
           actorType: "apiKey",
           permissions: KEY_PERMISSIONS,
+          grants: grantsNamed(KEY_PERMISSIONS),
         };
         const asKey = new Nextly({
           overrideAccess: false,
@@ -372,7 +374,11 @@ describe.each(getConfiguredTestDialects())(
           new Nextly({
             overrideAccess: false,
             user: { id: holderId },
-            actor: { actorType: "apiKey", permissions },
+            actor: {
+              actorType: "apiKey",
+              permissions,
+              grants: grantsNamed(permissions),
+            },
           });
 
         // The owner holds every key permission; the key's own scope decides.
@@ -398,7 +404,11 @@ describe.each(getConfiguredTestDialects())(
         const asKey = new Nextly({
           overrideAccess: false,
           user: { id: holderId },
-          actor: { actorType: "apiKey", permissions: ["read-api-keys"] },
+          actor: {
+            actorType: "apiKey",
+            permissions: ["read-api-keys"],
+            grants: grantsNamed(["read-api-keys"]),
+          },
         });
         await expect(asKey.apiKeys.list()).resolves.toBeDefined();
         await expect(
@@ -409,7 +419,11 @@ describe.each(getConfiguredTestDialects())(
         await expect(
           asKey.apiKeys.list({
             user: { id: lackerId },
-            actor: { actorType: "apiKey", permissions: ["read-api-keys"] },
+            actor: {
+              actorType: "apiKey",
+              permissions: ["read-api-keys"],
+              grants: grantsNamed(["read-api-keys"]),
+            },
           })
         ).resolves.toBeDefined();
       });

@@ -3,10 +3,7 @@
  * shares one in flight, and releases a failed one.
  */
 
-import {
-  outsideTransactionBounds,
-  transactionBoundsFrom,
-} from "../../database/transaction-bounds";
+import { transactionBoundsFrom } from "../../database/transaction-bounds";
 import { assertBootMigrationsNotRefused } from "../../init/boot-migrations-gate";
 import { ensureSupportedFrameworkVersions } from "../../runtime/framework-versions";
 import { container } from "../container";
@@ -18,6 +15,7 @@ import type {
   NextlyServiceConfig,
   RegisterServicesOptions,
 } from "./service-config";
+import { startAlone } from "./start-alone";
 import { destroyRegisteredPlugins, releaseServices } from "./teardown";
 
 export async function registerServices(
@@ -61,9 +59,7 @@ export async function registerServices(
   // it (a request, a script inside `withTransactionBounds`): the start, and
   // the work its plugins schedule from it, belong to no one caller, and a
   // first caller's opt-out must not reach a plugin's timer for good.
-  await outsideTransactionBounds(() =>
-    startRegistrationAttempt(config, options)
-  );
+  await startAlone(() => startRegistrationAttempt(config, options));
 }
 
 /**

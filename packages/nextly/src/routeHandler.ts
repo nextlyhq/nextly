@@ -62,7 +62,11 @@ import {
 import { handleWorkflowRequest } from "./api/workflows";
 import { runWithAccessMemo } from "./auth/access/request-memo";
 import { apiKeyScopeFrom } from "./auth/authenticated-scope";
-import { runWithCallerScope, runWithRequestCaller } from "./auth/caller-scope";
+import {
+  runForRequest,
+  runWithCallerScope,
+  runWithRequestCaller,
+} from "./auth/caller-scope";
 import { readAccessTokenCookie } from "./auth/cookies/access-token-cookie";
 import { hasAuthRateLimit } from "./auth/handlers/router";
 import type { SanitizedNextlyConfig } from "./collections/config/define-config";
@@ -99,11 +103,7 @@ import {
 } from "./middleware/rest-limit-gate";
 import { createRestLimits, restLimitCounts } from "./middleware/rest-limits";
 import { createSecurityHeadersMiddleware } from "./middleware/security-headers";
-import { assertDocumentSurfaces } from "./plugins/document-surfaces";
 import { rewrittenRequest } from "./plugins/proxy/rewritten-request";
-import { assertNoRemovedWidgetKeys } from "./plugins/removed-widget-keys";
-import { assertClientConfigs } from "./plugins/validate-client-config";
-import { assertDocumentViews } from "./plugins/validate-document-views";
 import {
   parseRestRoute,
   isPublicEndpoint,
@@ -127,6 +127,7 @@ import {
   resolveAuthorization,
   needsResolvedRoles,
 } from "./route-handler/request/authorization";
+import { checkedPlugins } from "./route-handler/request/checked-plugins";
 import {
   isDevServerRuntime,
   devReloadStream,
@@ -600,9 +601,9 @@ async function serveServiceRequest(
   }
 
   // ==================== AI ACCESS DIRECT DISPATCH ====================
-  // Owns its auth and its body, and takes its two verbs only.
+  // Owns its auth and its body, and answers which verbs each path takes.
   if (service === "aiAccess") {
-    return handleAIAccessRequest(req, httpMethod);
+    return handleAIAccessRequest(req, httpMethod, method, routeParams);
   }
 
   // ============ PLUGIN EMAILS TO OWNERS DIRECT DISPATCH ============
@@ -1106,24 +1107,7 @@ export function createDynamicHandlers(options?: {
 }) {
   // Store the config so ensureServicesInitialized() can use it
   if (options?.config) {
-    // Before the config is stored, so no request can be served against a
-    // plugin whose `clientConfig` cannot be delivered. `resolvePlugins` runs
-    // the same check, but service initialisation is lazy and `/api/admin-meta`
-    // is served WITHOUT it — so on an admin's first request that check has not
-    // happened yet, and the failure would land on the branding response
-    // instead of at startup. This module runs when the route file is imported,
-    // which is the earliest deterministic point the config exists.
-    assertClientConfigs(options.config.plugins ?? []);
-    // And a plugin still adding widgets through a key Nextly no longer reads,
-    // refused at the same point and for the same reason.
-    assertNoRemovedWidgetKeys(options.config.plugins ?? []);
-    // And the document views: two screens claiming one address on one
-    // document would leave the admin drawing whichever it reached first.
-    assertDocumentViews(options.config.plugins ?? []);
-    // And the document actions and panel sections, refused here for the
-    // same reason.
-    assertDocumentSurfaces(options.config.plugins ?? []);
-    setHandlerConfig(options.config);
+    setHandlerConfig(options.config, checkedPlugins(options.config));
   }
 
   // Enable Next cache-tag revalidation: every content write now busts the tags
@@ -1261,9 +1245,12 @@ export function createDynamicHandlers(options?: {
         // once rather than each time.
         // And every transaction it opens held to the request bounds, so a
         // save whose process stops part way never keeps its locks for good.
-        return await runWithAccessMemo(() =>
-          withTransactionBoundsDefault(() =>
-            runWithRestLimitGate(gate, handler)
+        // And the key it authenticates with, the caller scope of all it runs.
+        return await runForRequest(req, () =>
+          runWithAccessMemo(() =>
+            withTransactionBoundsDefault(() =>
+              runWithRestLimitGate(gate, handler)
+            )
           )
         );
       } finally {

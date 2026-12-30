@@ -27,7 +27,7 @@ import {
   packageDirOf,
   packageFileOf,
   thirdPartyNotices,
-} from "./third-party-notices.mjs";
+} from "../../../scripts/third-party-notices.mjs";
 
 const DIST = join(dirname(fileURLToPath(import.meta.url)), "..", "dist");
 
@@ -99,11 +99,15 @@ describe("thirdPartyNotices", () => {
         "LICENSE.md": "Abc licence text",
       },
     });
-    const notices = thirdPartyNotices([
-      join(root, "zed/dist/a.js"),
-      join(root, "zed/dist/b.js"),
-      join(root, "@s/abc/index.js"),
-    ]);
+    const notices = thirdPartyNotices(
+      [
+        join(root, "zed/dist/a.js"),
+        join(root, "zed/dist/b.js"),
+        join(root, "@s/abc/index.js"),
+      ],
+      "@s/shipped"
+    );
+    expect(notices).toContain("Third-party notices for @s/shipped");
     expect(notices).toContain("Packages: @s/abc, zed");
     expect(notices.match(/^zed@1\.2\.3 \(MIT\)$/gm)).toHaveLength(1);
     expect(notices).toContain("@s/abc@1.2.3 (ISC)\n\nAbc licence text");
@@ -119,7 +123,9 @@ describe("thirdPartyNotices", () => {
         }),
       },
     });
-    expect(thirdPartyNotices([join(root, "bare/x.js")])).toContain(
+    expect(
+      thirdPartyNotices([join(root, "bare/x.js")], "@s/shipped")
+    ).toContain(
       "declares the MIT licence, by Ada, with its source at https://example.com/bare."
     );
   });
@@ -127,10 +133,10 @@ describe("thirdPartyNotices", () => {
   it("leaves out the package's own source and anything that is not a package", () => {
     const root = packages({ nested: { "file.js": "" } });
     expect(
-      thirdPartyNotices([
-        "/r/packages/admin/src/a.ts",
-        join(root, "nested/file.js"),
-      ])
+      thirdPartyNotices(
+        ["/r/packages/admin/src/a.ts", join(root, "nested/file.js")],
+        "@s/shipped"
+      )
     ).toContain("Packages: \n");
   });
 });

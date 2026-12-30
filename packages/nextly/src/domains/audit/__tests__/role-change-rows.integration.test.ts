@@ -38,6 +38,7 @@ import {
   securityRows,
   type SecurityRow,
 } from "./security-rows-fixture";
+import { grantsNamed } from "../../../auth/__tests__/helpers/grants-named";
 
 const ROLE_KINDS = ["role-assigned", "role-revoked"] as const;
 
@@ -330,6 +331,7 @@ describe.each(getConfiguredTestDialects())(
         actor: {
           actorType: "apiKey",
           permissions: ["read-users", "update-users"],
+          grants: grantsNamed(["read-users", "update-users"]),
         },
       }) as unknown as Direct;
 
@@ -363,7 +365,11 @@ describe.each(getConfiguredTestDialects())(
       const other = await makeUser(handle!, "other@example.com");
       const asAdminKey = new Nextly({
         user: { id: i.admin },
-        actor: { actorType: "apiKey", permissions: ["update-users"] },
+        actor: {
+          actorType: "apiKey",
+          permissions: ["update-users"],
+          grants: grantsNamed(["update-users"]),
+        },
       }) as unknown as Direct;
 
       // A user named without a key drops the instance's key scope.
@@ -410,6 +416,7 @@ describe.each(getConfiguredTestDialects())(
       const keyScope = {
         actorType: "apiKey" as const,
         permissions: ["read-users", "update-users"],
+        grants: grantsNamed(["read-users", "update-users"]),
       };
 
       // Checked: judged on the key's scope.

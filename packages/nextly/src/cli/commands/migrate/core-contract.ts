@@ -13,6 +13,7 @@ import type { MigrationOrphanScope } from "../../../domains/schema/migrate/permi
 import type { PluginEntitySources } from "../../../domains/schema/migrate/plugin/plugin-collection-sources";
 import type { PluginMigrationSet } from "../../../domains/schema/migrate/plugin/run-plugin-migrations";
 import type { reconcileMigrationMetadata } from "../../../domains/schema/migrate/reconcile-metadata";
+import type { RowBehindSource } from "../../../domains/schema/migrate/registry-writer";
 import type { StopPointHook } from "../../../domains/schema/migrate/stop-points";
 import type { EntitySettingsRecord } from "../../../domains/schema/migrate-create/entity-settings";
 import type { withMigrateLock } from "../../../domains/schema/pipeline/locks";
@@ -70,6 +71,12 @@ export interface MigrateCoreDeps {
    * the ledger records applied for a plugin whose list has since emptied.
    */
   declaredPlugins?: ReadonlySet<string>;
+  /**
+   * The migration modules of each plugin's optional part that the app does not
+   * list it for, by plugin (`pluginMigrationArgs`): recorded applied where the
+   * part was on before, and not missing.
+   */
+  leftOutModules?: ReadonlyMap<string, readonly string[]>;
   /**
    * Record "removed from code, data kept" for each plugin the database records and
    * `declaredPlugins` no longer lists (`recorded-plugins.ts`), once the run has applied. Set by the
@@ -342,6 +349,8 @@ export interface MigrateCoreResult {
     fieldGroupsRegistered: number;
     rowsNotWritten: string[];
     rowsRemoved: string[];
+    /** Rows no migration of this run changed, set back to the newest applied one. */
+    rowsSetBack?: RowBehindSource[];
     leftoversRemoved: string[];
     /** The dropped entities whose leftovers this run could not remove, owed to the next run. */
     leftoversLeft?: string[];

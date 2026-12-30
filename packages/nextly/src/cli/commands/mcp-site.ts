@@ -32,6 +32,7 @@ import type { loadConfig } from "../utils/config-loader";
 
 import {
   heldRefusal,
+  refusalForAgent,
   toolNamesOf,
   type McpOperationSource,
   type McpOutcome,
@@ -130,7 +131,9 @@ export async function openSiteDoor(
         site,
         { operation: operation.id, input, dryRun: false },
         deps.fetch
-      ).then(siteOutcomeForAgent),
+      ).then(siteOutcomeForAgent, (error: unknown) => {
+        throw refusalForAgent(error);
+      }),
   };
   return {
     source,

@@ -23,6 +23,7 @@
  */
 import { z } from "zod";
 
+import { CODING_TOOLS_REFRESH } from "../../../operations/core/upgrade/coding-tools-refresh";
 import {
   PLUGIN_CATALOGUE,
   type PluginCatalogueEntry,
@@ -318,6 +319,11 @@ export const PLUGIN_ADD_PLAN_SCHEMA = z.object({
   applyCommand: z.string().nullable(),
   /** What the apply did; absent from a plan that was only shown. */
   applied: APPLIED.optional(),
+  /**
+   * How the coding tools' Nextly entries were brought up to date once the plugin was added, so its
+   * commands get their rules; absent from a plan that was only shown, or not applied.
+   */
+  codingTools: CODING_TOOLS_REFRESH.optional(),
 });
 
 /** @experimental The plan document. */

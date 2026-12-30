@@ -1,4 +1,3 @@
-// @vitest-environment jsdom
 /**
  * The page module's part for choices: a set of checkboxes asking for a
  * number of picks says so in the browser before the form is sent, and a
@@ -7,6 +6,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { botCheckScriptRoute } from "./bot-check-script";
+import "./page-window.test-setup";
 
 /** The module as the plugin's route serves it. */
 async function servedModule(): Promise<string> {

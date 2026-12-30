@@ -168,7 +168,7 @@ export class CollectionAccessService extends BaseService {
       params.entryId ?? null,
       params.user?.id ?? null,
       params.routeAuthorized === true,
-      effectiveCallerScope(params.authenticatedScope) ?? null,
+      effectiveCallerScope(params.authenticatedScope, params.user?.id) ?? null,
       currentPrincipal(),
       ruleLanguageKey(),
     ]);
@@ -329,7 +329,7 @@ export class CollectionAccessService extends BaseService {
         action,
         user,
         routeAuthorized,
-        scope: effectiveCallerScope(authenticatedScope),
+        scope: effectiveCallerScope(authenticatedScope, user?.id),
         principal: currentPrincipal(),
         executor,
         appliesFilter,

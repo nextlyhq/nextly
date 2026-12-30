@@ -129,6 +129,7 @@ the middle column.
 | Page-wide settings                     | `.nx-pb-page.nx-pb-page`                          | 0-2-0       |
 | Links inside the page                  | `.nx-pb-page.nx-pb-page a`                        | 0-2-1       |
 | One node's own styles                  | `.nx-pb-page.nx-pb-page .nx-pb-a1b2`              | 0-3-0       |
+| A word style on a few words            | `.nx-pb-page.nx-pb-page .nx-w-accent`             | 0-3-0       |
 | Links inside a node                    | `.nx-pb-page.nx-pb-page .nx-pb-a1b2 a`            | 0-3-1       |
 | Hovered links inside a node            | `.nx-pb-page.nx-pb-page .nx-pb-a1b2 a:hover`      | 0-4-1       |
 | Hiding a node at a breakpoint          | `.nx-pb-page.nx-pb-page .nx-pb-a1b2.nx-pb-a1b2`   | 0-4-0       |

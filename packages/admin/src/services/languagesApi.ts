@@ -50,6 +50,29 @@ export function previewDefaultChange(
   );
 }
 
+/**
+ * How much content each active language has, counted by the server over only
+ * the collections and Singles, and their documents, the signed-in person may
+ * read: the default language its documents, every other language how many of
+ * those it is translated in. A language a failed read left uncounted is named
+ * in `notCounted` and has no entry in `languages`.
+ */
+export interface LanguageContent {
+  languages: Array<
+    | { code: string; documents: number }
+    | { code: string; translated: number; of: number }
+  >;
+  notCounted: string[];
+}
+
+export function readLanguageContent(): Promise<LanguageContent> {
+  return fetcher<LanguageContent>(
+    "/languages?content=1",
+    { cache: "no-store" },
+    true
+  );
+}
+
 /** Makes one change, answering the list as it then reads. */
 export async function changeLanguages(
   change: LanguageChange

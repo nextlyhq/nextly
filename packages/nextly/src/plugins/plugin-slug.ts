@@ -1,7 +1,7 @@
 /**
  * How a plugin's package name becomes the identifier the admin addresses it by.
  *
- * Its own module, importing nothing but a type, for the same reason as the
+ * Its own module, importing nothing but a type and an address, for the same reason as the
  * category vocabulary: `admin-meta.ts` reaches the client-config validator and the
  * collection-slug helpers, and a browser bundle that only needs to turn
  * `"@acme/p"` into `"acme-p"` must not pull those in.
@@ -9,6 +9,7 @@
  * @module nextly/plugins/plugin-slug
  */
 import type { PluginDefinition } from "./plugin-context";
+import { UNFRAMED_PAGES_PREFIX } from "./unframed-pages";
 
 /**
  * Derive a plugin's admin slug from its name (e.g. `"@acme/p"` → `"acme-p"`).
@@ -44,11 +45,18 @@ export function isInPluginNamespace(pluginName: string, name: string): boolean {
 /**
  * Where one of a plugin's own admin pages is: `/admin/plugins/<slug>/<path>`,
  * for the page's `path` as `contributes.admin.pages` declares it (a leading
- * `/` or none). The admin registers the page at this address, and the
- * prebuilt admin page names the page by it, so the two must be one function.
+ * `/` or none). A page that forbids framing is at `/admin/alone/<slug>/<path>`
+ * instead, the address the headers forbidding it are sent for. The admin
+ * registers the page at this address, and the prebuilt admin page names the
+ * page by it, so the two must be one function.
  */
-export function pluginPageAddress(slug: string, path: string): string {
-  return `/admin/plugins/${slug}/${path.replace(/^\/+/, "")}`;
+export function pluginPageAddress(
+  slug: string,
+  path: string,
+  forbidsFraming = false
+): string {
+  const prefix = forbidsFraming ? UNFRAMED_PAGES_PREFIX : "/admin/plugins/";
+  return `${prefix}${slug}/${path.replace(/^\/+/, "")}`;
 }
 
 /**
@@ -77,4 +85,15 @@ export function renamedSlug(
 ): string {
   const renames = plugin.renameMap ?? {};
   return Object.hasOwn(renames, declared) ? renames[declared] : declared;
+}
+
+/**
+ * The page path an address under one of a plugin's own two page addresses
+ * names (`pluginPageAddress`), or undefined for an address outside both.
+ */
+export function ownPagePath(slug: string, address: string): string | undefined {
+  const base = [false, true]
+    .map(forbidsFraming => pluginPageAddress(slug, "", forbidsFraming))
+    .find(each => address.startsWith(each));
+  return base === undefined ? undefined : address.slice(base.length);
 }

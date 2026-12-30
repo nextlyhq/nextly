@@ -74,6 +74,16 @@ async function declarationOf(
 }
 
 /**
+ * The source's fields as it declares them, a component's own left on the
+ * component; `undefined` when the registry has no such source.
+ */
+export async function declaredFieldsOf(
+  source: SourceEntity
+): Promise<readonly unknown[] | undefined> {
+  return (await declarationOf(source))?.fields;
+}
+
+/**
  * The source's fields with every component reference grafted on, as the
  * webhook sanitizer expands them: a component's own fields under the field
  * that holds it, and a dynamic zone's members each under its type's segment.

@@ -46,9 +46,13 @@ export interface LockWorld {
   readonly url: string;
   /**
    * A new adapter on the same database, connected, its dialect's tables loaded; `poolMax` sizes a
-   * server's pool (SQLite has one connection whatever it is asked).
+   * server's pool (SQLite has one connection whatever it is asked), and `url` reaches the same
+   * server database under another account.
    */
-  connect(options?: { poolMax?: number }): Promise<DrizzleAdapter>;
+  connect(options?: {
+    poolMax?: number;
+    url?: string;
+  }): Promise<DrizzleAdapter>;
   /** Drop every lock table and anything with this world's prefix. */
   reset(adapter: DrizzleAdapter, tables?: readonly string[]): Promise<void>;
   /** Remove what the world made: the SQLite file, or a database made for it. */
@@ -88,10 +92,11 @@ export async function lockWorld(
         connectOptions.poolMax === undefined
           ? {}
           : { pool: { max: connectOptions.poolMax } };
+      const serverUrl = connectOptions.url ?? url;
       const adapter = (dialect === "postgresql"
-        ? createPostgresAdapter({ url, ...pool })
+        ? createPostgresAdapter({ url: serverUrl, ...pool })
         : dialect === "mysql"
-          ? createMySqlAdapter({ url, ...pool })
+          ? createMySqlAdapter({ url: serverUrl, ...pool })
           : createSqliteAdapter({
               url: `file:${url}`,
             })) as unknown as DrizzleAdapter;

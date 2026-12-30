@@ -22,7 +22,9 @@ import { getService } from "../../di";
 import type { SystemColumnEntity } from "../../lib/system-columns";
 import { isDecimalField, sameDecimal } from "../../shared/lib/decimal-text";
 import type { ShapeDefinitions } from "../../shared/lib/denied-change";
+import { anyFieldGroupHasAccessRule } from "../../shared/lib/field-level-registry";
 import { fieldsOfRow } from "../field-groups/decimals-by-value";
+import { fieldGroupOfInstance } from "../field-groups/field-group-instances";
 import { holdsOneOfSeveral } from "../field-groups/one-instance";
 import { componentRowContentEntries } from "../field-groups/storage/component-row-content";
 import { isFieldGroupFieldType } from "../field-groups/storage/field-group-field-type";
@@ -82,6 +84,15 @@ export interface DraftSaveInput {
    * draft row it stores records the part it holds (`draftSlotParts`).
    */
   storeWorkingDraft?: (repo: VersionsRepository) => Promise<void>;
+  /**
+   * The handle the working draft is read and stored through, when it is not `tx`: a view of the
+   * same transaction whose reads answer what is stored now (`lockingReads`), for a save that
+   * accumulated onto the draft as it stands now. The row it rewrites is then read as it stands too:
+   * whether there is one, and the revision the rewrite advances. Read from the transaction's first
+   * snapshot at REPEATABLE READ, a draft another writer saved since would be rewritten with its
+   * revision unmoved. The version is recorded on `tx` either way. Absent: `tx`.
+   */
+  workingDraftOn?: VersionsDbApi;
 }
 
 /** The version a held save recorded, or null when it changed nothing. */
@@ -115,7 +126,7 @@ export async function storeDraftSave(
   capture: VersionCaptureService,
   input: DraftSaveInput
 ): Promise<DraftSaveResult> {
-  const repo = new VersionsRepository(tx);
+  const repo = new VersionsRepository(input.workingDraftOn ?? tx);
   if (input.storeWorkingDraft) {
     await input.storeWorkingDraft(repo);
   } else {
@@ -255,10 +266,16 @@ export async function holdsSameContent(
   };
   for (const spelling of spellings) {
     // Each object it was read inside as a field group's instance must be held by a field that holds
-    // field groups: inside a JSON value, one that names a field group is the JSON's.
+    // field groups, and be of the field group it was read as, as the write judges it
+    // (`fieldGroupOfInstance`): inside a JSON value, one that names a field group is the JSON's, and
+    // a type an instance names that its field does not decide is not what its fields are.
     for (const place of spelling.within) {
       const holder = fieldAt(await fieldsOf(place.owner), place.path);
-      if (holder === undefined || !isFieldGroupFieldType(holder.type)) {
+      if (
+        holder === undefined ||
+        !isFieldGroupFieldType(holder.type) ||
+        fieldGroupOfInstance(holder, place.instance) !== place.group
+      ) {
         return false;
       }
     }
@@ -286,9 +303,15 @@ interface Spelling extends Place {
   readonly kind: "decimal" | "instance";
   /**
    * The fields holding each object it was read inside as a field group's instance, outermost
-   * first: the schema confirms each holds field groups.
+   * first: the schema confirms each holds field groups, and holds that object as `group`'s.
    */
-  readonly within: readonly Place[];
+  readonly within: readonly Within[];
+}
+
+/** A field an object was read inside as the instance of `group`. */
+interface Within extends Place {
+  readonly instance: Record<string, unknown>;
+  readonly group: string;
 }
 
 /**
@@ -299,6 +322,8 @@ interface Spelling extends Place {
  */
 function spelledOtherwise(a: unknown, b: unknown): readonly Spelling[] | null {
   const found: Spelling[] = [];
+  // The type an object names only proposes where to look: the schema confirms each instance's
+  // field group below (`fieldGroupOfInstance`), and a spelling it does not confirm is a change.
   const instanceIn = (value: unknown): Record<string, unknown> | undefined => {
     const held = Array.isArray(value) && value.length === 1 ? value[0] : value;
     return isRecord(held) && readFieldGroupType(held) !== undefined
@@ -310,7 +335,7 @@ function spelledOtherwise(a: unknown, b: unknown): readonly Spelling[] | null {
     other: unknown,
     owner: string | undefined,
     path: readonly string[],
-    within: readonly Place[]
+    within: readonly Within[]
   ): boolean => {
     if (Array.isArray(one) !== Array.isArray(other)) {
       const [left, right] = [instanceIn(one), instanceIn(other)];
@@ -332,7 +357,9 @@ function spelledOtherwise(a: unknown, b: unknown): readonly Spelling[] | null {
       const group = readFieldGroupType(one);
       // Read as that group's instance, for the schema to confirm its field holds field groups.
       const inside =
-        group === undefined ? within : [...within, { owner, path }];
+        group === undefined
+          ? within
+          : [...within, { owner, path, instance: one, group }];
       return [...new Set([...left.keys(), ...right.keys()])].every(name =>
         same(
           left.get(name),
@@ -394,10 +421,19 @@ export function shapeDefinitionsIn(
   const at = (owner: string | undefined, path: readonly string[]) =>
     fieldAt(owner === undefined ? fields : (groupFields(owner) ?? []), path);
   return {
+    judgesInstances: (["read", "create", "update"] as const).some(
+      anyFieldGroupHasAccessRule
+    ),
     oneOfSeveral: (owner, path) => holdsOneOfSeveral(at(owner, path)),
     holdsGroups: (owner, path) => {
       const field = at(owner, path);
       return field !== undefined && isFieldGroupFieldType(field.type);
+    },
+    groupOf: (owner, path, value) => {
+      const field = at(owner, path);
+      return field !== undefined && isFieldGroupFieldType(field.type)
+        ? fieldGroupOfInstance(field, value)
+        : undefined;
     },
   };
 }

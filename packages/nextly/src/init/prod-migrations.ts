@@ -97,6 +97,8 @@ interface MigrateCoreLike {
     pluginsWithMigrations?: ReadonlySet<string>;
     /** Spread in by `pluginMigrationArgs`, checked here for the same reason. */
     declaredPlugins?: ReadonlySet<string>;
+    /** Spread in by `pluginMigrationArgs`, checked here for the same reason. */
+    leftOutModules?: ReadonlyMap<string, readonly string[]>;
     /** See `MigrateCoreDeps.seedPermissions`. */
     seedPermissions?: () => Promise<void>;
     /** Spread in by `deployStepDeps`, checked here for the reason above. */

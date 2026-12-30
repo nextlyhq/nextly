@@ -58,6 +58,7 @@ function info(overrides: Partial<PluginInfo> = {}): PluginInfo {
     adminPageCount: 1,
     hasSettings: true,
     renamed: {},
+    parts: [],
     manifest: {
       outbound: [],
       rawSql: false,

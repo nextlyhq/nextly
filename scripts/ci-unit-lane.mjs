@@ -139,12 +139,13 @@ export function recordsDriftReason(drift) {
  * The turbo flags a lane's own script passes, other than its filters: its
  * `--concurrency` above all, which sizes the run to the runner. Every turbo
  * call this makes for the lane carries them, so narrowing never runs more
- * tasks at once than the lane does.
+ * tasks at once than the lane does. `--continue` is left out: the calls that
+ * run several packages add it themselves, and turbo refuses it twice.
  */
 export function laneTurboFlags(script) {
   return String(script ?? "")
     .split(/\s+/)
-    .filter(token => token.startsWith("--") && !token.startsWith("--filter"));
+    .filter(token => token.startsWith("--") && !token.startsWith("--filter") && !/^--continue(=|$)/.test(token));
 }
 
 /** One package's plan as the line shadow mode prints, in a form a search can count. */
