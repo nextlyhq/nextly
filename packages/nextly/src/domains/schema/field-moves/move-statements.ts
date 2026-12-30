@@ -1030,6 +1030,19 @@ export function mediaUsePathStatement(
 
 /** Text written as an SQL string literal: refused where it would need more than plain characters. */
 /**
+ * A field's path as its translations' records spell it (`unitProvenancePath`): a top-level field's
+ * is its name, and a text inside a group is `meta#.subtitle`, which the sweep of removed fields
+ * reads as the group's.
+ */
+export function recordPathOf(path: readonly string[]): string {
+  const [first = "", ...rest] = path;
+  return unitProvenancePath([
+    { field: first },
+    ...rest.map(field => ({ field })),
+  ]);
+}
+
+/**
  * The statements moving the source text kept for a moved field's translations (the text each was
  * made from, `nextly_translation_sources`) along with the field: each row of `subject` kept at
  * `from` is kept at `to` instead, as the media library's record of uses is moved
@@ -1046,12 +1059,8 @@ export function sourceTextPathStatements(
 ): string[] {
   const q = (name: string) => quoteIdent(name, dialect);
   const literal = (text: string) => `'${safeLiteral(text)}'`;
-  // A field's path as its translations' records spell it (`unitProvenancePath`): a text inside a
-  // group is `meta#.subtitle`, which the sweep of removed fields reads as the group's.
-  const spelled = (path: readonly string[]) =>
-    unitProvenancePath(path.map(name => ({ field: safeKey(name) })));
-  const oldPath = spelled(from);
-  const newPath = spelled(to);
+  const oldPath = recordPathOf(from.map(safeKey));
+  const newPath = recordPathOf(to.map(safeKey));
   const table = q(TRANSLATION_SOURCES_TABLE);
   const of = `${q("scope_kind")} = ${literal(subject.kind)} AND ${q("scope_slug")} = ${literal(subject.slug)}`;
   const at = (path: string) =>

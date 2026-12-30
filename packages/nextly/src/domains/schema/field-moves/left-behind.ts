@@ -12,10 +12,10 @@ import type { DrizzleAdapter } from "@nextlyhq/adapter-drizzle";
 
 import type { FieldDefinition } from "../../../schemas/dynamic-collections";
 import { TRANSLATION_SUGGESTIONS_TABLE } from "../../../schemas/translation-suggestions/table-name";
-import { unitProvenancePath } from "../../i18n/pipeline/unit-address";
 import { outOfDateCountOf } from "../../i18n/provenance/field-status";
 
 import { checkMove, samePath, type FieldMoveRequest } from "./check-move";
+import { recordPathOf } from "./move-statements";
 
 /** Where the records of one moved field's text are kept: its entity, and its path there. */
 export interface LeftBehindPlace {
@@ -166,7 +166,7 @@ export async function leftBehindNotices(
         scopeKind: place.scopeKind,
         scopeSlug: place.scopeSlug,
         // As the records spell it: a text inside a group is `meta#.subtitle`.
-        fieldPath: unitProvenancePath(place.path.map(field => ({ field }))),
+        fieldPath: recordPathOf(place.path),
       })
     );
   }
