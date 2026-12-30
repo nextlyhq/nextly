@@ -504,16 +504,17 @@ route `createPublicContentRoute`, `createPublicContentPage` or
 export const instant = false;
 ```
 
-Without it the site builds and answers at first, and can fail later. Next.js
-sends a route's shell before the page, and that shell is empty here, since the
-page waits for its address before it draws anything. The shell is drawn again
-once something it holds expires: a cached read made before the address is known,
-in a layout, in `generateMetadata` or in the page itself (the page builder's
-site code is one), or a read that a page of the route made during the build.
-Next.js accepts an empty shell while `next build` makes it, but refuses one
-afterwards unless the route says it may wait for its page. Every page of the
-route that has to be drawn again then answers 500, those your
-`generateStaticParams` lists included.
+Next.js sends a route's shell before the page, and that shell is empty here,
+since the page waits for its address before it draws anything. Without the
+export, Next.js refuses an empty shell in two places:
+
+- **At `next build`**, for a route that lists no addresses in a
+  `generateStaticParams`: the build fails, naming the route.
+- **On the site, later**, for a route that lists some, where something cached is
+  read before the address is known: in a layout, in `generateMetadata`, or in
+  the page above its `await params`. The page builder's site code is one such
+  read. Once that read expires, the shell is drawn again, and every page of the
+  route that has to be drawn again answers 500.
 
 `instant = false` says so, and changes neither how the page renders nor what is
 kept. Without Cache Components, Next.js refuses the export, and nothing needs

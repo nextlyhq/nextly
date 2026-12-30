@@ -222,8 +222,7 @@ New projects run with Next.js
 on. That is why every read above goes through `cachedFind`: a page whose reads
 are all cached is built whole. It is also why the page exports
 `instant = false`: it waits for its address before it draws anything, and
-[has to say so](/docs/guides/routing-and-seo#let-a-route-wait-for-its-address),
-or it can answer 500 once an edit has made it due to be drawn again.
+[says so](/docs/guides/routing-and-seo#let-a-route-wait-for-its-address).
 
 If you would rather resolve the page from its address with a ready-made route,
 see [Routing and SEO](/docs/guides/routing-and-seo#createcontentroute--the-optional-catch-all).

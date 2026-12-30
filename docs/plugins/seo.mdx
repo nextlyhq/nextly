@@ -3022,8 +3022,13 @@ export async function generateMetadata({
 // https://nextlyhq.com/docs/guides/routing-and-seo#let-a-route-wait-for-its-address
 export const instant = false;
 
-export default function IntegrationPage() {
-  return <h1>Integration</h1>;
+export default async function IntegrationPage({
+  params,
+}: {
+  params: Promise<{ name: string }>;
+}) {
+  const { name } = await params;
+  return <h1>{name}</h1>;
 }
 ```
 
