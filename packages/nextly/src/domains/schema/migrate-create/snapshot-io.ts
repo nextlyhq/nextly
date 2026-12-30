@@ -610,7 +610,25 @@ export async function loadLatestSnapshot(
 ): Promise<LatestSnapshot | null> {
   const latest = await newestSnapshotName(metaDir);
   if (latest === undefined) return null;
-  const content = await readFile(resolve(metaDir, latest), "utf-8");
+  return snapshotFromText(
+    await readFile(resolve(metaDir, latest), "utf-8"),
+    latest,
+    templateStart
+  );
+}
+
+/**
+ * The snapshot file `filename` holding `content`, read as `loadLatestSnapshot` reads the newest: a
+ * template's older-format one, given `templateStart`, as the tables that function builds from the
+ * entities it lists; without it, refused as any file that is no snapshot. The one reading for a
+ * caller that holds an earlier file of the history, as a Schema Builder save holds the one before
+ * its own.
+ */
+export function snapshotFromText(
+  content: string,
+  filename: string,
+  templateStart?: TemplateStart
+): LatestSnapshot {
   if (templateStart !== undefined) {
     let parsed: unknown;
     try {
@@ -620,9 +638,9 @@ export async function loadLatestSnapshot(
     }
     if (isOlderFormatSnapshot(parsed)) {
       return {
-        filename: latest,
+        filename,
         data: {
-          ...(olderFormatNaming(parsed, latest) === "current"
+          ...(olderFormatNaming(parsed, filename) === "current"
             ? {
                 version: CURRENT_NAMES_SNAPSHOT_VERSION,
                 fieldGroupStorage: "current" as const,
@@ -630,13 +648,13 @@ export async function loadLatestSnapshot(
             : { version: 1 as const }),
           // The file's own content, hashed: it has no migration hash to carry.
           migrationHash: createHash("sha256").update(content).digest("hex"),
-          snapshot: templateStart(templateEntitiesOf(parsed, latest)),
+          snapshot: templateStart(templateEntitiesOf(parsed, filename)),
         },
         template: true,
       };
     }
   }
-  return { filename: latest, data: parseSnapshotFile(content, latest) };
+  return { filename, data: parseSnapshotFile(content, filename) };
 }
 
 /**

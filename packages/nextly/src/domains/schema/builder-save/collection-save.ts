@@ -159,7 +159,10 @@ import {
   loadLatestSnapshot,
   newestSnapshotName,
   parseSnapshotFile,
+  snapshotFromText,
+  type TemplateStart,
 } from "../migrate-create/snapshot-io";
+import { templateStartFor } from "../migrate-create/template-start";
 import {
   assertWriterHold,
   isWriterOvertaken,
@@ -217,6 +220,7 @@ import {
   uniquenessCanBeAnIndex,
   uniquenessNotEnforceableError,
 } from "../services/index-name";
+import { readBuilderDefinitions } from "../ui-schema/builder-definitions";
 import { loadUiSchema } from "../ui-schema/loader";
 import { uiToMinimal } from "../ui-schema/merge";
 import { mutateManifest, type ManifestKind } from "../ui-schema/mutate";
@@ -1376,7 +1380,7 @@ async function writeSave(
   });
   // Each field whose type the save changes is judged over the values its column holds, before any
   // file is written: a blocked change, or a lossy one not consented to, refuses the save.
-  await refuseSaveTypeChanges(deps, save, plan.table);
+  await refuseSaveTypeChanges(deps, save, plan.table, plan.next);
   refuseUnconfirmedConversions(plan, save);
   refuseUnenforceableUniques(deps, save, plan.table);
   // A move that cannot keep its values is refused here, before the definition is written.
@@ -1592,7 +1596,9 @@ function overtakenSaveError(error: unknown, left: readonly string[]): unknown {
 async function refuseSaveTypeChanges(
   deps: CollectionSaveDeps,
   save: CollectionSave,
-  table: string
+  table: string,
+  /** The definition the save's file is written from (`SavePlan.next`). */
+  definition: UiSchemaManifest
 ): Promise<void> {
   if (save.previous === null || save.entity === null) return;
   const kind = kindOf(save);
@@ -1632,6 +1638,7 @@ async function refuseSaveTypeChanges(
       ? await retypedBySaveFile(deps, {
           slug: save.slug,
           table,
+          definition,
           next,
           translatedAfter: translatedAfter.translatedAfter ?? new Set(),
           dialect,
@@ -1654,20 +1661,27 @@ async function refuseSaveTypeChanges(
  * `migrate:create` plans its `retypes` file for, from the folder's newest snapshot, which the file
  * is written after (`fieldsTranslatedThrough`, then `retypedCompanionColumns`), so the save counts
  * on no column's new type the file does not carry. None where that snapshot records no fields for
- * the collection, or does not keep its column in the translations table.
+ * the collection, or does not keep its column in the translations table. A template's older-format
+ * snapshot is read as the save's file is written against it (`templateStartOf`, with the
+ * definition the file is written from).
  */
 async function retypedBySaveFile(
   deps: CollectionSaveDeps,
   args: {
     slug: string;
     table: string;
+    /** The definition the save's file is written from. */
+    definition: UiSchemaManifest;
     next: readonly FieldDefinition[];
     translatedAfter: ReadonlySet<string>;
     dialect: SupportedDialect;
     builtBy: ColumnOrigin;
   }
 ): Promise<{ retypedTranslations: ReadonlySet<string> }> {
-  const latest = await loadLatestSnapshot(join(deps.migrationsDir, "meta"));
+  const latest = await loadLatestSnapshot(
+    join(deps.migrationsDir, "meta"),
+    await templateStartOf(deps, args.definition)
+  );
   const fields = fieldsTranslatedThrough({
     previousTable: latest?.data.snapshot.tables.find(
       t => t.name === args.table
@@ -1931,9 +1945,11 @@ async function adoptionFor(
   current: UiSchemaManifest,
   table: string
 ): Promise<Adoption | null> {
-  if (save.previous === null || !(await needsAdopting(deps, table))) {
-    return null;
-  }
+  if (save.previous === null) return null;
+  const kind = kindOf(save);
+  // The definition as it stood, which the adoption's migration is written from.
+  const previous = withEntity(current, kind, save.slug, save.previous);
+  if (!(await needsAdopting(deps, table, previous))) return null;
   const dialect = deps.adapter.getCapabilities().dialect;
   // Without what other owners built there (`liveTable`): a plugin's recorded column or index is
   // not the app's to bring up to date, and read as part of the table it would be offered for
@@ -1943,10 +1959,9 @@ async function adoptionFor(
     t => t.name === table
   );
   if (live === undefined) return null;
-  const kind = kindOf(save);
   const inputs = await appMigrationInputs({
     ...(await inputsArgs(deps, save, [save.previous])),
-    manifest: withEntity(current, kind, save.slug, save.previous),
+    manifest: previous,
   });
   const declared = inputs[kind.manifest].find(c => c.slug === save.slug);
   const placed = (list: ManifestKind) =>
@@ -3391,15 +3406,50 @@ async function newestReachedSnapshot(
 const migrationSlug = (slug: string) => slug.replace(/-/g, "_");
 
 /**
+ * How a save reads a template's older-format snapshot: as the tables the template's listed
+ * entities were made with, for the entities the site declares (`templateStartFor`), which is how
+ * `appMigrationInputs` reads it for the migration the save writes. The declarations are the
+ * configuration's and the definition's: `manifest` where the save holds one it has not written,
+ * otherwise the file as it stands.
+ */
+async function templateStartOf(
+  deps: CollectionSaveDeps,
+  manifest?: UiSchemaManifest
+): Promise<TemplateStart> {
+  const read = await readBuilderDefinitions({
+    config: deps.config,
+    ...(deps.deferredExtends === undefined
+      ? {}
+      : { deferredExtends: deps.deferredExtends }),
+    projectRoot: deps.projectRoot,
+    ...(manifest === undefined ? {} : { manifest }),
+    logger: deps.logger,
+  });
+  return templateStartFor({
+    collections: read.merged.collections,
+    singles: read.merged.singles,
+    plugins: deps.config.plugins,
+    dialect: deps.adapter.getCapabilities().dialect,
+  });
+}
+
+/**
  * Whether the collection's table is in the database and in no snapshot: a
  * table an earlier Builder made, which the folder cannot replay until a file
- * describes it.
+ * describes it. A template's older-format snapshot records the tables of the
+ * entities it lists as the template made them (`templateStartOf`, with the
+ * definition `manifest` the save is planned from), so a table a template made
+ * is no table to adopt.
  */
 async function needsAdopting(
   deps: CollectionSaveDeps,
-  table: string
+  table: string,
+  manifest: UiSchemaManifest
 ): Promise<boolean> {
-  const latest = await loadLatestSnapshot(join(deps.migrationsDir, "meta"));
+  const latest = await loadLatestSnapshot(
+    join(deps.migrationsDir, "meta"),
+    await templateStartOf(deps, manifest)
+  );
   if (latest?.data.snapshot.tables.some(t => t.name === table) === true) {
     return false;
   }
@@ -5373,20 +5423,25 @@ async function unitOf(deps: CollectionSaveDeps, filename: string) {
   };
 }
 
-/** The snapshot beside `filename`, or null where it has none. */
+/**
+ * The snapshot beside `filename`, or null where it has none. A template's older-format snapshot
+ * records no tables, and is read as the save's own file was written against it: the tables the
+ * template's entities were made with (`templateStartOf`), for the definition the save has written.
+ * It is never the snapshot of a save's own file, only of the history before one.
+ */
 async function snapshotOf(
   deps: CollectionSaveDeps,
   filename: string
 ): Promise<NextlySchemaSnapshot | null> {
-  const text = await readIfPresent(
-    join(
-      deps.migrationsDir,
-      "meta",
-      filename.replace(/\.sql$/, ".snapshot.json")
-    )
-  );
+  const name = filename.replace(/\.sql$/, ".snapshot.json");
+  const text = await readIfPresent(join(deps.migrationsDir, "meta", name));
   if (text === undefined) return null;
-  return (JSON.parse(text) as { snapshot: NextlySchemaSnapshot }).snapshot;
+  const parsed: unknown = JSON.parse(text);
+  if (isOlderFormatSnapshot(parsed)) {
+    return snapshotFromText(text, name, await templateStartOf(deps)).data
+      .snapshot;
+  }
+  return (parsed as { snapshot: NextlySchemaSnapshot }).snapshot;
 }
 
 /**
