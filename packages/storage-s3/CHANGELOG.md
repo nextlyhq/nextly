@@ -1,5 +1,15 @@
 # @nextlyhq/storage-s3
 
+## 0.0.2-alpha.107
+
+### Patch Changes
+
+- [#6832](https://github.com/nextlyhq/nextly/pull/6832) [`f56f3fe`](https://github.com/nextlyhq/nextly/commit/f56f3fe3090864e16434e1ad921f914384696271) Thanks [@mobeenabdullah](https://github.com/mobeenabdullah)! - With Draft/Published on, the status that publishes is the word `published`, written so. A write that does not keep to this, or sends a list or an object as its status, is refused with UNKNOWN_STATUS, naming `status`; any other word is stored as it is sent.
+
+  On a collection or Single without Draft/Published, a field declared as `Status` is judged by its own rule and options, and a body names it as it is declared.
+
+- [#6832](https://github.com/nextlyhq/nextly/pull/6832) [`f56f3fe`](https://github.com/nextlyhq/nextly/commit/f56f3fe3090864e16434e1ad921f914384696271) Thanks [@mobeenabdullah](https://github.com/mobeenabdullah)! - A create or an update that is refused for a field of the entry which the configuration declares and the database has not been migrated for is answered with ENTITY_NOT_MIGRATED (HTTP 409). Trusted server code is told the field, a REST caller only the collection. Run `nextly migrate` before serving a build that adds a field.
+
 ## 0.0.2-alpha.106.9
 
 ### Patch Changes
