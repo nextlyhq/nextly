@@ -317,6 +317,10 @@ describe("a page's address deleted from an object", () => {
       `export function unregister(){delete table[z]}export const off=()=>{delete table[z]};`,
     ],
     [
+      "in a function that only it calls",
+      `export function unregister(n){if(n){unregister(n-1);delete table[z]}}`,
+    ],
+    [
       "in a function whose own object has the table's name",
       `(function(table){delete table[z]})({});`,
     ],
@@ -332,6 +336,26 @@ describe("a page's address deleted from an object", () => {
       [`${ADDRESSES[0]} is deleted from the route table at load`],
     ],
     ["in a block", `if(!globalThis.window){delete table[z]}`],
+    [
+      "in a block whose inner block has the letter for itself",
+      `{{const z=g();use(z)}delete table[z]}`,
+    ],
+    [
+      "in a function whose inner block has the letter for itself",
+      `(()=>{for(const z of list)use(z);if(on){let z=1;use(z)}delete table[z]})();`,
+    ],
+    [
+      "in a function called by its name",
+      `function unregister(){delete table[z]}unregister();`,
+    ],
+    [
+      "in a function kept in a variable and called by it",
+      `const off=()=>{delete table[z]};setUp(()=>off());`,
+    ],
+    [
+      "in a function called inside another",
+      `(()=>{function off(){delete table[z]}off()})();`,
+    ],
   ])(
     "is a page deleted at load: the route table %s",
     async (_which, code, others = []) => {
@@ -341,6 +365,17 @@ describe("a page's address deleted from an object", () => {
       ]);
     }
   );
+
+  it("is one deleted by a function another chunk calls under another name", async () => {
+    const directory = buildWith(
+      `import"./late.mjs";export function unregister(){delete table[z]}`
+    );
+    writeFileSync(
+      join(directory, "dist", "late.mjs"),
+      `import{unregister as u}from"./index.mjs";u();`
+    );
+    expect((await check(directory)).problems).toEqual([NEW_PAGE_DELETED]);
+  });
 
   it("is one deleted by another chunk that imports the table", async () => {
     const directory = buildWith(`import"./late.mjs";`);
@@ -374,6 +409,14 @@ describe("a name that an inner one hides", () => {
       `export function f(){const r={[z]:{component:w}};var z=1;return r}`,
     ],
     ["a block's own", `{const z=g();use({[z]:{component:w}})}`],
+    [
+      "a variable declared in a block of the function",
+      `export function f(){if(on){var z=1}return{[z]:{component:w}}}`,
+    ],
+    [
+      "one of a switch",
+      `switch(g()){case 1:let z=1;case 2:use({[z]:{component:w}})}`,
+    ],
     ["a loop's own", `for(const z of list)use({[z]:{component:w}});`],
     ["a caught error", `try{g()}catch(z){use({[z]:{component:w}})}`],
     [

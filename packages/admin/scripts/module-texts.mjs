@@ -7,7 +7,7 @@
  * and not for the name a build happened to leave.
  *
  * Only names a module declares or imports at its top level are followed, and
- * only to a string or into an object literal. Anything else has no text here,
+ * only to a string, a function or into an object literal. Anything else has no text here,
  * and neither has a name that something nearer declares: a minified build gives
  * a function's parameters the letters it gave the module's constants.
  *
@@ -31,6 +31,15 @@ function declarationsOf(statement) {
   return declaration?.type === "VariableDeclaration"
     ? declaration.declarations.filter(({ id }) => id.type === "Identifier")
     : [];
+}
+
+/** The function one statement declares, exported or not. */
+function functionOf(statement) {
+  const declaration =
+    statement.type === "ExportNamedDeclaration"
+      ? statement.declaration
+      : statement;
+  return declaration?.type === "FunctionDeclaration" ? declaration : null;
 }
 
 function importedName(specifier) {
@@ -59,7 +68,11 @@ function readExport(file, statement, scope) {
       name: specifierName(local),
     });
   }
-  for (const { id } of declarationsOf(statement)) {
+  const declared = functionOf(statement);
+  for (const { id } of [
+    ...declarationsOf(statement),
+    ...(declared ? [declared] : []),
+  ]) {
     scope.exports.set(id.name, { file: null, name: id.name });
   }
 }
@@ -71,6 +84,8 @@ function scopeOf(file, program) {
     for (const { id, init } of declarationsOf(statement)) {
       if (init) scope.locals.set(id.name, { node: init });
     }
+    const declared = functionOf(statement);
+    if (declared) scope.locals.set(declared.id.name, { node: declared });
     if (statement.type === "ImportDeclaration") {
       readImport(file, statement, scope);
     }
@@ -103,24 +118,61 @@ function patternNames(pattern) {
 
 const FUNCTION =
   /^(FunctionDeclaration|FunctionExpression|ArrowFunctionExpression)$/;
-const NAMED = /^(Function|Class)(Declaration|Expression)$/;
-/** What can hold names of its own below a module's top level, functions apart. */
-const INNER_SCOPE =
-  /^(BlockStatement|StaticBlock|CatchClause|SwitchStatement|For(In|Of)?Statement|Class(Declaration|Expression))$/;
 
-/** Every name declared under `node`, but for those inside a further function. */
-function namesDeclaredIn(node) {
-  const names = new Set();
-  const add = pattern => patternNames(pattern).forEach(name => names.add(name));
-  walk(node, each => {
-    if (NAMED.test(each.type)) add(each.id);
-    if (each.type === "VariableDeclarator") add(each.id);
-    if (each.type === "CatchClause") add(each.param);
-    if (!FUNCTION.test(each.type)) return true;
-    if (each === node) each.params.forEach(add);
-    return each === node;
+/** The names statements declare for the block they stand in, `var` aside: it belongs to the function. */
+function blockNames(statements) {
+  return statements.flatMap(statement => {
+    if (/^(Function|Class)Declaration$/.test(statement?.type)) {
+      return patternNames(statement.id);
+    }
+    return statement?.type === "VariableDeclaration" && statement.kind !== "var"
+      ? statement.declarations.flatMap(({ id }) => patternNames(id))
+      : [];
+  });
+}
+
+/** The names `var` declares anywhere in a function, but for those of a further one. */
+function varNames(scope) {
+  const names = [];
+  walk(scope, node => {
+    if (node.type === "VariableDeclaration" && node.kind === "var") {
+      names.push(...node.declarations.flatMap(({ id }) => patternNames(id)));
+    }
+    return node === scope || !FUNCTION.test(node.type);
   });
   return names;
+}
+
+/** The names a node declares for what stands in it: none where it is no scope of its own. */
+function ownNames(node) {
+  switch (node.type) {
+    case "FunctionDeclaration":
+    case "FunctionExpression":
+    case "ArrowFunctionExpression":
+      return [
+        ...patternNames(node.id),
+        ...node.params.flatMap(patternNames),
+        ...varNames(node),
+      ];
+    case "BlockStatement":
+      return blockNames(node.body);
+    case "StaticBlock":
+      return [...blockNames(node.body), ...varNames(node)];
+    case "SwitchStatement":
+      return node.cases.flatMap(({ consequent }) => blockNames(consequent));
+    case "ForStatement":
+      return blockNames([node.init]);
+    case "ForInStatement":
+    case "ForOfStatement":
+      return blockNames([node.left]);
+    case "CatchClause":
+      return patternNames(node.param);
+    case "ClassDeclaration":
+    case "ClassExpression":
+      return patternNames(node.id);
+    default:
+      return [];
+  }
 }
 
 /** The name an expression starts with: `a` of `a`, `a.b` and `(a).b`. */
@@ -199,13 +251,10 @@ export function moduleReader(modules) {
   }
 
   const declaredIn = new WeakMap();
-  /** Whether something between the module's top level and the expression declares `name`, before or after it. */
+  /** Whether a scope around the expression, below the module's own, declares `name`. */
   function isHidden(name, ancestors) {
     return ancestors.some(node => {
-      if (!FUNCTION.test(node.type) && !INNER_SCOPE.test(node.type)) {
-        return false;
-      }
-      if (!declaredIn.has(node)) declaredIn.set(node, namesDeclaredIn(node));
+      if (!declaredIn.has(node)) declaredIn.set(node, new Set(ownNames(node)));
       return declaredIn.get(node).has(name);
     });
   }

@@ -30,6 +30,12 @@
  * guard each of those routes is wrapped in. A package without the pages would
  * take the builder from every development site.
  *
+ * A page that is missing from the route table is seen however the table is
+ * written. A deletion as the package loads is seen where its code names the
+ * table: a table wrapped in a call, as in `Object.freeze({ … })`, hides a
+ * deletion by name, and so does one made by a function handed on without a
+ * name.
+ *
  * ⚠️ The limit, stated rather than covered badly. The error boxes and the
  * developer tools are recognised by text they contain, listed below. A new
  * development-only box with other text is not recognised. What keeps the list
@@ -255,14 +261,19 @@ function calledOnTheSpot(ancestors, at) {
   return parent?.type === "CallExpression" && parent.callee === callee;
 }
 
+/** The functions around a node that have to be called for it to run, each with the name it is kept under. */
+function waitedFor(ancestors) {
+  return ancestors.flatMap((node, at) => {
+    if (!FUNCTIONS.has(node.type) || calledOnTheSpot(ancestors, at)) return [];
+    const holder = ancestors[at - 1];
+    const kept = holder?.type === "VariableDeclarator" ? holder.id.name : null;
+    return [{ node, name: node.id?.name ?? kept }];
+  });
+}
+
 /** Whether a node runs only when some function is called, not as its module loads. */
 function runsOnlyWhenCalled(ancestors) {
-  for (let at = ancestors.length - 1; at >= 0; at--) {
-    if (FUNCTIONS.has(ancestors[at].type) && !calledOnTheSpot(ancestors, at)) {
-      return true;
-    }
-  }
-  return false;
+  return waitedFor(ancestors).length > 0;
 }
 
 function opensStream(node) {
@@ -325,14 +336,39 @@ function routeAddress(node) {
   return node.computed || node.key.type === "Literal" ? node.key : null;
 }
 
-/** What `node` deletes by an address as the package loads, `{ object, property }`, or null. */
-function removalOf(node, ancestors) {
+/** What `node` deletes by a computed name, `{ object, property }`, or null. */
+function removalOf(node) {
   const removes =
     node.type === "UnaryExpression" &&
     node.operator === "delete" &&
     node.argument.type === "MemberExpression" &&
     node.argument.computed;
-  return removes && !runsOnlyWhenCalled(ancestors) ? node.argument : null;
+  return removes ? node.argument : null;
+}
+
+/**
+ * Whether anything in the package calls each function a removal waits for: by
+ * the function itself, whatever name another chunk gives it, or by its name in
+ * its own file. A call from inside the function doesn't count. Any other does,
+ * whether or not it runs as the package loads: a page reported wrongly is
+ * looked at, and one missed is published.
+ */
+function isCalled(modules, reader, { file, waits }) {
+  return waits.every(({ node: wanted, name }) => {
+    for (const [from, { tree }] of modules) {
+      let called = false;
+      walk(tree.program, (node, ancestors) => {
+        if (called || node === wanted) return false;
+        called =
+          node.type === "CallExpression" &&
+          ((from === file && name && node.callee.name === name) ||
+            reader.valueOf(from, node.callee, ancestors) === wanted);
+        return true;
+      });
+      if (called) return true;
+    }
+    return false;
+  });
 }
 
 /**
@@ -359,9 +395,11 @@ export function routesServed(modules) {
         served.add(address);
         tables.add(ancestors.at(-1));
       }
-      const removal = removalOf(node, ancestors);
+      const removal = removalOf(node);
       if (removal) {
         removals.push({
+          file,
+          waits: waitedFor(ancestors),
           from: reader.valueOf(file, removal.object, ancestors),
           address: reader.textOf(file, removal.property, ancestors),
         });
@@ -369,7 +407,9 @@ export function routesServed(modules) {
     });
   }
   // Known only once every module is read: one chunk can delete from another's table.
-  const removed = removals.filter(({ from }) => tables.has(from));
+  const removed = removals.filter(
+    removal => tables.has(removal.from) && isCalled(modules, reader, removal)
+  );
   return { served, removed: new Set(removed.map(({ address }) => address)) };
 }
 
