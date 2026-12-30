@@ -13,8 +13,13 @@ import { buildExtensionSchema } from "../domains/schema/extension/build-extensio
 import { col } from "../domains/schema/extension/dsl";
 
 import {
+  copyableBodyOf,
+  declaredBodyOf,
   keysNoUpdateStores,
+  refuseUnknownFields,
   restorableRowOf,
+  rowByColumn,
+  settleColumnNames,
   stripImmutableSystemFields,
 } from "./immutable-system-fields";
 
@@ -193,5 +198,179 @@ describe("the row a restore writes", () => {
       [...FIELDS, { name: "created_by", type: "text" }]
     );
     expect(row).toEqual({ created_by: "Sara", body: "kept" });
+  });
+});
+
+describe("a create's names", () => {
+  const DECLARED = [
+    ...FIELDS,
+    { name: "metaTitle", type: "text" },
+    { name: "cover_image", type: "text" },
+  ];
+  const body = (data: Record<string, unknown>) =>
+    declaredBodyOf(data, "collection", DECLARED, "dc_cards");
+  const settled = (data: Record<string, unknown>, handed: string[] = []) => {
+    settleColumnNames(
+      data,
+      "collection",
+      DECLARED,
+      "dc_cards",
+      new Set(handed)
+    );
+    return data;
+  };
+  const refusedKeys = (work: () => unknown): string[] => {
+    try {
+      work();
+    } catch (error) {
+      const { publicData } = error as {
+        publicData?: { errors?: { path: string; code: string }[] };
+      };
+      return (publicData?.errors ?? []).map(i => `${i.path}:${i.code}`);
+    }
+    return [];
+  };
+
+  it("takes any spelling of one field's column as that field, and hands back a body of declared names as it is", () => {
+    const own = { metaTitle: "a", cover_image: "b", status: "draft" };
+    expect(body(own)).toBe(own);
+    expect(body({ meta_title: "a", coverImage: "b" })).toEqual({
+      metaTitle: "a",
+      cover_image: "b",
+    });
+    expect(body({ _metaTitle: "a", Body: 1 })).toEqual({
+      metaTitle: "a",
+      body: 1,
+    });
+  });
+
+  it("refuses a second spelling of a field and another spelling of a name the server keeps", () => {
+    expect(
+      refusedKeys(() => body({ metaTitle: "a", meta_title: "a" }))
+    ).toEqual(["meta_title:UNKNOWN_FIELD"]);
+    expect(
+      refusedKeys(() => body({ _metaTitle: "a", meta_title: "a" }))
+    ).toEqual(["meta_title:UNKNOWN_FIELD"]);
+    expect(
+      refusedKeys(() =>
+        body({ Status: 1, _status: 1, Id: 1, _Rev: 1, _locale: 1, _parent: 1 })
+      )
+    ).toEqual([
+      "Status:UNKNOWN_FIELD",
+      "_status:UNKNOWN_FIELD",
+      "Id:UNKNOWN_FIELD",
+      "_Rev:UNKNOWN_FIELD",
+      "_locale:UNKNOWN_FIELD",
+      "_parent:UNKNOWN_FIELD",
+    ]);
+  });
+
+  it("hands on a name that is nobody's, and refuses it once no hook took it out", () => {
+    const data = { metaTitle: "a", captchaToken: "x", locale: "y", rev: 1 };
+    expect(body(data)).toBe(data);
+    const left = () =>
+      refuseUnknownFields(data, "collection", DECLARED, "dc_cards");
+    expect(refusedKeys(left)).toEqual([
+      "captchaToken:UNKNOWN_FIELD",
+      "locale:UNKNOWN_FIELD",
+      "rev:UNKNOWN_FIELD",
+    ]);
+    expect(
+      refusedKeys(() =>
+        refuseUnknownFields(
+          { metaTitle: "a", status: "draft", createdAt: 1 },
+          "collection",
+          DECLARED,
+          "dc_cards"
+        )
+      )
+    ).toEqual([]);
+  });
+
+  it("refuses a spelling two declared fields share", () => {
+    expect(
+      refusedKeys(() =>
+        declaredBodyOf(
+          { Same: "a" },
+          "collection",
+          [
+            { name: "same", type: "text" },
+            { name: "_same", type: "text" },
+          ],
+          "dc_cards"
+        )
+      )
+    ).toEqual(["Same:UNKNOWN_FIELD"]);
+  });
+
+  it("keeps what a body holds under a symbol", () => {
+    const mark = Symbol("mark");
+    expect(body({ [mark]: 1, meta_title: "a", _translations: {} })).toEqual({
+      [mark]: 1,
+      metaTitle: "a",
+    });
+  });
+
+  it("leaves out of a copy what no field declares", () => {
+    expect(
+      copyableBodyOf(
+        { metaTitle: "a", timesRead: 3, status: "draft" },
+        "collection",
+        DECLARED
+      )
+    ).toEqual({ metaTitle: "a", status: "draft" });
+  });
+
+  it("puts what a hook leaves under the name its column goes by", () => {
+    expect(
+      settled({ meta_title: "a", Status: "published", Id: "x", other: 1 })
+    ).toEqual({ metaTitle: "a", status: "published", other: 1 });
+  });
+
+  it("lets a hook's value stand where the row would have kept it, over a sent one or a default", () => {
+    expect(settled({ metaTitle: "a", meta_title: "b" }, ["metaTitle"])).toEqual(
+      { metaTitle: "b" }
+    );
+    expect(settled({ meta_title: "b", metaTitle: "a" }, ["metaTitle"])).toEqual(
+      { metaTitle: "a" }
+    );
+    expect(settled({ status: "draft", Status: "published" })).toEqual({
+      status: "published",
+    });
+  });
+
+  it("refuses a spelling the hooks were handed beside the field's own name, and takes it alone", () => {
+    const handed = ["metaTitle", "meta_title", "Status"];
+    expect(
+      refusedKeys(() => settled({ metaTitle: "a", meta_title: "b" }, handed))
+    ).toEqual(["meta_title:UNKNOWN_FIELD"]);
+    // The hook set the field; the other spelling was there before it.
+    expect(
+      refusedKeys(() => settled({ Status: "published", status: "x" }, handed))
+    ).toEqual(["Status:UNKNOWN_FIELD"]);
+    expect(settled({ meta_title: "b" }, handed)).toEqual({ metaTitle: "b" });
+  });
+
+  it("shapes a row by column and never writes one key over another", () => {
+    const row = (values: Record<string, unknown>) =>
+      rowByColumn(values, "collection", [
+        ...DECLARED,
+        { name: "subtitle", type: "text" },
+        { name: "subTitle", type: "text" },
+      ]);
+    expect(row({ metaTitle: "a", created_at: 1 })).toEqual({
+      meta_title: "a",
+      created_at: 1,
+    });
+    expect(refusedKeys(() => row({ metaTitle: "a", meta_title: "b" }))).toEqual(
+      ["meta_title:UNKNOWN_FIELD"]
+    );
+    expect(
+      refusedKeys(() => row({ status: "draft", STATUS: "published" }))
+    ).toEqual(["STATUS:UNKNOWN_FIELD"]);
+    // Two fields told apart by a capital alone have a column each, in either order.
+    const both = { subtitle: "a", sub_title: "b" };
+    expect(row({ subtitle: "a", subTitle: "b" })).toEqual(both);
+    expect(row({ subTitle: "b", subtitle: "a" })).toEqual(both);
   });
 });

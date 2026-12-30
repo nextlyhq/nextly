@@ -216,6 +216,7 @@ import {
   answerWithFieldGroups,
   type AnsweredFieldGroups,
 } from "../../field-groups/answered-field-groups";
+import { withDeclaredNamesInside } from "../../field-groups/declared-names-inside";
 import {
   directComponentFields,
   type DirectField,
@@ -3992,6 +3993,14 @@ export class SingleMutationService extends BaseService {
         singleMeta.fields,
         singleMeta.tableName
       );
+      // A field group's value may name its field by its column: moved to the declared name before a
+      // rule, a validator or a hook reads it.
+      data = await withDeclaredNamesInside({
+        data,
+        fields: singleMeta.fields,
+        source: this.fieldGroupDataService,
+        from: "caller",
+      });
       // The values the save writes beside its status, as the request names them, before any hook
       // (a value a hook adds is the site's own code, not the caller's, and is not judged): told to
       // the publish gate early and under the lock alike, so a save that publishes new values is
@@ -4629,6 +4638,14 @@ export class SingleMutationService extends BaseService {
         data: currentData,
         operation: "update",
         user: options.user,
+      });
+      // What a hook wrote in a field group under a column's name is put under the field's, since
+      // the save finds a value by that name alone.
+      currentData = await withDeclaredNamesInside({
+        data: currentData,
+        fields: singleMeta.fields,
+        source: this.fieldGroupDataService,
+        from: "hooks",
       });
       // Every hook has run: a conditional write made whole is judged here, on
       // what is about to be persisted, before it is normalized and written.
@@ -5398,7 +5415,7 @@ export class SingleMutationService extends BaseService {
           // pre-transaction guard above has already proven is actually possible.
           let { main: mainPayload, companion: companionData } =
             companion && companionPhysicallyExists
-              ? splitLocalizedWrite(updatePayload, shapedRefs)
+              ? splitLocalizedWrite(updatePayload, shapedRefs, "column")
               : {
                   main: updatePayload,
                   companion: {} as Record<string, unknown>,
@@ -10232,7 +10249,7 @@ export class SingleMutationService extends BaseService {
         singleMeta
       );
       const split = companion
-        ? splitLocalizedWrite(shaped.row, shapedRefs)
+        ? splitLocalizedWrite(shaped.row, shapedRefs, "column")
         : { main: shaped.row, companion: {} };
       if (index === 0) {
         await this.putRestoredSingleRow(tx, args, split.main, shaped.links);
@@ -11697,7 +11714,8 @@ export class SingleMutationService extends BaseService {
           // language's overlay. A rewrite refuses a field holding a field group
           // before this, so today nothing here places one, and the read costs
           // nothing then (`withComponentShapes` returns the refs as they are).
-          await withComponentShapes(companion.localizedFields, tx.getDrizzle())
+          await withComponentShapes(companion.localizedFields, tx.getDrizzle()),
+          "column"
         )
       : {
           main: columns,
