@@ -74,9 +74,6 @@ export interface WhatTheColumnCarries {
   notes: CarriedNote[];
 }
 
-/** Nothing carried that the change affects. */
-export const CARRIES_NOTHING: WhatTheColumnCarries = { blocks: [], notes: [] };
-
 /** How a refusal names a field's own element's owner. */
 const THE_FIELD = "the field";
 
@@ -92,18 +89,15 @@ const NO_RECORDED_OWNER = "no owner Nextly records";
 export function carriedDefaultBlock(
   change: FieldTypeChange
 ): CarriedBlock | null {
-  const before = change.from.defaultValue;
-  const after = change.to.defaultValue;
+  const before = defaultOf(change.from);
+  const after = defaultOf(change.to);
   if (before === undefined || before === null) return null;
   if (typeof before === "function") return null;
   if (JSON.stringify(after) !== JSON.stringify(before)) return null;
   const verdict = judgeValue(
     change.fromType,
     change.toType,
-    decodeStored(change.fromType, {
-      text: storedWritingOf(before),
-      exactReal: null,
-    })
+    decodeStored(change.fromType, { text: storedWritingOf(before) })
   );
   if (verdict.outcome !== "lost" && verdict.outcome !== "blocked") {
     return null;
@@ -119,6 +113,14 @@ export function carriedDefaultBlock(
         : `its default ${written} cannot be held by ${change.to.type}`,
     ownerCan: `give the field a default ${change.to.type} holds, or none`,
   };
+}
+
+/**
+ * A field's declared default, read as every type that has one declares it: the field shapes that
+ * take none simply lack it.
+ */
+function defaultOf(field: FieldTypeChange["from"]): unknown {
+  return (field as { defaultValue?: unknown }).defaultValue;
 }
 
 /** A default as a column would store it: a text as it is, anything else as its JSON. */
@@ -244,7 +246,7 @@ export function removedWithTheChange(
  * rows `nextly_schema_owners` records for elements a plugin or the app added. A database whose
  * registry has not been created yet records none.
  */
-export async function ownersOn(
+async function ownersOn(
   db: unknown,
   dialect: SupportedDialect,
   table: string,
@@ -277,7 +279,7 @@ export async function ownersOn(
  * A PostgreSQL text column's collation, and whether it is deterministic. Undefined on the other
  * databases, which have no nondeterministic collation, and where the column takes none.
  */
-export async function columnCollationOf(
+async function columnCollationOf(
   db: unknown,
   dialect: SupportedDialect,
   table: string,
@@ -320,11 +322,7 @@ export interface CarriedColumn {
 export async function whatTheColumnCarries(
   args: CarriedColumn
 ): Promise<WhatTheColumnCarries> {
-  const { change, live } = args;
-  const spec = live?.columns.find(
-    c => c.name.toLowerCase() === args.column.toLowerCase()
-  );
-  const keys = uniqueKeysOn(live, args.column);
+  const keys = uniqueKeysOn(args.live, args.column);
   const ownerOf = await ownersOn(
     args.db,
     args.dialect,
@@ -332,99 +330,168 @@ export async function whatTheColumnCarries(
     args.column,
     args.registryExists
   );
+  const planned = await plannedCarry(args, keys, ownerOf);
+  const fromDefault = carriedDefaultBlock(args.change);
+  return {
+    blocks: [
+      ...(fromDefault === null ? [] : [fromDefault]),
+      ...planned.blocks,
+      ...(await uniqueBlocksOwned(args, keys, ownerOf)),
+    ],
+    notes: planned.notes,
+  };
+}
+
+/**
+ * What the repair plan of converting the column says the new type cannot keep, each element named
+ * by who holds it, less what the pair itself removes, which is named instead; and what it has no
+ * place for. Nothing where the live table has no such column.
+ */
+async function plannedCarry(
+  args: CarriedColumn,
+  keys: readonly string[],
+  ownerOf: (name: string) => string
+): Promise<WhatTheColumnCarries> {
+  const spec = args.live?.columns.find(
+    c => c.name.toLowerCase() === args.column.toLowerCase()
+  );
+  if (spec === undefined) return { blocks: [], notes: [] };
+  const plan = await buildColumnConversion(args.db, {
+    dialect: args.dialect,
+    table: args.table,
+    column: args.column,
+    from: stateOf(spec),
+    to: args.to,
+    equalityJudged: true,
+  });
+  const live = {
+    foreignKeys: foreignKeysOn(args.live, args.column),
+    uniqueKeys: new Set(keys),
+    ownIndex: indexNameForColumn(args.table, args.column),
+  };
   const blocks: CarriedBlock[] = [];
   const notes: CarriedNote[] = [];
-  const fromDefault = carriedDefaultBlock(change);
-  if (fromDefault !== null) blocks.push(fromDefault);
-  if (spec !== undefined) {
-    const from: ColumnState = {
-      type: spec.type,
-      nullable: spec.nullable,
-      ...(spec.typeModifier !== undefined
-        ? { typeModifier: spec.typeModifier }
-        : {}),
-    };
-    const plan = await buildColumnConversion(args.db, {
-      dialect: args.dialect,
-      table: args.table,
-      column: args.column,
-      from,
-      to: args.to,
-      equalityJudged: true,
-    });
-    const liveSets = {
-      foreignKeys: new Set(
-        (live?.foreignKeys ?? [])
-          .filter(fk =>
-            fk.columns.some(c => c.toLowerCase() === args.column.toLowerCase())
-          )
-          .map(fk => fk.name)
-      ),
-      uniqueKeys: new Set(keys),
-      ownIndex: indexNameForColumn(args.table, args.column),
-    };
-    for (const element of plan.cannotCarry) {
-      if (removedWithTheChange(change, element, liveSets)) {
-        notes.push({
-          property: element.property,
-          name: element.name,
-          outcome: "removed with the change",
-        });
-        continue;
-      }
-      // Named as what it is to the person: a unique key is the unique index their setting made.
-      const property =
-        liveSets.uniqueKeys.has(element.name) &&
-        (element.property === "index" || element.property === "key")
-          ? "unique index"
-          : element.property;
-      const owner = ownerOf(element.name);
-      blocks.push({
-        property,
-        name: element.name,
-        owner,
-        reason: element.reason,
-        ownerCan: typeChangeFix(property, owner),
-      });
-    }
-    // A relationship that stops keeping one id loses its own foreign key whatever the plan asks
-    // of the column (SQLite and MySQL keep the column's affinity or type for it), so each key the
-    // live table holds on the column is named, once.
-    if (keepsOneIdNoMore(change)) {
-      const named = new Set(notes.map(note => note.name));
-      for (const key of liveSets.foreignKeys) {
-        if (named.has(key)) continue;
-        notes.push({
-          property: "key",
-          name: key,
-          outcome: "removed with the change",
-        });
-      }
-    }
-    for (const property of plan.notCarried) {
-      notes.push({
-        property:
-          property.property === "characterSet"
-            ? "character set"
-            : property.property,
-        name: property.value,
-        outcome: "not carried",
-      });
+  for (const element of plan.cannotCarry) {
+    if (removedWithTheChange(args.change, element, live)) {
+      notes.push(removedNote(element.property, element.name));
+    } else {
+      blocks.push(blockOf(element, live.uniqueKeys, ownerOf));
     }
   }
+  notes.push(...keysRemovedWithTheChange(args.change, live.foreignKeys, notes));
+  notes.push(...plan.notCarried.map(notCarriedNote));
+  return { blocks, notes };
+}
+
+/** A live column's type and nullability, as the repair plan reads a column. */
+function stateOf(spec: TableSpec["columns"][number]): ColumnState {
+  return {
+    type: spec.type,
+    nullable: spec.nullable,
+    ...(spec.typeModifier !== undefined
+      ? { typeModifier: spec.typeModifier }
+      : {}),
+  };
+}
+
+/** The foreign keys the live table holds on the column, by name. */
+function foreignKeysOn(
+  table: TableSpec | undefined,
+  column: string
+): ReadonlySet<string> {
+  const named = column.toLowerCase();
+  return new Set(
+    (table?.foreignKeys ?? [])
+      .filter(fk => fk.columns.some(c => c.toLowerCase() === named))
+      .map(fk => fk.name)
+  );
+}
+
+/**
+ * One element the plan says the new type cannot keep, named as what it is to the person (a unique
+ * key is the unique index their setting made) and by who holds it.
+ */
+function blockOf(
+  element: CannotCarry,
+  uniqueKeys: ReadonlySet<string>,
+  ownerOf: (name: string) => string
+): CarriedBlock {
+  const property =
+    uniqueKeys.has(element.name) &&
+    (element.property === "index" || element.property === "key")
+      ? "unique index"
+      : element.property;
+  const owner = ownerOf(element.name);
+  return {
+    property,
+    name: element.name,
+    owner,
+    reason: element.reason,
+    ownerCan: typeChangeFix(property, owner),
+  };
+}
+
+/** An element the pair itself removes, as the review names it. */
+function removedNote(property: string, name: string): CarriedNote {
+  return { property, name, outcome: "removed with the change" };
+}
+
+/**
+ * Each foreign key on the column a relationship that stops keeping one id loses, not named yet: it
+ * goes whatever the plan asks of the column (SQLite and MySQL keep the column's affinity or type for
+ * it), so each is named once.
+ */
+function keysRemovedWithTheChange(
+  change: FieldTypeChange,
+  foreignKeys: ReadonlySet<string>,
+  named: readonly CarriedNote[]
+): CarriedNote[] {
+  if (!keepsOneIdNoMore(change)) return [];
+  const already = new Set(named.map(note => note.name));
+  return [...foreignKeys]
+    .filter(key => !already.has(key))
+    .map(key => removedNote("key", key));
+}
+
+/** A collation or character set the new type has no place for, as the review names it. */
+function notCarriedNote(property: {
+  property: "collation" | "characterSet";
+  value: string;
+}): CarriedNote {
+  return {
+    property:
+      property.property === "characterSet"
+        ? "character set"
+        : property.property,
+    name: property.value,
+    outcome: "not carried",
+  };
+}
+
+/**
+ * The unique keys the pair's own rule would compare otherwise (`uniqueKeyBlocks`), each named by
+ * who holds it. The column's collation is read only where it can decide one: a unique key becoming
+ * JSON.
+ */
+async function uniqueBlocksOwned(
+  args: CarriedColumn,
+  keys: readonly string[],
+  ownerOf: (name: string) => string
+): Promise<CarriedBlock[]> {
   const collation =
-    keys.length > 0 && change.toType.family === "json"
+    keys.length > 0 && args.change.toType.family === "json"
       ? await columnCollationOf(args.db, args.dialect, args.table, args.column)
       : undefined;
-  for (const block of uniqueKeyBlocks(change, args.dialect, keys, collation)) {
-    const owner = ownerOf(block.name);
-    blocks.push({
-      ...block,
-      owner,
-      ownerCan: typeChangeFix(block.property, owner),
-    });
-  }
-  return { blocks, notes };
+  return uniqueKeyBlocks(args.change, args.dialect, keys, collation).map(
+    block => {
+      const owner = ownerOf(block.name);
+      return {
+        ...block,
+        owner,
+        ownerCan: typeChangeFix(block.property, owner),
+      };
+    }
+  );
 }
 
 /**

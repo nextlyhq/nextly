@@ -76,6 +76,10 @@ const TYPE_CHANGE: Record<
     "blocked",
     "links the new relationship would not read as the entries they point at, which no save converts",
   ],
+  "cannot-carry": [
+    "blocked",
+    "the column carries something the new type cannot keep, named below",
+  ],
   repeated: [
     "blocked",
     "values that become one value of the new type, which a unique field holds once",

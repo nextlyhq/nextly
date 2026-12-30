@@ -1010,16 +1010,16 @@ export interface EntityTypeChangeInput {
 }
 
 /**
- * Every refusal of `entity`'s field type changes: each blocked one, each lossy one with no consent
- * naming its field, or the one refusal of any type change while the entity's definition still
- * awaits its migration. A save with no field type change reads no row.
+ * The changes an entity's save makes to its fields' types, less those another check answers for
+ * (`ignore`): each field's own, and, where `nested` asks, each field held inside a named group's
+ * or a repeater's JSON.
  */
-export async function fieldTypeChangeRefusals(
-  db: unknown,
+function entityTypeChanges(
   dialect: SupportedDialect,
-  entity: EntityTypeChangeInput
-): Promise<TypeChangeRefusal[]> {
-  const changes = fieldTypeChangesOf({
+  entity: EntityTypeChangeInput,
+  options: { nested: boolean }
+): FieldTypeChange[] {
+  return fieldTypeChangesOf({
     previous: entity.previous,
     next: entity.next,
     ...(entity.renamed !== undefined ? { renamed: entity.renamed } : {}),
@@ -1029,8 +1029,50 @@ export async function fieldTypeChangeRefusals(
       ? { builtByBefore: entity.builtByBefore }
       : {}),
     ...(entity.componentRow === true ? { componentRow: true } : {}),
-    nested: true,
+    ...(options.nested ? { nested: true } : {}),
   }).filter(change => entity.ignore?.has(changedFieldName(change)) !== true);
+}
+
+/** What `judgeFieldTypeChanges` is asked of an entity's `changes`: its tables and languages. */
+function entityJudgeArgs(
+  db: unknown,
+  dialect: SupportedDialect,
+  entity: EntityTypeChangeInput,
+  changes: readonly FieldTypeChange[]
+): JudgeArgs {
+  return {
+    db,
+    dialect,
+    builtBy: entity.builtBy,
+    ...(entity.componentRow === true ? { componentRow: true } : {}),
+    table: entity.table,
+    ...(entity.translationsTable !== undefined
+      ? { translationsTable: entity.translationsTable }
+      : {}),
+    ...(entity.translatedBefore !== undefined
+      ? { translated: entity.translatedBefore }
+      : {}),
+    ...(entity.translatedAfter !== undefined
+      ? { translatedAfter: entity.translatedAfter }
+      : {}),
+    ...(entity.retypedTranslations !== undefined
+      ? { retyped: entity.retypedTranslations }
+      : {}),
+    changes,
+  };
+}
+
+/**
+ * Every refusal of `entity`'s field type changes: each blocked one, each lossy one with no consent
+ * naming its field, or the one refusal of any type change while the entity's definition still
+ * awaits its migration. A save with no field type change reads no row.
+ */
+export async function fieldTypeChangeRefusals(
+  db: unknown,
+  dialect: SupportedDialect,
+  entity: EntityTypeChangeInput
+): Promise<TypeChangeRefusal[]> {
+  const changes = entityTypeChanges(dialect, entity, { nested: true });
   if (changes.length === 0) return [];
   const held = textHeldPerLanguageRefusals(entity, changes);
   if (held.length > 0) return held;
@@ -1041,26 +1083,7 @@ export async function fieldTypeChangeRefusals(
   if (pending !== null) return [pending];
   return typeChangeRefusals(
     entity.label,
-    await judgeFieldTypeChanges({
-      db,
-      dialect,
-      builtBy: entity.builtBy,
-      ...(entity.componentRow === true ? { componentRow: true } : {}),
-      table: entity.table,
-      ...(entity.translationsTable !== undefined
-        ? { translationsTable: entity.translationsTable }
-        : {}),
-      ...(entity.translatedBefore !== undefined
-        ? { translated: entity.translatedBefore }
-        : {}),
-      ...(entity.translatedAfter !== undefined
-        ? { translatedAfter: entity.translatedAfter }
-        : {}),
-      ...(entity.retypedTranslations !== undefined
-        ? { retyped: entity.retypedTranslations }
-        : {}),
-      changes,
-    }),
+    await judgeFieldTypeChanges(entityJudgeArgs(db, dialect, entity, changes)),
     entity.acknowledged
   );
 }
@@ -1077,32 +1100,9 @@ export async function fieldTypeChangeNotices(
   dialect: SupportedDialect,
   entity: EntityTypeChangeInput
 ): Promise<string[]> {
-  const changes = fieldTypeChangesOf({
-    previous: entity.previous,
-    next: entity.next,
-    ...(entity.renamed !== undefined ? { renamed: entity.renamed } : {}),
-    dialect,
-    builtBy: entity.builtBy,
-    ...(entity.builtByBefore !== undefined
-      ? { builtByBefore: entity.builtByBefore }
-      : {}),
-    ...(entity.componentRow === true ? { componentRow: true } : {}),
-  }).filter(change => entity.ignore?.has(changedFieldName(change)) !== true);
+  const changes = entityTypeChanges(dialect, entity, { nested: false });
   if (changes.length === 0) return [];
-  const args: JudgeArgs = {
-    db,
-    dialect,
-    builtBy: entity.builtBy,
-    ...(entity.componentRow === true ? { componentRow: true } : {}),
-    table: entity.table,
-    ...(entity.translationsTable !== undefined
-      ? { translationsTable: entity.translationsTable }
-      : {}),
-    ...(entity.translatedBefore !== undefined
-      ? { translated: entity.translatedBefore }
-      : {}),
-    changes,
-  };
+  const args = entityJudgeArgs(db, dialect, entity, changes);
   const tableOf = liveTableReader(db, dialect);
   const columnsOf = liveColumnReader(tableOf);
   const registryExists = await introspectLiveSnapshot(db, dialect, [
