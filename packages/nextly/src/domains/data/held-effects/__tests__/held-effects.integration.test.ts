@@ -346,6 +346,7 @@ describe.each(getConfiguredTestDialects())(
         kind: IMPORT,
         input: { total: ENTRIES },
         startedBy: person.id,
+        startedWith: { kind: "local-owner" },
         onBehalfOf: person.id,
       });
 
@@ -461,6 +462,7 @@ describe.each(getConfiguredTestDialects())(
         kind: IMPORT,
         input: { total: ENTRIES },
         startedBy: person.id,
+        startedWith: { kind: "local-owner" },
         onBehalfOf: person.id,
       });
 

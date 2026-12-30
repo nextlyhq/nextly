@@ -45,6 +45,7 @@ import { createCliCredentialService } from "../../../auth/cli-credentials/servic
 import { createErrorResponse } from "../../../auth/middleware/error-response";
 import { forgetAILock, recordAILock } from "../../../domains/ai/ai-switch";
 import type { AIAccessLevel } from "../../../domains/ai/ai-contract";
+import type { StartDataRun } from "../../../domains/data/runs/data-runs";
 import {
   COMMAND_DOOR_LIMIT_RULES,
   createCommandDoorLimits,
@@ -59,6 +60,7 @@ import {
   readOperation,
   writeOperation,
 } from "../../../operations/__tests__/fixtures";
+import { FIXTURE_POSTS } from "../../../operations/__tests__/local-door-fixtures";
 import {
   queuedStubRun,
   STUB_EXPORT,
@@ -674,6 +676,32 @@ describe("the command door's runs", () => {
     expect(runs.start).toHaveBeenCalledWith(
       expect.objectContaining({ kind: STUB_EXPORT, runsIn: "jobs" })
     );
+  });
+
+  it("records a long operation's run with the credential each caller came with, by its id, and the permission it needs", async () => {
+    const runs = runRecord();
+    const door = await doorAt("full", { core: [stubExportOperation], runs });
+    const kindOf = async (token: string) => {
+      runs.start.mockClear();
+      const response = await door.call("POST", bearer(token), undefined, {
+        operation: STUB_EXPORT,
+        input: { items: 3 },
+      });
+      expect(response.status).toBe(202);
+      const [request] = runs.start.mock.calls[0] as unknown as [StartDataRun];
+      expect(request.needs).toEqual([`update-${FIXTURE_POSTS}`]);
+      expect(request.startedBy).toEqual(expect.any(String));
+      // The id of a credential, and nothing of its token.
+      expect(JSON.stringify(request)).not.toContain(token);
+      const { startedWith } = request;
+      if (startedWith === undefined || !("id" in startedWith)) {
+        throw new Error("the run names no credential");
+      }
+      expect(startedWith.id).not.toBe("");
+      return startedWith.kind;
+    };
+    expect(await kindOf(door.signIn)).toBe("cli-sign-in");
+    expect(await kindOf(door.pass)).toBe("agent-pass");
   });
 
   it("lists and reads background runs through the site door", async () => {

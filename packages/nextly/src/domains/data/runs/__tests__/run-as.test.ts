@@ -5,28 +5,46 @@
  * What separates a correct rule from a plausible broken one: a key judged on
  * its creator's authority rather than its own scope, a key made by someone
  * else accepted for the starter, an agent's key with no end accepted, a
- * permission the starter lost still honoured, and a caller kept on the input
- * that a step or a plugin could set.
+ * permission the starter lost still honoured, a sign-in or a pass that ended
+ * taken for its person's standing, and a check that failed taken for either
+ * answer.
  */
 import { describe, expect, it } from "vitest";
 
-import { keyOfScope, scopeKeyId } from "../../../../auth/authenticated-scope";
+import { madeByAuthentication } from "../../../../auth/authenticated-caller";
+import {
+  apiKeyScopeFrom,
+  keyOfScope,
+  scopeKeyId,
+} from "../../../../auth/authenticated-scope";
+import type { CliCredentialRefusal } from "../../../../auth/cli-credentials/service";
 import { buildUserContext } from "../../../../auth/user-context";
 import { agentKeyAttribution } from "../../../agent-access/caller/agent-key";
 import type { ApiKeyStanding } from "../../../auth/services/api-key-service";
 import {
   carriesClaims,
-  inputWithoutRunAs,
-  RUN_AS_INPUT_KEY,
   runAsResolver,
   starterOf,
-  storedInput,
-  storedStarter,
   type RunAsReads,
 } from "../run-as";
-import type { RunAsCaller, RunJson } from "../run-kinds";
+import {
+  startedWithOf,
+  type RunCredential,
+  type RunStarter,
+} from "../run-credential";
+import type { RunAsCaller } from "../run-kinds";
 
 const NEEDS = { permissions: ["read-posts", "update-posts"] };
+
+/** The epoch `u1`'s sessions are at, and a session signed in at it. */
+const EPOCH = 3;
+const SESSION: RunCredential = { kind: "session", sessionEpoch: EPOCH };
+const KEY: RunCredential = { kind: "api-key", id: "key-1" };
+
+const startedWith = (credential: RunCredential): RunStarter => ({
+  startedBy: "u1",
+  credential,
+});
 
 const grant = (slug: string) => {
   const split = slug.indexOf("-");
@@ -63,6 +81,11 @@ function reads(
     person?: "active" | "inactive" | "gone";
     key?: ApiKeyStanding;
     personHolds?: readonly string[];
+    /** The epoch the person's row says; null where it can't be read. */
+    epoch?: number | null;
+    /** Why the sign-in or pass is refused; an error where that can't be told. */
+    refusal?: CliCredentialRefusal | Error | null;
+    aiOff?: boolean;
   } = {}
 ) {
   const asked: string[] = [];
@@ -84,7 +107,17 @@ function reads(
           email: "ed@example.test",
           roles: ["editor"],
         }),
+        sessionEpoch: options.epoch === undefined ? EPOCH : options.epoch,
       };
+    },
+    credentialRefusal: async ({ kind, id }, userId) => {
+      asked.push(`${kind}:${id} of ${userId}`);
+      if (options.refusal instanceof Error) throw options.refusal;
+      return options.refusal ?? null;
+    },
+    aiAccessOff: async () => {
+      asked.push("ai-access");
+      return options.aiOff ?? false;
     },
     keyStanding: async id => {
       asked.push(`key:${id}`);
@@ -105,7 +138,7 @@ describe("judging a run's starter before a step", () => {
   it("rebuilds a person who stands, holding what the kind needs, as an enforced read takes them", async () => {
     const { reads: r } = reads();
     const answer = await runAsResolver(r).resolve(
-      { startedBy: "u1", keyId: null },
+      startedWith(SESSION),
       NEEDS
     );
     expect(answer).toMatchObject({
@@ -122,7 +155,7 @@ describe("judging a run's starter before a step", () => {
       key: activeKey({ grants: [grant("read-posts"), grant("update-posts")] }),
     });
     const answer = await runAsResolver(r).resolve(
-      { startedBy: "u1", keyId: "key-1" },
+      startedWith(KEY),
       NEEDS
     );
     if (!answer.stands) throw new Error(`refused: ${answer.cause}`);
@@ -143,7 +176,7 @@ describe("judging a run's starter before a step", () => {
     const actorOf = async (keyId: string | null, forAgent = false) => {
       const { reads: r } = reads({ key: activeKey({ forAgent }) });
       const answer = await runAsResolver(r).resolve(
-        { startedBy: "u1", keyId },
+        startedWith(keyId === null ? SESSION : { kind: "api-key", id: keyId }),
         NEEDS
       );
       if (!answer.stands) throw new Error(`refused: ${answer.cause}`);
@@ -166,7 +199,7 @@ describe("judging a run's starter before a step", () => {
       const { reads: r, asked } = reads({ person });
       expect(
         await runAsResolver(r).resolve(
-          { startedBy: "u1", keyId: "key-1" },
+          startedWith(KEY),
           NEEDS
         )
       ).toEqual({ stands: false, cause });
@@ -185,7 +218,7 @@ describe("judging a run's starter before a step", () => {
       const { reads: r } = reads({ key: { verdict } });
       expect(
         await runAsResolver(r).resolve(
-          { startedBy: "u1", keyId: "key-1" },
+          startedWith(KEY),
           NEEDS
         )
       ).toEqual({ stands: false, cause });
@@ -195,7 +228,7 @@ describe("judging a run's starter before a step", () => {
   it("refuses a key someone else made, whatever it holds", async () => {
     const { reads: r } = reads({ key: activeKey({ userId: "u2" }) });
     expect(
-      await runAsResolver(r).resolve({ startedBy: "u1", keyId: "key-1" }, NEEDS)
+      await runAsResolver(r).resolve(startedWith(KEY), NEEDS)
     ).toEqual({ stands: false, cause: "key-not-starters" });
   });
 
@@ -205,7 +238,7 @@ describe("judging a run's starter before a step", () => {
     });
     expect(
       await runAsResolver(unending.reads).resolve(
-        { startedBy: "u1", keyId: "key-1" },
+        startedWith(KEY),
         NEEDS
       )
     ).toEqual({ stands: false, cause: "agent-key-never-expires" });
@@ -214,7 +247,7 @@ describe("judging a run's starter before a step", () => {
     expect(
       (
         await runAsResolver(ending.reads).resolve(
-          { startedBy: "u1", keyId: "key-1" },
+          startedWith(KEY),
           NEEDS
         )
       ).stands
@@ -224,7 +257,7 @@ describe("judging a run's starter before a step", () => {
     expect(
       (
         await runAsResolver(own.reads).resolve(
-          { startedBy: "u1", keyId: "key-1" },
+          startedWith(KEY),
           NEEDS
         )
       ).stands
@@ -235,7 +268,7 @@ describe("judging a run's starter before a step", () => {
     const person = reads({ personHolds: ["read-posts"] });
     expect(
       await runAsResolver(person.reads).resolve(
-        { startedBy: "u1", keyId: null },
+        startedWith(SESSION),
         NEEDS
       )
     ).toEqual({ stands: false, cause: "missing-permission" });
@@ -244,37 +277,143 @@ describe("judging a run's starter before a step", () => {
     const key = reads({ key: activeKey({ grants: [grant("read-posts")] }) });
     expect(
       await runAsResolver(key.reads).resolve(
-        { startedBy: "u1", keyId: "key-1" },
+        startedWith(KEY),
         NEEDS
       )
     ).toEqual({ stands: false, cause: "missing-permission" });
   });
 });
 
-describe("what a run keeps of its starter", () => {
-  it("keeps the key's id, or that there was none, under core's own key, and nothing for a run that acts as nobody", () => {
-    expect(storedInput({ items: 3 }, null)).toEqual({ items: 3 });
-    for (const keyId of ["key-1", null]) {
-      const kept = storedInput({ items: 3 }, { keyId });
-      expect(kept).toEqual({ items: 3, [RUN_AS_INPUT_KEY]: { keyId } });
-      expect(storedStarter(kept)).toEqual({ keyId });
-      expect(inputWithoutRunAs(kept)).toEqual({ items: 3 });
+describe("judging what a run was started with", () => {
+  const PASSES = ["cli-sign-in", "agent-pass", "ai-app-pass"] as const;
+
+  it("holds a run started on an admin session to the epoch it was signed in at", async () => {
+    // Ended since, whichever way the number reads: only the same one stands.
+    for (const epoch of [EPOCH + 1, EPOCH - 1, 0]) {
+      expect(
+        await runAsResolver(reads({ epoch }).reads).resolve(
+          startedWith(SESSION),
+          NEEDS
+        )
+      ).toEqual({ stands: false, cause: "session-ended" });
     }
   });
 
-  it("reads no starter from input that keeps none, or keeps it in another shape, rather than a person on no key", () => {
-    const unreadable: Array<RunJson | null> = [
+  it("answers neither way where the epoch can't be read", async () => {
+    await expect(
+      runAsResolver(reads({ epoch: null }).reads).resolve(
+        startedWith(SESSION),
+        NEEDS
+      )
+    ).rejects.toThrow();
+    // The control: nothing else is held to it.
+    const owner = await runAsResolver(reads({ epoch: null }).reads).resolve(
+      startedWith({ kind: "local-owner" }),
+      NEEDS
+    );
+    expect(owner.stands).toBe(true);
+  });
+
+  it.each(PASSES)(
+    "refuses a %s its door would refuse, and takes one that stands (control)",
+    async kind => {
+      const credential = { kind, id: "cred-1" };
+      for (const [refusal, cause] of [
+        ["revoked", "credential-revoked"],
+        ["expired", "credential-ended"],
+        ["invalid", "credential-ended"],
+        ["account", "session-ended"],
+      ] as const) {
+        const { reads: r, asked } = reads({ refusal });
+        expect(
+          await runAsResolver(r).resolve(startedWith(credential), NEEDS)
+        ).toEqual({ stands: false, cause });
+        // Asked of that credential as its person's, and nothing after it.
+        expect(asked).toEqual(["person:u1", `${kind}:cred-1 of u1`]);
+      }
+      const answer = await runAsResolver(reads().reads).resolve(
+        startedWith(credential),
+        NEEDS
+      );
+      expect(answer).toMatchObject({
+        stands: true,
+        caller: { user: { id: "u1" } },
+        actor: { type: "user", id: "u1" },
+      });
+    }
+  );
+
+  it("shuts an agent's and an AI app's pass out while AI access is off, and never a person's own sign-in", async () => {
+    const causeOf = async (kind: (typeof PASSES)[number]) => {
+      const answer = await runAsResolver(reads({ aiOff: true }).reads).resolve(
+        startedWith({ kind, id: "cred-1" }),
+        NEEDS
+      );
+      return answer.stands ? "stands" : answer.cause;
+    };
+    expect(await causeOf("agent-pass")).toBe("ai-access-off");
+    expect(await causeOf("ai-app-pass")).toBe("ai-access-off");
+    expect(await causeOf("cli-sign-in")).toBe("stands");
+  });
+
+  it("throws where a credential can't be read, rather than answering either way", async () => {
+    for (const kind of PASSES) {
+      await expect(
+        runAsResolver(
+          reads({ refusal: new Error("the database is busy") }).reads
+        ).resolve(startedWith({ kind, id: "cred-1" }), NEEDS)
+      ).rejects.toThrow("the database is busy");
+    }
+  });
+
+  it("reads a pass's rows once a pass of the run, and the person and their rights each time", async () => {
+    const { reads: r, asked } = reads();
+    const starter = startedWith({ kind: "agent-pass", id: "cred-1" });
+    const rights = NEEDS.permissions.map(slug => `holds:${slug}`);
+    await runAsResolver(r).resolve(starter, NEEDS);
+    expect(asked).toEqual([
+      "person:u1",
+      "agent-pass:cred-1 of u1",
+      "ai-access",
+      ...rights,
+    ]);
+    asked.length = 0;
+    await runAsResolver(r).resolve(starter, NEEDS, { samePass: true });
+    expect(asked).toEqual(["person:u1", ...rights]);
+    // An API key is what a step acts with, so it is read again all the same.
+    asked.length = 0;
+    await runAsResolver(r).resolve(startedWith(KEY), NEEDS, { samePass: true });
+    expect(asked).toContain("key:key-1");
+  });
+});
+
+describe("what a run keeps of its start", () => {
+  it("reads back what was recorded, and nothing from any other shape", () => {
+    for (const credential of [
+      SESSION,
+      KEY,
+      { kind: "local-owner" } as const,
+      { kind: "agent-pass", id: "cred-1" } as const,
+    ]) {
+      const kept = { credential, needs: ["read-posts"], actsAs: false };
+      expect(startedWithOf(JSON.parse(JSON.stringify(kept)))).toEqual(kept);
+    }
+    const rest = { needs: [], actsAs: false };
+    for (const stored of [
       null,
-      { items: 3 },
-      { [RUN_AS_INPUT_KEY]: "key-1" },
-      { [RUN_AS_INPUT_KEY]: null },
-      { [RUN_AS_INPUT_KEY]: {} },
-      { [RUN_AS_INPUT_KEY]: { keyId: "" } },
-      { [RUN_AS_INPUT_KEY]: { keyId: 1 } },
-      { [RUN_AS_INPUT_KEY]: ["key-1"] },
-    ];
-    for (const input of unreadable) {
-      expect(storedStarter(input), JSON.stringify(input)).toBeNull();
+      undefined,
+      "agent-pass",
+      {},
+      rest,
+      { credential: { kind: "agent-pass" }, ...rest },
+      { credential: { kind: "agent-pass", id: "" }, ...rest },
+      { credential: { kind: "a-later-kind", id: "x" }, ...rest },
+      { credential: { kind: "session" }, ...rest },
+      { credential: { kind: "session", sessionEpoch: "3" }, ...rest },
+      { credential: SESSION, actsAs: true },
+      { credential: SESSION, needs: [] },
+    ]) {
+      expect(startedWithOf(stored), JSON.stringify(stored)).toBeNull();
     }
   });
 
@@ -292,20 +431,24 @@ describe("what a run keeps of its starter", () => {
     }
   });
 
-  it("refuses input that already carries core's key, so no caller names a key the run acts with", () => {
-    expect(() =>
-      storedInput({ [RUN_AS_INPUT_KEY]: { keyId: "someone-elses" } }, null)
-    ).toThrow(/core keeps it/);
-  });
-
-  it("takes the person and the key a caller's scope names, and refuses a key scope naming none", () => {
-    expect(starterOf({ user: { id: "u1" } })).toEqual({
-      startedBy: "u1",
-      keyId: null,
+  it("takes the person with the key they came on or the epoch they were signed in at, and refuses anybody it can't hold a run to", () => {
+    const user = { id: "u1" };
+    expect(starterOf(madeByAuthentication({ user }, EPOCH))).toEqual(
+      startedWith(SESSION)
+    );
+    const authenticatedScope = apiKeyScopeFrom({
+      grants: [],
+      roles: [],
+      apiKeyId: "key-1",
+      userId: "u1",
     });
+    expect(
+      starterOf(madeByAuthentication({ user, authenticatedScope }))
+    ).toEqual(startedWith(KEY));
+
     expect(() =>
       starterOf({
-        user: { id: "u1" },
+        user,
         authenticatedScope: {
           actorType: "apiKey",
           permissions: ["read-posts"],
@@ -313,5 +456,14 @@ describe("what a run keeps of its starter", () => {
       })
     ).toThrow(/names no key/);
     expect(() => starterOf({ user: { id: "" } })).toThrow(/with a person/);
+    // Known, and not signed in: by hand, a copy, or with no epoch said.
+    const made = madeByAuthentication({ user }, EPOCH);
+    for (const caller of [
+      { user },
+      { ...made },
+      madeByAuthentication({ user: { id: "u1" } }),
+    ]) {
+      expect(() => starterOf(caller)).toThrow(/signed in/);
+    }
   });
 });

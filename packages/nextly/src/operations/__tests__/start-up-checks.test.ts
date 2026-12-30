@@ -727,6 +727,55 @@ describe("a long operation", () => {
       'Operation "posts.list" from core: it writes but offers no dry run',
     ]);
   });
+
+  const long = { long: true, dryRun: true } as const;
+
+  it("is refused on an agents' door that can't hold its run to the credential that started it", async () => {
+    expect(
+      await refusal({
+        core: [readOperation({ ...long, doors: ["site", "chat"] })],
+      })
+    ).toEqual([
+      'Operation "posts.list" from core: it is long-running and runs on the chat door, which can\'t hold its background run to the credential that started it',
+    ]);
+  });
+
+  it("is refused where agents reach it with no one permission its run can be held to", async () => {
+    const readsWhatItNames = {
+      kind: "entity",
+      action: "read",
+      reason: "The collection the input names.",
+    } as const;
+    const onContent = {
+      id: "content.list",
+      command: ["content", "list"],
+      permission: readsWhatItNames,
+    };
+    expect(
+      await refusal({
+        core: [readOperation({ ...long, ...onContent, doors: ["site"] })],
+      })
+    ).toEqual([
+      'Operation "content.list" from core: it is long-running and agents reach it, so its background run is held to one stored permission at every pass, and it names none',
+    ]);
+  });
+
+  it.each([
+    ["on the site door, with a stored permission", ["local", "site"]],
+    ["on the person's own machine alone", ["local"]],
+  ] as const)("is accepted %s (control)", async (_where, doors) => {
+    const list = await assembleOperationList({
+      core: [readOperation({ ...long, doors: [...doors] })],
+    });
+    expect(list.byId("posts.list")?.long).toBe(true);
+  });
+
+  it("is accepted on the chat door once it isn't long (control)", async () => {
+    const list = await assembleOperationList({
+      core: [readOperation({ doors: ["site", "chat"] })],
+    });
+    expect(list.byId("posts.list")?.doors).toContain("chat");
+  });
 });
 
 describe("who registered an operation", () => {

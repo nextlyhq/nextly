@@ -56,6 +56,7 @@ function view(id: string, kind: string, extra: Partial<DataRunView> = {}) {
     step: 1,
     planDigest: null,
     startedBy: "u1",
+    startedWith: null,
     onBehalfOf: null,
     siteRole: null,
     backupId: null,
@@ -197,11 +198,13 @@ describe("a plugin's own runs", () => {
     delete RUNS.paused;
   });
 
-  it("starts a run as its starter only for the caller authentication made, as it was made", async () => {
+  it("starts a run for somebody only as the caller authentication made, as it was made, whatever its kind", async () => {
     const { host: h, record } = host();
     const runs = pluginRunsService("@acme/billing", h);
-    const start = (as: Parameters<typeof runs.start>[0]["as"]) =>
-      runs.start({ kind: "acme-billing.as-starter", input: {}, as });
+    const start = (
+      as: Parameters<typeof runs.start>[0]["as"],
+      kind = "acme-billing.as-starter"
+    ) => runs.start({ kind, input: {}, as });
     const scope = apiKeyScopeFrom({ grants: [], roles: [], apiKeyId: "k1" });
     const person = () => madeByAuthentication({ user: { id: "u1" } });
     const onKey = () =>
@@ -217,26 +220,34 @@ describe("a plugin's own runs", () => {
       ["another person since", renamed],
       ["its key taken off since", freed],
     ] as const) {
-      expect(await codeOf(start(as)), what).toBe("INVALID_INPUT");
+      for (const kind of ["acme-billing.as-starter", "acme-billing.export"]) {
+        expect(await codeOf(start(as, kind)), `${what}, ${kind}`).toBe(
+          "INVALID_INPUT"
+        );
+      }
     }
     expect(record.start).not.toHaveBeenCalled();
 
     // The control: as they were made.
     expect((await start(person())).kind).toBe("acme-billing.as-starter");
     expect((await start(onKey())).kind).toBe("acme-billing.as-starter");
-    // A kind that runs as nobody only records who started it.
-    const byHand = { user: { id: "u1" } };
-    await runs.start({ kind: "acme-billing.export", input: {}, as: byHand });
+    await start(person(), "acme-billing.export");
     expect(record.start).toHaveBeenCalledTimes(3);
   });
 
-  it("gives the run without what core keeps on its input", async () => {
+  it("gives the run without what it was started with", async () => {
     RUNS.keyed = view("keyed", "acme-billing.export", {
-      input: { items: 2, "nextly:runAs": { keyId: "key-1" } },
+      startedWith: {
+        credential: { kind: "api-key", id: "key-1" },
+        needs: [],
+        actsAs: false,
+      },
     });
     const { host: h } = host();
     const runs = pluginRunsService("@acme/billing", h);
-    expect((await runs.get("keyed"))?.input).toEqual({ items: 2 });
+    const seen = await runs.get("keyed");
+    expect(seen).toMatchObject({ id: "keyed", input: { items: 2 } });
+    expect(JSON.stringify(seen)).not.toContain("key-1");
     delete RUNS.keyed;
   });
 });

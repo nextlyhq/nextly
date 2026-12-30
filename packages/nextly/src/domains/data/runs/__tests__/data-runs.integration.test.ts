@@ -17,6 +17,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { account, minute } from "../../../../cli/__tests__/helpers/local-people";
 import {
   continueDataRunLocally,
   runDataRunLocally,
@@ -52,6 +53,7 @@ import {
   UNKNOWN_KIND_RETRY_MS,
 } from "../data-run-job";
 import { DataRuns, type DataRunView } from "../data-runs";
+import { liveRunAsReads, runAsResolver } from "../run-as";
 import { RUN_HOLD_MS } from "../run-hold";
 import { NO_HELD_EFFECTS, type RunHeldEffects } from "../run-held-effects";
 import {
@@ -161,6 +163,7 @@ function stepDeps(
     store: new RunsRepository(app.adapter),
     kinds,
     heldEffects: options.heldEffects ?? NO_HELD_EFFECTS,
+    runAs: runAsResolver(liveRunAsReads(app.adapter)),
     ...(options.now === undefined ? {} : { now: options.now }),
   };
 }
@@ -522,6 +525,7 @@ async function killAtRandomPoints(
 describe.each(getConfiguredTestDialects())("data runs (%s)", dialect => {
   it("shows a run's record while it runs: state, stage, counts and step", async () => {
     const app = await boot(dialect);
+    await account(app, "user-1", "Ada", minute(1));
     const dir = await folder();
     const seen: DataRunView[] = [];
     let runs: DataRuns | undefined;
@@ -543,6 +547,7 @@ describe.each(getConfiguredTestDialects())("data runs (%s)", dialect => {
       kind: FIXTURE_KIND,
       input: input(dir),
       startedBy: "user-1",
+      startedWith: { kind: "local-owner" },
       onBehalfOf: "user-2",
       siteRole: "production",
       planDigest: "digest-1",
@@ -1695,6 +1700,7 @@ describe.each(getConfiguredTestDialects())("data runs (%s)", dialect => {
 
   it("runs a CLI run's passes in its own process with its progress on the terminal, recorded for the jobs runner like any other", async () => {
     const app = await boot(dialect);
+    await account(app, "user-1", "Ada", minute(1));
     const dir = await folder();
     const lines: string[] = [];
     // A pass takes one step, so each step's progress is read and shown. The first step outlasts
@@ -1715,7 +1721,12 @@ describe.each(getConfiguredTestDialects())("data runs (%s)", dialect => {
         passMs: 1_500,
         pollMs: 5,
       },
-      { kind: FIXTURE_KIND, input: input(dir), startedBy: "user-1" }
+      {
+        kind: FIXTURE_KIND,
+        input: input(dir),
+        startedBy: "user-1",
+        startedWith: { kind: "local-owner" },
+      }
     );
 
     expect(lines).toEqual([
