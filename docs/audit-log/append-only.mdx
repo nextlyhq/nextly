@@ -218,8 +218,8 @@ nothing but an aged record can ever be deleted, even by someone holding the site
 
 The number of days in each statement below is the database's own window: how old a record must
 be before the database lets the site's user delete it. The samples use the default windows, 90
-days for activity and 180 for security. Set each to your configured window, or larger, never
-smaller:
+days for activity and 180 for security, and the built-in 30 days for agents' reads, which are rows
+of the activity log. Set the first two to your configured windows, or larger, never smaller:
 
 - **Smaller loses the protection.** If the database's window is 30 days and your configuration
   keeps 90, the site's user can delete records 30 to 90 days old, which the site still keeps. That
@@ -232,13 +232,19 @@ smaller:
 When you lengthen a window, change it here first. When you shorten one, the database keeps the
 records the new window no longer wants until you change it here too.
 
+If you ran an earlier version of these statements, with one window for the whole activity log, the
+database keeps agents' reads for that window: replace the `activity_log` policy or trigger with the
+one below.
+
 ```sql title="PostgreSQL, optional"
 ALTER TABLE public.activity_log ENABLE ROW LEVEL SECURITY;
 CREATE POLICY site_reads ON public.activity_log FOR SELECT TO site_user USING (true);
 CREATE POLICY site_writes ON public.activity_log FOR INSERT TO site_user WITH CHECK (true);
 CREATE POLICY site_edits ON public.activity_log FOR UPDATE TO site_user USING (true) WITH CHECK (true);
 CREATE POLICY site_prunes ON public.activity_log FOR DELETE TO site_user
-  USING (created_at < (now() AT TIME ZONE 'UTC') - interval '90 days');
+  USING (created_at < (now() AT TIME ZONE 'UTC') - interval '90 days'
+    OR (action = 'read' AND (agent_name IS NOT NULL OR agent_session_id IS NOT NULL)
+      AND created_at < (now() AT TIME ZONE 'UTC') - interval '30 days'));
 
 ALTER TABLE public.audit_log ENABLE ROW LEVEL SECURITY;
 CREATE POLICY site_reads ON public.audit_log FOR SELECT TO site_user USING (true);
@@ -254,7 +260,9 @@ On PostgreSQL a delete of a younger record removes nothing, without an error.
 DELIMITER //
 CREATE TRIGGER activity_log_past_window BEFORE DELETE ON activity_log FOR EACH ROW
 BEGIN
-  IF SUBSTRING_INDEX(USER(), '@', 1) = 'site_user' AND OLD.created_at > NOW() - INTERVAL 90 DAY THEN
+  IF SUBSTRING_INDEX(USER(), '@', 1) = 'site_user' AND OLD.created_at > NOW() - INTERVAL 90 DAY
+    AND NOT (OLD.action = 'read' AND (OLD.agent_name IS NOT NULL OR OLD.agent_session_id IS NOT NULL)
+      AND OLD.created_at <= NOW() - INTERVAL 30 DAY) THEN
     SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'activity_log: a record is deleted only past its window';
   END IF;
 END//

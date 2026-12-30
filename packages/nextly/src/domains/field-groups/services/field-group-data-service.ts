@@ -84,6 +84,15 @@ export class FieldGroupDataService {
   }
 
   /**
+   * The columns of every stored field group whose names are not their fields' own, or undefined
+   * where they are not known without a read of their own; see
+   * `FieldGroupRegistryService.getColumnsNamedApart`.
+   */
+  getColumnsNamedApart(): Promise<readonly string[] | undefined> {
+    return this.registryService.getColumnsNamedApart();
+  }
+
+  /**
    * The component's own definition, from one registry read: whether it is
    * localized, and its fields. {@link getComponentFields} and
    * {@link isComponentLocalized} are derived from it, so a caller needing

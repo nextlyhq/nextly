@@ -11,8 +11,9 @@
  * `~/.npmrc`, with a scope's
  * own registry (`@acme:registry=...`) before the default one, and the
  * registry's credentials (`//host/:_authToken`, `:_auth`, or `:username` with
- * `:_password`) sent to that registry alone. The person's file is the one
- * `userconfig` names, where it is set.
+ * `:_password`) sent to that registry alone, and only over https or to one on
+ * this machine. The person's file is the one `userconfig` names, where it is
+ * set.
  *
  * @module cli/commands/plugins-add/registry-read
  */
@@ -25,6 +26,12 @@ import valid from "semver/functions/valid.js";
 import maxSatisfying from "semver/ranges/max-satisfying.js";
 import validRange from "semver/ranges/valid.js";
 
+import {
+  holdsCredentials,
+  registryAddressFault,
+  registryUrl,
+  shownRegistry,
+} from "../registry-address";
 import { detectPackageManager } from "../upgrade-packages/package-manager";
 
 import type { PackageManifest } from "./installed-package";
@@ -53,7 +60,12 @@ export interface RegistryPackage {
 export type RegistryAnswer =
   | { readonly kind: "found"; readonly found: RegistryPackage }
   | { readonly kind: "missing" }
-  | { readonly kind: "unreachable"; readonly reason: string };
+  | { readonly kind: "unreachable"; readonly reason: string }
+  /**
+   * The settings hold credentials for the registry, whose address is plain
+   * http to another machine: it was not asked.
+   */
+  | { readonly kind: "not-https" };
 
 /**
  * The package registry, as `nextly plugins add` reads it. Tests give one made
@@ -61,8 +73,18 @@ export type RegistryAnswer =
  * network.
  */
 export interface PluginRegistry {
-  /** The address of the registry `name` is read from, for messages. */
-  addressOf(name: string): string;
+  /**
+   * The address asked for `source`, a package's name or the web address of
+   * its archive, for messages: without the name and password it may hold.
+   */
+  addressOf(source: string): string;
+  /**
+   * Whether credentials in the settings would travel over plain http to
+   * another machine for `source`, a package's name or the web address of its
+   * archive: its registry is not asked (`read` answers `not-https`), nor is
+   * the package handed to the package manager, which would send them.
+   */
+  inTheClear(source: string): boolean;
   /** The package `name`, every version of it. */
   read(name: string): Promise<RegistryAnswer>;
   /** How many times `name` was downloaded last week, or undefined where that is not known. */
@@ -216,18 +238,37 @@ function withHostInLowerCase(address: string): string {
 /** The credential settings npm reads per registry, by the end of their key. */
 const CREDENTIAL_KEYS = ["_authtoken", "_auth", "username", "_password"];
 
+/** The `Authorization` header one registry prefix's credentials make, or undefined where they are not whole. */
+function headerFrom(found: Record<string, string>): string | undefined {
+  if (found._authtoken) return `Bearer ${found._authtoken}`;
+  if (found._auth) return `Basic ${found._auth}`;
+  if (found.username && found._password) {
+    const password = Buffer.from(found._password, "base64").toString("utf8");
+    const pair = `${found.username}:${password}`;
+    return `Basic ${Buffer.from(pair).toString("base64")}`;
+  }
+  return undefined;
+}
+
 /**
- * The `Authorization` header for `registry`, from the credentials the
- * settings scope to it (`//host/path/:<key>`), as npm sends them: a token as
+ * The `Authorization` header for `asked`, a registry's address or one on it,
+ * from the credentials the settings scope to it (`//host/path/:<key>`), as npm sends them: a token as
  * Bearer, `_auth` (base64 of `user:pass`) as Basic, and `username` with
- * `_password` (base64) as Basic. The longest matching prefix wins, so a
- * credential is sent to its own registry and to no other.
+ * `_password` (base64) as Basic. The longest matching prefix with whole
+ * credentials wins, so a credential is sent to its own registry and to no
+ * other, and a path's half-given one hides none of its host's. The address is
+ * matched as it is written and as npm reads it, without a port that is its
+ * scheme's own: `https://host:443/` is the registry `//host/` names. What
+ * follows its path (`?`, `#`) is not compared, and a credential for one
+ * package's or archive's exact path is matched too.
  */
 function authorizationFor(
   settings: Record<string, string>,
-  registry: string
+  asked: string
 ): string | undefined {
-  const bare = withHostInLowerCase(registry.replace(/^[a-z]+:/i, ""));
+  const spellings = [asked, registryUrl(asked)?.href ?? asked].map(address =>
+    withSlash(withHostInLowerCase(address.replace(/^[a-z]+:|[?#].*$/gi, "")))
+  );
   // Each registry prefix's credentials, by key. The setting's name is read in
   // lower case (one set in the environment comes that way) and so is the
   // host, which is never told apart by case; the path keeps its own case, so
@@ -242,19 +283,57 @@ function authorizationFor(
     const prefix = withSlash(withHostInLowerCase(key.slice(0, at)));
     byPrefix.set(prefix, { ...byPrefix.get(prefix), [name]: value });
   }
-  const prefix = [...byPrefix.keys()]
-    .filter(each => bare.startsWith(each))
-    .sort((a, b) => b.length - a.length)[0];
-  const found = prefix === undefined ? undefined : byPrefix.get(prefix);
-  if (found === undefined) return undefined;
-  if (found._authtoken) return `Bearer ${found._authtoken}`;
-  if (found._auth) return `Basic ${found._auth}`;
-  if (found.username && found._password) {
-    const password = Buffer.from(found._password, "base64").toString("utf8");
-    const pair = `${found.username}:${password}`;
-    return `Basic ${Buffer.from(pair).toString("base64")}`;
-  }
-  return undefined;
+  return [...byPrefix]
+    .filter(([prefix]) => spellings.some(address => address.startsWith(prefix)))
+    .sort(([a], [b]) => b.length - a.length)
+    .map(([, found]) => headerFrom(found))
+    .find(header => header !== undefined);
+}
+
+/** A web address, as a dependency's archive may be given by. */
+const WEB_ADDRESS = /^https?:/i;
+
+/** The hosts of a registry on this machine, as an address spells them. */
+const THIS_MACHINE = new Set(["localhost", "127.0.0.1", "[::1]"]);
+
+/**
+ * Whether what is sent to `registry` can be read on the way: plain http to
+ * another machine. A test registry on this machine is asked over http with
+ * its credentials.
+ */
+function readableOnTheWay({ protocol, hostname }: URL): boolean {
+  return protocol === "http:" && !THIS_MACHINE.has(hostname);
+}
+
+/** The registries the settings name on the host of `url`, whatever their scheme. */
+function registriesOnHostOf(
+  settings: Record<string, string>,
+  url: URL
+): string[] {
+  return Object.entries(settings)
+    .filter(([key]) => key === "registry" || key.endsWith(":registry"))
+    .map(([, address]) => address)
+    .filter(address => registryUrl(address)?.host === url.host);
+}
+
+/**
+ * Whether credentials would travel over plain http to another machine where
+ * `asked` is asked: those the address itself holds, or those the settings hold
+ * for it or for one of `registries`.
+ */
+function credentialsInTheClear(
+  settings: Record<string, string>,
+  asked: string,
+  registries: (url: URL) => string[] = () => []
+): boolean {
+  const url = registryUrl(asked);
+  if (url === undefined || !readableOnTheWay(url)) return false;
+  return (
+    holdsCredentials(url) ||
+    [asked, ...registries(url)].some(
+      address => authorizationFor(settings, address) !== undefined
+    )
+  );
 }
 
 /**
@@ -267,8 +346,8 @@ export function pluginRegistry(
   const settings = registrySettings(options);
   const get: RegistryFetch =
     options.fetch ?? ((url, init) => globalThis.fetch(url, init));
-  const request = (url: string, registry: string) => {
-    const authorization = authorizationFor(settings, registry);
+  const request = (url: string) => {
+    const authorization = authorizationFor(settings, url);
     return get(url, {
       // The whole document: the short one installers read leaves out the
       // `nextly` key and the keywords.
@@ -279,13 +358,36 @@ export function pluginRegistry(
       signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
     });
   };
-  const addressOf = (name: string) => registryFor(settings, name);
+  /**
+   * A package is judged by its own address on its registry, which the settings
+   * may hold a credential for. An archive is by its web address, and by the
+   * registries on its host: npm sends a registry's credentials to its host
+   * where the settings hold none for the address.
+   */
+  const inTheClear = (source: string) =>
+    WEB_ADDRESS.test(source)
+      ? credentialsInTheClear(settings, source, url =>
+          registriesOnHostOf(settings, url)
+        )
+      : credentialsInTheClear(
+          settings,
+          packageAddress(registryFor(settings, source), source)
+        );
   return {
-    addressOf,
+    addressOf: source =>
+      shownRegistry(
+        WEB_ADDRESS.test(source) ? source : registryFor(settings, source)
+      ),
+    inTheClear,
     async read(name) {
       try {
-        const address = addressOf(name);
-        const response = await request(packageAddress(address, name), address);
+        // Refused rather than asked without the credentials: a registry that
+        // wants them answers as if it had no such package.
+        if (inTheClear(name)) return { kind: "not-https" };
+        const address = registryFor(settings, name);
+        const fault = registryAddressFault(address);
+        if (fault !== undefined) return { kind: "unreachable", reason: fault };
+        const response = await request(packageAddress(address, name));
         if (response.status === 404) return { kind: "missing" };
         if (!response.ok) {
           return {
@@ -303,12 +405,9 @@ export function pluginRegistry(
     },
     async weeklyDownloads(name) {
       // Only npm's public registry reports downloads; another one is not asked.
-      if (addressOf(name) !== NPM_REGISTRY) return undefined;
+      if (registryFor(settings, name) !== NPM_REGISTRY) return undefined;
       try {
-        const response = await request(
-          `${NPM_DOWNLOADS}${name}`,
-          NPM_DOWNLOADS
-        );
+        const response = await request(`${NPM_DOWNLOADS}${name}`);
         if (!response.ok) return undefined;
         const body: unknown = await response.json();
         return isRecord(body) && typeof body.downloads === "number"
@@ -319,6 +418,25 @@ export function pluginRegistry(
       }
     },
   };
+}
+
+/** An alias, which installs another package under a dependency's name: `npm:@acme/helper@^1`. */
+const ALIAS = /^npm:((?:@[^/@]+\/)?[^/@]+)(?:@.*)?$/i;
+
+/**
+ * What the package manager asks for where a manifest names the dependency
+ * `name` as `spec`: a package's name, `name` itself for a version, a range or
+ * a tag and the other package for an alias; or the web address of an archive.
+ * Undefined for a file, a folder or a repository, which no registry's
+ * credentials go to: they hold a `:` or a `/` no version, range or tag has, or
+ * name an archive.
+ */
+export function sourceAsked(name: string, spec: string): string | undefined {
+  const given = spec.trim();
+  const alias = ALIAS.exec(given)?.[1];
+  if (alias !== undefined) return alias;
+  if (WEB_ADDRESS.test(given)) return given;
+  return /[:/\\]|\.(?:tgz|tar|tar\.gz)$/i.test(given) ? undefined : name;
 }
 
 /** The published versions of `found`, newest first. */

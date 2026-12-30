@@ -181,6 +181,19 @@ export function createMediaNamespace(ctx: NextlyContext): MediaNamespace {
       // A read is held to the key scope it is checked with, as a write is.
       return asChecked(args, async () => {
         await checkMediaRead(ctx.defaultConfig, args);
+        const { ids, idOrName } = args;
+        if (ids !== undefined || idOrName !== undefined) {
+          if (args.parent) {
+            throw NextlyError.invalidInput({
+              message:
+                "media.folders.list() takes `parent`, or `ids` and `idOrName`, not both.",
+            });
+          }
+          return await ctx.mediaService.findFolders(
+            { ids, idOrName },
+            createRequestContext(args)
+          );
+        }
         if (args.parent) {
           return await ctx.mediaService.listSubfolders(
             args.parent,

@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { emptyScanReason } from "../../e2e/tests/support/axe-scan.mjs";
+import { routeFromPaths } from "../../packages/admin/scripts/route-addresses.mjs";
 
 import { chromium } from "./browser.mjs";
 import { startFixtureServer } from "./fixture-server.mjs";
@@ -9,8 +10,7 @@ import {
   describeFinding,
   readOverflow,
   routeFailure,
-  routeFromTable,
-  publicRoutesFromTable,
+  publicRoutesFrom,
   isPublicRoute,
   seriousViolations,
   SIGN_IN_PATH,
@@ -151,27 +151,20 @@ describe("an axe scan that checked nothing", () => {
 });
 
 describe("where the admin sends a visitor with no session", () => {
-  const TABLE = "routes.ts";
+  const PATHS = "route-paths.ts";
 
-  it("is read from the route table's LOGIN entry, not restated", () => {
-    const source = `import x from "y";\nexport const ROUTES = {\n  SETUP: "/a/setup",\n  LOGIN: "/a/sign-in",\n} as const;\n`;
-    expect(routeFromTable(source, TABLE, "LOGIN")).toBe("/a/sign-in");
-    expect(routeFromTable(source, TABLE, "SETUP")).toBe("/a/setup");
+  it("is read from the address LOGIN, not restated", () => {
+    const source = `import x from "y";\nexport const SETUP = "/a/setup";\nexport const LOGIN = "/a/sign-in" as const;\n`;
+    expect(routeFromPaths(source, PATHS, "LOGIN")).toBe("/a/sign-in");
+    expect(routeFromPaths(source, PATHS, "SETUP")).toBe("/a/setup");
   });
 
-  it("refuses a table it cannot read the entry from, rather than guessing", () => {
+  it("refuses an address it cannot read, rather than guessing", () => {
     expect(() =>
-      routeFromTable(`export const ROUTES = { HOME: "/a" };`, TABLE, "LOGIN")
+      routeFromPaths(`export const HOME = "/a";`, PATHS, "LOGIN")
     ).toThrow(/LOGIN/);
     expect(() =>
-      routeFromTable(`export const OTHER = { LOGIN: "/a" };`, TABLE, "LOGIN")
-    ).toThrow(/ROUTES/);
-    expect(() =>
-      routeFromTable(
-        `export const ROUTES = { LOGIN: base + "/x" };`,
-        TABLE,
-        "LOGIN"
-      )
+      routeFromPaths(`export const LOGIN = base + "/x";`, PATHS, "LOGIN")
     ).toThrow(/LOGIN/);
   });
 
@@ -181,29 +174,40 @@ describe("where the admin sends a visitor with no session", () => {
 });
 
 describe("which admin screens a visitor reaches without a session", () => {
-  const TABLE = "routes.ts";
-  const source = [
-    'export const ROUTES = { SETUP: "/a/setup", LOGIN: "/a/sign-in", HOME: "/a" } as const;',
-    'export const PUBLIC_ROUTE_PATHS: readonly ["/a/sign-in", "/a/setup"] = [ROUTES.LOGIN, ROUTES.SETUP] as const;',
-  ].join("\n");
+  const LIST = "routes.ts";
+  const paths = { SETUP: "/a/setup", LOGIN: "/a/sign-in" };
+  const pathOf = key => {
+    if (!(key in paths)) throw new Error(`no address ${key}`);
+    return paths[key];
+  };
+  const source =
+    'export const PUBLIC_ROUTE_PATHS: readonly ["/a/sign-in", "/a/setup"] = [ROUTES.LOGIN, ROUTES.SETUP] as const;';
 
-  it("is read from the route table's public list, each entry resolved through ROUTES", () => {
-    expect(publicRoutesFromTable(source, TABLE)).toEqual([
+  it("is read from the admin's public list, each entry resolved to its address", () => {
+    expect(publicRoutesFrom(source, LIST, pathOf)).toEqual([
       "/a/sign-in",
       "/a/setup",
     ]);
   });
 
-  it("refuses a table with no public list, or an entry it cannot resolve", () => {
-    expect(() => publicRoutesFromTable(source.split("\n")[0], TABLE)).toThrow(
-      /PUBLIC_ROUTE_PATHS/
-    );
+  it("refuses a source with no public list, or an entry it cannot resolve", () => {
     expect(() =>
-      publicRoutesFromTable(
-        `export const ROUTES = { LOGIN: "/a" };\nexport const PUBLIC_ROUTE_PATHS = [ROUTES.GONE];`,
-        TABLE
+      publicRoutesFrom(`export const OTHER = [];`, LIST, pathOf)
+    ).toThrow(/PUBLIC_ROUTE_PATHS/);
+    expect(() =>
+      publicRoutesFrom(
+        `export const PUBLIC_ROUTE_PATHS = [ROUTES.GONE];`,
+        LIST,
+        pathOf
       )
     ).toThrow(/GONE/);
+    expect(() =>
+      publicRoutesFrom(
+        `export const PUBLIC_ROUTE_PATHS = [elsewhere()];`,
+        LIST,
+        pathOf
+      )
+    ).toThrow(/not a ROUTES key/);
   });
 
   it("matches a route by its path alone, as the admin does", () => {

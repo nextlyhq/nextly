@@ -25,6 +25,7 @@
 
 import { isVirtualField } from "../collections/fields/virtual";
 import { WITHOUT_REVIEW_KEY } from "../domains/collections/services/save-door-gate";
+import { COMPANION_STRUCTURAL_COLUMNS } from "../domains/i18n/companion-columns";
 import { TRANSLATION_OVERVIEW_KEY } from "../domains/i18n/companion-join";
 import { fieldProducesColumn } from "../domains/schema/services/field-column-descriptor";
 import { NextlyError } from "../errors";
@@ -438,19 +439,355 @@ export function writableBodyOf(
     key => !isContributed(key)
   );
   if (keys.length > 0) {
-    const kind = entity === "single" ? "Single" : "collection";
     throw NextlyError.validation({
-      errors: keys.map(key => ({
-        path: key,
-        code: "UNKNOWN_FIELD",
-        message: `"${key}" is not a field of this ${kind}, so a save cannot set it.`,
-      })),
+      errors: keys.map(key => unknownFieldIssue(key, entity)),
     });
   }
-  const notStored = (key: string) =>
-    NOT_STORED_KEYS.has(key) || isContributed(key);
-  if (!Object.keys(data).some(notStored)) return data;
-  return Object.fromEntries(
-    Object.entries(data).filter(([key]) => !notStored(key))
+  return withoutKeys(
+    data,
+    key => NOT_STORED_KEYS.has(key) || isContributed(key)
   );
+}
+
+/**
+ * `data` without the keys `leaves` names; itself where it holds none. A copy keeps what is under a
+ * symbol: a plugin marks a row it writes that way, for its own hook to read.
+ */
+function withoutKeys(
+  data: Record<string, unknown>,
+  leaves: (key: string) => boolean
+): Record<string, unknown> {
+  const left = Object.keys(data).filter(leaves);
+  if (left.length === 0) return data;
+  const out = { ...data };
+  for (const key of left) delete out[key];
+  return out;
+}
+
+/**
+ * What a copy of a document read from `entity` hands its create: the document without the keys a
+ * read hook added, which no field declares and nobody sent, and without what `overrides` give in
+ * its place, by whichever spelling they name it.
+ */
+export function copyableBodyOf(
+  data: Record<string, unknown>,
+  entity: WritableEntityKind,
+  fields: unknown,
+  overrides: Record<string, unknown> = {}
+): Record<string, unknown> {
+  const added = new Set(undeclaredWriteKeys(data, entity, fields));
+  const names = namesByColumn(fields);
+  const given = new Set(
+    Object.keys(overrides).map(key => columnOf(key, names))
+  );
+  return withoutKeys(
+    data,
+    key => added.has(key) || given.has(columnOf(key, names))
+  );
+}
+
+/** What a save naming `key`, which is no field of the entity, is refused with. */
+function unknownFieldIssue(key: string, entity: WritableEntityKind) {
+  const kind = entity === "single" ? "Single" : "collection";
+  return {
+    path: key,
+    code: "UNKNOWN_FIELD",
+    message: `"${key}" is not a field of this ${kind}, so a save cannot set it.`,
+  };
+}
+
+/** What a save naming one field by two keys, `key` and `name`, is refused with. */
+function sameFieldIssue(key: string, name: string) {
+  return {
+    path: key,
+    code: "UNKNOWN_FIELD",
+    message: `"${key}" and "${name}" set the same field, so a save can carry only "${name}".`,
+  };
+}
+
+/**
+ * The column a create stores `key` in, of those `known`. A create names it by {@link toSnakeCase};
+ * one in a caller's transaction hands the key on as it is, and a database compares a column's name
+ * without regard to case, so `STATUS` reaches `status` there. Every question of which column a key
+ * reaches is this one's: what a body names, two keys for one column, what the hooks left, and what
+ * the row's status is judged by.
+ */
+function columnOf(
+  key: string,
+  known: { has: (column: string) => boolean }
+): string {
+  const column = toSnakeCase(key);
+  if (known.has(column)) return column;
+  const asNamed = key.toLowerCase();
+  return known.has(asNamed) ? asNamed : column;
+}
+
+/** The value `row` stores in `column`, by whichever key names it; the last one where two do. */
+export function storedIn(row: object, column: string): unknown {
+  const known = new Set([column]);
+  return Object.entries(row).findLast(
+    ([key]) => columnOf(key, known) === column
+  )?.[1];
+}
+
+/** The names of the declared fields stored in each column ({@link columnOf}): one, as a rule. */
+function namesByColumn(fields: unknown): ReadonlyMap<string, string[]> {
+  const names = new Map<string, string[]>();
+  for (const field of addressableFields(fields)) {
+    if (typeof field.name !== "string") continue;
+    const column = toSnakeCase(field.name);
+    names.set(column, [...(names.get(column) ?? []), field.name]);
+  }
+  return names;
+}
+
+/** `_status` and `__Status` alike: a reserved name's letters alone. */
+const lettersOf = (name: string): string =>
+  name.replaceAll("_", "").toLowerCase();
+
+/** The reserved names that start with an underscore and are no main-row column of an entity. */
+const UNDERSCORED_NAMES: ReadonlySet<string> = new Set(
+  [
+    ...COMPANION_STRUCTURAL_COLUMNS,
+    ...NOT_STORED_KEYS,
+    DOCUMENT_VERSION_KEY,
+    DOCUMENT_OVERWRITE_KEY,
+    DOCUMENT_RESTORED_FROM_KEY,
+  ].map(lettersOf)
+);
+
+/**
+ * Whether `key`, which no declared field and no known key of a write is named by, is another
+ * spelling of a name the server keeps for itself: a system column of the entity, a column a schema
+ * hook contributed, a column every translation row has, or an option of a write.
+ */
+function spellsReservedName(
+  key: string,
+  entity: WritableEntityKind,
+  isContributed: (key: string) => boolean
+): boolean {
+  const reserved = {
+    has: (column: string) =>
+      SYSTEM_COLUMN_KEYS_BY_ENTITY[entity].includes(column) ||
+      isContributed(column),
+  };
+  return (
+    reserved.has(columnOf(key, reserved)) ||
+    (key.startsWith("_") && UNDERSCORED_NAMES.has(lettersOf(key)))
+  );
+}
+
+/**
+ * Why a body may not carry `key`, a name no declared field goes by, or undefined where it may:
+ * where it reaches one field's column (`reached`) that the body names no other way, and where it
+ * reaches none and spells no name the server keeps for itself.
+ */
+function spellingIssue(
+  key: string,
+  entity: WritableEntityKind,
+  /** The declared names of the fields stored in the column `key` reaches. */
+  reached: readonly string[],
+  body: {
+    isContributed: (key: string) => boolean;
+    /** Whether the body gives a field's value under its name, or under a key before this one. */
+    isGiven: (name: string) => boolean;
+  }
+): ReturnType<typeof sameFieldIssue> | undefined {
+  const [name, ...others] = reached;
+  if (name === undefined) {
+    return spellsReservedName(key, entity, body.isContributed)
+      ? unknownFieldIssue(key, entity)
+      : undefined;
+  }
+  if (others.length > 0) return unknownFieldIssue(key, entity);
+  return body.isGiven(name) ? sameFieldIssue(key, name) : undefined;
+}
+
+/**
+ * A create's body as it goes to the collection's hooks, every value under the name its field
+ * declares. Called once the write's access has been judged and before a field rule, a validator or
+ * a hook reads the body, since each of them looks a field up by that name.
+ *
+ * A key in another spelling of a declared field's name (`coverImage` for `cover_image`,
+ * `meta_title` for `metaTitle`), one that would be stored in that field's column, is moved to the
+ * declared name and judged as the field. A body that names the field both ways is refused, since
+ * only one of the two values can be stored, and so is one naming a system column, a contributed
+ * column, a translation row's column or a write's option in another spelling.
+ *
+ * A key that is no column's stays: a hook may read it and take it out (a captcha's token). What no
+ * hook took out is refused before the entry is stored ({@link refuseUnknownFields}).
+ */
+export function declaredBodyOf(
+  data: Record<string, unknown>,
+  entity: WritableEntityKind,
+  fields: unknown,
+  /** The SQL table the body is written to, whose schema-hook columns it may name. */
+  tableName: string
+): Record<string, unknown> {
+  const isContributed = contributedColumnOf(tableName);
+  const names = namesByColumn(fields);
+  const issues: ReturnType<typeof sameFieldIssue>[] = [];
+  // Each value to move, by the declared name it goes to.
+  const moves = new Map<string, string>();
+  for (const key of undeclaredWriteKeys(data, entity, fields)) {
+    if (isContributed(key)) continue;
+    const reached = names.get(columnOf(key, names)) ?? [];
+    const issue = spellingIssue(key, entity, reached, {
+      isContributed,
+      isGiven: name => Object.hasOwn(data, name) || moves.has(name),
+    });
+    if (issue) issues.push(issue);
+    else if (reached[0] !== undefined) moves.set(reached[0], key);
+  }
+  if (issues.length > 0) throw NextlyError.validation({ errors: issues });
+  return withoutKeys(
+    withMoved(data, moves),
+    key => NOT_STORED_KEYS.has(key) || isContributed(key)
+  );
+}
+
+/**
+ * `data` with the value of each key of `moves` under the name it goes to; itself where there is
+ * none. A copy keeps what is under a symbol, as {@link withoutKeys} does.
+ */
+function withMoved(
+  data: Record<string, unknown>,
+  moves: ReadonlyMap<string, string>
+): Record<string, unknown> {
+  if (moves.size === 0) return data;
+  const named = { ...data };
+  for (const [name, key] of moves) {
+    named[name] = data[key];
+    delete named[key];
+  }
+  return named;
+}
+
+/**
+ * Refuse a write whose data, once its last hook has run, still holds a key that names no field and
+ * no column the server fills: it has nowhere to be stored. The list is of what may be stored, so
+ * nothing else reaches a statement, whatever column a table may hold.
+ *
+ * A create's hooks have had every spelling settled ({@link settleColumnNames}), so any left is
+ * refused. An update's are not, and what one wrote under another spelling of a column is the
+ * site's own: `"leave"` lets that key be.
+ */
+export function refuseUnknownFields(
+  data: Record<string, unknown>,
+  entity: WritableEntityKind,
+  fields: unknown,
+  tableName: string,
+  otherSpellings: "refuse" | "leave" = "refuse"
+): void {
+  const isContributed = contributedColumnOf(tableName);
+  const nameFor = nameOfColumnIn(entity, fields, tableName);
+  const left = undeclaredWriteKeys(data, entity, fields).filter(
+    key =>
+      !isContributed(key) &&
+      (otherSpellings === "refuse" || nameFor(key) === undefined)
+  );
+  if (left.length > 0) {
+    throw NextlyError.validation({
+      errors: left.map(key => unknownFieldIssue(key, entity)),
+    });
+  }
+  for (const key of NOT_STORED_KEYS) delete data[key];
+}
+
+/**
+ * Put every value a create's hooks left in `data` under the one name that says which column it is
+ * stored in, in place: a declared field's name, or a system column's. Every later step reads a
+ * value under that name. Called after each phase that runs hooks, before anything judges what they
+ * left.
+ *
+ * A hook is the site's own code: a value it writes under another spelling replaces the field's,
+ * where the key stands after the field's own, as it would in the row. A spelling that was in
+ * `handed`, what the hooks were given, is no hook's: beside the field's own name it is refused, so
+ * what a caller sends never replaces what a hook set. A key for a column only the server writes is
+ * taken out, as the row strip takes out that column's own spellings. A key that is no column's at
+ * all is left as it is.
+ */
+export function settleColumnNames(
+  data: Record<string, unknown>,
+  entity: WritableEntityKind,
+  fields: unknown,
+  tableName: string,
+  /** The keys the data held when it was handed to the hooks. */
+  handed: ReadonlySet<string>
+): void {
+  const nameFor = nameOfColumnIn(entity, fields, tableName);
+  const issues: ReturnType<typeof sameFieldIssue>[] = [];
+  const order = Object.keys(data);
+  /** Whether the value under `key` is the one its column would have been left with. */
+  const isLast = (key: string, name: string) =>
+    !Object.hasOwn(data, name) || order.indexOf(key) > order.indexOf(name);
+  for (const key of undeclaredWriteKeys(data, entity, fields)) {
+    const name = nameFor(key);
+    if (name === undefined) continue;
+    if (name !== null) {
+      if (Object.hasOwn(data, name) && handed.has(key)) {
+        issues.push(sameFieldIssue(key, name));
+      } else if (isLast(key, name)) {
+        data[name] = data[key];
+      }
+    }
+    delete data[key];
+  }
+  if (issues.length > 0) throw NextlyError.validation({ errors: issues });
+}
+
+/**
+ * What a value under another key is to be named by, from the column it reaches ({@link columnOf}):
+ * the one field declared there, else the system column itself; `null` where only the server or a
+ * schema hook writes the column, and undefined where the key reaches none.
+ */
+function nameOfColumnIn(
+  entity: WritableEntityKind,
+  fields: unknown,
+  tableName: string
+): (key: string) => string | null | undefined {
+  const system = new Set(SYSTEM_COLUMN_KEYS_BY_ENTITY[entity]);
+  const serverOnly = immutableSystemFieldsFor(entity);
+  const isContributed = contributedColumnOf(tableName);
+  const names = namesByColumn(fields);
+  const known = {
+    has: (column: string) =>
+      names.has(column) || system.has(column) || isContributed(column),
+  };
+  return key => {
+    const column = columnOf(key, known);
+    const [name, ...others] = names.get(column) ?? [];
+    if (name !== undefined && others.length === 0) return name;
+    if (serverOnly.has(column) || isContributed(column)) return null;
+    return system.has(column) ? column : undefined;
+  };
+}
+
+/**
+ * `values` keyed by the column each is stored in. Two keys that make one column are refused
+ * rather than written one over the other: what was judged must be what is stored.
+ */
+export function rowByColumn(
+  values: Record<string, unknown>,
+  entity: WritableEntityKind,
+  fields: unknown
+): Record<string, unknown> {
+  // Every column the row may have, not those met so far: `subTitle` is stored beside `subtitle`
+  // where a collection declares both.
+  const known = new Set([
+    ...namesByColumn(fields).keys(),
+    ...SYSTEM_COLUMN_KEYS_BY_ENTITY[entity],
+  ]);
+  const row: Record<string, unknown> = {};
+  const from = new Map<string, string>();
+  for (const [key, value] of Object.entries(values)) {
+    const column = columnOf(key, known);
+    const other = from.get(column);
+    if (other !== undefined) {
+      throw NextlyError.validation({ errors: [sameFieldIssue(key, other)] });
+    }
+    from.set(column, key);
+    row[column] = value;
+  }
+  return row;
 }

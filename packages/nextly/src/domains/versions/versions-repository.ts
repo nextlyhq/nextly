@@ -333,6 +333,8 @@ export interface InsertVersionInput {
    * entry the run wrote over records. Absent: no run recorded it.
    */
   importRunId?: string | null;
+  /** When what it holds was written, where that was before now. */
+  createdAt?: Date;
 }
 
 /**
@@ -558,7 +560,7 @@ export class VersionsRepository {
         ...storedParts(input.changedParts),
         createdBy: input.createdBy ?? null,
         importRunId: input.importRunId ?? null,
-        createdAt: now,
+        createdAt: input.createdAt ?? now,
         updatedAt: now,
       },
       // The insert result is discarded, so request NO columns back (empty

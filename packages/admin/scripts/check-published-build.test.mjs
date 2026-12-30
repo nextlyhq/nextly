@@ -53,6 +53,10 @@ const MANIFEST = JSON.stringify({
   },
 });
 
+/** The builder's addresses, as a source would give them: the first begins the second. */
+const ADDRESSES = ["/admin/builder/things", "/admin/builder/things/new"];
+
+/** An unminified build: the addresses are an object of constants beside the table. */
 const CONSTANTS = `const R = { DASHBOARD: "/admin", BUILDER_LIST: "/admin/builder/things", BUILDER_NEW: "/admin/builder/things/new" };`;
 
 const ROUTE_TABLE = `const table = {
@@ -81,8 +85,10 @@ function correctPackage(overrides = {}) {
   });
 }
 
+const check = directory => checkPublishedBuild(directory, ADDRESSES);
+
 async function kindsFor(directory) {
-  const { problems } = await checkPublishedBuild(directory);
+  const { problems } = await check(directory);
   return problems.map(problem => problem.kind);
 }
 
@@ -110,7 +116,7 @@ describe("exportTargets", () => {
 
 describe("a correct package", () => {
   it("passes, and counts the modules it reached", async () => {
-    const result = await checkPublishedBuild(correctPackage());
+    const result = await check(correctPackage());
     expect(result.problems).toEqual([]);
     expect(result.modules).toBe(2);
   });
@@ -144,7 +150,7 @@ describe("a package that would show a production user development-only behaviour
       const directory = correctPackage({
         "dist/index.mjs": `${ENTRY}\nexport const box = ["${text}", e => e.stack];`,
       });
-      const { problems } = await checkPublishedBuild(directory);
+      const { problems } = await check(directory);
       expect(problems.map(problem => problem.kind)).toEqual(["error-detail"]);
       expect(problems[0].message).toContain(text);
       expect(problems[0].message).toContain("dist/index.mjs");
@@ -167,7 +173,7 @@ export function Fallback(error) {
       "dist/index.mjs": `${ENTRY}\nexport const Devtools = () => import("./devtools.mjs");`,
       "dist/devtools.mjs": `export const panel = "${DEVELOPER_TOOLS_MARKER}parent-container";`,
     });
-    const { problems } = await checkPublishedBuild(directory);
+    const { problems } = await check(directory);
     expect(problems.map(problem => problem.kind)).toEqual(["developer-tools"]);
     expect(problems[0].message).toContain("dist/devtools.mjs");
   });
@@ -191,44 +197,284 @@ export function Fallback(error) {
   });
 });
 
-describe("a package that lacks a builder page", () => {
-  it("is refused when the route table has no entry for a builder address", async () => {
-    const withoutNew = ROUTE_TABLE.replace(
-      /\n {2}\[R\.BUILDER_NEW\][^\n]*/,
-      ""
+/**
+ * Where a build can leave the addresses, each as what it writes before the route
+ * table, the keys it gives the table, and any chunk of its own. The second is
+ * what this admin's build leaves today.
+ */
+const SHAPES = [
+  ["an object of constants", CONSTANTS, ["R.BUILDER_LIST", "R.BUILDER_NEW"]],
+  [
+    "short names, exported from another chunk under other names",
+    `import{x as q,y as z}from"./addresses.mjs";`,
+    ["q", "z"],
+    {
+      "dist/addresses.mjs":
+        "const a=`/admin/builder/things`,b=`/admin/builder/things/new`;export{b as y,a as x};",
+    },
+  ],
+  [
+    "a chunk that only passes them on",
+    `import{x as q,y as z}from"./between.mjs";`,
+    ["q", "z"],
+    {
+      "dist/between.mjs": `import{a as c}from"./addresses.mjs";export{c as x};export{b as y}from"./addresses.mjs";`,
+      "dist/addresses.mjs": `export const a="/admin/builder/things",b="/admin/builder/things/new";`,
+    },
+  ],
+  [
+    "a whole module",
+    `import*as R from"./addresses.mjs";`,
+    ["R.LIST", 'R["NEW"]'],
+    {
+      "dist/addresses.mjs": `export const LIST="/admin/builder/things";export const NEW="/admin/builder/things/new";`,
+    },
+  ],
+  [
+    "the text itself, put where it is used",
+    "",
+    ["`/admin/builder/things`", '"/admin/builder/things/new"'],
+  ],
+];
+
+/** A build of one shape that links to both pages, and serves those whose key is in `served`. */
+function buildOf([, before, , files = {}], served, after = "") {
+  const entries = served.map(
+    key => `[${key}]:{component:L(p),requiresBuilder:!0}`
+  );
+  return correctPackage({
+    ...files,
+    "dist/index.mjs": `${before}
+const table={["/admin"]:{component:h},${entries.join(",")}};
+export const links=[{href:"/admin/builder/things"},{href:"/admin/builder/things/new"}];
+${after}
+export { table };`,
+  });
+}
+
+describe.each(SHAPES)("a build that holds the addresses as %s", (...shape) => {
+  const [list, create] = shape[2];
+
+  it("passes with every page of the builder in it", async () => {
+    expect((await check(buildOf(shape, [list, create]))).problems).toEqual([]);
+  });
+
+  it.each([
+    ["the longer address", [list], ADDRESSES[1]],
+    ["the address that begins the longer one", [create], ADDRESSES[0]],
+  ])(
+    "is refused without the page of %s, though its text is in a link",
+    async (_which, served, address) => {
+      expect((await check(buildOf(shape, served))).problems).toEqual([
+        {
+          kind: "missing-builder-page",
+          message: `${address} has no page in the route table`,
+        },
+      ]);
+    }
+  );
+
+  it("is refused when it deletes a page from the table as it loads", async () => {
+    const directory = buildOf(
+      shape,
+      [list, create],
+      `delete table[${create}];`
     );
-    expect(withoutNew).not.toContain("BUILDER_NEW");
-    const directory = correctPackage({
-      "dist/index.mjs": ENTRY.replace(ROUTE_TABLE, withoutNew),
-    });
-    const { problems } = await checkPublishedBuild(directory);
-    expect(problems).toEqual([
+    expect((await check(directory)).problems).toEqual([
       {
         kind: "missing-builder-page",
-        message: "/admin/builder/things/new has no page in the route table",
+        message: `${ADDRESSES[1]} is deleted from the route table at load`,
       },
     ]);
   });
+});
 
-  it("is refused when the route table deletes a builder address as it loads", async () => {
-    const directory = correctPackage({
-      "dist/index.mjs": `${ENTRY}\ndelete table[R.BUILDER_NEW];`,
-    });
-    const { problems } = await checkPublishedBuild(directory);
-    expect(problems).toEqual([
-      {
-        kind: "missing-builder-page",
-        message:
-          "/admin/builder/things/new is deleted from the route table at load",
-      },
+/** Today's shape of a build, with every page unless `served` says less, and `after` below the table. */
+const buildWith = (after, served = ["q", "z"]) =>
+  buildOf(SHAPES[1], served, after);
+
+const NO_NEW_PAGE = {
+  kind: "missing-builder-page",
+  message: `${ADDRESSES[1]} has no page in the route table`,
+};
+const NEW_PAGE_DELETED = {
+  kind: "missing-builder-page",
+  message: `${ADDRESSES[1]} is deleted from the route table at load`,
+};
+
+describe("a page's address deleted from an object", () => {
+  it.each([
+    [
+      "that is not the route table",
+      `const cache={[z]:1,"/admin":{component:h}.x};delete cache[z];`,
+    ],
+    [
+      "that nothing here can name",
+      `const cache=makeCache();delete cache[z];delete window.seen[z];`,
+    ],
+    [
+      "in a function nobody has called as the package loads",
+      `export function unregister(){delete table[z]}export const off=()=>{delete table[z]};`,
+    ],
+    [
+      "in a function that only it calls",
+      `export function unregister(n){if(n){unregister(n-1);delete table[z]}}`,
+    ],
+    [
+      "in a function whose own object has the table's name",
+      `(function(table){delete table[z]})({});`,
+    ],
+  ])("is no page deleted at load: one %s", async (_which, code) => {
+    expect((await check(buildWith(code))).problems).toEqual([]);
+  });
+
+  it.each([
+    ["under another name", `const same=table;delete same[z];`],
+    [
+      "in a function called where it is written",
+      `(()=>{delete table[z]})();(function(){delete table[q]})();`,
+      [`${ADDRESSES[0]} is deleted from the route table at load`],
+    ],
+    ["in a block", `if(!globalThis.window){delete table[z]}`],
+    [
+      "in a block whose inner block has the letter for itself",
+      `{{const z=g();use(z)}delete table[z]}`,
+    ],
+    [
+      "in a function whose inner block has the letter for itself",
+      `(()=>{for(const z of list)use(z);if(on){let z=1;use(z)}delete table[z]})();`,
+    ],
+    [
+      "in a function called by its name",
+      `function unregister(){delete table[z]}unregister();`,
+    ],
+    [
+      "in a function kept in a variable and called by it",
+      `const off=()=>{delete table[z]};setUp(()=>off());`,
+    ],
+    [
+      "in a function called inside another",
+      `(()=>{function off(){delete table[z]}off()})();`,
+    ],
+  ])(
+    "is a page deleted at load: the route table %s",
+    async (_which, code, others = []) => {
+      expect((await check(buildWith(code))).problems).toEqual([
+        ...others.map(message => ({ kind: "missing-builder-page", message })),
+        NEW_PAGE_DELETED,
+      ]);
+    }
+  );
+
+  it("is one deleted by a function another chunk calls under another name", async () => {
+    const directory = buildWith(
+      `import"./late.mjs";export function unregister(){delete table[z]}`
+    );
+    writeFileSync(
+      join(directory, "dist", "late.mjs"),
+      `import{unregister as u}from"./index.mjs";u();`
+    );
+    expect((await check(directory)).problems).toEqual([NEW_PAGE_DELETED]);
+  });
+
+  it("is one deleted by another chunk that imports the table", async () => {
+    const directory = buildWith(`import"./late.mjs";`);
+    writeFileSync(
+      join(directory, "dist", "late.mjs"),
+      `import{table as t}from"./index.mjs";import{y as n}from"./addresses.mjs";delete t[n];`
+    );
+    expect((await check(directory)).problems).toEqual([NEW_PAGE_DELETED]);
+  });
+});
+
+/*
+ * A minified build gives the same few letters to a module's constants and to
+ * its functions' own names, so an address's name says nothing where an inner
+ * one hides it.
+ */
+describe("a name that an inner one hides", () => {
+  it.each([
+    ["a parameter", `export function f(z){return{[z]:{component:w}}}`],
+    [
+      "a parameter taken apart",
+      `export const f=({x:[z=1]})=>({[z]:{component:w}});`,
+    ],
+    ["a rest parameter", `export const f=(...z)=>({[z]:{component:w}});`],
+    [
+      "a function around the one that uses it",
+      `export function f(z){return()=>({[z]:{component:w}})}`,
+    ],
+    [
+      "a variable declared further down",
+      `export function f(){const r={[z]:{component:w}};var z=1;return r}`,
+    ],
+    ["a block's own", `{const z=g();use({[z]:{component:w}})}`],
+    [
+      "a variable declared in a block of the function",
+      `export function f(){if(on){var z=1}return{[z]:{component:w}}}`,
+    ],
+    [
+      "one of a switch",
+      `switch(g()){case 1:let z=1;case 2:use({[z]:{component:w}})}`,
+    ],
+    ["a loop's own", `for(const z of list)use({[z]:{component:w}});`],
+    ["a caught error", `try{g()}catch(z){use({[z]:{component:w}})}`],
+    [
+      "an inner function's",
+      `export function f(){function z(){}return{[z]:{component:w}}}`,
+    ],
+    [
+      "the function's own",
+      `export const f=function z(){return{[z]:{component:w}}};`,
+    ],
+  ])("serves no page: %s", async (_which, code) => {
+    expect((await check(buildWith(code, ["q"]))).problems).toEqual([
+      NO_NEW_PAGE,
     ]);
   });
 
-  it("is refused when no builder address can be read at all", async () => {
+  it("is hidden by no name of the statement it stands in, at the module's top level", async () => {
     const directory = correctPackage({
-      "dist/index.mjs": `export const table = {};`,
+      "dist/index.mjs":
+        "const a=`/admin/builder/things`,b=`/admin/builder/things/new`,table={[a]:{component:h},[b]:{component:h}};export{table};",
+    });
+    expect((await check(directory)).problems).toEqual([]);
+  });
+
+  it("still leads to the address where another function has the name", async () => {
+    const code = `export function f(z){return z}const more=(()=>({[z]:{component:w}}))();`;
+    expect((await check(buildWith(code, ["q"]))).problems).toEqual([]);
+  });
+});
+
+describe("a package whose builder pages cannot be read", () => {
+  it("is refused when no route has an address that can be read", async () => {
+    const directory = correctPackage({
+      "dist/index.mjs": `export const links = ${JSON.stringify(ADDRESSES)};
+export const table = { [addressOf("things")]: { component: List } };`,
     });
     expect(await kindsFor(directory)).toEqual(["builder-pages-unread"]);
+  });
+
+  it("is refused when no address of the builder is given", async () => {
+    const { problems } = await checkPublishedBuild(correctPackage(), []);
+    expect(problems.map(({ kind }) => kind)).toEqual(["builder-pages-unread"]);
+  });
+
+  it("is refused when names lead round to each other", async () => {
+    const directory = correctPackage({
+      "dist/index.mjs": `import{a}from"./round.mjs";export{a};export const table={[a]:{component:List}};`,
+      "dist/round.mjs": `export{a}from"./index.mjs";`,
+    });
+    expect(await kindsFor(directory)).toEqual(["builder-pages-unread"]);
+  });
+
+  it("is judged by the admin's own addresses where none are given", async () => {
+    const { problems } = await checkPublishedBuild(correctPackage());
+    expect(problems).toContainEqual({
+      kind: "missing-builder-page",
+      message: "/admin/builder/collections has no page in the route table",
+    });
   });
 });
 
@@ -249,7 +495,7 @@ describe("a package with nothing to check", () => {
   it("is refused when the export map names a file the package does not hold", async () => {
     const directory = correctPackage();
     rmSync(join(directory, "dist", "style.css"));
-    const { problems } = await checkPublishedBuild(directory);
+    const { problems } = await check(directory);
     expect(problems).toEqual([
       {
         kind: "missing-export-target",
@@ -262,7 +508,7 @@ describe("a package with nothing to check", () => {
   it("is refused when reached code imports a file the package does not hold", async () => {
     const directory = correctPackage();
     rmSync(join(directory, "dist", "builder-new.mjs"));
-    const { problems } = await checkPublishedBuild(directory);
+    const { problems } = await check(directory);
     expect(problems).toEqual([
       {
         kind: "missing-module",
