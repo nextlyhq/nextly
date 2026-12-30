@@ -55,6 +55,14 @@ describe("railEntryDecided", () => {
     const pending = { ...ANSWERED, permissions: true };
     expect(railEntryDecided(entry("media"), pending)).toBe(false);
     expect(railEntryDecided(entry("settings"), pending)).toBe(false);
+    // Settings waits on the workspace answer too: whether AI is on, and so
+    // whether the page every reader may open is in it, comes with that.
+    expect(
+      railEntryDecided(entry("settings"), { ...ANSWERED, workspace: true })
+    ).toBe(false);
+    expect(
+      railEntryDecided(entry("media"), { ...ANSWERED, workspace: true })
+    ).toBe(true);
     expect(railEntryDecided(entry("releases", ["read-x"]), pending)).toBe(
       false
     );

@@ -229,10 +229,20 @@ export async function answerProxyRequest(
   request: Request
 ): Promise<CombinedProxyAnswer> {
   const handlers = [...registered];
+  // Loaded with the first request a started site answers, not with this module: the Proxy's own
+  // code stays light until Nextly has started.
+  const { withTransactionBoundsDefault } = await import(
+    "../../database/transaction-bounds"
+  );
   const answers = await Promise.all(
     handlers.map(async ({ pluginName, handler, ctx }) => {
       try {
-        return await handler.handle(request, ctx);
+        // Held to the site's transaction bounds, as a route's request is, and with it what the
+        // handler leaves running after its answer: a serverless host may suspend the process
+        // inside such a write, and only the database can then end its transaction.
+        return await withTransactionBoundsDefault(() =>
+          handler.handle(request, ctx)
+        );
       } catch (error) {
         ctx.logger.error("A proxy handler failed; the request goes on", {
           plugin: pluginName,

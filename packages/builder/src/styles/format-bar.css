@@ -149,6 +149,8 @@
  * so a note fits beside its name.
  */
 .nx-word-style-choices {
+  /* Holds what its rows hide, so that scrolls with them. */
+  position: relative;
   min-width: 16rem;
   max-width: 22rem;
   /* A site keeps up to fifty: within the screen, scrolling the rest. */
@@ -407,6 +409,33 @@
   border: 1px solid var(--nx-builder-border);
   border-radius: var(--radius-md);
   background: var(--nx-builder-surface-raised);
+}
+
+/*
+ * In the full editor the list sits in the dialog's flow, above the page, so
+ * it is held lower than on the canvas, to at most a fifth of the screen. The
+ * rest scrolls, as there.
+ */
+.nx-rich-text-editor__choices.nx-word-style-choices {
+  max-height: min(12rem, 20vh);
+}
+
+/*
+ * While the list is open the page gives it room. A long passage grows the
+ * page to its maximum, 65vh, and the dialog's other rows take about 13.5rem
+ * (its padding and border, the title and description, the toolbar's row,
+ * the footer's buttons and the gaps between them). At 768px that is 499px of
+ * page, 154px of list and 216px of rows: 869px, past the screen, with Done
+ * and Cancel below it. So the page is held to the screen less the list's
+ * fifth and 16rem of rows, which leaves room for a note too: at 768px,
+ * 358px of page, 154px of list and 216px of rows make 728px, with Done and
+ * Cancel on screen. It scrolls past that, as it always does. The toolbar is
+ * marked while its list is open, and the page comes after it.
+ */
+[data-word-styles-open] ~ .nx-rich-text-editor__page {
+  --nx-rich-text-editor-page-room: max(6rem, calc(80vh - 16rem));
+  min-height: min(50vh, var(--nx-rich-text-editor-page-room));
+  max-height: var(--nx-rich-text-editor-page-room);
 }
 
 .nx-rich-text-editor__choice {

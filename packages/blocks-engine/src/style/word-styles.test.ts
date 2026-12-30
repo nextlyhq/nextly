@@ -140,6 +140,29 @@ describe("a stored list of word styles", () => {
     expect(wordStylesIssues(many)).toHaveLength(1);
   });
 
+  it("names a few of a style's unknown parts and counts the rest, however many", () => {
+    const stuffed: Record<string, unknown> = { ...ACCENT };
+    for (let n = 0; n < 150_000; n++) stuffed[`extra${n}`] = n;
+    const issues = wordStylesIssues([stuffed]);
+    const unknown = issues.filter(issue =>
+      issue.path.startsWith("wordStyles/0/extra")
+    );
+    expect(unknown.length).toBeLessThanOrEqual(5);
+    expect(issues.length).toBeLessThanOrEqual(10);
+    expect(issues.at(-1)?.message).toContain("149995 more");
+  });
+
+  it("stops at a bounded number of issues for a whole list", () => {
+    const bad = Array.from({ length: MAX_WORD_STYLES }, (_, n) => {
+      const entry: Record<string, unknown> = { id: `X${n}`, name: "", size: 1 };
+      for (let k = 0; k < 20; k++) entry[`extra${k}`] = k;
+      return entry;
+    });
+    const issues = wordStylesIssues(bad);
+    expect(issues.length).toBeLessThanOrEqual(101);
+    expect(issues.at(-1)?.message).toContain("more");
+  });
+
   it("draws only its usable styles, the first of an id", () => {
     expect(
       usableWordStyles([

@@ -524,8 +524,9 @@ function nameOf(worn: readonly SharedStyleRow[], id: string): string {
 }
 
 /**
- * The Block style section, then the "what you're editing" bar under it, over
- * the target this tab holds.
+ * The "what you're editing" bar, over the target this tab holds, then the
+ * "Applied style: <name> · Change" row under it, which opens the block style
+ * cards: the bar applies to everything below it, so it comes first.
  */
 export function StyleTargetBar({
   editor,
@@ -553,15 +554,6 @@ export function StyleTargetBar({
   const worn = target.worn;
   return (
     <>
-      <LookTiles
-        editor={editor}
-        library={library}
-        held={held}
-        tokens={tokens}
-        mode={tokenMode}
-        onRefused={report}
-        onEditBlockStyles={onEditBlockStyles}
-      />
       <EditingBar
         {...context}
         target={editTargetOf(target, reach)}
@@ -582,6 +574,17 @@ export function StyleTargetBar({
           libraryAbsence,
         })}
         save={saveOffer(verbs)}
+      />
+      {/* Under the bar, which applies to everything below it: the block
+          style the block wears, its cards one click away. */}
+      <LookTiles
+        editor={editor}
+        library={library}
+        held={held}
+        tokens={tokens}
+        mode={tokenMode}
+        onRefused={report}
+        onEditBlockStyles={onEditBlockStyles}
       />
     </>
   );

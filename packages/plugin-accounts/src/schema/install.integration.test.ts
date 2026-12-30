@@ -147,9 +147,13 @@ describe("the accounts plugin's schema gate on an installed database", () => {
 
       // Refused by the plugin's own start, which runs only once the install
       // and schema gates have accepted the database.
-      expect(codeOf(await productionBoot(project.database))).toMatch(
-        /The accounts plugin needs limit counts every instance shares/
-      );
+      expect(await productionBoot(project.database)).toMatchObject({
+        code: "INTERNAL_ERROR",
+        logMessage: expect.stringContaining(
+          "The accounts plugin needs limit counts every instance shares"
+        ),
+        logContext: { pluginCode: "ACCOUNTS_LIMITS_NOT_SHARED" },
+      });
     } finally {
       project.close();
     }

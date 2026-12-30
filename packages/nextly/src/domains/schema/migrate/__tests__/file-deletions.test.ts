@@ -187,6 +187,13 @@ const column = (on: string, name: string): Deletion => ({
   table: on,
   column: name,
 });
+/** A column the list drops outright. */
+const dropped = (on: string, name: string): Deletion => ({
+  kind: "column",
+  table: on,
+  column: name,
+  dropped: true,
+});
 /** A change that keeps every value of a nullable column but makes it NOT NULL. */
 const madeNotNull = (on: string, name: string): Deletion => ({
   kind: "column",
@@ -537,14 +544,14 @@ describe("columns dropped or converted", () => {
       read("postgresql", [
         'ALTER TABLE posts DROP COLUMN a, DROP COLUMN IF EXISTS "B", DROP CONSTRAINT posts_fk',
       ])
-    ).toEqual([column("posts", "a"), column("posts", "b")]);
+    ).toEqual([dropped("posts", "a"), dropped("posts", "b")]);
     expect(
       read("mysql", [
         "ALTER TABLE `posts` DROP `a`, DROP INDEX posts_ix, DROP FOREIGN KEY posts_fk",
       ])
-    ).toEqual([column("posts", "a")]);
+    ).toEqual([dropped("posts", "a")]);
     expect(read("sqlite", ["ALTER TABLE posts DROP COLUMN a"])).toEqual([
-      column("posts", "a"),
+      dropped("posts", "a"),
     ]);
   });
 
@@ -554,7 +561,7 @@ describe("columns dropped or converted", () => {
         "ALTER TABLE posts RENAME COLUMN a TO b",
         "ALTER TABLE posts DROP COLUMN b",
       ])
-    ).toEqual([column("posts", "a")]);
+    ).toEqual([dropped("posts", "a")]);
   });
 
   it("names a column whose type PostgreSQL changes, and not one whose default changes", () => {
@@ -1197,7 +1204,7 @@ describe("code a table carries, when a row change reaches it", () => {
     const triggers = { posts: ["update"] as const };
     expect(
       read("postgresql", ["ALTER TABLE posts DROP COLUMN body"], { triggers })
-    ).toEqual([column("posts", "body")]);
+    ).toEqual([dropped("posts", "body")]);
     expect(read("postgresql", ["DROP TABLE posts"], { triggers })).toEqual([
       table("posts"),
     ]);
@@ -1475,7 +1482,7 @@ describe("code a table carries, when a row change reaches it", () => {
     ]);
     expect(
       read("postgresql", ["ALTER TABLE posts DROP COLUMN body"], facts)
-    ).toEqual([column("posts", "body")]);
+    ).toEqual([dropped("posts", "body")]);
   });
 });
 
@@ -1636,7 +1643,7 @@ describe("SQLite rebuilds", () => {
         ),
         live
       )
-    ).toEqual([column("posts", "body")]);
+    ).toEqual([dropped("posts", "body")]);
   });
 
   it("names the rows of a rebuild whose copy filters them, or that copies none", () => {
@@ -1677,7 +1684,7 @@ describe("SQLite rebuilds", () => {
         ),
         live
       )
-    ).toEqual([column("posts", "body")]);
+    ).toEqual([dropped("posts", "body")]);
   });
 
   it("names nothing for the twin dropped again after the rename", () => {
@@ -2073,7 +2080,7 @@ describe("foreign keys and columns the list itself adds", () => {
       )
     ).toEqual([]);
     expect(read("postgresql", ["ALTER TABLE posts DROP COLUMN tmp"])).toEqual([
-      column("posts", "tmp"),
+      dropped("posts", "tmp"),
     ]);
   });
 
@@ -2094,7 +2101,7 @@ describe("foreign keys and columns the list itself adds", () => {
         "ALTER TABLE posts ADD COLUMN IF NOT EXISTS summary text",
         "ALTER TABLE posts DROP COLUMN summary",
       ])
-    ).toEqual([column("posts", "summary")]);
+    ).toEqual([dropped("posts", "summary")]);
   });
 
   it("gives a name back to its live table once the temporary table shadowing it is dropped", () => {
@@ -2141,9 +2148,9 @@ describe("what the run cannot be sure it created, or where a name points", () =>
       read("postgresql", steps, {
         columns: { posts: { id: "integer", summary: "text" } },
       })
-    ).toEqual([column("posts", "summary")]);
+    ).toEqual([dropped("posts", "summary")]);
     expect(read("postgresql", steps, { live: ["posts"] })).toEqual([
-      column("posts", "summary"),
+      dropped("posts", "summary"),
     ]);
   });
 
@@ -2499,7 +2506,7 @@ describe("a run of files", () => {
         [["CREATE TABLE `tags` (`id` integer)"], rebuildPosts],
         live
       )
-    ).toEqual([[], [column("posts", "body")]]);
+    ).toEqual([[], [dropped("posts", "body")]]);
   });
 
   it("follows a live table an earlier file renames, naming it by its live name", () => {
@@ -2515,7 +2522,7 @@ describe("a run of files", () => {
         [["ALTER TABLE `posts` RENAME TO `articles`"], rebuildArticles],
         live
       )
-    ).toEqual([[], [column("posts", "body")]]);
+    ).toEqual([[], [dropped("posts", "body")]]);
   });
 
   it("names on PostgreSQL and MySQL what each file deletes, under the file, as one file read alone does", () => {
@@ -2528,7 +2535,7 @@ describe("a run of files", () => {
       ]);
       expect(run(dialect, [first, second])).toEqual([
         [rows("posts")],
-        [column("posts", "body"), table("posts")],
+        [dropped("posts", "body"), table("posts")],
       ]);
     }
   });

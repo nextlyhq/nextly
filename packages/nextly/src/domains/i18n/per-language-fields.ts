@@ -7,6 +7,7 @@ import { addressableFieldsOf } from "../../shared/addressable-fields";
 import { directComponentFields } from "../field-groups/direct-component-fields";
 import { fieldGroupSlugList } from "../field-groups/storage/field-group-field-type";
 
+import type { SanitizedLocalizationConfig } from "./config/types";
 import {
   contentDiffersByLanguage,
   publishesPerLanguage,
@@ -206,6 +207,25 @@ export function keepsContentPerLanguage(
     groupOf => keepsContentPerLanguageIn(entity, groupOf),
     readGroup
   );
+}
+
+/**
+ * Whether the site has one language alone, so a value its languages share is shown in no other:
+ * `localization` is its list as it is now, the one the rules are told (`appLocalization`). A site
+ * that never set languages up has one, the language its values are stored under
+ * (`IMPLICIT_LANGUAGE`). A language Settings removed is in no list and is served to nobody, so it
+ * does not count, though its rows are kept. Only the checks of a shared change ask this: whether
+ * content is kept per language (`keepsContentPerLanguage`) stays the storage's answer, however
+ * many languages there are.
+ *
+ * A stored list that cannot be read never reaches here: bringing it up to date
+ * (`LanguageRegistry.refresh`) fails the start, or the request, that needed it. A caller holding no
+ * list at all is answered no, so the checks run.
+ */
+export function hasOneLanguage(
+  localization: SanitizedLocalizationConfig | undefined
+): boolean {
+  return localization?.locales.length === 1;
 }
 
 /**

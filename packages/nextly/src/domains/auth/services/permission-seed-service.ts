@@ -10,6 +10,7 @@ import type {
 } from "@nextly/types/rbac-operations";
 
 import { NEW_ENTITY_PERMISSION_ROLE } from "../../../auth/new-entity-access-policy";
+import { NextlyError } from "../../../errors/nextly-error";
 import type { CollectedPermission } from "../../../plugins/permissions/collect-permissions";
 import { ADOPTED_LIFECYCLE_ACTIONS } from "../../../plugins/permissions/collect-permissions";
 import { SYSTEM_RESOURCES, permissionSlug } from "../../../schemas/_zod/rbac";
@@ -60,6 +61,32 @@ export interface SeedResult {
   total: number;
   /** IDs of newly created permissions (for super_admin assignment) */
   newPermissionIds: string[];
+  /**
+   * Of the errors, each permission another one's slug kept from being written:
+   * a slug is the action and the resource joined, so `read-internal` on
+   * `documents` and `read` on `internal-documents` have one between them.
+   * Absent where there is none.
+   */
+  slugTaken?: PermissionName[];
+}
+
+/** A permission by what identifies it, and the slug it is named by. */
+export interface PermissionName {
+  action: string;
+  resource: string;
+  slug: string;
+}
+
+/** A permission that could not be written, and the one its slug belongs to. */
+export interface PermissionClash extends PermissionName {
+  heldBy: {
+    action: string;
+    resource: string;
+    /** The plugin or app that declared it, or null for Nextly's own. */
+    owner: string | null;
+    /** Whether anything still declares it: where not, it is left from before. */
+    declared: boolean;
+  };
 }
 
 /**
@@ -710,8 +737,8 @@ export class PermissionSeedService extends BaseService {
         } else {
           result.skipped++;
         }
-      } catch {
-        result.errors++;
+      } catch (error) {
+        countFailure(result, perm, error);
       }
     }
 
@@ -917,6 +944,7 @@ export class PermissionSeedService extends BaseService {
     const declared = await this.entityDeclarations(kind, slugs, stored, result);
     tallyEnsured(
       result,
+      declared,
       await this.permissionService.ensurePermissions(declared, stored)
     );
   }
@@ -1217,8 +1245,8 @@ export class PermissionSeedService extends BaseService {
         } else {
           result.skipped++;
         }
-      } catch {
-        result.errors++;
+      } catch (error) {
+        countFailure(result, perm, error);
       }
     }
 
@@ -1623,9 +1651,8 @@ export class PermissionSeedService extends BaseService {
       if (row.slug !== reversed) continue;
 
       try {
-        // The stored slug is what a coarse grant check and a key's copied
-        // grants compare against, so a repaired one makes every copy of the
-        // old spelling wrong.
+        // A key's copied grants carry the stored slug, which its rules are
+        // handed, so a repaired one makes every copy of the old spelling wrong.
         await writingPermissions(permissions, table =>
           (this.db as RBACDatabaseInstance)
             .update(table)
@@ -1732,6 +1759,56 @@ export class PermissionSeedService extends BaseService {
     }
 
     return result;
+  }
+
+  /**
+   * Who holds the slug of each of `taken`, and whether anything still declares
+   * that permission: core's own, an entity's built-in one, one a workflow
+   * attached now seeds, or one of `custom`, the app's and the plugins'. One no
+   * row holds any longer is left out: the next run writes it.
+   */
+  async slugClashes(
+    taken: readonly PermissionName[],
+    custom: ReadonlyArray<{ action: string; resource: string }>
+  ): Promise<PermissionClash[]> {
+    const bySlug = new Map(
+      (await this.permissionService.permissionRows()).map(row => [
+        String(row.slug),
+        row,
+      ])
+    );
+    const builtIn = await this.builtInOwnedPermissions();
+    const customKeys = new Set(
+      [...custom, ...SYSTEM_PERMISSIONS].map(({ action, resource }) =>
+        permissionKey(action, resource)
+      )
+    );
+    // Loaded for a clash alone, not with this module.
+    const [{ registeredWorkflows }, { workflowSeededPermissions }] =
+      await Promise.all([
+        import("../../workflows/registry"),
+        import("../../workflows/permissions"),
+      ]);
+    const attached = workflowSeededPermissions(registeredWorkflows());
+    return taken.flatMap(name => {
+      const row = bySlug.get(name.slug);
+      if (row === undefined) return [];
+      const action = String(row.action);
+      const resource = String(row.resource);
+      // The very permission: another process wrote it since, so no clash.
+      if (
+        permissionKey(action, resource) ===
+        permissionKey(name.action, name.resource)
+      ) {
+        return [];
+      }
+      const owner = typeof row.owner === "string" ? row.owner : null;
+      const declared =
+        customKeys.has(permissionKey(action, resource)) ||
+        builtIn.has(`${action.toLowerCase()}:${resource.toLowerCase()}`) ||
+        attached({ action, resource });
+      return [{ ...name, heldBy: { action, resource, owner, declared } }];
+    });
   }
 
   /**
@@ -1862,14 +1939,31 @@ export class PermissionSeedService extends BaseService {
   }
 }
 
-/** Into `result`, what each ensuring of one declaration came to. */
+/**
+ * Into `result`, the failure to write `permission`: named as well where the
+ * database refused it as a duplicate, which with no row for its action and
+ * resource (`ensurePermission` looks) is its slug, held by another one.
+ */
+function countFailure(
+  result: SeedResult,
+  { action, resource, slug }: PermissionName,
+  error: unknown
+): void {
+  result.errors++;
+  if (NextlyError.is(error) && error.code === "DUPLICATE") {
+    (result.slugTaken ??= []).push({ action, resource, slug });
+  }
+}
+
+/** Into `result`, what each ensuring of one of `declared` came to, in its order. */
 function tallyEnsured(
   result: SeedResult,
+  declared: readonly PermissionDeclaration[],
   outcomes: ReadonlyArray<{ id: string; created: boolean } | { error: unknown }>
 ): void {
-  for (const outcome of outcomes) {
+  for (const [at, outcome] of outcomes.entries()) {
     result.total++;
-    if ("error" in outcome) result.errors++;
+    if ("error" in outcome) countFailure(result, declared[at], outcome.error);
     else if (outcome.created) {
       result.created++;
       result.newPermissionIds.push(outcome.id);

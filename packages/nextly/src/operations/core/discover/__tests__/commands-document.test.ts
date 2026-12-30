@@ -30,9 +30,11 @@ import { pluginOperationSources } from "../../../../plugins/plugin-operations";
 import type { PluginOperationDefinition } from "../../../../plugins/plugin-operations";
 import { SHARED_EXIT_CODES } from "../../../definition";
 import { assembleOperationList, type ListedOperation } from "../../../list";
+import { readOperation } from "../../../__tests__/fixtures";
 import { derivedToolName } from "../../../tool-names";
 import { CORE_OPERATIONS } from "../../index";
 import { catalogueDocument } from "../catalogue";
+import { commandsListOperation, narrowedDocument } from "../commands";
 import {
   CommandsDocumentSchema,
   commandsDocumentJsonSchema,
@@ -218,6 +220,55 @@ describe("the commands document of a project", () => {
   });
 });
 
+describe("an operation judged on the collection or Single its input names", () => {
+  /** The document of a list holding one, as core's content operations declare it. */
+  async function documentOf() {
+    const list = await assembleOperationList({
+      core: [
+        readOperation({
+          id: "content.list",
+          command: ["content", "list"],
+          input: z.object({ collection: z.string() }),
+          examples: [{ summary: "Posts", input: { collection: "posts" } }],
+          permission: {
+            kind: "entity",
+            action: "read",
+            reason: "Needs read on the collection it names.",
+          },
+        }),
+      ],
+    });
+    return catalogueDocument({
+      version: "0.0.2-alpha.0",
+      scope: { kind: "project", folder: "/app", config: "nextly.config.ts" },
+      operations: list.operations,
+      hand: [],
+    });
+  }
+
+  it("shows its kind, its action and its reason, valid against the published schema", async () => {
+    const document = await documentOf();
+    const [entry] = document.commands;
+    expect(entry.kind === "operation" && entry.permission).toEqual({
+      kind: "entity",
+      action: "read",
+      reason: "Needs read on the collection it names.",
+    });
+    expect(againstPublished(document)).toEqual({ valid: true, errors: [] });
+  });
+
+  it("shows as text the shape of the permission it needs, never that it needs none", async () => {
+    const shown = narrowedDocument(await documentOf(), {
+      words: ["content", "list"],
+    });
+    const text = (
+      commandsListOperation.text?.(shown, { color: false, again: [] }) ?? []
+    ).join("\n");
+    expect(text).toContain("read-<the collection or Single named>");
+    expect(text).not.toContain("none (");
+  });
+});
+
 describe("the published JSON Schema", () => {
   it("is the document schema as generated", () => {
     expect(PUBLISHED).toEqual(commandsDocumentJsonSchema());
@@ -252,7 +303,9 @@ describe("a site's command door", () => {
     expect(served.scope).toEqual({ kind: "site" });
     // Core's background-run commands are served on a site too, so a run started there can be
     // followed, stopped and resumed through the same door; and the caller's own approval
-    // requests, which only a site keeps, are read and taken back there.
+    // requests, which only a site keeps, are read and taken back there. The media library is
+    // read and deleted from there too; an upload reads a file on the person's disk, so it is not.
+    // Content and review state are read there.
     expect(
       served.commands.map(entry => entry.kind === "operation" && entry.id)
     ).toEqual([
@@ -264,6 +317,15 @@ describe("a site's command door", () => {
       "approvals.get",
       "approvals.reject",
       "api-keys.request",
+      "media.list",
+      "media.get",
+      "media.delete",
+      "content.list",
+      "content.get",
+      "content.describe",
+      "workflows.get",
+      "workflows.status",
+      "workflows.waiting",
       "pages.export",
       "pages.import",
       "pages.schedule",

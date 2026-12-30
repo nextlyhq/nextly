@@ -7,6 +7,7 @@ import { routeConfig } from "@admin/pages/registry";
 import {
   SETTINGS_NAV,
   isSettingsNavItemVisible,
+  settingsNavFor,
   settingsPanelSlugs,
   type SettingsNavAccess,
 } from "../lib/settings-nav";
@@ -143,7 +144,25 @@ describe("resolveSettingsLanding", () => {
    * the answer for a reader who holds nothing at all.
    */
   it("falls back to the panel for a reader with no destination", () => {
-    expect(resolveSettingsLanding(only())).toBe(ROUTES.SETTINGS);
+    // While AI is off or not known to be on, no page is open to everyone.
+    expect(resolveSettingsLanding(only(), settingsNavFor(true))).toBe(
+      ROUTES.SETTINGS
+    );
+  });
+
+  /**
+   * AI access is open to every reader and stands above Developers, so taken
+   * by panel order alone it would be where every operator and key manager
+   * lands. It is the landing only for a reader whose grants open nothing.
+   */
+  it("lands on AI access only a reader whose grants open nothing else", () => {
+    expect(resolveSettingsLanding(only())).toBe(ROUTES.SETTINGS_AI_ACCESS);
+    expect(resolveSettingsLanding(only("read-media"))).toBe(
+      ROUTES.SETTINGS_AI_ACCESS
+    );
+    expect(resolveSettingsLanding(only("read-webhooks"))).toBe(
+      ROUTES.SETTINGS_WEBHOOKS
+    );
   });
 
   /**

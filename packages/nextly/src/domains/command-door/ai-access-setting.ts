@@ -10,16 +10,13 @@
  * key, Direct API call, operation or CLI command that writes the setting, so
  * a person in the admin is the only way it moves. A change is refused while
  * the AI lock holds the level at Off, before anything is read or written.
- * Otherwise, in one transaction: the stored record is read locked, moved by
- * compare-and-set from exactly what was read, recorded in the activity log
- * and emailed to every owner, so all of it commits together or none of it
- * does.
+ * Otherwise it is made as every AI setting's change is
+ * (`ai-setting-change`): recorded in the activity log and emailed to every
+ * owner in the transaction that moves it.
  *
  * @module domains/command-door/ai-access-setting
  * @experimental
  */
-
-import { randomUUID } from "node:crypto";
 
 import type { TransactionContext } from "@nextlyhq/adapter-drizzle/types";
 
@@ -36,8 +33,11 @@ import {
   storedAIAccessOf,
   type AIAccessLock,
   type AIAccessState,
-  type StoredAIAccess,
 } from "./ai-access-level";
+import {
+  changeStoredSetting,
+  type SettingChangeStore,
+} from "./ai-setting-change";
 
 /** The switch holding the level at Off on this site now, or null. */
 function currentLock(): AIAccessLock | null {
@@ -86,10 +86,7 @@ export interface AIAccessChange {
 }
 
 /** What {@link changeAIAccess} reads and writes through. */
-export interface AIAccessChangeDeps {
-  meta: Pick<MetaService, "getEntry" | "insertIfAbsent" | "compareAndSet">;
-  /** Runs `work` in one transaction of the adapter's. */
-  transaction: <T>(work: (tx: TransactionContext) => Promise<T>) => Promise<T>;
+export interface AIAccessChangeDeps extends SettingChangeStore {
   /**
    * Writes the change's activity row on the change's own Drizzle handle, so
    * a row that cannot be written undoes the change. Called once per change
@@ -141,13 +138,9 @@ function refuseStale(current: AIAccessLevel, change: AIAccessChange) {
  * Change the level for `actor`, from the level they saw (`from`) to `to`.
  *
  * Refused while the AI lock holds it at Off, before anything is read or
- * written. Then, in one transaction: the stored record is read locked where
- * the database can lock it; a level already at `to` changes and records
- * nothing; a level other than `from` is refused as changed by someone else;
- * otherwise it is moved by compare-and-set from exactly the value read (or
- * inserted only if still absent), and its activity row and the owners'
- * email are written in the same transaction. Two changes at once cannot
- * both win: the other finds the level already as it asked, or is refused.
+ * written; then as {@link changeStoredSetting} makes any AI setting's change.
+ * A level already at `to` changes and records nothing, and one other than
+ * `from` is refused as changed by someone else.
  *
  * @experimental
  */
@@ -157,62 +150,19 @@ export async function changeAIAccess(
 ): Promise<{ changed: boolean; state: AIAccessState }> {
   const lockedBy = currentLock();
   if (lockedBy !== null) throw refuseUnderLock(lockedBy, input);
-  const { meta } = deps;
-  const key = AI_ACCESS_META_KEY;
-  return deps.transaction(async tx => {
-    const db = tx.getDrizzle();
-    const entry = await meta.getEntry(key, db, { lock: true });
-    const current = aiAccessStateOf(storedAIAccessOf(entry), null);
-    if (current.level === input.to) return { changed: false, state: current };
-    if (current.level !== input.from) throw refuseStale(current.level, input);
-    const at = input.now ?? new Date();
-    const next: StoredAIAccess = {
-      changeId: randomUUID(),
-      level: input.to,
-      changedAt: at.toISOString(),
-      changedBy: changedByOf(input.actor),
-      via: "settings",
-    };
-    const moved = entry.present
-      ? await meta.compareAndSet(key, entry.value, next, db)
-      : await insertedAs(meta, next, db);
-    if (!moved) {
-      // Another change landed between the read and the write.
-      const now = aiAccessStateOf(
-        storedAIAccessOf(await meta.getEntry(key, db)),
-        null
-      );
-      if (now.level === input.to) return { changed: false, state: now };
-      throw refuseStale(now.level, input);
-    }
-    await deps.recordChange(
-      { actor: input.actor, from: current.level, to: input.to },
-      db
-    );
-    await deps.notifyOwners(
-      { from: current.level, to: input.to, at, changeId: next.changeId },
-      tx
-    );
-    return { changed: true, state: aiAccessStateOf(next, null) };
+  const { from, to, actor, now } = input;
+  return changeStoredSetting(deps, {
+    key: AI_ACCESS_META_KEY,
+    value: { level: to },
+    read: entry => aiAccessStateOf(storedAIAccessOf(entry), null),
+    isAsked: current => current.level === to,
+    isSeen: current => current.level === from,
+    refuseStale: current => refuseStale(current.level, input),
+    record: async ({ at, changeId }, tx) => {
+      await deps.recordChange({ actor, from, to }, tx.getDrizzle());
+      await deps.notifyOwners({ from, to, at, changeId }, tx);
+    },
+    actor,
+    now,
   });
-}
-
-/** Who a change names as its maker: their kind and id, or no one. */
-function changedByOf(actor: RequestActor): StoredAIAccess["changedBy"] {
-  return actor.id === undefined ? null : { type: actor.type, id: actor.id };
-}
-
-/**
- * Insert `value` if the key is absent, and whether this insert is the one
- * that landed: judged by its own `changeId`, since another request's insert
- * can store the very same level in the same instant.
- */
-async function insertedAs(
-  meta: Pick<MetaService, "getEntry" | "insertIfAbsent">,
-  value: StoredAIAccess,
-  db: unknown
-): Promise<boolean> {
-  await meta.insertIfAbsent(AI_ACCESS_META_KEY, value, db);
-  const landed = storedAIAccessOf(await meta.getEntry(AI_ACCESS_META_KEY, db));
-  return landed?.changeId === value.changeId;
 }

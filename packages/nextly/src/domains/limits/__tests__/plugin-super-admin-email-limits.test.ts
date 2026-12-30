@@ -5,7 +5,7 @@
  * back; a plugin's own `ctx.limits` unable to reach these entries; and a
  * transaction refusing the count.
  */
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { rateLimitClient } from "../../../plugins/routes/route-options";
 import { limitStoreUnavailable, type LimitStore } from "../limit-store";
@@ -23,14 +23,26 @@ function setup(options: { transactionOpen?: () => boolean } = {}) {
   let now = 1_700_000_000_000;
   const memory = createMemoryLimitStore({ clock: () => now });
   // A store the test can make stop answering, as a database can.
-  const answering = { yes: true };
+  const answering = { yes: true, nextRead: true };
+  // What happens elsewhere once, between a read's answer and the caller's
+  // next step.
+  const meanwhile: { run?: () => Promise<void> } = {};
   const store: LimitStore = {
     shared: memory.shared,
     update: (keys, apply) => {
       if (!answering.yes) throw limitStoreUnavailable("unreachable");
       return memory.update(keys, apply);
     },
-    read: keys => memory.read(keys),
+    read: async keys => {
+      const answers = answering.yes && answering.nextRead;
+      answering.nextRead = true;
+      if (!answers) throw limitStoreUnavailable("unreachable");
+      const read = await memory.read(keys);
+      const run = meanwhile.run;
+      delete meanwhile.run;
+      await run?.();
+      return read;
+    },
     sweep: () => memory.sweep(),
   };
   const deps: Omit<PluginLimiterDeps, "plugin" | "rules" | "keyUse"> = {
@@ -46,12 +58,18 @@ function setup(options: { transactionOpen?: () => boolean } = {}) {
   return {
     deps,
     answering,
+    meanwhile,
     limits: createPluginSuperAdminEmailLimits(deps),
+    now: () => now,
     advance: (ms: number) => {
       now += ms;
     },
   };
 }
+
+afterEach(() => {
+  vi.useRealTimers();
+});
 
 describe("how often a plugin may email the owners", () => {
   it("admits an event's allowance in 24 hours, then refuses with when to try again", async () => {
@@ -166,7 +184,7 @@ describe("how often a plugin may email the owners", () => {
     expect(others).toEqual(["admitted", "admitted", "admitted", "admitted"]);
   });
 
-  it("admits a dedupe key once, refusing the second by it alone and spending no allowance", async () => {
+  it("holds a dedupe key while its email is being sent, refusing a second by that alone and spending no allowance", async () => {
     const { limits } = setup();
     expect(
       (await limits.reserve("@acme/ai", "changed", 3, "generation-7")).status
@@ -178,7 +196,7 @@ describe("how often a plugin may email the owners", () => {
       "generation-7"
     );
     expect(again.status).toBe("refused");
-    expect(again.status === "refused" && again.refusedBy).toEqual(["dedupe"]);
+    expect(again.status === "refused" && again.refusedBy).toEqual(["sending"]);
     // Two of the event's 3 are left: the refused one counted nothing.
     expect(
       (await limits.reserve("@acme/ai", "changed", 3, "generation-8")).status
@@ -190,6 +208,102 @@ describe("how often a plugin may email the owners", () => {
     expect(
       (await limits.reserve("@acme/other", "changed", 3, "generation-7")).status
     ).toBe("admitted");
+  });
+
+  it("frees a key whose send never finished after 10 minutes, so it can be tried again", async () => {
+    // As where the process ended before the email was queued: nothing gave
+    // the reservation back.
+    const { limits, advance } = setup();
+    await limits.reserve("@acme/ai", "changed", 3, "generation-7");
+    advance(9 * 60_000);
+    expect(
+      (await limits.reserve("@acme/ai", "changed", 3, "generation-7")).status
+    ).toBe("refused");
+    advance(2 * 60_000);
+    expect(
+      (await limits.reserve("@acme/ai", "changed", 3, "generation-7")).status
+    ).toBe("admitted");
+  });
+
+  it("holds a sent key for 30 days, of its own plugin and event alone", async () => {
+    // Whether a key was sent is read on this instance's own clock, so the two
+    // move together.
+    const { limits, advance: advanceStore, now } = setup();
+    vi.useFakeTimers({ toFake: ["Date"], now: now() });
+    const advance = (ms: number) => {
+      advanceStore(ms);
+      vi.setSystemTime(now());
+    };
+    await limits.reserve("@acme/ai", "changed", 3, "generation-7");
+    await limits.sent("@acme/ai", "changed", "generation-7");
+    for (const passed of [HOUR, 28 * 24 * HOUR]) {
+      advance(passed);
+      const again = await limits.reserve(
+        "@acme/ai",
+        "changed",
+        3,
+        "generation-7"
+      );
+      expect(again.status === "refused" && again.refusedBy).toEqual(["dedupe"]);
+    }
+    expect(
+      (await limits.reserve("@acme/ai", "removed", 3, "generation-7")).status
+    ).toBe("admitted");
+    // Counted in slices of the window, so it frees a little after 30 days,
+    // never before.
+    advance(5 * 24 * HOUR);
+    expect(
+      (await limits.reserve("@acme/ai", "changed", 3, "generation-7")).status
+    ).toBe("admitted");
+  });
+
+  it("refuses a key sent while a call stood between asking and counting, and gives back what it took", async () => {
+    const { limits, meanwhile, advance, now } = setup();
+    vi.useFakeTimers({ toFake: ["Date"], now: now() });
+    // The call is told the key was not sent, and stands still. Another sends
+    // it, and its 10 minutes' hold ends before the first goes on.
+    meanwhile.run = async () => {
+      await limits.reserve("@acme/ai", "changed", 3, "generation-7");
+      await limits.sent("@acme/ai", "changed", "generation-7");
+      advance(11 * 60_000);
+      vi.setSystemTime(now());
+    };
+    const late = await limits.reserve("@acme/ai", "changed", 3, "generation-7");
+    expect(late.status === "refused" && late.refusedBy).toEqual(["dedupe"]);
+    // Only the one that was sent is counted: two of the event's three are left.
+    for (const [key, status] of [
+      ["generation-8", "admitted"],
+      ["generation-9", "admitted"],
+      ["generation-10", "refused"],
+    ] as const) {
+      expect((await limits.reserve("@acme/ai", "changed", 3, key)).status).toBe(
+        status
+      );
+    }
+  });
+
+  it("gives its key and count back where it cannot ask again whether the key was sent", async () => {
+    const { limits, answering, meanwhile } = setup();
+    // The first read answers, the one made under the hold does not.
+    meanwhile.run = () => {
+      answering.nextRead = false;
+      return Promise.resolve();
+    };
+    expect(
+      await limits.reserve("@acme/ai", "changed", 1, "generation-7")
+    ).toEqual({ status: "unavailable" });
+    // One a day, and the same key: admitted only where both were given back.
+    expect(
+      (await limits.reserve("@acme/ai", "changed", 1, "generation-7")).status
+    ).toBe("admitted");
+  });
+
+  it("answers unavailable where it cannot read whether the key was sent", async () => {
+    const { limits, answering } = setup();
+    answering.yes = false;
+    expect(
+      await limits.reserve("@acme/ai", "changed", 3, "generation-7")
+    ).toEqual({ status: "unavailable" });
   });
 
   it("gives back every allowance's count on release, not only the declared one", async () => {

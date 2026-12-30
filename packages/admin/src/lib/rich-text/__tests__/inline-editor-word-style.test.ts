@@ -271,6 +271,34 @@ describe("a word style on the selected words", () => {
     session.detach();
   });
 
+  it("draws a marked code token with the host's class, from the first frame", async () => {
+    const { session, element } = await attach(
+      {
+        root: {
+          type: "root",
+          children: [
+            {
+              type: "code",
+              language: "javascript",
+              children: [
+                {
+                  type: "code-highlight",
+                  text: "const",
+                  highlightType: "keyword",
+                  $: { wordStyle: "accent" },
+                },
+              ],
+            },
+          ],
+        },
+      },
+      DRAWN
+    );
+    await settle();
+    expect(element.querySelector(".nx-w-accent")?.textContent).toBe("const");
+    session.detach();
+  });
+
   it("keeps the mark, drawn plain, for a host that draws no word styles", async () => {
     const { session, element } = await attach(
       passage(words("there", { $: { wordStyle: "accent" } }))

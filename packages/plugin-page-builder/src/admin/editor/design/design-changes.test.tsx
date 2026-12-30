@@ -60,6 +60,9 @@ const { PublishDesignChangesInHeader } = await import(
 const { draftedChanges, NO_DESIGN_CHANGES } = await import(
   "../../../site-style-drafts"
 );
+const { DesignChangesOffer } = await import("../top-bar/design-changes-offer");
+const { askPageStyles } = await import("../../page-style-question");
+const { pageWearing } = await import("../../__tests__/page-style.fixture");
 
 afterEach(() => {
   cleanup();
@@ -300,9 +303,6 @@ describe("when the site style is read", () => {
     expect(calls.readOptions.at(-1)).toEqual({ readOnMount: true });
 
     calls.readOptions.length = 0;
-    const { DesignChangesOffer } = await import(
-      "../top-bar/design-changes-offer"
-    );
     render(createElement(DesignChangesOffer));
     expect(calls.readOptions.length).toBeGreaterThan(0);
     expect(
@@ -312,5 +312,42 @@ describe("when the site style is read", () => {
           false
       )
     ).toBe(true);
+  });
+});
+
+describe("what a page's Publish names of the waiting design changes", () => {
+  it("names the changed styles the page draws with also where one of its stored documents is damaged", async () => {
+    const look = (fontSize: string) => ({
+      id: "lead",
+      slug: "lead",
+      label: "Lead",
+      orderIndex: 0,
+      styles: { base: { base: { fontSize } } },
+    });
+    const site = (fontSize: string) => ({
+      tokens: null,
+      fonts: null,
+      classes: [look(fontSize)],
+    });
+    calls.data = {
+      ...site("2rem"),
+      breakpoints: null,
+      designChanges: draftedChanges(NO_DESIGN_CHANGES, {
+        before: site("1rem"),
+        after: site("2rem"),
+        by: "ana",
+        at: "2026-12-15T05:00:00.000Z",
+      }),
+    };
+    const form = {};
+    render(createElement(DesignChangesOffer, { control: form as never }));
+    // The page's second blocks field holds what no editor stored.
+    for (const damaged of [null, "{}", { nodes: "none" }]) {
+      const named = await askPageStyles(form, () => [
+        pageWearing("lead"),
+        damaged,
+      ]);
+      expect(named?.items.map(item => item.key)).toEqual(["style:lead"]);
+    }
   });
 });

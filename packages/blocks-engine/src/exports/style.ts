@@ -444,7 +444,7 @@ export type {
 } from "../migration";
 
 // Named classes: reusable style presets a node applies by id.
-export type { NamedClass } from "../style/named-class";
+export type { NamedClass, StarredLookReach } from "../style/named-class";
 export {
   // A block type's own look, and the edits to its base a site's library holds.
   // `@experimental` (with `blockOwnLooks` and `overlaidStyles`) until the
@@ -455,9 +455,11 @@ export {
   isLook,
   isUsableNamedClass,
   ownLooksRead,
-  // Which style is each block type's ★ default, as the compiler reads it.
+  // Which style is each block type's ★ default, as the compiler reads it, and
+  // which blocks it reaches, for a reader of the styles a page draws with.
   // `@experimental` until the Styles tab that moves ★ settles.
   starredLooksOf,
+  starredLookReach,
   LOOK_CLASS_PREFIX,
   namedClassName,
   orderedNamedClasses,

@@ -89,6 +89,7 @@ export interface PluginClaims {
 const GENERATED_CONTENT_VERBS: readonly string[] = Object.freeze([
   "list",
   "get",
+  "describe",
   "create",
   "update",
   "delete",
@@ -140,8 +141,12 @@ function standsAlone(words: readonly string[]): boolean {
  * The nouns core's operations lead with, the words core's own commands lead
  * with (recorded from the program in `core-command-words.json`), and every
  * noun the command grammar keeps for core.
+ *
+ * @experimental
  */
-function coreNounCheck(core: readonly unknown[]): (noun: string) => boolean {
+export function coreNounCheck(
+  core: readonly unknown[]
+): (noun: string) => boolean {
   // Read through the same noun a claim is read by, so a recorded
   // `generate:types` reserves `generate` as a plugin's `generate audit` names it.
   const nouns = new Set<string>(CORE_COMMAND_WORDS.map(word => nounOf([word])));

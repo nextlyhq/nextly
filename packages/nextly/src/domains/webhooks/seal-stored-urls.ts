@@ -12,7 +12,16 @@
  * @module domains/webhooks/seal-stored-urls
  */
 import type { SupportedDialect } from "@nextlyhq/adapter-drizzle/types";
-import { and, eq, isNull, like, or, sql, type AnyColumn } from "drizzle-orm";
+import {
+  and,
+  count,
+  eq,
+  isNull,
+  like,
+  or,
+  sql,
+  type AnyColumn,
+} from "drizzle-orm";
 
 import { NextlyError } from "../../errors";
 import { webhookTables } from "../../schemas/webhooks";
@@ -39,6 +48,15 @@ interface FillCapable {
   };
 }
 
+/** The slice of a Drizzle handle the count uses. */
+interface CountCapable {
+  select(fields: unknown): {
+    from(table: unknown): {
+      where(condition: unknown): Promise<Array<{ rows: unknown }>>;
+    };
+  };
+}
+
 /**
  * Seal every stored address still readable, and fill every missing prefix.
  *
@@ -54,12 +72,10 @@ export async function sealStoredWebhookUrls(
 ): Promise<number> {
   const { nextlyWebhooks: t } = webhookTables(dialect);
   const handle = db as FillCapable;
-  // An address always holds `://` and a sealed one never does, so this finds
-  // exactly the readable ones, on every dialect, deleted endpoints included.
   const rows = await handle
     .select({ id: t.id, url: t.url, urlPrefix: t.urlPrefix })
     .from(t)
-    .where(or(like(t.url, "%://%"), isNull(t.urlPrefix)));
+    .where(notSealedYet(t));
   if (rows.length === 0) return 0;
   if (!key) throw mainSecretNeeded(rows.length);
 
@@ -84,6 +100,28 @@ export async function sealStoredWebhookUrls(
     }
   }
   return written;
+}
+
+/**
+ * The rows the seal is for. An address always holds `://` and a sealed one
+ * never does, so this finds exactly the readable ones, on every dialect,
+ * deleted endpoints included, and those without a prefix.
+ */
+function notSealedYet(t: { url: AnyColumn; urlPrefix: AnyColumn }) {
+  return or(like(t.url, "%://%"), isNull(t.urlPrefix));
+}
+
+/** How many addresses `sealStoredWebhookUrls` would look at, reading none. */
+export async function countUnsealedWebhookUrls(
+  db: unknown,
+  dialect: SupportedDialect
+): Promise<number> {
+  const { nextlyWebhooks: t } = webhookTables(dialect);
+  const [found] = await (db as CountCapable)
+    .select({ rows: count() })
+    .from(t)
+    .where(notSealedYet(t));
+  return Number(found?.rows ?? 0);
 }
 
 /**

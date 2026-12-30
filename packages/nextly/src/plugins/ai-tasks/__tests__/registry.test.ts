@@ -346,6 +346,22 @@ describe("a start refuses a task whose declaration is malformed", () => {
     ["blank instructions", { instructions: "  " }, "ai-task-no-instructions"],
     ["reads that are text", { reads: "image" as never }, "ai-task-bad-reads"],
     ["reads holding a number", { reads: [1] as never }, "ai-task-bad-reads"],
+    ["a bulk that is text", { bulk: "yes" as never }, "ai-task-bad-bulk"],
+    [
+      "a cost hint missing its output tokens",
+      { costHint: { inputTokens: 100 } as never },
+      "ai-task-bad-cost-hint",
+    ],
+    [
+      "a cost hint of fractional tokens",
+      { costHint: { inputTokens: 1.5, outputTokens: 10 } },
+      "ai-task-bad-cost-hint",
+    ],
+    [
+      "a cost hint of negative tokens",
+      { costHint: { inputTokens: 10, outputTokens: -1 } },
+      "ai-task-bad-cost-hint",
+    ],
     [
       "a result target it can't have",
       { resultGoesTo: "publish" as never },
@@ -389,6 +405,27 @@ describe("what a start tells a provider of each task", () => {
     expect(Object.isFrozen(described?.abilities)).toBe(true);
     expect(Object.isFrozen(described?.reads)).toBe(true);
     expect(Object.isFrozen(described?.input)).toBe(true);
+  });
+
+  it("carries the task's bulk mark and cost hint, false and none where it gives neither", () => {
+    start([
+      plugin("@test/media", [
+        task({ bulk: true, costHint: { inputTokens: 900, outputTokens: 40 } }),
+      ]),
+      plugin("@test/seo", [task({ name: "caption" })]),
+    ]);
+    const marked = registeredAITask(
+      "@test/media",
+      "alt-text"
+    )?.providerDeclaration;
+    expect(marked).toMatchObject({
+      bulk: true,
+      costHint: { inputTokens: 900, outputTokens: 40 },
+    });
+    expect(Object.isFrozen(marked?.costHint)).toBe(true);
+    expect(
+      registeredAITask("@test/seo", "caption")?.providerDeclaration
+    ).toMatchObject({ bulk: false, costHint: null });
   });
 });
 

@@ -28,7 +28,7 @@
  */
 import { execFileSync, spawn } from "node:child_process";
 import { readFileSync, realpathSync } from "node:fs";
-import { availableParallelism } from "node:os";
+import { availableParallelism, constants } from "node:os";
 import { delimiter, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -59,14 +59,26 @@ export function commandToRun(command, scripts) {
 }
 
 /**
+ * The signal a shell reports its command was ended by, as a status of 128 and the signal's
+ * number: a shell that waits for the command ends normally itself, so the process has none.
+ */
+function signalOf(status) {
+  const ended = Object.entries(constants.signals).find(
+    ([, number]) => status === 128 + number
+  );
+  return ended?.[0];
+}
+
+/**
  * How a check ended, in the words the refusal uses: `passed`, `found` (a
  * finding, the check's own verdict) or `could not run`, with the detail.
  */
 export function outcomeOf({ status, signal, error }) {
   if (error !== undefined)
     return { verdict: "could not run", detail: error.message };
-  if (signal !== null && signal !== undefined) {
-    return { verdict: "could not run", detail: `it was ended by ${signal}` };
+  const endedBy = signal ?? signalOf(status);
+  if (endedBy !== undefined) {
+    return { verdict: "could not run", detail: `it was ended by ${endedBy}` };
   }
   if (status === 0) return { verdict: "passed", detail: "" };
   if (status === FINDING_STATUS) return { verdict: "found", detail: "" };

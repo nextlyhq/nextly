@@ -36,8 +36,10 @@ import {
   signedIn,
 } from "../../../auth/cli-credentials/__tests__/memory-store";
 import {
+  askedBy,
   CLIENT as AI_APP_CLIENT,
   EXCHANGE as AI_APP_EXCHANGE,
+  PLUGIN,
 } from "../../../auth/cli-credentials/__tests__/ai-app-client";
 import { createCliCredentialService } from "../../../auth/cli-credentials/service";
 import { createErrorResponse } from "../../../auth/middleware/error-response";
@@ -177,13 +179,14 @@ async function doorAt(
     appName: "An AI app",
     audience: "https://site.example/admin/api/mcp",
     ...AI_APP_CLIENT,
+    issuedBy: PLUGIN,
     sessionEpoch: 0,
   });
   if (!consent.ok) throw new Error("consent refused");
   const aiApp = await credentials.issueAiAppPass(
     consent.grantCode,
     AI_APP_EXCHANGE,
-    ["https://site.example/admin/api/mcp"]
+    askedBy("https://site.example/admin/api/mcp")
   );
   if (!aiApp.ok) throw new Error("AI-app pass refused");
   const limits = createCommandDoorLimits({

@@ -15,12 +15,12 @@
 import { z } from "zod";
 
 import { callSite, terminalText, type SiteFetch } from "../commands/login-site";
-import { planAnswerLost } from "../errors/areas/plans";
 import { siteCallFailed } from "../errors/areas/sites";
 import { CliError } from "../errors/cli-error";
 
 import { ItemResultSchema } from "./approval-on-site";
 import { doorHeaders } from "./discovery";
+import { planAnswerLost } from "./plan-refusals";
 import {
   doorRefusal,
   SiteApprovalRefSchema,

@@ -44,6 +44,7 @@ import {
   type ReleasesDbApi,
 } from "../../releases/releases-repository";
 import { ReleasesService } from "../../releases/services/releases-service";
+import { invalidateTransitionCacheFor } from "../../releases/transition-cache-registry";
 import { updateReviewState } from "../review-state-repository";
 import { writeWorkflowSettings } from "../workflow-settings-repository";
 
@@ -122,6 +123,36 @@ async function notApprovedParts(
   return readiness.hard
     .filter(finding => finding.source === "workflows.approval")
     .map(finding => (finding.detail as { parts?: unknown }).parts);
+}
+
+/** A release publishing the Banner far ahead, its content approved. */
+async function approvedBannerRelease(t: TestNextly) {
+  const banner = await saveBanner(t, "Approved");
+  await approveBanner(t, banner);
+  const arranged = await arrange(
+    t,
+    [
+      {
+        scopeKind: "single",
+        scopeSlug: "banner",
+        entryId: banner,
+        action: "publish",
+      },
+    ],
+    LATER
+  );
+  expect(await hardCodes(t, arranged.releaseId)).toEqual([]);
+  return { banner, arranged };
+}
+
+/** Moves a release's moment into the past, which reads then know as a change of schedule. */
+async function becomesDue(t: TestNextly, releaseId: string): Promise<void> {
+  await t.adapter.update(
+    RELEASES_TABLE,
+    { scheduledAt: PAST },
+    { and: [{ column: "id", op: "=", value: releaseId }] }
+  );
+  invalidateTransitionCacheFor(t.adapter as unknown as ReleasesDbApi);
 }
 
 /**
@@ -456,36 +487,45 @@ describe.each(getConfiguredTestDialects())(
         expect(await stoppedNotices(t, arranged)).toBe(1);
       });
 
-      it("by an edit to an approved Single, whose save leaves its approval in place", async () => {
+      it("by an edit to an approved Single", async () => {
         const t = await boot(dialect);
-        const banner = await saveBanner(t, "Approved");
-        await approveBanner(t, banner);
-        const arranged = await arrange(
-          t,
-          [
-            {
-              scopeKind: "single",
-              scopeSlug: "banner",
-              entryId: banner,
-              action: "publish",
-            },
-          ],
-          LATER
+        const { banner, arranged } = await approvedBannerRelease(t);
+        expect((await stateOf(t, bannerPart(banner)))?.approval).toEqual(
+          expect.objectContaining({ by: "bob" })
         );
-        expect(await hardCodes(t, arranged.releaseId)).toEqual([]);
-
-        const approval = (await stateOf(t, bannerPart(banner)))?.approval;
-        expect(approval).toEqual(expect.objectContaining({ by: "bob" }));
 
         await saveBanner(t, "Changed after approval");
 
-        // The save withdrew nothing: the stop comes from the content moving off the approval.
-        expect((await stateOf(t, bannerPart(banner)))?.approval).toEqual(
-          approval
-        );
         expect(await releaseState(t, arranged.releaseId)).toBe("blocked");
         expect(await stoppedNotices(t, arranged)).toBe(1);
+        // The save withdraws the approval its content moved off, as an entry's does.
+        expect((await stateOf(t, bannerPart(banner)))?.approval).toBeNull();
+      });
+
+      it("so an edited Single is never shown, nor written, once the release's moment has passed", async () => {
+        const t = await boot(dialect);
+        const { arranged } = await approvedBannerRelease(t);
+        await saveBanner(t, "Changed after approval");
         expect(await visibleBannerTitle(t)).toBeNull();
+
+        await becomesDue(t, arranged.releaseId);
+        expect(await visibleBannerTitle(t)).toBeNull();
+        expect(await runDuePass(t)).toMatchObject({ applied: 0, published: 0 });
+        expect(await releaseState(t, arranged.releaseId)).toBe("blocked");
+        expect(await visibleBannerTitle(t)).toBeNull();
+      });
+
+      it("and not a Single's nobody edited, which goes live at its moment", async () => {
+        // The control for the case above: what it says a reader never sees, a reader sees here.
+        const t = await boot(dialect);
+        const { arranged } = await approvedBannerRelease(t);
+        expect(await visibleBannerTitle(t)).toBeNull();
+
+        await becomesDue(t, arranged.releaseId);
+        expect(await visibleBannerTitle(t)).toBe("Approved");
+        expect(await runDuePass(t)).toMatchObject({ applied: 1, published: 1 });
+        expect(await releaseState(t, arranged.releaseId)).toBe("published");
+        expect(await visibleBannerTitle(t)).toBe("Approved");
       });
 
       it("by a step back that changes no content", async () => {

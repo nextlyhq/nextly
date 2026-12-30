@@ -103,12 +103,15 @@ describe.each(getConfiguredTestDialects())(
       ]);
     });
 
-    it.runIf(dialect === "postgresql")(
-      "CONTROL: an ordinary transaction on PostgreSQL does see it",
+    it.runIf(dialect !== "sqlite")(
+      "CONTROL: an ordinary transaction on PostgreSQL and MySQL does see it",
       async () => {
-        // READ COMMITTED is PostgreSQL's default, so without the option the
-        // second read sees the row. This is what makes the case above evidence
-        // that the option changed the isolation, not that the write was late.
+        // Without the option a transaction reads committed data on both:
+        // PostgreSQL's default, and the level the MySQL adapter opens its
+        // transactions at, where InnoDB's own default would answer from a
+        // snapshot. So the second read sees the row. This is what makes the
+        // case above evidence that the option changed the isolation, not that
+        // the write was late.
         const ctx = await boot();
         expect(await readAroundAWrite(ctx, undefined)).toEqual([1, 2]);
       }

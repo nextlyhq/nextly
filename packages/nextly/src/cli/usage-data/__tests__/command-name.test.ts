@@ -175,6 +175,10 @@ describe("the generic name of an operation", () => {
     expect(usageNameOf({ command: ["content", "posts", "list"] })).toBe(
       "content list"
     );
+    // A collection's own command leads with the slug, a name the project chose.
+    expect(
+      usageNameOf({ id: "content.list", command: ["secret-plans", "list"] })
+    ).toBe("content list");
   });
 
   it("is a core command's own words", () => {

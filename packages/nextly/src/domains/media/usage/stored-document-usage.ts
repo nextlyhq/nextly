@@ -31,7 +31,7 @@ import type { TransactionContext } from "@nextlyhq/adapter-drizzle/types";
 import { isFieldGroupField } from "../../../collections/fields/guards";
 import type { FieldConfig } from "../../../collections/fields/types";
 import type { FieldGroupDataService } from "../../../services/field-groups/field-group-data-service";
-import { readComponentSubtrees } from "../../field-groups/read-component-subtrees";
+import { readComponentSubtreesByLocale } from "../../field-groups/read-component-subtrees";
 import type { LocalizedFieldRef } from "../../i18n/companion-join";
 import { withComponentShapes } from "../../i18n/runtime/component-shapes";
 import { assembleStoredValue } from "../../i18n/shared-structure";
@@ -50,6 +50,7 @@ import {
   type DeclaredJsonReferences,
 } from "./media-references";
 import {
+  recordedLanguages,
   removeDocumentUsage,
   replaceDocumentUsage,
   type LocatedMediaReference,
@@ -89,9 +90,16 @@ export interface StoredUsageDeps {
   /**
    * Every language whose content the site keeps: the active ones and any
    * removed in Settings and kept inactive (`storedLanguageCodes`). Empty when
-   * it has no localization.
+   * it has no localization. A document's field groups are read in every
+   * language its record names besides, since one that left the configuration
+   * keeps its content.
    */
   locales: readonly string[];
+  /**
+   * Languages to read field groups in besides, for a rebuild, which has
+   * emptied the record a save would find them in (`fieldGroupLanguages`).
+   */
+  heldLanguages?: readonly string[];
   /** The adapter's `maxParamsPerQuery`, which no statement passes. */
   maxParams: number;
 }
@@ -208,22 +216,26 @@ async function fieldGroupReferences(
     return [];
   }
   const refs: LocatedMediaReference[] = [];
-  const languages: Array<string | undefined> =
-    deps.locales.length > 0 ? [...deps.locales] : [undefined];
-  for (const language of languages) {
-    const subtrees = await readComponentSubtrees({
-      fieldGroupDataService: deps.fieldGroupDataService,
-      tx,
-      entryId: source.rowId,
-      parentTable: source.tableName,
-      fieldConfigs: [...source.fields],
-      locale: language,
-      // A removed language's instances are kept, and read as stored: what
-      // they use stays recorded until adding the language again shows them.
-      exactLanguage: true,
-      reason: "media-usage-field-group-read",
-      logContext: { kind: subject.kind, slug: subject.slug },
-    });
+  const languages = new Set<string | undefined>([
+    ...(deps.locales.length > 0 ? deps.locales : [undefined]),
+    ...(deps.heldLanguages ?? []),
+    // On the write's own transaction, before its rows are replaced.
+    ...(await recordedLanguages(tx, subject)),
+  ]);
+  const byLanguage = await readComponentSubtreesByLocale({
+    fieldGroupDataService: deps.fieldGroupDataService,
+    tx,
+    entryId: source.rowId,
+    parentTable: source.tableName,
+    fieldConfigs: [...source.fields],
+    locales: [...languages],
+    // A removed language's instances are kept, and read as stored: what
+    // they use stays recorded until adding the language again shows them.
+    exactLanguage: true,
+    reason: "media-usage-field-group-read",
+    logContext: { kind: subject.kind, slug: subject.slug },
+  });
+  for (const [language, subtrees] of byLanguage) {
     // A shared value is read the same in every language and recorded once,
     // under "": the rows are keyed by field, language and item.
     for (const field of groupFields) {

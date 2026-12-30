@@ -52,7 +52,10 @@ export { definePlugin } from "nextly";
  * and Google's controls over how it is shown; experimental with the
  * contract too. `PageArticle` is the answer's `social.article`: an
  * article's dates, authors and tags for its card; experimental with the
- * contract too. Type-only, so importing it pulls no runtime into the plugin.
+ * contract too. `PageRelatedRequest` is one entry of what the resolver's
+ * `related` asks core to read for a page, and `PageRelatedEntries` what it is
+ * handed back as `input.related`; experimental with the contract too.
+ * Type-only, so importing it pulls no runtime into the plugin.
  */
 export type {
   PageArticle,
@@ -65,6 +68,8 @@ export type {
   PageMetadataValues,
   PageListItem,
   PageQuestion,
+  PageRelatedEntries,
+  PageRelatedRequest,
   PageRobots,
   PageStructuredDataHints,
 } from "nextly/runtime";
@@ -511,6 +516,18 @@ export type {
 } from "nextly";
 
 /**
+ * The parts of a plugin that come only where the app lists it.
+ * @experimental `PluginAllowedParts` (`whenAllowed`), one part
+ *   (`PluginAllowedPart`: its own capability, contributions and `init`) and
+ *   what it may contribute (`PluginAllowedPartContributions`).
+ */
+export type {
+  PluginAllowedPart,
+  PluginAllowedPartContributions,
+  PluginAllowedParts,
+} from "nextly";
+
+/**
  * The passes AI apps hold, for a plugin that opens a door for them.
  * @experimental `AiAppPasses` (`ctx.auth.aiAppPasses`, present only for a
  *   plugin declaring `capabilities.auth.aiAppPasses` that the app lists in
@@ -519,19 +536,26 @@ export type {
  *   one-use code by the app it is bound to, check an access token for that
  *   audience, renew for that client, revoke by token, end a connection),
  *   what its calls
- *   answer (`AiAppPassResult`, `AiAppPassRefusal`, `AiAppConsent`,
- *   `AiAppPassTokens`) and the pass a checked token belongs to
- *   (`CheckedAiAppPass`). Core keeps every token and stores only hashes; the
- *   plugin holds none. Held experimental until the AI apps' door is complete
+ *   answer (`AiAppPassResult`, `AiAppPassRefusal`, `AiAppPassHold` for a
+ *   refusal that ends nothing, `AiAppConsent`, `AiAppPassTokens`), the pass a checked token belongs to
+ *   (`CheckedAiAppPass`) and what its person allowed (`AiAppCeiling`: a level
+ *   and, when they named any, the collections). Core keeps every token and
+ *   stores only hashes; the plugin holds none. Beside it, `ctx.auth.aiAccess`
+ *   answers how the site's AI access stands (`PluginAiAccess`, its level an
+ *   `AIAccessLevel`). Held experimental until the AI apps' door is complete
  *   (see STABILITY.md).
  */
 export type {
+  AIAccessLevel,
+  AiAppCeiling,
   AiAppConsent,
   AiAppPasses,
+  AiAppPassHold,
   AiAppPassRefusal,
   AiAppPassResult,
   AiAppPassTokens,
   CheckedAiAppPass,
+  PluginAiAccess,
 } from "nextly";
 
 /**
@@ -1317,6 +1341,16 @@ export { pluginCacheTag } from "nextly";
 export { nextlyTags } from "nextly";
 
 /**
+ * @experimental The entries a page links to, by the page's field, collection
+ * and id, as a visitor reads them: what core hands a page-metadata provider
+ * as `input.related` for the page it asked about. For the provider's own
+ * preview of a page, read as someone who may see more, so the preview states
+ * nobody the page does not. A field or an entry no visitor may read is absent.
+ * Intended to be stable with the page-metadata contract.
+ */
+export { readRelatedEntries } from "nextly";
+
+/**
  * @experimental One entry's own cache tag, `nextly:{collection}:id:{id}`,
  * without its collection's: what a write to that entry expires. For a plugin
  * naming the tag of one record a cached read is built from, such as a form a
@@ -1490,10 +1524,22 @@ export type {
  *   the same of a write: the update gate, the lifecycle gate only where the
  *   status the write names moves the document into or out of published (as
  *   core's update decides it), and each named field's update rule, for an
- *   entry or a Single.
+ *   entry or a Single. A group or a list answers no where the body sends a
+ *   field inside it the person may not set, otherwise than they are shown it.
  */
 export { mayDeleteEntry, mayWriteEntry } from "nextly";
 export type { PluginDeleteCheck, PluginWriteCheck } from "nextly";
+
+/**
+ * @experimental Whether one field of a collection holds a field group, itself
+ *   or at any depth inside it, whose own fields declare a create or update
+ *   rule. The save applies those to each instance by itself, keeping a part
+ *   the person may not set as it is stored, and `mayWriteEntry` does not judge
+ *   them. For a caller that must have a value stored whole. Goes away once a
+ *   write check judges them.
+ */
+export { fieldPartsHaveEditRules } from "nextly";
+export type { FieldPartsCheck } from "nextly";
 
 /**
  * Admin UI contributions (P5, D19–D23) — `contributes.admin` author surface.
@@ -1744,7 +1790,7 @@ export type {
  */
 export { recordAdvisoryNotice, type AdvisoryNotice } from "nextly";
 /**
- * @experimental `defineNoticeKind(kind)` — declare one of the plugin's own
+ * `defineNoticeKind(kind)` — declare one of the plugin's own
  * Inbox kinds, and list it in `contributes.notices`. A kind says what it is
  * for (`intent`, a `NoticeIntent`: `activity`, listed in a person's For you,
  * or `operational`, an alert listed in Alerts until it is fixed), the
@@ -1755,9 +1801,16 @@ export { recordAdvisoryNotice, type AdvisoryNotice } from "nextly";
  * starts with the plugin's admin slug and a dot. There is no `promotional`
  * intent and a plugin's kind is never critical; startup refuses either, a key
  * outside the plugin's namespace or in core's, a key declared twice, an
- * audience the site doesn't have, and more than 10 kinds. `NoticeKind` is the
- * declaration's type. The plugin records and fixes its own items through
- * `ctx.notices`.
+ * audience the site doesn't have, and more than 10 kinds. `NoticeKind<TData>`
+ * is the declaration's type, for a kind whose snapshot is `TData`. The plugin
+ * records and fixes its own items through `ctx.notices`.
+ *
+ * These exports are intended to be stable: their names, what a kind declares
+ * and the startup refusals are a compatibility promise, changed only with a
+ * major version. An alert's `onRepeat`, given to `ctx.notices.record`, is
+ * still experimental.
+ *
+ * @public
  */
 export {
   definePluginNoticeKind as defineNoticeKind,
@@ -1765,6 +1818,19 @@ export {
   type NoticeIntent,
   type PluginNoticeKindDeclaration as NoticeKind,
 } from "nextly";
+
+/**
+ * `AnyNoticeKind` — any of the plugin's kinds, whatever its snapshot: the type
+ * `contributes.notices` lists them as, for a helper that takes or returns a
+ * kind without knowing its `TData`. A kind typed `NoticeKind<TData>`, or
+ * returned by `defineNoticeKind`, fits it without a cast.
+ *
+ * This export is intended to be stable: its name and what it accepts are a
+ * compatibility promise, changed only with a major version.
+ *
+ * @public
+ */
+export type { AnyPluginNoticeKind as AnyNoticeKind } from "nextly";
 
 /**
  * `noticeReaderFor(userId)` — the person a notice kind's `readable` or
@@ -1801,6 +1867,27 @@ export { noticeReaderFor } from "nextly";
  * @public
  */
 export { withRenamedNoticeKind } from "nextly";
+
+/**
+ * @experimental `contributes.connections` — the kinds of connection a plugin
+ * keeps on people's behalf, such as apps they approved, listed and revoked
+ * with the site's own at `/api/ai-access/connected`. Each is a
+ * `PluginConnectionSource`: its `name`, `title`, an optional line `about` it
+ * and its `kinds`, and three functions that take the plugin's `ctx` first.
+ * `list` answers one page of the connections that stand (`ConnectionRow`, with
+ * what each may do as a `ConnectionMay`), `standing` which stand
+ * (`StandingConnection`), and `end` ends exactly the ids it is given. Nextly
+ * decides who may see and end what before it asks, checks every answer,
+ * records each end with who did it, and shows a source that fails as not
+ * loaded without hiding another's. Held experimental until a first-party
+ * plugin uses it in production (see STABILITY.md).
+ */
+export type {
+  ConnectionMay,
+  ConnectionRow,
+  PluginConnectionSource,
+  StandingConnection,
+} from "nextly";
 
 /**
  * @experimental `defineSuperAdminEmail(declaration)` — declare one email the

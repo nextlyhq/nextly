@@ -608,7 +608,12 @@
       // `^build` does not build them and their sources are not in this hash:
       // without the two builds and inputs below, a commit that changes only
       // the declaration check replays a cached pass of the test that runs it.
+      //
+      // Its own `build` as well: it copies the skills and templates the
+      // installer ships into this package, and without them the installer the
+      // tests start refuses to run.
       "dependsOn": [
+        "build",
         "^build",
         "build:surface-declarations",
         "nextly#build",
@@ -698,8 +703,11 @@
       // E2E_FOLDED_BLOCKS_ONLY runs only the specs of a site holding the
       // collection whose blocks fields no usage count reaches, and
       // E2E_FIRST_FILL_ONLY only the spec of the site default's first fill.
+      // E2E_AI_SITE runs only the specs of a site with AI turned off
+      // (`turned-off`), or with no AI package (`no-package`).
       "env": [
         "CI",
+        "E2E_AI_SITE",
         "E2E_DEV_SPECS_ONLY",
         "E2E_DEV_SPECS_PART",
         "E2E_FIRST_FILL_ONLY",

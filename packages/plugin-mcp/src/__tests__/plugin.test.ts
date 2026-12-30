@@ -4,7 +4,18 @@ import { describe, expect, it } from "vitest";
 
 import { iconsTheAdminCannotDraw } from "@nextlyhq/plugin-sdk/testing/admin";
 
-import { mcpPlugin } from "../plugin";
+import { CONSENT_PAGE } from "../admin/contract";
+import { BLOCKS_AUDIT, blockedAppsRoutes } from "../blocks/routes";
+import { APPS_AUDIT, appsByHandRoutes } from "../oauth/apps-by-hand";
+import { FORGET_SCHEDULE, forgetJob } from "../oauth/document-rows";
+import { CLIENT_DOCUMENT_LIMIT_RULES } from "../oauth/registry";
+import { SIGN_IN_AUDIT } from "../oauth/sign-in/audit";
+import { signInRoutes } from "../oauth/sign-in/routes";
+import { TOKEN_LIMIT_RULES } from "../oauth/sign-in/token-limits";
+import { buildMcpPlugin, mcpPlugin } from "../plugin";
+import { mcpSchema, mcpSchemaPlugin } from "../schema/definition";
+
+import { EVERY_PART } from "./oauth/every-part";
 
 const require = createRequire(import.meta.url);
 const manifest = require("../../package.json") as {
@@ -107,7 +118,99 @@ describe("the plugin is published and inert", () => {
     // decides whether an install answers on the protocol is whether the route
     // exists at all.
     expect(mcpPlugin().contributes).toBeUndefined();
-    expect(mcpPlugin({ enabled: true }).contributes?.routes).toHaveLength(3);
+    // The endpoint's three methods, and nothing beside them.
+    const { contributes } = mcpPlugin({ enabled: true });
+    expect(contributes?.routes?.map(route => route.path)).toEqual([
+      "/mcp",
+      "/mcp",
+      "/mcp",
+    ]);
+  });
+
+  it("asks nothing of a site for AI apps while no sign-in is served", () => {
+    // Over the whole of what the endpoint alone contributes, so a table, a
+    // version to be behind of, an audit kind or a limit added to it fails here.
+    const on = mcpPlugin({ enabled: true });
+    expect(on.schemaVersion).toBeUndefined();
+    expect(Object.keys(on.contributes ?? {})).toEqual(["routes"]);
+    // A site must list a plugin that asks for AI-app passes before it starts.
+    expect(on.capabilities).toBeUndefined();
+    expect(on.init).toBeUndefined();
+  });
+
+  it("brings all that AI apps need together with sign-in, and nothing of it while it is off", () => {
+    // Read from where each part is defined, so one added there and forgotten
+    // in the plugin fails.
+    const on = buildMcpPlugin({ enabled: true }, EVERY_PART);
+    expect(on.capabilities).toEqual({ auth: { aiAppPasses: true } });
+    expect(on.init).toBeTypeOf("function");
+    expect(on.schemaVersion).toBe(mcpSchemaPlugin.schemaVersion);
+    expect(on.contributes?.schema).toBe(mcpSchema);
+    // The page a person allows an app on, which only an app's request opens.
+    expect(on.contributes?.admin).toEqual({
+      pages: [
+        {
+          ...CONSENT_PAGE,
+          section: "none",
+          frame: "solo",
+          forbidsFraming: true,
+        },
+      ],
+      clientConfig: { endpoint: "/mcp" },
+    });
+    expect(on.contributes?.jobs?.map(job => job.slug)).toEqual([
+      forgetJob(() => null).slug,
+    ]);
+    expect(on.contributes?.schedules).toEqual([FORGET_SCHEDULE]);
+    expect(on.contributes?.connections).toMatchObject([
+      {
+        name: "ai-apps",
+        title: "Connected by web address",
+        about: expect.stringContaining("MCP plugin"),
+        kinds: { app: { one: "AI app", many: "AI apps" } },
+      },
+    ]);
+    expect(on.contributes?.limits).toEqual({
+      ...CLIENT_DOCUMENT_LIMIT_RULES,
+      ...TOKEN_LIMIT_RULES,
+    });
+    expect(on.contributes?.audit?.kinds).toEqual([
+      ...APPS_AUDIT.kinds,
+      ...SIGN_IN_AUDIT.kinds,
+      ...BLOCKS_AUDIT.kinds,
+    ]);
+    const places = (routes: { method: string; path: string }[] = []) =>
+      routes.map(({ method, path }) => `${method} ${path}`);
+    const serving = {
+      parts: EVERY_PART,
+      allowedHosts: [],
+      address: () => null,
+    };
+    expect(places(on.contributes?.routes)).toEqual([
+      ...places(mcpPlugin({ enabled: true }).contributes?.routes),
+      ...places(
+        appsByHandRoutes("/mcp", {
+          endConnections: async () => {},
+          isOnSite: () => false,
+        })
+      ),
+      ...places(signInRoutes("/mcp", serving)),
+      ...places(blockedAppsRoutes("/mcp", serving)),
+    ]);
+
+    // One part short is as good as none: the same definition as shipped.
+    const { fetchDocument: _missing, ...short } = EVERY_PART;
+    const without = buildMcpPlugin({ enabled: true }, short);
+    expect(without.schemaVersion).toBeUndefined();
+    expect(Object.keys(without.contributes ?? {})).toEqual(["routes"]);
+    expect(places(without.contributes?.routes)).toEqual(
+      places(mcpPlugin({ enabled: true }).contributes?.routes)
+    );
+
+    const off = buildMcpPlugin({}, EVERY_PART);
+    expect(off.capabilities).toBeUndefined();
+    expect(off.schemaVersion).toBeUndefined();
+    expect(off.contributes).toBeUndefined();
   });
 
   it("reports as disabled through the rule core actually applies", () => {
@@ -180,6 +283,25 @@ describe("the endpoint path names one address", () => {
     // construction, an operator sees it on the first boot; deferred, they see a
     // 404 and have nothing to connect it to.
     expect(() => mcpPlugin({ enabled: false, path: "/mcp/:id" })).toThrow();
+  });
+});
+
+describe("where the site serves Nextly", () => {
+  it.each(["/admin/api", "/admin/nextly/api"])("takes %s", apiRoute => {
+    expect(() => mcpPlugin({ apiRoute })).not.toThrow();
+  });
+
+  it.each([
+    // Outside the admin the browser sends no session, so nobody could allow
+    // an app.
+    ["/api", /inside `\/admin`/],
+    ["/admin", /inside `\/admin`/],
+    ["/adminx/api", /inside `\/admin`/],
+    ["/admin/api/", /plain path/],
+    ["/admin//api", /plain path/],
+    ["/admin/../api", /plain path/],
+  ])("refuses %s, naming why", (apiRoute, why) => {
+    expect(() => mcpPlugin({ apiRoute })).toThrow(why);
   });
 });
 

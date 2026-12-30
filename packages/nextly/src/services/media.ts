@@ -603,6 +603,8 @@ export class MediaService extends BaseService {
         uploadedBy,
         folderId,
         altText,
+        caption,
+        tags,
         contentDisposition,
       } = input;
 
@@ -718,8 +720,9 @@ export class MediaService extends BaseService {
         // The upload's own alt text: writing `null` here dropped what every
         // caller gave.
         altText: altText ?? null,
-        caption: null,
-        tags: null,
+        // The upload's own caption and tags, as the alt text above.
+        caption: caption ?? null,
+        tags: tags ?? null,
         focalX: null,
         focalY: null,
         // No `sizes`: an upload stores the original and its thumbnail only.

@@ -35,10 +35,11 @@ import { useNextDevOverlay } from "./use-next-dev-overlay";
 import { UserProfileDropdown } from "./UserProfileDropdown";
 
 /**
- * Where the Inbox and the account menu are drawn: the rail's foot, or the top
- * bar's right end while a surface has taken the rail away and kept the bar.
+ * Where the Inbox and the account menu are drawn: the rail's foot, the same
+ * foot in the phone's drawer, or the top bar's right end while a surface has
+ * taken the rail away and kept the bar.
  */
-export type AccountPlacement = "rail" | "bar";
+export type AccountPlacement = "rail" | "drawer" | "bar";
 
 export function RailAccount({
   className,
@@ -60,22 +61,31 @@ export function RailAccount({
   );
 }
 
+/** The rail's foot, which the phone's drawer draws too. */
+const RAIL_LAYOUT = {
+  flow: "flex flex-col items-center gap-2",
+  side: "right",
+  align: "end",
+  devSpace: "pb-16",
+  testId: "rail-account",
+} as const;
+
 /**
  * How the controls sit in each place. In the rail they stack and open to its
  * right, and keep the foot clear below the avatar for Next.js's development
- * badge (bottom-left by default). In the bar they sit in a row and open
- * downwards, lined up with the bar's right edge, nowhere near the badge.
+ * badge (bottom-left by default). In the phone's drawer they stack the same
+ * way and open above, where the window has the width: beside the drawer it
+ * does not, and a menu is never moved back over the side it opens on. In the
+ * bar they sit in a row and open downwards, lined up with the bar's right
+ * edge, nowhere near the badge.
  */
 const ACCOUNT_LAYOUT = {
-  rail: {
-    flow: "flex flex-col items-center gap-2",
-    side: "right",
-    devSpace: "pb-16",
-    testId: "rail-account",
-  },
+  rail: RAIL_LAYOUT,
+  drawer: { ...RAIL_LAYOUT, side: "top", align: "center" },
   bar: {
     flow: "flex items-center gap-1",
     side: "bottom",
+    align: "end",
     devSpace: undefined,
     testId: "bar-account",
   },
@@ -83,7 +93,8 @@ const ACCOUNT_LAYOUT = {
   AccountPlacement,
   {
     flow: string;
-    side: "right" | "bottom";
+    side: "right" | "top" | "bottom";
+    align: "end" | "center";
     devSpace: string | undefined;
     testId: string;
   }
@@ -144,8 +155,8 @@ function RailAccountItems({
   const hidden = computeHiddenHeaderButtons(branding?.plugins);
   const inboxOffered = !hidden.has("notifications");
   const pluginItems = pluginUserMenuItems(branding?.plugins);
-  const { flow, side, testId } = ACCOUNT_LAYOUT[placement];
-  const inRail = placement === "rail";
+  const { flow, side, align, testId } = ACCOUNT_LAYOUT[placement];
+  const inRail = placement !== "bar";
   const footItemsShown = railFootItemsShown(
     placement,
     settled,
@@ -172,12 +183,12 @@ function RailAccountItems({
       <div hidden={!settled} className={settled ? flow : undefined}>
         {/* Plugins' own items in the bar, before the Inbox. */}
         {!inRail && <RailFootPluginPlace />}
-        {inboxOffered && <InboxButton side={side} align="end" />}
+        {inboxOffered && <InboxButton side={side} align={align} />}
         <RailHelp
           hidden={hidden}
           pluginItems={pluginItems}
           side={side}
-          align="end"
+          align={align}
         />
         <UserProfileDropdown
           user={user}
@@ -186,7 +197,7 @@ function RailAccountItems({
           }}
           pluginItems={pluginItems}
           side={side}
-          align="end"
+          align={align}
         />
       </div>
     </div>
@@ -218,7 +229,7 @@ function railFootItemsShown(
   plugins: Parameters<typeof pluginHeaderItems>[0]
 ): boolean {
   return (
-    placement === "rail" &&
+    placement !== "bar" &&
     settled &&
     pluginHeaderItems(plugins, "rail-foot").length > 0
   );
