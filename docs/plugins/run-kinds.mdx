@@ -57,7 +57,7 @@ Each step starts from the position the last saved step returned, does a bounded 
 
 | Method                            | Does                                                                                                                         |
 | --------------------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
-| `start({ kind, input, as })`      | Records a run queued for the jobs runner. `as` is who starts it (below).                                                     |
+| `start({ kind, input, as })`      | Records a run queued for the jobs runner. `as` is [who starts it](#a-run-stops-with-whoever-started-it).                      |
 | `get(id)`                         | One of your runs, or `null`.                                                                                                 |
 | `list({ kind, states })`          | Your runs, newest first, 20 at a time unless told (at most 100).                                                             |
 | `cancel(id)`                      | Stops the run: at once when no step is under way, otherwise at the end of the current one. What it did is kept.              |
@@ -78,6 +78,29 @@ A step can stop its run for a while instead of going on:
 - **Wait** until a time: `{ ..., retryAt: new Date(Date.now() + 30_000) }`. The step is saved and the run's next pass is queued for then, at most 24 hours ahead; a later time is brought forward to that. While it waits, no pass is due, `driveNow` runs nothing, and a cancel stops it at once.
 
 A step may finish, pause or wait, but only one of them.
+
+## A run stops with whoever started it
+
+A run goes on after the request that asked for it has ended, so Nextly holds it to whoever asked. Give `start` the very answer of your route's `ctx.caller.identity()` as `as`: a caller you write by hand, copy or change is refused (`INVALID_INPUT`), whatever the kind. The run keeps the person's id and what they came with, and never a token: an API key's id, or for an admin session the number that moves when their sessions are ended.
+
+At every pass, before its first step, Nextly asks whether both still stand:
+
+- the person's account is active;
+- their sessions haven't been ended since: a new password set by an administrator, or a deactivation, ends them. Signing out of the admin in one browser doesn't, and doesn't stop a run;
+- the API key is not revoked or expired;
+- they still hold the permissions in the kind's `runAs`, where it has one.
+
+Once they don't, the run fails with no step taken. Its error begins `RUN_STARTER_NO_LONGER_STANDS`, `nextly jobs get` shows it through every door, and the Activity log keeps why. What earlier steps did is kept. Resuming the run doesn't help while they still don't stand: have somebody who does start it again.
+
+A check that can't be made, on a database too busy to answer, is neither answer: no step is taken, and the next pass, a minute later, asks again.
+
+Leave `as` out for a run nobody asked for, such as one your sweep or an event handler starts. It is held to nobody, and goes on until it ends.
+
+### Long operations
+
+A [long operation](/docs/cli/errors/background-run-failed)'s run is held the same way, to the person, to the operation's own permission, and to what they asked with: a command-line sign-in, an agent pass or an API key. Signing out, revoking the pass or its end stops the run at its next pass, and so does turning AI access off for one an agent started. Started on the person's own machine, against its own database, it is held to the person and the permission alone.
+
+So Nextly starts only when every long operation agents can reach names one stored permission and runs on doors that say what its caller came with: `site`, and not `chat`. Any other is refused as the site's operations are listed, naming the operation.
 
 ## Run as the person who started it
 
@@ -102,12 +125,11 @@ await ctx.services.runs.start({
 });
 ```
 
-Pass `as` the very answer of `ctx.caller.identity()`. Such a run goes on after its request has ended, so it begins only for somebody signed in when it was asked for: a caller you write by hand, copy or change is refused, however well you know the person. An AI app a person connected acts within what they allowed it and only until they end it, which a run can't be held to, so an AI app can't start one.
+Such a kind can't be started without `as`. An AI app a person connected acts within what they allowed it, which a step's caller can't be held to, so an AI app can't start one.
 
-The run keeps only who started it: the person's id and, for a caller on an API key, the key's id. Never their permissions, the claims their sign-in carried, or a key. Before every step Nextly rebuilds the caller as it would judge them now, and the step runs only while they still stand:
+The run never keeps the person's permissions or the claims their sign-in carried. Before every step, not only every pass, Nextly rebuilds the caller as it would judge them now, and the step runs only while they still stand, as [above](#a-run-stops-with-whoever-started-it), and:
 
-- the person's account is active;
-- the API key is not revoked or expired, was made by that person, and acts with its own scope, never more than the key;
+- an API key was made by that person, and acts with its own scope, never more than the key;
 - a key marked as an agent's has an end: one that never expires never stands;
 - they still hold every permission in `runAs.permissions`.
 
@@ -115,9 +137,9 @@ What a step calls is held to its starter too. On an API key, a call that names o
 
 The run keeps none of the claims a sign-in carries, such as a tenant or a plan. So somebody whose sign-in carries any can't start such a run: it is refused (`INVALID_INPUT`), and nothing is recorded. A kind whose steps need none of them says so with `runAs: { permissions: [...], withoutClaims: true }`, and takes such a person. Its steps then act without the claims, and an access rule that decides on one finds it missing: a rule that lets everybody in but those with `user.restricted` lets such a step in too.
 
-Once they no longer stand, the run fails before the step, with no work done for it, and its error begins `RUN_STARTER_NO_LONGER_STANDS`. A run started by someone who doesn't stand, or lacks a permission, is refused when it is started (`FORBIDDEN`), and nothing is recorded.
+A run started by someone who doesn't stand, or lacks a permission, is refused when it is started (`FORBIDDEN`), and nothing is recorded.
 
-The same holds for a run whose kind changed under it. One started before its kind declared `runAs` keeps nobody to act as, and one started to act as somebody can't go on once its kind no longer declares it: each stops before its next step. Start it again.
+A run whose kind changed under it stops too. One started before its kind declared `runAs` wasn't started to act as anybody, and one started to act as somebody can't go on once its kind no longer declares it. Start it again.
 
 ## Who may steer a run
 
