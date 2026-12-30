@@ -19,6 +19,7 @@ import { fieldMayKeepPartsBack } from "../../plugins/field-parts-rules";
 import type { PluginRouteIdentity } from "../../plugins/routes/route-types";
 import type { ServiceOpts } from "../../plugins/service-opts";
 import { canonicalJson } from "../../shared/lib/canonical-json";
+import type { AuthUserId } from "../../types/auth";
 import { readDocumentIn } from "../i18n/pipeline/document-access";
 
 import type {
@@ -158,7 +159,7 @@ export async function aiSuggestionToAccept(
   const draft = await draftAt(
     {
       as: "user",
-      user: { ...user, id: user.id, email: user.email ?? "" },
+      user: { ...user, id: user.id as AuthUserId, email: user.email ?? "" },
       ...(authenticatedScope === undefined ? {} : { authenticatedScope }),
     },
     { ...entry, field },
