@@ -1,8 +1,9 @@
 /**
  * A plugin's route knows a session and an API key, and nobody else: an agent's pass and the command
  * line's own sign-in, which act for a person at the command door, are answered there as no sign-in,
- * sent as a bearer token or in a session's place. So a route that lets a signed-in person alone do
- * something, as an accept of an AI suggestion, lets none of them do it as that person.
+ * sent as a bearer token or in a session's place. A key marked as an agent's is an API key there. So a
+ * route that lets a signed-in person alone do something, as an accept of an AI suggestion, lets no
+ * agent do it as that person.
  */
 process.env.NEXTLY_SECRET =
   process.env.NEXTLY_SECRET ??
@@ -15,6 +16,8 @@ import { liveCliCredentials } from "../../api/cli-sign-in-wiring";
 import { buildClaims } from "../../auth/jwt/claims";
 import { signAccessToken } from "../../auth/jwt/sign";
 import { defineCollection, text } from "../../config";
+import { forgetAILock, recordAILock } from "../../domains/ai/ai-switch";
+import { AI_ACCESS_META_KEY } from "../../domains/command-door/ai-access-level";
 import { createDynamicHandlers } from "../../routeHandler";
 import { definePlugin } from "../plugin-context";
 import { createTestNextly, type TestNextly } from "../test-nextly";
@@ -67,6 +70,23 @@ describeEachDialect("a pass at a plugin's route", dialect => {
       machine: null,
     });
     if (!pass.ok) throw new Error(pass.reason);
+    // A marked key is let in only while AI access is on.
+    recordAILock({ environment: {} });
+    await t.getService("metaService").upsert(AI_ACCESS_META_KEY, {
+      changeId: "a-key-at-a-route",
+      level: "full",
+      changedAt: new Date().toISOString(),
+      changedBy: null,
+      via: "settings",
+    });
+    const marked = await t.getService("apiKeyService").createApiKey(PERSON, {
+      name: "an agent's key",
+      tokenType: "read-only",
+      expiresIn: "30d",
+      forAgent: true,
+    });
+    expect(marked.meta.forAgent).toBe(true);
+    tokens.agentKey = marked.key;
     tokens.signIn = signIn.accessToken;
     tokens.pass = pass.accessToken;
     tokens.session = await signAccessToken(
@@ -83,6 +103,7 @@ describeEachDialect("a pass at a plugin's route", dialect => {
   }, 300_000);
   afterAll(async () => {
     await t?.destroy();
+    forgetAILock();
   });
 
   const ask = async (headers: Record<string, string>) => {
@@ -106,6 +127,13 @@ describeEachDialect("a pass at a plugin's route", dialect => {
     const token = tokens[name] ?? "";
     expect((await ask({ authorization: `Bearer ${token}` })).status).toBe(401);
     expect((await inCookie(token)).status).toBe(401);
+  });
+
+  it("knows an agent's key as an API key, never as the person", async () => {
+    expect(
+      await ask({ authorization: `Bearer ${tokens.agentKey ?? ""}` })
+    ).toEqual({ status: 200, body: { as: "api-key" } });
+    expect((await inCookie(tokens.agentKey)).status).toBe(401);
   });
 
   it("lets the person's own session in (control)", async () => {

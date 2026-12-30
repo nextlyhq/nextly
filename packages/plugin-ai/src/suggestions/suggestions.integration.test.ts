@@ -293,15 +293,6 @@ describe.each(getConfiguredTestDialects())(
         });
         who[`${name}Key`] = { bearer: key };
       }
-      const agents = await site.nextly.apiKeys.create({
-        userId: ids["editor"] ?? "",
-        name: "an agent's key",
-        tokenType: "role-based",
-        roleId: await roleOf("agent-key", edits),
-        expiresIn: "30d",
-        forAgent: true,
-      });
-      who["agentKey"] = { bearer: agents.key };
     }, SLOW);
 
     beforeEach(async () => {
@@ -561,16 +552,14 @@ describe.each(getConfiguredTestDialects())(
       );
 
       it(
-        "is no one's who acts for them: an API key, or an agent's",
+        "is refused to an API key, though it may change the field as its owner may",
         async () => {
           const { accept } = await waiting();
-          for (const name of ["editorKey", "agentKey"]) {
-            const answer = await accept(who[name] ?? null);
-            expect(answer.status, name).toBe(403);
-            expect(JSON.stringify(answer.body), name).toContain(
-              "Only a signed-in person can accept an AI suggestion."
-            );
-          }
+          const answer = await accept(who["editorKey"] ?? null);
+          expect(answer.status).toBe(403);
+          expect(JSON.stringify(answer.body)).toContain(
+            "Only a signed-in person can accept an AI suggestion."
+          );
           expect(await stored()).toMatchObject({ summary: "Before" });
           expect((await kept())[0]?.state).toBe("waiting");
           expect((await accept(who["editor"] ?? null)).status).toBe(200);

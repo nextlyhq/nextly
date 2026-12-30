@@ -158,7 +158,7 @@ export async function aiSuggestionToAccept(
   const draft = await draftAt(
     {
       as: "user",
-      user: user as ServiceOpts["user"],
+      user: { ...user, id: user.id, email: user.email ?? "" },
       ...(authenticatedScope === undefined ? {} : { authenticatedScope }),
     },
     { ...entry, field },
