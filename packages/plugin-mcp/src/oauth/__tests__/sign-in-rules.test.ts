@@ -85,7 +85,7 @@ describe("the addresses of sign-in", () => {
 });
 
 describe("the page a person allows an app on", () => {
-  it("comes with sign-in alone, drawn by itself where nobody may frame it, and is told where the endpoint is", () => {
+  it("comes with sign-in's parts alone, drawn by itself where nobody may frame it, and is told where the endpoint is", () => {
     const admin = (parts: Partial<SignInParts>) =>
       buildMcpPlugin({ enabled: true, path: "/agents" }, parts).contributes
         ?.admin;
@@ -108,7 +108,8 @@ describe("the page a person allows an app on", () => {
 describe("the job that forgets apps nobody uses", () => {
   it("comes with sign-in, and runs each night", () => {
     const { jobs, schedules } =
-      buildMcpPlugin({ enabled: true }, everyPart).contributes ?? {};
+      buildMcpPlugin({ enabled: true }, everyPart).whenAllowed?.aiAppPasses
+        ?.contributes ?? {};
     expect(jobs).toHaveLength(1);
     expect(schedules).toMatchObject([{ cron: "@daily", job: jobs?.[0]?.slug }]);
   });
