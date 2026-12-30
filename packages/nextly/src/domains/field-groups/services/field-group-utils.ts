@@ -1,8 +1,9 @@
 import type { FieldConfig } from "../../../collections/fields/types";
 import { isVirtualField } from "../../../collections/fields/virtual";
+import type { FieldDefinition } from "../../../schemas/dynamic-collections";
 import { STORAGE_FORMAT } from "../../../schemas/storage-format";
-import { storageTypeToken } from "../../../shared/lib/plugin-storage";
 import {
+  classifyFieldKind,
   componentRelationshipStoresJson,
   usesJunctionTable,
 } from "../../schema/services/field-column-descriptor";
@@ -115,27 +116,36 @@ export function toCamelCase(name: string): string {
   return name.replace(/_([a-z])/g, (_, letter: string) => letter.toUpperCase());
 }
 
-const ALWAYS_JSON_TYPES: ReadonlySet<string> = new Set([
-  "json",
-  "repeater",
-  "group",
+/**
+ * The field types whose value is JSON although no JSON column says so: rich text is a document in a
+ * long text column, `component` is an earlier name of a field group held inline, and a blocks field
+ * (one page document) is known here before the plugin that declares its storage is loaded.
+ */
+const JSON_BY_TYPE: ReadonlySet<string> = new Set([
   "richText",
   "component",
-  // A blocks field stores one page document as JSON.
   "blocks",
 ]);
 
+/**
+ * Whether a component field's value is written as JSON text and parsed when it is read.
+ *
+ * Asked of the column descriptor, which decides the column the table has: whatever it stores as
+ * JSON is written as JSON, a contributed type by the storage it declares. A list kept beside it (the
+ * types, spelled out a second time) once left out chips and a number of several values, and a save
+ * handed the database a list it can't take.
+ */
 export function shouldTreatAsJson(field: FieldConfig): boolean {
-  // A plugin type is decided on what it stores, not on its own token, or a
-  // `json`-backed field would get a JSON column and a raw object written into
-  // it. None of the primitives is `select`, `relationship` or `upload`, so the
-  // branches below still read the declared type.
-  const storageToken = storageTypeToken(field);
-  if (storageToken !== undefined && ALWAYS_JSON_TYPES.has(storageToken)) {
-    return true;
-  }
+  const asStored = field as unknown as FieldDefinition;
+  if (JSON_BY_TYPE.has(field.type)) return true;
+  if (classifyFieldKind(asStored, "fieldGroup") === "json") return true;
 
-  if (field.type === "select" && "hasMany" in field && field.hasMany) {
+  // A select and a text of several values hold a JSON list in a text column.
+  if (
+    (field.type === "select" || field.type === "text") &&
+    "hasMany" in field &&
+    field.hasMany
+  ) {
     return true;
   }
 
