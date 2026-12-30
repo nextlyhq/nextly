@@ -32,6 +32,7 @@ import { z } from "zod";
 import type { DiscoveryDocument } from "../../api/command-door/discovery/document";
 import { POLICY_REFUSAL_CODES } from "../../domains/agent-access/policy/policy";
 import { SITE_ENVIRONMENTS } from "../../domains/environments/environments";
+import type { PublicData } from "../../errors/public-data";
 import { RISK_LEVELS } from "../../operations/definition";
 import { getCoreVersion } from "../../plugins/core-version";
 import { DATA_RUN_STATES } from "../../schemas/data-runs/types";
@@ -51,6 +52,7 @@ import {
   siteSignInElsewhere,
 } from "../errors/areas/sites";
 import { CliError } from "../errors/cli-error";
+import { contentRefusalOf } from "../errors/from-thrown";
 import { CLI_ERROR_CODES, type CliErrorCode } from "../errors/registry";
 import {
   openSignInStore,
@@ -330,6 +332,43 @@ function saysRunRefused(answer: SiteAnswer): boolean {
   return data?.runRefused === true;
 }
 
+/** How many problems of one answer are shown, and how long a text of one may be. */
+const PROBLEMS_SHOWN = 50;
+const LONGEST_PROBLEM_TEXT = 500;
+
+const ProblemText = z
+  .string()
+  .transform(text => terminalText(text).slice(0, LONGEST_PROBLEM_TEXT));
+
+/** What a site's error may say of a content save it refused, each text made safe to print. */
+const ContentRefusalSchema = z.object({
+  errors: z
+    .array(
+      z.object({
+        path: ProblemText,
+        code: ProblemText,
+        message: ProblemText,
+        needs: ProblemText.optional(),
+      })
+    )
+    .transform(errors => errors.slice(0, PROBLEMS_SHOWN))
+    .optional(),
+  draftRefusal: z
+    .enum(["open-in-admin", "would-go-live", "not-allowed"])
+    .optional(),
+});
+
+/** What the site said of a content save it refused, in the form an error's data has. */
+function contentRefusalData(answer: SiteAnswer): PublicData | undefined {
+  const { error } = answer.body as { error?: { data?: unknown } | null };
+  const { data } = ContentRefusalSchema.safeParse(error?.data ?? {});
+  if (data?.errors !== undefined) return { errors: data.errors };
+  if (data?.draftRefusal !== undefined) {
+    return { draftRefusal: data.draftRefusal };
+  }
+  return undefined;
+}
+
 /** The code of the error a site's answer carries, or null where it carries none. */
 function errorCodeOf(answer: SiteAnswer): string | null {
   const error = answer.body.error;
@@ -341,8 +380,9 @@ function errorCodeOf(answer: SiteAnswer): string | null {
 /**
  * The refusal of an answer from the site's door that is not a run's: a
  * sign-in the site no longer takes, an error naming one of the command
- * line's own codes, read as that code, or any other error, named as the
- * site's with its own code and message. A 404 here is the site's own (an
+ * line's own codes, read as that code, a content save it refused, read as on
+ * this machine, or any other error, named as the site's with its own code and
+ * message. A 404 here is the site's own (an
  * entry the operation could not find): only the discovery document's 404
  * says the door is shut (`readDiscovery`).
  *
@@ -354,6 +394,19 @@ export function doorRefusal(saved: SavedSite, answer: SiteAnswer): CliError {
   }
   const code = errorCodeOf(answer);
   const message = siteMessage(answer);
+  const runRefused = saysRunRefused(answer);
+  const refusedSave =
+    code === null
+      ? undefined
+      : contentRefusalOf(
+          {
+            code,
+            publicMessage: message ?? "",
+            publicData: contentRefusalData(answer),
+          },
+          { status: answer.status, ...(runRefused ? { runRefused } : {}) }
+        );
+  if (refusedSave !== undefined) return refusedSave;
   if (code !== null && Object.hasOwn(CLI_ERROR_CODES, code)) {
     const known = code as CliErrorCode;
     return new CliError(known, {
@@ -366,7 +419,7 @@ export function doorRefusal(saved: SavedSite, answer: SiteAnswer): CliError {
   return siteCallFailed(saved.url, answer.status, {
     code: code === null ? null : terminalText(code).slice(0, 64),
     message,
-    runRefused: saysRunRefused(answer),
+    runRefused,
   });
 }
 

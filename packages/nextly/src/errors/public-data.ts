@@ -400,8 +400,19 @@ export interface RunRefusedPublicData {
   readonly runRefused: true;
 }
 
+/**
+ * Why a save that may only leave a draft was refused, beside the refusal's words: somebody has the
+ * document open in the admin, the save would change what visitors see, or the caller may not save it.
+ *
+ * @experimental
+ */
+export type DraftRefusalPublicData = {
+  draftRefusal: "open-in-admin" | "would-go-live" | "not-allowed";
+};
+
 export type PublicData =
   | ValidationPublicData
+  | DraftRefusalPublicData
   | StartFailurePublicData
   | ConnectionsEndingPublicData
   | JobActionRefusalPublicData

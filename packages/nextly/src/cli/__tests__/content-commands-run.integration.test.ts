@@ -10,6 +10,9 @@
  * - a stored title that holds an escape sequence is printed as words;
  * - an ID that isn't there and one the person may not read end alike, exit code and JSON;
  * - `--fields` returns the fields named, and is refused for none and for one that isn't there;
+ * - an entry is created and changed as a draft, and each way a change ends has its exit code: 0 for
+ *   one that is saved or only planned, 1 for wrong values, 2 for one that something named would
+ *   put right;
  * - a read changes nothing at its start either: with a collection newly in the configuration and
  *   a Single nobody has opened, no definition changes and no statement that writes is sent.
  *
@@ -36,7 +39,7 @@ import {
 import { createScratchDatabase } from "../../__tests__/helpers/fresh-database";
 import { recordStatements } from "../../__tests__/helpers/record-statements";
 import { defineConfig } from "../../collections/config/define-config";
-import { defineCollection, defineSingle, text } from "../../config";
+import { defineCollection, defineSingle, richText, text } from "../../config";
 import { createAdapter } from "../../database/factory";
 import {
   giveRole,
@@ -132,6 +135,18 @@ const POSTS = defineCollection({
     }),
   ],
 });
+/** Drafts of it are made and changed from the command line. */
+const PAPERS = defineCollection({
+  slug: "papers",
+  dbName: "ccr_papers",
+  status: true,
+  versions: { drafts: true },
+  fields: [
+    text({ name: "title" }),
+    text({ name: "short", maxLength: 5 }),
+    richText({ name: "body" }),
+  ],
+});
 const SINGLES = [
   defineSingle({ slug: "site-settings", fields: [text({ name: "tagline" })] }),
   defineSingle({ slug: "footer", fields: [text({ name: "note" })] }),
@@ -177,7 +192,7 @@ describe.each(getConfiguredTestDialects())(
       }
       useDatabase(dialect);
       const n = await createTestNextly({
-        collections: [POSTS],
+        collections: [POSTS, PAPERS],
         singles: SINGLES,
         adapter: (await connect()) as never,
       });
@@ -192,6 +207,9 @@ describe.each(getConfiguredTestDialects())(
             ["read", "posts"],
             ["read", "site-settings"],
             ["read", "footer"],
+            ["read", "papers"],
+            ["create", "papers"],
+            ["update", "papers"],
           ])
         );
         for (const title of [
@@ -218,7 +236,7 @@ describe.each(getConfiguredTestDialects())(
         await n.destroy();
       }
       state.config = defineConfig({
-        collections: [POSTS, NEW],
+        collections: [POSTS, PAPERS, NEW],
         singles: SINGLES,
       });
     }, 180_000);
@@ -273,7 +291,10 @@ describe.each(getConfiguredTestDialects())(
       const program = createProgram({
         beforeAction: () => loadCliEnvironment(undefined, state.home),
         views: contentViews(
-          contentEntities({ collections: [POSTS, NEW], singles: SINGLES }),
+          contentEntities({
+            collections: [POSTS, PAPERS, NEW],
+            singles: SINGLES,
+          }),
           CORE_OPERATIONS,
           takenNouns(CORE_OPERATIONS)
         ),
@@ -423,6 +444,87 @@ describe.each(getConfiguredTestDialects())(
       expect(kept.code).not.toBe(0);
       const single = await nextly(["site-settings", "describe"]);
       expect(single.out).toMatch(/^tagline +text/m);
+    });
+
+    it("creates an entry as a draft and changes it, each ending with its exit code", async () => {
+      const typed = (...words: string[]) =>
+        nextly(["papers", ...words, "--json"]);
+      const made = await typed(
+        "create",
+        "--data",
+        JSON.stringify({ fields: { title: "Soup", body: "On **Munday**." } })
+      );
+      expect(made.code).toBe(0);
+      expect(made.document).toMatchObject({
+        schema: "nextly.content.create/1",
+        command: "papers create",
+        operation: "content.create",
+        actor: { person: "Vi" },
+        result: { collection: "papers", saved: "draft" },
+      });
+      const { id, _rev: rev } = made.document?.result as {
+        id: string;
+        _rev: string;
+      };
+      const richTextChange = JSON.stringify({
+        richText: { body: { edits: [{ find: "Munday", replace: "Monday" }] } },
+      });
+      const change = ["update", id, "--data", richTextChange];
+
+      // Which revision it was made from isn't said.
+      const blind = await typed(...change);
+      expect(blind.code).toBe(2);
+      expect(blind.document).toMatchObject({
+        ok: false,
+        exitCode: 2,
+        errors: [{ code: "VERSION_REQUIRED" }],
+      });
+      const wrong = await typed(
+        "update",
+        id,
+        "--rev",
+        rev,
+        "--data",
+        '{"fields":{"short":"too long","nosuch":1}}'
+      );
+      expect(wrong.code).toBe(1);
+      expect(wrong.document?.errors).toMatchObject([
+        {
+          code: "CONTENT_INPUT_NOT_VALID",
+          problems: [{ path: "fields.nosuch" }, { path: "fields.short" }],
+        },
+      ]);
+
+      const dry = await typed(...change, "--rev", rev, "--dry-run");
+      expect(dry.code).toBe(0);
+      expect(dry.document).toMatchObject({
+        plan: { level: "draft" },
+        result: { id, saved: "not yet", changed: ["body"], lost: [] },
+      });
+      const saved = await typed(...change, "--rev", rev);
+      expect(saved.code).toBe(0);
+      expect(saved.document).toMatchObject({
+        result: { id, saved: "draft", changed: ["body"], lost: [] },
+      });
+      const now = await typed("get", id, "--draft", "--rich-text", "markdown");
+      expect(now.document).toMatchObject({
+        result: { title: "Soup", body: "On **Monday**." },
+      });
+      // From the revision before, it is out of date now.
+      const late = await nextly(["papers", ...change, "--rev", rev]);
+      expect(late.code).toBe(2);
+      expect(late.errors).toContain(
+        `This change was made from revision ${rev}`
+      );
+      const shown = await nextly([
+        "papers",
+        "create",
+        "--data",
+        '{"fields":{"title":"Shown"}}',
+      ]);
+      expect(shown.out).toMatch(
+        /^Saved \S+ as a draft\. Visitors don't see it/
+      );
     });
 
     it("ends alike for an entry that isn't there and one the person may not read", async () => {

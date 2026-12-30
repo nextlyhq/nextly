@@ -29,7 +29,10 @@ import {
   storedVersionOf,
 } from "../../../domains/versions/stale-version";
 import { NextlyError } from "../../../errors/nextly-error";
-import type { StaleVersionPublicData } from "../../../errors/public-data";
+import type {
+  StaleVersionPublicData,
+  ValidationPublicData,
+} from "../../../errors/public-data";
 import { isPublicState } from "../../../lib/content-states";
 import type { ValidatableField } from "../../../shared/lib/entry-validation";
 import { applyFieldDefaults } from "../../../shared/lib/field-defaults";
@@ -224,6 +227,7 @@ async function assertNotOpen(
       message: isOwn
         ? `You have it open in the admin since ${since}. Close it there, then try again.`
         : `${name} has it open in the admin since ${since}. Try later, or ask them to close it.`,
+      data: { draftRefusal: "open-in-admin" },
       logContext: { reason: "locked" },
     })
   );
@@ -243,6 +247,7 @@ function assertStaysDraft(
       message: source.publishes
         ? "This entry is published, and changes of published entries aren't kept as drafts here, so visitors would see this one at once. Only drafts can be saved this way: change it in the admin, or turn drafts on for it."
         : "Nothing can be saved as a draft here: Draft/Published is off, so visitors would see the change at once. Change it in the admin, or turn Draft/Published on.",
+      data: { draftRefusal: "would-go-live" },
       logContext: { reason: "save-would-go-live" },
     })
   );
@@ -326,7 +331,10 @@ const placeIn = (path: string): string =>
       : `fields.${path}`;
 
 /** The refusal of an input with something wrong in it, each thing by its place. */
-function refusedInput(problems: readonly InputProblem[]): NextlyError {
+function refusedInput(
+  problems: readonly InputProblem[],
+  cause?: Error
+): NextlyError {
   const errors = problems
     .slice(0, PROBLEMS_SAID)
     .map(({ path, code, message, needs }) => ({
@@ -349,6 +357,7 @@ function refusedInput(problems: readonly InputProblem[]): NextlyError {
           ]
         : errors,
     logContext: { reason: "content-input-refused" },
+    ...(cause === undefined ? {} : { cause }),
   });
 }
 
@@ -392,6 +401,7 @@ async function look(context: OperationContext, input: Input): Promise<Looked> {
   if (checked.kind === "not-allowed") {
     throw refusal(
       NextlyError.forbidden({
+        publicData: { draftRefusal: "not-allowed" },
         logContext: { reason: "content-save-not-allowed" },
       })
     );
@@ -520,10 +530,12 @@ async function save(looked: Looked): Promise<string> {
     return idOf(item);
   } catch (error) {
     // Nothing was written: what was found by the look has changed since, or the save knows more.
-    if (NextlyError.is(error) && PUT_RIGHT.has(error.code)) {
-      throw refusal(error);
-    }
-    throw error;
+    if (!NextlyError.is(error)) throw error;
+    if (PUT_RIGHT.has(error.code)) throw refusal(error);
+    // What the save alone knows to be wrong with a value, by its place in what was given.
+    const { errors } = (error.publicData ??
+      {}) as Partial<ValidationPublicData>;
+    throw errors === undefined ? error : refusedInput(errors, error);
   }
 }
 

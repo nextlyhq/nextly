@@ -406,5 +406,12 @@
   "AGENTS_NOT_A_PROJECT": "`nextly agents setup` was run in a folder with no `nextly` installed, so it could not tell which version of `@nextlyhq/plugin-mcp` the project needs, and nothing was changed.",
   "AGENTS_CONFIG_OUTSIDE_PROJECT": "`nextly agents setup` was given a configuration file outside the project, by `--config` or on Nextly's record, so nothing was changed.",
   "AGENTS_INSTALL_FAILED": "The package manager could not add `@nextlyhq/plugin-mcp` when `nextly agents setup` ran it, so no coding tool's file was written.",
-  "AGENTS_FILE_NOT_WRITTEN": "`nextly agents setup` could not write one of the coding tools' files, so it stopped there; the files written before it stay."
+  "AGENTS_FILE_NOT_WRITTEN": "`nextly agents setup` could not write one of the coding tools' files, so it stopped there; the files written before it stay.",
+  "CONTENT_TEXT_NOT_KEPT": "A new text would be written over one that no version of the entry keeps and that couldn't be had back, so nothing was saved.",
+  "CONTENT_INPUT_NOT_VALID": "Something in the values given for an entry or a Single can't be saved as it is, so nothing was saved.",
+  "STALE_VERSION": "A change of an entry or a Single was made from another revision than it has now, so nothing was saved.",
+  "VERSION_REQUIRED": "A change of an entry or a Single doesn't say which revision it was made from, so nothing was saved.",
+  "CONTENT_OPEN_IN_ADMIN": "Somebody has the entry or the Single open in the admin, so nothing was saved.",
+  "CONTENT_WOULD_GO_LIVE": "A save that may only leave a draft would have changed what visitors see, so nothing was saved.",
+  "CONTENT_SAVE_NOT_ALLOWED": "The person a command runs as may read the entry or the Single, and not save it, so nothing was saved."
 }

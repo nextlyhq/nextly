@@ -14,6 +14,7 @@ import {
 import type {
   ApprovalBlockedPublicData,
   ConnectionsEndingPublicData,
+  DraftRefusalPublicData,
   JobActionRefusalPublicData,
   NotMigratedPublicData,
   ProtocolVersionPublicData,
@@ -973,8 +974,9 @@ export class NextlyError extends Error {
      * its documents, the problems by code and member; for a release that
      * cannot be deleted, the reason; for a pending change refused over the
      * fields every language shares, why and which fields; for a workflow
-     * step, the parts it could not move and why; for "revoke all" of what is
-     * connected, what it would end now.
+     * step, the parts it could not move and why; for a save that may only
+     * leave a draft, why it can't; for "revoke all" of what is connected, what
+     * it would end now.
      */
     data?:
       | ReleaseProblemsPublicData
@@ -982,6 +984,7 @@ export class NextlyError extends Error {
       | SharedFieldsConflictPublicData
       | WorkflowRefusalPublicData
       | JobActionRefusalPublicData
+      | DraftRefusalPublicData
       | ConnectionsEndingPublicData;
     cause?: Error;
     logContext?: Record<string, unknown>;

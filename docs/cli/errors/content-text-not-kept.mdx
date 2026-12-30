@@ -1,0 +1,24 @@
+---
+title: CONTENT_TEXT_NOT_KEPT
+description: "A new text would be written over one that no version of the entry keeps and that couldn't be had back, so nothing was saved."
+---
+
+## Cause
+
+A new text would be written over one that no version of the entry keeps and that couldn't be had back, so nothing was saved.
+
+A text given whole replaces the one that is there. Where that one stands in no version that stays, it would be gone: a waiting draft's text that was never saved as a version of its own, or a published text that would lose formatting Markdown can't carry.
+
+## Fix
+
+- Change parts of the text instead: `richText: { <field>: { edits: [...] } }` changes only the words it names and keeps the rest as it is.
+- To write over the text all the same, add `--replace-for-good` (`replaceForGood` in the input). `--dry-run` with it shows what would go.
+
+## Example
+
+```text
+✗ A text would be written over that couldn't be had back. Nothing was saved.
+  Why:  richText.body: A draft somebody left waiting would be written over here, and its text couldn't be had back. Needs: replaceForGood (--replace-for-good) to do it all the same, or edits, which change only what they name.
+  Next: Change parts of the text with `richText` and its `edits`, or add `--replace-for-good` to write over it all the same.
+  Docs: https://nextlyhq.com/docs/cli/errors/content-text-not-kept  (CONTENT_TEXT_NOT_KEPT)
+```
