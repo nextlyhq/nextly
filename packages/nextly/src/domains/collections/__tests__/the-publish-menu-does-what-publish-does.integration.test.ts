@@ -9,6 +9,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
+  grantTo,
   superAdminUser,
   userWhoMay,
 } from "../../../__tests__/fixtures/permission-holders";
@@ -76,6 +77,8 @@ interface Setup {
   required?: true;
   /** The language the page is open in. */
   page?: string;
+  /** The site's own rule for who may publish, asked of everyone but the owner. */
+  mayPublish?: (asked: { locale?: string }) => boolean;
 }
 
 describeEachDialect("the publish menu, without translations", dialect => {
@@ -104,6 +107,15 @@ describeEachDialect("the publish menu, without translations", dialect => {
       status: true,
       versions: { drafts: true },
       ...(setup.workflow ? { workflow: reviewWorkflow() } : {}),
+      ...(setup.mayPublish
+        ? {
+            access: {
+              read: () => true,
+              update: () => true,
+              publish: setup.mayPublish,
+            },
+          }
+        : {}),
       fields: [
         text({ name: "title", required }),
         number({ name: "size" }),
@@ -239,6 +251,24 @@ describeEachDialect("the publish menu, without translations", dialect => {
       request,
       describeIt,
       version,
+      /** The English title as its editor sees it, a waiting change over what is live. */
+      waitingTitle: async () => (await read("en", true)).title,
+      /** The parts published by code, which hands `data` over itself. */
+      byCode: (data: Doc, locale: string) => {
+        const given = { overrideAccess: true, data };
+        const parts = { locales: [], shared: true, locale } as const;
+        const asked = { direction: "publish", ...parts } as const;
+        return kind === "entry"
+          ? site
+              .getService("collectionsHandler")
+              .publishParts(
+                { collectionName: slug, entryId: id, ...given } as never,
+                asked
+              )
+          : site
+              .getService("singleEntryService")
+              .publishParts({ slug, ...given } as never, asked);
+      },
       /** As the window sends it: from the version of its description, refused or not. */
       menu: async (between?: () => Promise<void>) => {
         const { json } = await describeIt();
@@ -467,6 +497,33 @@ describeEachDialect("the publish menu, without translations", dialect => {
       }
     );
 
+    it("takes no value code hands over with the version, and judges that version", async () => {
+      const setup = { saves: [ENGLISH, FRENCH], page: "fr" };
+      const doc = await made(kind, setup);
+      const before = await doc.outcome();
+      const old = await doc.version();
+      await doc.save([["fr", { local: { words: "encore" } }]]);
+      const slipped = { title: "slipped in", size: 9 };
+
+      const stale = await doc.byCode({ _rev: old, ...slipped }, "fr");
+      const published = await doc.byCode(
+        { _overwrite: true, ...slipped },
+        "fr"
+      );
+
+      expect([stale.success, stale.statusCode]).toEqual([false, 409]);
+      expect(published.success, published.message).toBe(true);
+      const { live, waiting } = await doc.outcome();
+      expect(live.fr!.local).toMatchObject({ words: "encore" });
+      // The number every language shares goes live as it waited, and each title stays.
+      for (const locale of LANGUAGES) {
+        const { title } = before.live[locale]!;
+        expect(live[locale], locale).toMatchObject({ title, size: 2 });
+      }
+      expect(await doc.waitingTitle()).toBe("new");
+      expect(waiting).toEqual(["en"]);
+    });
+
     it("says whether a change goes live and which languages stay waiting, and changes nothing", async () => {
       const said = async (
         doc: Awaited<ReturnType<typeof made>>,
@@ -537,6 +594,71 @@ describeEachDialect("the publish menu, without translations", dialect => {
         refusalOf(await doc.request({ locales: ["fr"], _overwrite: true }))
       ).toEqual([expect.objectContaining({ code: "NOT_TRANSLATED" })]);
     });
+
+    // A document with one status for every language is published only by a person who may publish
+    // each of them, which its description asks alike.
+    const RULES: [string, NonNullable<Setup["mayPublish"]>][] = [
+      ["English alone", ({ locale }) => locale === "en"],
+      ["any but French", ({ locale }) => locale !== "fr"],
+      ["each by its name", ({ locale }) => LANGUAGES.includes(locale ?? "")],
+    ];
+    it.each(RULES)(
+      "is described as Publish goes, where a person may publish %s",
+      async (rule, mayPublish) => {
+        // A shared value over a live document is judged under its save's lock too, told every
+        // language and none by name: a description doesn't ask that, and Publish says it.
+        const changes: [string, Doc | undefined][] = [
+          ["a text", { local: { words: "new" } }],
+          ["nothing", undefined],
+          ...(rule === "each by its name"
+            ? []
+            : [["a number", { size: 2 }] satisfies [string, Doc]]),
+        ];
+        const asked = (["live", "offline"] as const).flatMap(state =>
+          ["en", "fr"].flatMap(page =>
+            changes.map(([change, body]) => ({ state, page, change, body }))
+          )
+        );
+        const answers = [];
+        for (const { state, page, change, body } of asked) {
+          const saves: Save[] = body ? [[page, body]] : [];
+          const by = async (way: Way) => {
+            const doc = await made(kind, { saves, state, page, mayPublish });
+            await userWhoMay(doc.site, "person", "publish", [doc.slug]);
+            for (const right of ["read", "update"])
+              await grantTo(doc.site, "person", right, [doc.slug]);
+            const person = await documentRequests(doc.site, "person");
+            const parts = { locales: [], shared: true, locale: page };
+            const described = await person.publish(doc.path, {
+              ...parts,
+              describe: true,
+            });
+            const done = await (way === "menu"
+              ? person.publish(doc.path, parts)
+              : person.save(doc.path, page, { status: "published" }));
+            return [described, done].map(({ status }) => status === 200);
+          };
+          const [described, menu] = await by("menu");
+          const [, publish] = await by("Publish");
+          answers.push({
+            page: `${state}, ${page}, ${change}`,
+            described,
+            menu,
+            publish,
+          });
+        }
+
+        const goes = rule === "each by its name";
+        expect(answers).toEqual(
+          answers.map(({ page }) => ({
+            page,
+            described: goes,
+            menu: goes,
+            publish: goes,
+          }))
+        );
+      }
+    );
 
     it.each(["publish", "update"])(
       "asks the rights Publish asks, of a person who may only %s",

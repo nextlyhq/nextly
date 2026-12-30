@@ -16685,12 +16685,21 @@ export class CollectionMutationService extends BaseService {
         languageRefusals.set(locale, refused.message ?? "Refused.");
       }
     }
-    const sharedRefused = ask.shared
-      ? await withRuleLanguage(
-          writeLanguagesFor(this.localization, EVERY_LOCALE),
-          refusalNow
-        )
-      : null;
+    // An entry with one status for every language is published whole by its own save, which asks
+    // each language (`refusedInEachLanguage`): asked alike, a description refuses what it refuses.
+    const askShared = () =>
+      ask.action === "publish" && !state.translated
+        ? this.refusedInEachLanguage({
+            collectionName: params.collectionName,
+            entryId: params.entryId,
+            languages: configured,
+            ask: refusalNow,
+          })
+        : withRuleLanguage(
+            writeLanguagesFor(this.localization, EVERY_LOCALE),
+            refusalNow
+          );
+    const sharedRefused = ask.shared ? await askShared() : null;
     // A publish of every language moves only the languages the transition tells, so the publish
     // gate's early answer is asked of those, read as the transition's own early answer reads
     // them; the transition's verdict under the row lock judges the same set.

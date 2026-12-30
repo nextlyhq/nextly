@@ -342,9 +342,13 @@ function holdsApproved(
   }
   const given =
     approved.id === undefined && rows.has(approved) && rows.has(now);
+  // By their own keys alone: a value inherited is none the author wrote.
+  const own = (held: Values, key: string) =>
+    Object.hasOwn(held, key) ? held[key] : undefined;
   return [...new Set([...Object.keys(approved), ...Object.keys(now)])].every(
     key =>
-      (given && key === "id") || holdsApproved(approved[key], now[key], rows)
+      (given && key === "id") ||
+      holdsApproved(own(approved, key), own(now, key), rows)
   );
 }
 

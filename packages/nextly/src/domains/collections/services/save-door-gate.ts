@@ -19,6 +19,10 @@ import { z } from "zod";
 import type { RequestActor } from "../../../auth/request-actor";
 import { NextlyError } from "../../../errors/nextly-error";
 import type { ValidationPublicData } from "../../../errors/public-data";
+import {
+  DOCUMENT_OVERWRITE_KEY,
+  DOCUMENT_VERSION_KEY,
+} from "../../../lib/system-columns";
 import type { VersionsDbApi } from "../../versions/db-api";
 import { SHARED_DRAFT_SLOT } from "../../versions/part-drafts";
 import {
@@ -231,13 +235,21 @@ export function withoutReviewOfBody(
   });
 }
 
-/** The body of a save that publishes and writes nothing else, from the version `data` names. */
+/**
+ * The body of a save that publishes and writes nothing else. Of `data`, the version it is made
+ * from and the choice to overwrite are read, and no value: a publish of parts takes none.
+ */
 export function publishingSave(
   data: Readonly<Record<string, unknown>> | undefined,
   withoutReview: { reason: string } | undefined
 ): Record<string, unknown> {
+  const {
+    [DOCUMENT_VERSION_KEY]: version,
+    [DOCUMENT_OVERWRITE_KEY]: overwrite,
+  } = data ?? {};
   return {
-    ...data,
+    ...(version === undefined ? {} : { [DOCUMENT_VERSION_KEY]: version }),
+    ...(overwrite === undefined ? {} : { [DOCUMENT_OVERWRITE_KEY]: overwrite }),
     status: "published",
     ...(withoutReview === undefined
       ? {}

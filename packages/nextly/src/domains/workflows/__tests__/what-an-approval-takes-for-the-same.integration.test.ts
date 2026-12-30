@@ -286,6 +286,16 @@ const PAIRS: Pair[] = [
     same: [],
     different: ["page", "row"],
   },
+  // A key of the author's own under a name every object has: read as inherited, it isn't there.
+  ...["__proto__", "constructor", "toString"].map(
+    (key): Pair => ({
+      what: `a JSON value and the same with a key named ${key}`,
+      one: { payload: { a: 1 } },
+      other: { payload: JSON.parse(`{"a":1,"${key}":{}}`) as Doc },
+      same: [],
+      different: ["page", "row", "json", "held"],
+    })
+  ),
   // One value in two spellings.
   {
     what: "a JSON value and its keys in another order",

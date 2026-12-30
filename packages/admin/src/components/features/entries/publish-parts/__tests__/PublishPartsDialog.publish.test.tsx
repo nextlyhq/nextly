@@ -697,13 +697,13 @@ describe("what the dialog is called, and its confirm", () => {
     expect(screen.queryByText("The fields every language shares.")).toBeNull();
 
     await pressConfirm(screen.getByRole("button", { name: "Publish" }));
-    await waitFor(() =>
-      expect(choices().at(-1)).toMatchObject({
-        locales: [],
-        shared: true,
-        locale: "en",
-      })
-    );
+    const sent = () => choices().filter(choice => choice.describe !== true);
+    await waitFor(() => expect(sent()).toHaveLength(1));
+    expect(sent()[0]).toMatchObject({
+      locales: [],
+      shared: true,
+      locale: "en",
+    });
     expect(choices().map(({ locale }) => locale)).toEqual(
       choices().map(() => "en")
     );

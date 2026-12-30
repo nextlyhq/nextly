@@ -978,12 +978,16 @@ export class SinglePublishAllService extends BaseService {
       );
       if (refusal) languageRefusals.set(locale, refusal.message ?? "Refused.");
     }
-    const sharedRefusal = ask.shared
-      ? await withRuleLanguage(
-          writeLanguagesFor(this.localization, EVERY_LOCALE),
-          () => this.authorizePublish(plan, options, ask.action)
-        )
-      : undefined;
+    // A Single with one status for every language is published whole by its own save, which asks
+    // each language, as an entry's does: asked alike, a description refuses what it refuses.
+    const askShared = () =>
+      ask.action === "publish" && !state.translated
+        ? this.refusedInEachLanguage(plan, options, state.configured)
+        : withRuleLanguage(
+            writeLanguagesFor(this.localization, EVERY_LOCALE),
+            () => this.authorizePublish(plan, options, ask.action)
+          );
+    const sharedRefusal = ask.shared ? await askShared() : undefined;
     return {
       state,
       languageRefusals,
