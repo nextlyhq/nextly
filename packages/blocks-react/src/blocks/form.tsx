@@ -72,6 +72,8 @@ import {
 import {
   FORM_BASE_STYLES,
   FORM_PARTS,
+  FORM_SENDING_CSS,
+  FORM_SENDING_STYLE_KEY,
   FORM_WORDS_CSS,
   FORM_WORDS_STYLE_KEY,
 } from "./form-parts";
@@ -370,6 +372,10 @@ function drawForm(
       {/* One long word wraps in a label, the button or the message. */}
       <style href={FORM_WORDS_STYLE_KEY} precedence="default">
         {FORM_WORDS_CSS}
+      </style>
+      {/* The button says that the form is being sent. */}
+      <style href={FORM_SENDING_STYLE_KEY} precedence="default">
+        {FORM_SENDING_CSS}
       </style>
       {fields.rows ? (
         <style href={FORM_ROW_STYLE_KEY} precedence="default">
