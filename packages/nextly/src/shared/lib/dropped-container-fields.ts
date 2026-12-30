@@ -189,6 +189,12 @@ function isValues(value: unknown): value is Values {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
+/** Whether `value` is a plain record: one an object literal or JSON makes. */
+function isPlainRecord(value: Values): boolean {
+  const prototype = Object.getPrototypeOf(value) as unknown;
+  return prototype === Object.prototype || prototype === null;
+}
+
 /** A stored value as it was written: JSON text a column keeps, parsed. */
 function parsed(value: unknown): unknown {
   if (typeof value !== "string") return value;
@@ -381,13 +387,18 @@ function withStoredIdentity(
  * A copy of `value` that shares nothing with it, keeping what storage drops
  * of it (a function a hook left on a row): the comparison the write pairs
  * rows by runs on the rows as they hold, so this check pairs a row as the
- * write pairs it. Anything else storage would shape (a date, a `null`) takes
- * its JSON form, as the write's own comparison holds it by then.
+ * write pairs it. Only a plain record and a list are rebuilt: any other
+ * object keeps what the write's comparison reads of it (`sameApartFromIds`),
+ * a date its time, so a date sent where `{}` is stored is no stored value. A
+ * value that is no object takes its JSON form, as the write's own comparison
+ * holds it by then.
  */
 function rawClone(value: unknown): unknown {
   if (typeof value === "function") return value;
   if (Array.isArray(value)) return value.map(rawClone);
+  if (value instanceof Date) return new Date(value.getTime());
   if (!isValues(value)) return asStored(value);
+  if (!isPlainRecord(value)) return value;
   const out: Values = {};
   for (const [key, child] of Object.entries(value)) {
     // Defined, not assigned: an own key named `__proto__` stays a key the row

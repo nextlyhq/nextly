@@ -166,6 +166,32 @@ describe("what a write drops", () => {
       ["sections[0].body", { readable: true, stored: "locked" }],
     ]);
   });
+
+  it("compares a row with no id by a value that is no plain record as that value, a date by its time", () => {
+    const withMeta = [
+      {
+        name: "sections",
+        type: "repeater",
+        fields: [body, { name: "metadata", type: "json" }],
+      },
+    ];
+    const stored = new Map([
+      ["sections", held([{ body: "locked", metadata: {} }])],
+    ]);
+    // A date is no empty record: the row differs from the stored one, which
+    // its write replaces.
+    const sent = (metadata: unknown) =>
+      droppedFields(
+        { sections: [{ body: "locked", metadata }] },
+        withMeta,
+        stored
+      ).map(d => [d.path, d.dropped]);
+    expect(sent(new Date("2026-12-30T00:00:00.000Z"))).toEqual([
+      ["sections[0].body", { readable: true, stored: "locked" }],
+    ]);
+    // Sent back as it was, it is kept.
+    expect(sent({})).toEqual([]);
+  });
 });
 
 describe("what a write drops, as its write pairs rows", () => {
