@@ -336,6 +336,12 @@ export const UPDATE_INPUT = z
       .describe(
         "Rich texts not among fields, by path, such as body or rows[0].text: whole, or in parts"
       ),
+    replaceForGood: z
+      .boolean()
+      .optional()
+      .describe(
+        "Write a whole text over one that no version keeps and that couldn't be had back"
+      ),
     removeRows: z
       .array(z.string().min(1).max(200))
       .max(1_000)
@@ -378,11 +384,16 @@ export type UpdateInput = z.infer<typeof UPDATE_INPUT>;
 export const SAVED_OUTPUT = z.object({
   collection: z.string().optional(),
   single: z.string().optional(),
-  id: z.string(),
+  id: z
+    .string()
+    .optional()
+    .describe("Left out on a dry run of a new entry, which has none yet"),
   locale: z.string().optional(),
   saved: z
-    .enum(["draft", "nothing"])
-    .describe("nothing where the entry says all of it already"),
+    .enum(["draft", "nothing", "not yet"])
+    .describe(
+      "nothing where the entry says all of it already; not yet on a dry run"
+    ),
   _rev: z
     .string()
     .optional()
@@ -410,6 +421,11 @@ export const SAVED_OUTPUT = z.object({
       words: z.string(),
     })
   ),
+  forGood: z
+    .array(z.string())
+    .describe(
+      "The texts, by path, that couldn't be had back; a run needs replaceForGood for them"
+    ),
   adminPath: z.string().describe("Where the admin shows it, to publish it"),
 });
 

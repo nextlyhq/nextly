@@ -21,6 +21,8 @@ import { container } from "../../../di/container";
 import { getService } from "../../../di/service-access";
 import type { DocumentLockService } from "../../../domains/document-lock";
 import type { CheckedInput } from "../../../domains/schema/describe/check-input";
+import type { DescribedSource } from "../../../domains/schema/describe/describe-source";
+import type { ChangedText } from "../../../domains/schema/describe/given-texts";
 import type { InputProblem } from "../../../domains/schema/describe/input-places";
 import { changesSinceStartedFrom } from "../../../domains/versions/recovery-point-changes";
 import {
@@ -30,6 +32,9 @@ import {
 import { NextlyError } from "../../../errors/nextly-error";
 import type { StaleVersionPublicData } from "../../../errors/public-data";
 import { isPublicState } from "../../../lib/content-states";
+import type { ValidatableField } from "../../../shared/lib/entry-validation";
+import { applyFieldDefaults } from "../../../shared/lib/field-defaults";
+import { getFieldFunctions } from "../../../shared/lib/field-level-registry";
 import type { OperationContext, OperationPlanDraft } from "../../definition";
 import { refusal } from "../../run/refusal";
 
@@ -40,6 +45,7 @@ import type {
   SavedOutput,
   UpdateInput,
 } from "./input";
+import { keptTexts, type EntryOfTexts } from "./kept-texts";
 import {
   asJson,
   contentOf,
@@ -56,6 +62,8 @@ import {
   changedFields,
   changeLines,
   lostFormatting,
+  lostLine,
+  missingLines,
   removedBlocks,
 } from "./saved-changes";
 
@@ -75,6 +83,8 @@ interface Looked {
   readonly checked: Extract<CheckedInput, { kind: "checked" }>;
   /** The fields that must have a value before it can be published. */
   readonly required: readonly string[];
+  /** The texts that couldn't be had back, each with why. */
+  readonly forGood: readonly InputProblem[];
 }
 
 const namedOf = (input: Input): Named =>
@@ -238,6 +248,80 @@ function assertStaysDraft(
   );
 }
 
+/** What a text is rewritten for good for, and how else it can be changed. */
+const FOR_GOOD_NEEDS =
+  "replaceForGood (--replace-for-good) to do it all the same, or edits, which change only what they name";
+
+/**
+ * The texts that are given whole over one that stands nowhere else, so that it couldn't be had
+ * back: any in a draft somebody left waiting, and one that loses formatting in any other entry.
+ * Parts to change and blocks to take out name what goes themselves.
+ */
+async function writtenOverForGood(
+  texts: readonly ChangedText[],
+  entry: EntryOfTexts | undefined
+): Promise<InputProblem[]> {
+  if (entry === undefined) return [];
+  const kept = keptTexts(entry);
+  const found: InputProblem[] = [];
+  for (const text of texts) {
+    const { isWhole, isChanged, before, change } = text;
+    if (!isWhole || !isChanged || !before) continue;
+    if (!kept.waits && change.lost.length === 0) continue;
+    if (await kept.has(before)) continue;
+    const lost = lostFormatting([text]).map(lostLine);
+    found.push({
+      path: text.place,
+      code: "TEXT_NOT_KEPT",
+      message: [
+        kept.waits
+          ? "A draft somebody left waiting would be written over here, and its text couldn't be had back."
+          : "No version of this entry keeps this text, so what it loses couldn't be had back.",
+        ...(lost.length === 0
+          ? []
+          : [`Formatting that would go: ${lost.join("; ")}.`]),
+      ].join(" "),
+      needs: FOR_GOOD_NEEDS,
+    });
+  }
+  return found;
+}
+
+/** Refuses a run that writes over what couldn't be had back, unless it was asked to. */
+function assertMayReplace(input: Input, { forGood }: Looked): void {
+  const isAsked = "replaceForGood" in input && input.replaceForGood === true;
+  if (forGood.length > 0 && !isAsked) throw refusal(refusedInput(forGood));
+}
+
+/** What a change that waits as a draft can't empty as a whole, and what empties it there. */
+const EMPTIED_BY: Readonly<Record<string, string>> = {
+  group: "an object with null for each of its fields",
+  repeater: "[], and the ids of its rows in removeRows",
+};
+
+/** Tells of each group and list given as null in a change that waits as a draft. */
+function notEmptied(
+  fields: ContentItem,
+  { keepsDrafts, fields: described }: DescribedSource,
+  before: ContentItem | undefined
+): InputProblem[] {
+  const { status } = before ?? {};
+  const waits = typeof status === "string" && isPublicState(status);
+  if (!keepsDrafts || !waits) return [];
+  return described.flatMap(({ name, type }) =>
+    fields[name] === null && Object.hasOwn(EMPTIED_BY, type)
+      ? [
+          {
+            path: name,
+            code: "NOT_EMPTIED_IN_A_DRAFT",
+            message: "This can't be emptied in a draft yet.",
+            needs: EMPTIED_BY[type],
+          },
+        ]
+      : []
+  );
+}
+
 /** A problem's place as the input was given: what isn't of `fields` stands beside them. */
 const placeIn = (path: string): string =>
   /^(richText|removeRows)\[/.test(path)
@@ -318,7 +402,11 @@ async function look(context: OperationContext, input: Input): Promise<Looked> {
     );
   }
   if (checked.kind !== "checked") throw noSuchContent(named);
-  if (checked.problems.length > 0) throw refusedInput(checked.problems);
+  const problems = [
+    ...notEmptied(input.fields ?? {}, described.source, before),
+    ...checked.problems,
+  ];
+  if (problems.length > 0) throw refusedInput(problems);
   return {
     nextly,
     named,
@@ -328,6 +416,10 @@ async function look(context: OperationContext, input: Input): Promise<Looked> {
     checked,
     required: described.source.fields.flatMap(field =>
       field.required === true ? [field.name] : []
+    ),
+    forGood: await writtenOverForGood(
+      checked.texts,
+      before && { source: names.source, before, locale: input.locale }
     ),
   };
 }
@@ -350,20 +442,26 @@ export async function planSave(
   input: Input
 ): Promise<OperationPlanDraft> {
   const looked = await look(context, input);
-  const { named, names, before, checked } = looked;
+  const { named, names, before, forGood } = looked;
   const { slug } = names.source;
   const rev = revOf(before);
   const what = whatIsSaved(looked);
-  const { isChanged, texts, data } = checked;
+  const { isChanged } = looked.checked;
+  const foretold = answerOf(looked, asSaved(looked), {
+    saved: isChanged ? "not yet" : "nothing",
+  });
+  const isAsked = "replaceForGood" in input && input.replaceForGood === true;
   return {
+    foretold,
     steps: isChanged
       ? [
           `Save ${what} as a draft. Visitors don't see it until a person publishes it.`,
-          ...changeLines({
-            changed: Object.keys(data),
-            lost: lostFormatting(texts),
-            removed: removedBlocks(texts),
-          }),
+          ...changeLines(foretold),
+          ...missingLines(foretold),
+          ...forGood.map(
+            ({ path, message }) =>
+              `${placeIn(path)}: ${message}${isAsked ? "" : " The run needs replaceForGood for it."}`
+          ),
         ]
       : [`Save nothing: ${what} says all of this already.`],
     triggers: [],
@@ -435,37 +533,65 @@ const isEmpty = (value: unknown): boolean =>
   value === "" ||
   (Array.isArray(value) && value.length === 0);
 
+/** The entry as the save will leave it, a new one with its defaults; told before it is made. */
+function asSaved({ names, before, checked }: Looked): ContentItem {
+  const { kind, slug } = names.source;
+  const item: ContentItem = { ...before, ...checked.data };
+  if (before !== undefined) return item;
+  applyFieldDefaults(
+    item,
+    names.fields as readonly ValidatableField[],
+    getFieldFunctions(kind, slug)
+  );
+  // The site makes the address of a new entry from its title.
+  if (isEmpty(item.slug) && !isEmpty(item.title)) item.slug = item.title;
+  return item;
+}
+
+/** What a run answers, or a dry run in its place: told from the entry before it and `after` it. */
+function answerOf(
+  { named, names, locale, before, checked, required, forGood }: Looked,
+  after: ContentItem | undefined,
+  made: { readonly saved: SavedOutput["saved"]; id?: string; rev?: string }
+): SavedOutput {
+  const { kind, slug } = names.source;
+  const id = made.id ?? named.id ?? (before && idOf(before));
+  const rev = made.rev ?? revOf(before);
+  return {
+    [kind]: slug,
+    ...(id === undefined ? {} : { id }),
+    ...locale,
+    saved: made.saved,
+    ...(rev === undefined ? {} : { _rev: rev }),
+    changed: changedFields(names.fields, before ?? {}, after ?? {}),
+    missing: required.filter(name => isEmpty(after?.[name])),
+    lost: lostFormatting(checked.texts),
+    removed: removedBlocks(checked.texts),
+    forGood: forGood.map(({ path }) => placeIn(path)),
+    adminPath:
+      kind === "single"
+        ? `/admin/singles/${slug}`
+        : `/admin/collections/${slug}${id === undefined ? "" : `/${encodeURIComponent(id)}`}`,
+  };
+}
+
 /** Creates or changes an entry, or a Single, as a draft. */
 export async function saveContent(
   context: OperationContext,
   input: Input
 ): Promise<SavedOutput> {
   const looked = await look(context, input);
-  const { nextly, named, names, locale, before, checked, required } = looked;
-  const { isChanged, texts } = checked;
-  const { kind, slug } = names.source;
-  const id = isChanged ? await save(looked) : idOf(before);
-  const after = isChanged
-    ? await readNow(
-        nextly,
-        kind === "single" ? named : { ...named, id },
-        locale
-      )
-    : before;
-  const rev = revOf(after);
-  return {
-    [kind]: slug,
-    id,
-    ...locale,
-    saved: isChanged ? "draft" : "nothing",
-    ...(rev === undefined ? {} : { _rev: rev }),
-    changed: changedFields(names.fields, before ?? {}, after ?? {}),
-    missing: required.filter(name => isEmpty(after?.[name])),
-    lost: lostFormatting(texts),
-    removed: removedBlocks(texts),
-    adminPath:
-      kind === "single"
-        ? `/admin/singles/${slug}`
-        : `/admin/collections/${slug}/${encodeURIComponent(id)}`,
-  };
+  assertMayReplace(input, looked);
+  const { nextly, named, names, locale, before, checked } = looked;
+  if (!checked.isChanged) {
+    return answerOf(looked, before, { saved: "nothing", id: idOf(before) });
+  }
+  const id = await save(looked);
+  const isSingle = names.source.kind === "single";
+  const after = await readNow(
+    nextly,
+    isSingle ? named : { ...named, id },
+    locale
+  );
+  return answerOf(looked, after, { saved: "draft", id, rev: revOf(after) });
 }

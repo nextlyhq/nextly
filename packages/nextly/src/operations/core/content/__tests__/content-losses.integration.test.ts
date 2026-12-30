@@ -1,0 +1,689 @@
+/**
+ * What `content.update` says a change loses, and when it doesn't lose it without being asked to.
+ *
+ * - a text that stands in the live entry or in a version that stays is written over, one in a draft
+ *   somebody left waiting as well, since each save of that is a version too;
+ * - where it stands nowhere else, a new text over a draft left waiting is refused until
+ *   `replaceForGood` is given, and so is one that loses formatting in any other entry; parts are
+ *   changed without;
+ * - what is lost is told by its path, its kind and how often, and never of a text she can't read;
+ * - a dry run answers what the run answers, asks for the same flag, and writes nothing;
+ * - a block's number means the block the read showed: a save in between stops the change;
+ * - whatever the collection, a save stays a draft or is refused.
+ *
+ * What separates a correct answer from a plausible broken one: each loss is looked for in the
+ * database itself after the save, among the versions and in what visitors read.
+ */
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+
+import { recordStatements } from "../../../../__tests__/helpers/record-statements";
+import { perLanguageStorageSuite } from "../../../../__tests__/storage-layout";
+import { adapterOf } from "../../../../cli/__tests__/helpers/local-people";
+import { NextlyError } from "../../../../errors/nextly-error";
+import { getConfiguredTestDialects } from "../../../../plugins/test-nextly";
+import type { OperationRunOutcome } from "../../../run/request";
+import type { ContentItem, SavedOutput } from "../input";
+
+import {
+  BRIEF,
+  contentSite,
+  EAGER,
+  LOOSE,
+  MANY,
+  NEWS,
+  PAPERS,
+  POSTS,
+  TEXTS,
+  THREE,
+  type ContentSite,
+  type Reader,
+} from "./content-site";
+
+perLanguageStorageSuite();
+
+const WRITES =
+  /^\s*(insert|update|delete|replace|merge|create|drop|alter|truncate|upsert)\b/i;
+
+const BLOCK = { direction: "ltr", format: "", indent: 0, version: 1 } as const;
+const words = (text: string, style = "") => ({
+  type: "text",
+  version: 1,
+  text,
+  format: 0,
+  detail: 0,
+  mode: "normal",
+  style,
+});
+const paragraph = (...children: object[]) => ({
+  ...BLOCK,
+  type: "paragraph",
+  children,
+});
+const document = (...children: object[]) => ({
+  root: { ...BLOCK, type: "root", children },
+});
+const RED = "color: #ff0000";
+/** A text with one red part in it. */
+const partlyRed = (before: string, red: string, after: string) =>
+  document(paragraph(words(before), words(red, RED), words(after)));
+const plain = (text: string) => document(paragraph(words(text)));
+/** A block Markdown has no writing for, so it is read as a number. */
+const video = (id: string) => ({
+  type: "video",
+  provider: "vimeo",
+  videoId: id,
+  caption: `Film ${id}`,
+});
+
+describe.each(getConfiguredTestDialects())(
+  "what a save loses (%s)",
+  dialect => {
+    let site: ContentSite;
+    let ed: Reader;
+    let doors: Reader[];
+
+    beforeAll(async () => {
+      site = await contentSite(dialect);
+      ed = site.local("ed");
+      doors = [ed, await site.signedIn("ed")];
+    }, 180_000);
+    afterAll(async () => {
+      await site?.destroy();
+    });
+
+    const made = async (collection: string, data: object): Promise<string> =>
+      String(
+        (
+          (await site.t.nextly.create({ collection, data } as never)).item as {
+            id: unknown;
+          }
+        ).id
+      );
+    const byAda = (collection: string, id: string, data: object) =>
+      site.t.nextly.update({
+        collection,
+        id,
+        data: { ...data, _overwrite: true },
+      } as never);
+    /** A published entry whose draft waits, with `waiting` in it. */
+    const waitingWith = async (
+      live: object,
+      waiting: object,
+      collection = TEXTS
+    ) => {
+      const id = await made(collection, {
+        title: "T",
+        ...(collection === TEXTS ? { summary: "s" } : {}),
+        ...live,
+        status: "published",
+      });
+      await byAda(collection, id, waiting);
+      return id;
+    };
+    const read = async (collection: string, id: string, more = {}) => {
+      const outcome = await site.run(ed, "content.get", {
+        collection,
+        id,
+        draft: true,
+        ...more,
+      });
+      if (outcome.status !== "done") throw outcome.error;
+      return outcome.result as ContentItem;
+    };
+    const update = async (
+      collection: string,
+      id: string,
+      change: object,
+      more: { dryRun?: boolean; reader?: Reader } = {}
+    ) => {
+      const { _rev: rev } = await read(collection, id);
+      return site.run(
+        more.reader ?? ed,
+        "content.update",
+        { collection, id, rev, ...change },
+        { dryRun: more.dryRun }
+      );
+    };
+    const saved = ({ status, result, error }: OperationRunOutcome) => {
+      if (status !== "done")
+        throw new Error(`ended ${status}`, { cause: error });
+      return result as SavedOutput;
+    };
+    /** What a refusal says of each place. */
+    const refusedFor = ({ status, exitCode, error }: OperationRunOutcome) => {
+      if (!NextlyError.is(error)) throw new Error(`ended ${status}`);
+      const { errors = [] } = (error.publicData ?? {}) as {
+        errors?: {
+          path: string;
+          code: string;
+          message: string;
+          needs?: string;
+        }[];
+      };
+      return { status, exitCode, errors };
+    };
+    /** Every version kept of an entry, as text. */
+    const versionsOf = async (id: string) =>
+      (
+        await site.t.adapter.select<{ versionNo: unknown; snapshot: unknown }>(
+          "nextly_versions",
+          {
+            where: { and: [{ column: "entryId", op: "=", value: id }] },
+          } as never
+        )
+      ).map(({ versionNo, snapshot }) => ({
+        isKept: versionNo !== null && versionNo !== undefined,
+        text: JSON.stringify(snapshot),
+      }));
+    const stored = async (collection: string, id: string) =>
+      JSON.stringify(
+        await site.t.nextly.findByID({
+          collection,
+          id,
+          draft: true,
+          status: "all",
+          depth: 0,
+          overrideAccess: true,
+        })
+      );
+
+    it("doesn't write a new text over a draft left waiting that no version keeps, until it is asked to", async () => {
+      for (const [waiting, change, place] of [
+        [
+          partlyRed("What ", "somebody", " left."),
+          { fields: { body: "New." } },
+          "fields.body",
+        ],
+        // Nothing of its look is lost here, and it is gone all the same.
+        [
+          plain("What somebody left."),
+          { richText: { body: { markdown: "New." } } },
+          'richText["body"]',
+        ],
+      ] as const) {
+        const id = await waitingWith(
+          { body: plain("Live.") },
+          { body: waiting },
+          BRIEF
+        );
+        const refusal = refusedFor(await update(BRIEF, id, change));
+        expect(refusal).toMatchObject({
+          status: "refused",
+          exitCode: 2,
+          errors: [{ path: place, code: "TEXT_NOT_KEPT" }],
+        });
+        expect(refusal.errors[0].message).toContain(
+          "A draft somebody left waiting would be written over here, and its text couldn't be had back."
+        );
+        expect(refusal.errors[0].needs).toContain("replaceForGood");
+        expect(await stored(BRIEF, id)).toContain("somebody");
+
+        const result = saved(
+          await update(BRIEF, id, { ...change, replaceForGood: true })
+        );
+        expect(result).toMatchObject({ saved: "draft", forGood: [place] });
+        // It really is nowhere now.
+        expect(await stored(BRIEF, id)).not.toContain("somebody");
+        expect(JSON.stringify(await versionsOf(id))).not.toContain("somebody");
+      }
+    });
+
+    it("changes parts of a draft left waiting, and takes a named block out, without being asked twice", async () => {
+      const id = await waitingWith(
+        { body: plain("Live.") },
+        {
+          body: document(
+            paragraph(
+              words("On Munday, "),
+              words("red", RED),
+              words(" words.")
+            ),
+            video("one"),
+            video("two")
+          ),
+        }
+      );
+      const edited = saved(
+        await update(TEXTS, id, {
+          richText: {
+            body: { edits: [{ find: "Munday", replace: "Monday" }] },
+          },
+        })
+      );
+      expect(edited).toMatchObject({
+        saved: "draft",
+        lost: [],
+        removed: [],
+        forGood: [],
+      });
+      expect(await stored(TEXTS, id)).toContain(RED);
+      const cut = saved(
+        await update(TEXTS, id, { richText: { body: { removeBlocks: [1] } } })
+      );
+      expect(cut).toMatchObject({
+        lost: [],
+        removed: [{ field: "body", number: 1 }],
+        forGood: [],
+      });
+      const now = await stored(TEXTS, id);
+      expect(now).toContain("two");
+      expect(now).not.toContain('"one"');
+    });
+
+    it("writes over a text that stands elsewhere: in the live entry, or in a version", async () => {
+      const red = partlyRed("Kept ", "elsewhere", ".");
+      // The draft that waits changed only the title.
+      const waits = await waitingWith({ body: red }, { title: "Waits" });
+      // Its text itself.
+      const left = await waitingWith({ body: plain("Live.") }, { body: red });
+      // Never published, each save of it a version.
+      const draft = await made(TEXTS, {
+        title: "T",
+        body: red,
+        status: "draft",
+      });
+      for (const id of [waits, left, draft]) {
+        const result = saved(
+          await update(TEXTS, id, { fields: { body: "New." } })
+        );
+        expect(result).toMatchObject({
+          saved: "draft",
+          lost: [{ field: "body", count: 1 }],
+          forGood: [],
+        });
+        expect(await stored(TEXTS, id)).not.toContain("elsewhere");
+        const kept = (await versionsOf(id)).filter(
+          ({ isKept, text }) => isKept && text.includes("elsewhere")
+        );
+        expect(kept.length).toBeGreaterThan(0);
+      }
+    });
+
+    it("asks whether a version stays once the change is saved, not whether one is there now", async () => {
+      // Three versions are kept. The text now stands in the oldest of them, which the save removes.
+      const red = partlyRed("Only ", "the oldest", " has it.");
+      const saves = async (after: readonly object[]) => {
+        const id = await made(THREE, {
+          title: "T",
+          body: red,
+          status: "draft",
+        });
+        for (const data of after) await byAda(THREE, id, data);
+        return id;
+      };
+      const oldest = await saves([
+        { body: plain("Another.") },
+        { title: "Two" },
+      ]);
+      // Put back as it was, by a hand that no version tells of.
+      await site.t.adapter.update(
+        "dc_cr_three_locales",
+        { body: JSON.stringify(red) },
+        { and: [{ column: "_parent", op: "=", value: oldest }] }
+      );
+      expect(
+        (await versionsOf(oldest)).filter(
+          ({ isKept, text }) => isKept && text.includes("the oldest")
+        )
+      ).toHaveLength(1);
+      const change = { fields: { body: "Else." } };
+      expect(refusedFor(await update(THREE, oldest, change))).toMatchObject({
+        exitCode: 2,
+        errors: [{ path: "fields.body", code: "TEXT_NOT_KEPT" }],
+      });
+      // With one save fewer, it stays.
+      const second = await saves([{ title: "Two" }]);
+      const { forGood } = saved(await update(THREE, second, change));
+      expect(forGood).toEqual([]);
+      expect(JSON.stringify(await versionsOf(second))).toContain("the oldest");
+    });
+
+    it("counts a version whoever may read it, and says nothing of where a text stands", async () => {
+      const id = await made(TEXTS, {
+        title: "T",
+        body: partlyRed("Some ", "red", " words."),
+        status: "draft",
+      });
+      const versions = await site.key("reads and saves alone", [
+        ["read", TEXTS],
+        ["update", TEXTS],
+      ]);
+      const result = saved(
+        await update(
+          TEXTS,
+          id,
+          { fields: { body: "Else." } },
+          { reader: versions }
+        )
+      );
+      expect(result.forGood).toEqual([]);
+      expect(result.lost).toHaveLength(1);
+      expect(Object.keys(result.lost[0]).sort()).toEqual([
+        "count",
+        "field",
+        "formatting",
+      ]);
+      expect(JSON.stringify(result)).not.toMatch(/version/i);
+    });
+
+    it("refuses to lose formatting where no version is kept, and rewrites a plain text there", async () => {
+      const id = await made(LOOSE, {
+        title: "T",
+        body: partlyRed("Some ", "red", " words."),
+        status: "draft",
+      });
+      const change = { fields: { body: "Else." } };
+      const refusal = refusedFor(await update(LOOSE, id, change));
+      expect(refusal).toMatchObject({
+        exitCode: 2,
+        errors: [{ path: "fields.body", code: "TEXT_NOT_KEPT" }],
+      });
+      expect(refusal.errors[0].message).toMatch(
+        /^No version of this entry keeps this text.*Formatting that would go: /
+      );
+      expect(await stored(LOOSE, id)).toContain(RED);
+      // A part beside it takes nothing with it.
+      expect(
+        saved(
+          await update(LOOSE, id, {
+            richText: {
+              body: { edits: [{ find: " words", replace: " things" }] },
+            },
+          })
+        )
+      ).toMatchObject({ lost: [], forGood: [] });
+      expect(await stored(LOOSE, id)).toContain(RED);
+      expect(
+        saved(await update(LOOSE, id, { ...change, replaceForGood: true }))
+      ).toMatchObject({ forGood: ["fields.body"] });
+      // Nothing but words now, which a new text is meant to take the place of.
+      expect(
+        saved(await update(LOOSE, id, { fields: { body: "Other words." } }))
+      ).toMatchObject({ lost: [], forGood: [] });
+    });
+
+    it("loses formatting by an edit only where the piece it replaces held it", async () => {
+      const id = await made(TEXTS, {
+        title: "T",
+        body: partlyRed("Black, ", "all of it red", ", black."),
+        status: "draft",
+      });
+      expect(
+        saved(
+          await update(TEXTS, id, {
+            richText: { body: { edits: [{ find: "Black", replace: "Blue" }] } },
+          })
+        ).lost
+      ).toEqual([]);
+      const { lost } = saved(
+        await update(TEXTS, id, {
+          richText: {
+            // An image takes the place of the words, and has no colour to take over.
+            body: {
+              edits: [{ find: "all of it red", replace: "![x](/i.png)" }],
+            },
+          },
+        })
+      );
+      expect(lost).toMatchObject([{ field: "body", count: 1 }]);
+    });
+
+    it("tells what is lost by its path, its kind and how often, and nothing of a text she can't read", async () => {
+      const id = await made(TEXTS, {
+        title: "T",
+        body: plain("b"),
+        memo: partlyRed("Between ", "us", "."),
+        seo: { intro: partlyRed("An ", "intro", ".") },
+        parts: [
+          { words: plain("one") },
+          {
+            words: document(
+              paragraph(words("two", RED), words(" and "), words("three", RED))
+            ),
+          },
+        ],
+        status: "draft",
+      });
+      const { lost } = saved(
+        await update(TEXTS, id, {
+          richText: {
+            "seo.intro": { markdown: "Else." },
+            "parts[1].words": { markdown: "Else." },
+          },
+        })
+      );
+      expect(lost.map(({ field, count }) => [field, count]).sort()).toEqual([
+        ["parts[1].words", 2],
+        ["seo.intro", 1],
+      ]);
+      for (const { formatting } of lost) expect(formatting).toMatch(/colou?r/);
+      for (const change of [
+        { fields: { memo: "x" } },
+        { richText: { memo: { markdown: "x" } } },
+      ]) {
+        const outcome = await update(TEXTS, id, change);
+        expect(outcome.status).toBe("failed");
+        const said = JSON.stringify(refusedFor(outcome));
+        expect(said).toContain("UNKNOWN_FIELD");
+        expect(said).not.toMatch(/Between|colou?r|us\./);
+      }
+    });
+
+    it("answers on a dry run what the run answers, and writes nothing", async () => {
+      const start = {
+        title: "T",
+        body: document(
+          paragraph(words("Some "), words("red", RED), words(" words.")),
+          video("one")
+        ),
+        seo: { intro: plain("i"), line: "l" },
+      };
+      const known = ({
+        changed,
+        missing,
+        lost,
+        removed,
+        forGood,
+      }: SavedOutput) => ({
+        changed,
+        missing,
+        lost,
+        removed,
+        forGood,
+      });
+      for (const reader of doors) {
+        for (const change of [
+          { fields: { title: "New" } },
+          { fields: { summary: "Now given", title: null } },
+          { fields: { body: "All new." }, richText: undefined },
+          {
+            richText: {
+              body: { markdown: "Some red words.", removeBlocks: [1] },
+              "seo.intro": { edits: [{ find: "i", replace: "j" }] },
+            },
+          },
+          { fields: { seo: { line: "x" } } },
+        ]) {
+          const id = await made(TEXTS, { ...start, status: "draft" });
+          const recorder = await recordStatements(adapterOf(site.t), dialect);
+          let dry: OperationRunOutcome;
+          try {
+            dry = await update(TEXTS, id, change, { dryRun: true, reader });
+            expect(
+              recorder.statements.filter(each => WRITES.test(each))
+            ).toEqual([]);
+          } finally {
+            recorder.uninstall();
+          }
+          const run = await update(TEXTS, id, change, { reader });
+          if (run.status !== "done") {
+            // Whatever is wrong with it is wrong on both.
+            expect(refusedFor(dry)).toEqual(refusedFor(run));
+            continue;
+          }
+          expect(dry.status).toBe("planned");
+          expect(dry.result).toMatchObject({ saved: "not yet", id });
+          expect(known(dry.result as SavedOutput)).toEqual(known(saved(run)));
+        }
+        // A new entry, with the defaults the site fills in.
+        const input = { collection: TEXTS, fields: { title: "New" } };
+        const dry = await site.run(reader, "content.create", input, {
+          dryRun: true,
+        });
+        const run = saved(await site.run(reader, "content.create", input));
+        const foretold = dry.result as SavedOutput;
+        expect(foretold.id).toBeUndefined();
+        expect(foretold.missing).toEqual(["summary"]);
+        expect(foretold.missing).toEqual(run.missing);
+      }
+    });
+
+    it("says on a dry run that the run will need the flag", async () => {
+      const id = await waitingWith(
+        { body: plain("Live.") },
+        { body: plain("Left waiting.") },
+        BRIEF
+      );
+      const change = { fields: { body: "New." } };
+      const dry = await update(BRIEF, id, change, { dryRun: true });
+      expect(dry).toMatchObject({
+        status: "planned",
+        exitCode: 0,
+        result: { forGood: ["fields.body"] },
+      });
+      expect(dry.plan?.steps.join("\n")).toContain("needs replaceForGood");
+      const asked = await update(
+        BRIEF,
+        id,
+        { ...change, replaceForGood: true },
+        { dryRun: true }
+      );
+      expect(asked).toMatchObject({ result: { forGood: ["fields.body"] } });
+      expect(asked.plan?.steps.join("\n")).not.toContain(
+        "needs replaceForGood"
+      );
+    });
+
+    it("takes out the block its number meant when it was read, or none", async () => {
+      const id = await made(TEXTS, {
+        title: "T",
+        body: document(paragraph(words("a")), video("first"), video("second")),
+        status: "draft",
+      });
+      const { _rev: rev } = await read(TEXTS, id);
+      // Somebody puts another before them.
+      await byAda(TEXTS, id, {
+        body: document(
+          video("zeroth"),
+          paragraph(words("a")),
+          video("first"),
+          video("second")
+        ),
+      });
+      const change = { richText: { body: { removeBlocks: [1] } } };
+      const late = await site.run(ed, "content.update", {
+        collection: TEXTS,
+        id,
+        rev,
+        ...change,
+      });
+      expect(late).toMatchObject({ status: "refused", exitCode: 2 });
+      expect((late.error as NextlyError).code).toBe("STALE_VERSION");
+      for (const each of ["zeroth", "first", "second"]) {
+        expect(await stored(TEXTS, id)).toContain(each);
+      }
+      // Read anew, the number is another block's.
+      saved(await update(TEXTS, id, change));
+      const now = await stored(TEXTS, id);
+      expect(now).not.toContain("zeroth");
+      expect(now).toContain("first");
+    });
+
+    it("says what a draft can't empty as a whole, and what empties it", async () => {
+      const id = await waitingWith(
+        { seo: { line: "l" }, parts: [{ words: plain("w") }] },
+        { title: "Waits" }
+      );
+      const refusal = refusedFor(
+        await update(TEXTS, id, { fields: { seo: null, parts: null } })
+      );
+      expect(refusal.errors.map(({ path, code }) => [path, code])).toEqual(
+        expect.arrayContaining([
+          ["fields.seo", "NOT_EMPTIED_IN_A_DRAFT"],
+          ["fields.parts", "NOT_EMPTIED_IN_A_DRAFT"],
+        ])
+      );
+      const { parts } = JSON.parse(await stored(TEXTS, id)) as {
+        parts: { id: string }[];
+      };
+      saved(
+        await update(TEXTS, id, {
+          fields: { seo: { line: null, intro: null }, parts: [] },
+          removeRows: parts.map(row => row.id),
+        })
+      );
+      const now = JSON.parse(await stored(TEXTS, id)) as ContentItem;
+      expect((now.seo as ContentItem | null)?.line ?? null).toBeNull();
+      expect(now.parts ?? []).toEqual([]);
+    });
+
+    it("stays a draft or is refused, whatever the collection", async () => {
+      const visitorsSee = async (collection: string, id: string) =>
+        JSON.stringify(
+          await site.t.nextly
+            .findByID({
+              collection,
+              id,
+              status: "published",
+              depth: 0,
+              overrideAccess: true,
+            } as never)
+            .then(found => {
+              const { _rev: _revision, ...rest } = (found ?? {}) as ContentItem;
+              return rest;
+            })
+            .catch(() => "nothing")
+        );
+      const ends: string[] = [];
+      for (const reader of doors) {
+        for (const collection of [
+          TEXTS,
+          LOOSE,
+          BRIEF,
+          PAPERS,
+          NEWS,
+          POSTS,
+          EAGER,
+          MANY,
+        ]) {
+          for (const status of ["draft", "published"]) {
+            const id = await made(collection, {
+              title: "T",
+              ...(collection === MANY ? {} : { status }),
+              ...(collection === PAPERS || collection === TEXTS
+                ? { summary: "s" }
+                : {}),
+            });
+            const before = await visitorsSee(collection, id);
+            const outcome = await update(
+              collection,
+              id,
+              { fields: { title: "New" } },
+              { reader }
+            );
+            const end =
+              outcome.status === "done"
+                ? (outcome.result as SavedOutput).saved
+                : `${outcome.status} ${outcome.exitCode}`;
+            ends.push(end);
+            expect(["draft", "refused 2"], `${collection} ${status}`).toContain(
+              end
+            );
+            expect(await visitorsSee(collection, id)).toBe(before);
+          }
+        }
+      }
+      expect(new Set(ends)).toEqual(new Set(["draft", "refused 2"]));
+    });
+  }
+);

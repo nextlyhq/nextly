@@ -27,6 +27,8 @@ import { refuseHistoryWriteIfRemovedFromCode } from "../dynamic-collections/serv
 import type { PartVersion } from "./comparison-baselines";
 import type { VersionsDbApi } from "./db-api";
 import { lockDocument } from "./history-locks";
+import { selectVersionsToPrune, type PrunableVersion } from "./retention";
+import { versionPins } from "./version-pins";
 import {
   VersionsRepository,
   type AutosaveSupersession,
@@ -212,6 +214,37 @@ export class VersionsService {
     versionNo: number
   ): Promise<string | null | undefined> {
     return this.repo.findPartOfVersion(ref, versionNo);
+  }
+
+  /**
+   * The numbers of the versions that stay once the next save of a draft is recorded, newest first:
+   * those the save's own retention leaves (`selectVersionsToPrune`), without the save's own.
+   */
+  async leftByNextSave(
+    ref: VersionRef,
+    maxPerDoc: number | false
+  ): Promise<number[]> {
+    const rows = await this.repo.listDurableForPrune(ref);
+    const next: PrunableVersion = {
+      id: "",
+      versionNo: (rows[0]?.versionNo ?? 0) + 1,
+      status: "draft",
+      locale: null,
+      label: null,
+      sourceVersionNo: null,
+    };
+    const pinned = await versionPins.list(this.db, ref);
+    const pruned = new Set(
+      selectVersionsToPrune(
+        [next, ...rows],
+        maxPerDoc,
+        [],
+        pinned.map(pin => pin.versionNo)
+      )
+    );
+    return rows.flatMap(({ id, versionNo }) =>
+      versionNo === null || pruned.has(id) ? [] : [versionNo]
+    );
   }
 
   /** One full version, including its snapshot. */

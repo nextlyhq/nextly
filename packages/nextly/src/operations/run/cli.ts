@@ -162,7 +162,11 @@ import {
 } from "./approval";
 import { localCaller } from "./local-door";
 import { LOCAL_SITE } from "./local-site";
-import { RUN_EXIT_CODES, type OperationRunOutcome } from "./request";
+import {
+  RUN_EXIT_CODES,
+  type OperationRunOutcome,
+  type OperationRunStatus,
+} from "./request";
 
 /** What a built command's run is handed: the operation, and the command Commander parsed. */
 type CommandRunner = (
@@ -401,6 +405,10 @@ function followedEnding(
   }
 }
 
+/** Whether a run that ended so has a result: one that is done, or a dry run, what it would answer. */
+const hasResult = (status: OperationRunStatus): boolean =>
+  status === "done" || status === "planned";
+
 /**
  * The run path's outcome as the command line writes it, ended as its followed run did where it
  * waited, with what the run knows of the site's environment.
@@ -418,7 +426,7 @@ function renderedOutcome(
     followed === undefined
       ? {
           exitCode: outcome.exitCode,
-          result: outcome.status === "done" ? outcome.result : null,
+          result: hasResult(outcome.status) ? outcome.result : null,
           errors: outcome.error === undefined ? [] : [outcome.error],
         }
       : followedEnding(followed, operation.id === JOBS_OPERATION_IDS.resume);
@@ -1019,7 +1027,7 @@ async function savedSiteOutcome(
     const ending = await heldEnding(command, operation, site, answer, deps);
     return {
       exitCode: ending.exitCode,
-      result: answer.status === "done" ? (answer.result ?? null) : null,
+      result: hasResult(answer.status) ? (answer.result ?? null) : null,
       errors: ending.errors,
       target,
       actor,

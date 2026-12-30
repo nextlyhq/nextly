@@ -85,6 +85,14 @@ export const BANNER = "cr-banner";
 export const BLANK = "cr-blank";
 /** As the news, with a field needed before publishing and a hidden one in a group. */
 export const PAPERS = "cr-papers";
+/** Texts at every depth, one of them kept from the editor; a change waits as a draft. */
+export const TEXTS = "cr-texts";
+/** Draft and published, and no version of either is kept. */
+export const LOOSE = "cr-loose";
+/** A change waits as a draft, and one version alone is kept. */
+export const BRIEF = "cr-brief";
+/** Keeps three versions. */
+export const THREE = "cr-three";
 /** Its own hook publishes whatever is saved. */
 export const EAGER = "cr-eager";
 /** A Single nobody has opened, so it has no document. */
@@ -325,6 +333,48 @@ const collections = [
     ],
   }),
   defineCollection({
+    slug: TEXTS,
+    dbName: "cr_texts",
+    status: true,
+    versions: { drafts: true },
+    fields: [
+      text({ name: "title" }),
+      richText({ name: "body" }),
+      text({ name: "summary", required: true }),
+      text({ name: "kind", required: true, defaultValue: "note" }),
+      richText({
+        name: "memo",
+        access: { read: ({ user }) => user?.id === "ada" },
+      }),
+      group({
+        name: "seo",
+        fields: [richText({ name: "intro" }), text({ name: "line" })],
+      }),
+      repeater({ name: "parts", fields: [richText({ name: "words" })] }),
+    ],
+  }),
+  defineCollection({
+    slug: LOOSE,
+    dbName: "cr_loose",
+    status: true,
+    versions: false,
+    fields: [text({ name: "title" }), richText({ name: "body" })],
+  }),
+  defineCollection({
+    slug: BRIEF,
+    dbName: "cr_brief",
+    status: true,
+    versions: { drafts: true, maxPerDoc: 1 },
+    fields: [text({ name: "title" }), richText({ name: "body" })],
+  }),
+  defineCollection({
+    slug: THREE,
+    dbName: "cr_three",
+    status: true,
+    versions: { drafts: true, maxPerDoc: 3 },
+    fields: [text({ name: "title" }), richText({ name: "body" })],
+  }),
+  defineCollection({
     slug: EAGER,
     dbName: "cr_eager",
     status: true,
@@ -418,6 +468,10 @@ const READS: [string, string][] = [
   ["read", NOTED],
   ["read", NEWS],
   ["read", PAPERS],
+  ["read", TEXTS],
+  ["read", LOOSE],
+  ["read", BRIEF],
+  ["read", THREE],
   ["read", LETTERS],
   ["read", BANNER],
   ["read", SETTINGS],
@@ -454,8 +508,16 @@ export async function contentSite(dialect: TestDialect): Promise<ContentSite> {
       ["update", BANNER],
       ["create", PAPERS],
       ["update", PAPERS],
+      ["create", TEXTS],
+      ["update", TEXTS],
+      ["create", LOOSE],
+      ["update", LOOSE],
+      ["update", BRIEF],
+      ["update", THREE],
       ["create", MANY],
+      ["update", MANY],
       ["create", EAGER],
+      ["update", EAGER],
       ["read", EAGER],
       ["read", BLANK],
       ["update", BLANK],

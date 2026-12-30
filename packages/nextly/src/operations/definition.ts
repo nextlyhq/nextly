@@ -376,6 +376,11 @@ export interface OperationPlanDraft {
    * the bulk number), and a detail line.
    */
   readonly summary?: OperationPlanSummary;
+  /**
+   * What the run would answer, as far as it is known before it, in the form of its result: a dry
+   * run answers this as its own. Not in the plan, nor in its fingerprint.
+   */
+  readonly foretold?: unknown;
 }
 
 /**

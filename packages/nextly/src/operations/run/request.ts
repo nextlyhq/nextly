@@ -198,7 +198,7 @@ export interface SiteHandles {
  * - `done`: it ran.
  * - `started`: a long operation's background run was recorded, and its
  *   `job` comes back at once; its result comes later, through `jobs get`.
- * - `planned`: a dry run, which returns the plan.
+ * - `planned`: a dry run, which returns the plan, and what the run would answer where that is told.
  * - `invalid`: what was asked for could not be run as asked (bad input).
  * - `refused`: refused until something named is fixed or allowed (the
  *   door, the person's permission, the approval rules, a changed plan).
@@ -241,7 +241,7 @@ export interface OperationRunOutcome {
   readonly status: OperationRunStatus;
   /** `RUN_EXIT_CODES[status]`. */
   readonly exitCode: number;
-  /** The operation's result, for a run that is done. */
+  /** The operation's result, for a run that is done; for a dry run, the one its plan foretells. */
   readonly result: unknown;
   /**
    * The plan: a dry run's, the one a run went ahead on or is held on, or the

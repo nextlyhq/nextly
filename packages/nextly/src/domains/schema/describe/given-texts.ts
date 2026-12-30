@@ -17,6 +17,7 @@ import type { RichTextValue } from "@nextlyhq/blocks-engine";
 
 import type { MarkdownBudget } from "../../../shared/lib/rich-text-from-markdown-parse";
 import type { writeRichTextMarkdown } from "../../../shared/lib/rich-text-markdown";
+import { sameStoredValue } from "../../../shared/lib/same-stored-value";
 import type {
   ChangeProblem,
   editRichText,
@@ -69,6 +70,14 @@ export type RichTextToChange =
 /** One rich text that was changed: its field, by its path (`seo.intro`), and what the change did. */
 export interface ChangedText {
   readonly field: string;
+  /** Where it was given in the input. */
+  readonly place: string;
+  /** What is stored there. */
+  readonly before: RichTextValue | null | undefined;
+  /** Whether all of it was given anew, as Markdown, rather than parts of it. */
+  readonly isWhole: boolean;
+  /** Whether it says anything else now. */
+  readonly isChanged: boolean;
   readonly change: Pick<
     Extract<RichTextChange, { ok: true }>,
     "lost" | "removed"
@@ -365,7 +374,8 @@ class TextsReader {
         options
       );
       const part = place === field ? "" : ".markdown";
-      return this.#made(change, field, () => place + part);
+      const text = { field, place, before: stored, isWhole: true };
+      return this.#made(change, text, () => place + part);
     }
     const lines = this.#linesOf(stored, edits, removeBlocks);
     const change = await this.editor.editRichText(
@@ -373,7 +383,8 @@ class TextsReader {
       [...edits, ...lines],
       options
     );
-    return this.#made(change, field, ({ code, edit }) => {
+    const text = { field, place, before: stored, isWhole: false };
+    return this.#made(change, text, ({ code, edit }) => {
       if (edit === undefined) return place;
       return edit <= edits.length
         ? `${place}.edits[${edit - 1}].${code === "find" ? "find" : "replace"}`
@@ -400,18 +411,22 @@ class TextsReader {
     );
   }
 
-  /** What a change made of the text `field`, or undefined where it was refused. */
+  /** What a change made of `text`, or undefined where it was refused. */
   #made(
     change: RichTextChange,
-    field: string,
+    text: Omit<ChangedText, "change" | "isChanged">,
     placeFor: (problem: ChangeProblem) => string
   ): RichTextValue | undefined {
     if (change.ok) {
-      this.texts.push({ field, change });
+      const isChanged = !sameStoredValue(text.before, change.value, "json");
+      this.texts.push({ ...text, isChanged, change });
       return change.value;
     }
     for (const problem of change.problems) {
-      this.problems.push({ path: placeFor(problem), ...said(problem, field) });
+      this.problems.push({
+        path: placeFor(problem),
+        ...said(problem, text.field),
+      });
     }
     return undefined;
   }

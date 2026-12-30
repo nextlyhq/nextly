@@ -603,7 +603,10 @@ function answerOf(op: ListedOperation, outcome: OperationRunOutcome): Response {
         ...(outcome.job === undefined ? {} : { job: outcome.job }),
       });
     case "planned":
-      return respondAction(`Planned ${words}. Nothing was changed.`, ended);
+      return respondAction(`Planned ${words}. Nothing was changed.`, {
+        ...ended,
+        ...(outcome.result === null ? {} : { result: outcome.result }),
+      });
     case "held":
       // Accepted, not yet acted on: a run held for a person's approval.
       return respondAccepted(`${words} waits for a person's approval.`, {

@@ -1,0 +1,86 @@
+/**
+ * Whether what an entry's text says now stands anywhere else, so that it can be had back once a
+ * change is written over it: in the live entry, beside which the change waits, or in a version.
+ *
+ * Every save is a version where versions are kept, one of a change that waits as well. A version
+ * counts that stays once the change is saved too, by the save's own retention.
+ *
+ * Read as trusted code reads it and answered with yes or no alone, so nothing of what is there
+ * reaches whoever asked for the change.
+ *
+ * @module operations/core/content/kept-texts
+ * @experimental
+ */
+import { container } from "../../../di/container";
+import { getService } from "../../../di/service-access";
+import {
+  readDocumentIn,
+  type TranslatedDocument,
+} from "../../../domains/i18n/pipeline/document-access";
+import type { VersionsService } from "../../../domains/versions/versions-service";
+import { canonicalJson } from "../../../shared/lib/canonical-json";
+
+import type { DeclaredNames } from "./field-names";
+import type { ContentItem } from "./input";
+
+/** The entry whose texts are changed, and the language they are changed in. */
+export interface EntryOfTexts {
+  readonly source: DeclaredNames["source"];
+  readonly before: ContentItem;
+  readonly locale: string | undefined;
+}
+
+/** Answers for one entry, the nearest places first: it reads no further than it has to. */
+export function keptTexts({ source, before, locale }: EntryOfTexts) {
+  const id = typeof before.id === "string" ? before.id : "";
+  const waits = before._isWorkingDraft === true;
+  const document: TranslatedDocument =
+    source.kind === "single"
+      ? { kind: "single", slug: source.slug }
+      : { kind: "collection", slug: source.slug, id };
+
+  /** The live entry, where the change waits beside it. */
+  async function* live(): AsyncGenerator<unknown> {
+    if (!waits) return;
+    yield await readDocumentIn(document, { overrideAccess: true }, locale, {
+      hooksWaived: true,
+    });
+  }
+
+  /** Each version that stays once this change is saved, whoever may read it. */
+  async function* versions(): AsyncGenerator<unknown> {
+    const record =
+      source.kind === "single"
+        ? await getService("singleRegistryService").getSingleBySlug(source.slug)
+        : await getService("collectionRegistryService").getCollectionBySlug(
+            source.slug
+          );
+    if (!record?.versions) return;
+    const history = container.get<VersionsService>("versionsService");
+    const ref = {
+      scopeKind: source.kind,
+      scopeSlug: source.slug,
+      entryId: id,
+    };
+    const { maxPerDoc = false } = record.versions;
+    for (const versionNo of await history.leftByNextSave(ref, maxPerDoc)) {
+      yield (await history.get(ref, versionNo)).snapshot;
+    }
+  }
+
+  return {
+    /** Whether the entry is a change that waits beside the live one. */
+    waits,
+    /** Whether `text`, as the entry has it now, stands anywhere else. */
+    async has(text: unknown): Promise<boolean> {
+      const said = canonicalJson(text);
+      if (said === undefined) return false;
+      for (const places of [live(), versions()]) {
+        for await (const place of places) {
+          if (canonicalJson(place)?.includes(said)) return true;
+        }
+      }
+      return false;
+    },
+  };
+}

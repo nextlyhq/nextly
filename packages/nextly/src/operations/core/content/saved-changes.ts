@@ -120,6 +120,10 @@ function whereLost({ words, line, count }: LostFormatting): string {
   return ` on "${words}"${line === undefined ? "" : ` (line ${line})`}`;
 }
 
+/** One look that is gone, with where it was. */
+export const lostLine = (loss: LostFormatting): string =>
+  `${loss.formatting}${whereLost(loss)}`;
+
 /** What a save changed, as lines: the fields, the looks that are gone and the blocks removed. */
 export function changeLines({
   changed,
@@ -143,10 +147,18 @@ export function changeLines({
     ),
     ...under(
       "Formatting that is gone:",
-      lost.map(loss => `${loss.field}: ${loss.formatting}${whereLost(loss)}`)
+      lost.map(loss => `${loss.field}: ${lostLine(loss)}`)
     ),
   ];
 }
+
+/** The fields that need a value before publishing, in a line where there are any. */
+export const missingLines = ({
+  missing,
+}: Pick<SavedOutput, "missing">): string[] =>
+  missing.length === 0
+    ? []
+    : [`Still needed before publishing: ${printable(missing.join(", "))}.`];
 
 /** What a person reads of a save that is done. */
 export function savedLines(result: SavedOutput): string[] {
@@ -159,9 +171,7 @@ export function savedLines(result: SavedOutput): string[] {
         ]
       : []),
     ...changeLines({ changed, lost, removed }),
-    ...(missing.length === 0
-      ? []
-      : [`Still needed before publishing: ${printable(missing.join(", "))}.`]),
+    ...missingLines({ missing }),
     `Open it in the admin: ${adminPath}`,
   ];
 }

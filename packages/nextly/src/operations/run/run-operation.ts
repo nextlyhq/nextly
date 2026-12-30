@@ -222,7 +222,10 @@ async function planFor(
   context: OperationContext,
   input: unknown,
   made: PlansMade
-): Promise<{ plan: OperationPlan | null } | { outcome: OperationRunOutcome }> {
+): Promise<
+  | { plan: OperationPlan | null; foretold?: unknown }
+  | { outcome: OperationRunOutcome }
+> {
   if (op.plan === undefined) return { plan: null };
   let phase: Phase<OperationContext> | undefined;
   try {
@@ -232,7 +235,7 @@ async function planFor(
     const draft = await op.plan(phase.context, input);
     const plan = makePlan(op, input, draft);
     made.latest = plan;
-    return { plan };
+    return { plan, foretold: draft.foretold };
   } catch (error) {
     return { outcome: endedBy(error) };
   } finally {
@@ -757,7 +760,7 @@ async function outcomeOf(
 
   const planned = await planFor(op, context, ready.input, made);
   if ("outcome" in planned) return planned.outcome;
-  const { plan } = planned;
+  const { plan, foretold } = planned;
 
   // Compared before the rules are asked about the run: a run bound to a plan
   // whose target changed never asks to go ahead. A plan is made for every
@@ -786,7 +789,9 @@ async function outcomeOf(
   if ("outcome" in answer) return answer.outcome;
   // A dry run goes no further: its plan is for the person who asked, or the
   // one who would approve it.
-  if (request.dryRun === true) return ended("planned", withPlan(plan));
+  if (request.dryRun === true) {
+    return ended("planned", { ...withPlan(plan), result: foretold ?? null });
+  }
   if (answer.kind === "hold") {
     return ended("held", { approval: answer.approval, ...withPlan(plan) });
   }

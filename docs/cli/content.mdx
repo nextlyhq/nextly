@@ -140,9 +140,18 @@ Read it with `--draft` first and give the `_rev` of that read as `--rev`: where 
 }
 ```
 
-Each `find` is Markdown that stands in the text exactly once, and the edits are made in their order, all or none. What they don't touch stays as it is stored, with formatting that Markdown can't write. `markdown` in place of `edits` gives the whole new text, and `removeBlocks` the numbers of blocks to take out, as the text's Markdown gives them. The answer says which formatting a rewritten text lost.
+Each `find` is Markdown that stands in the text exactly once, and the edits are made in their order, all or none. What they don't touch stays as it is stored, with formatting that Markdown can't write. `markdown` in place of `edits` gives the whole new text, and `removeBlocks` the numbers of blocks to take out, as the text's Markdown gives them. The answer says what a rewritten text lost: `lost` names each kind of formatting with the text's path and how often, and `removed` the blocks that were taken out.
 
-`--dry-run` checks a change and shows what it would save, and saves nothing.
+`--dry-run` checks a change and saves nothing. With `--json`, its `result` is what the run would answer: `changed`, `missing`, `lost`, `removed` and `forGood`, with `saved` as `not yet`.
+
+### A text that couldn't be had back
+
+Before a whole text is written over, the command looks whether what it says now stands anywhere else: in the live entry, or in a version that stays after the save. Where it doesn't, the change is refused:
+
+- in a draft somebody left waiting, whatever the new text is;
+- in any other entry, where the new text loses formatting.
+
+The message names the text. Add `--replace-for-good` to write over it all the same, or change parts of it with `edits`, which never needs that. A dry run names such texts in `forGood` and says that the run needs the flag. This happens where a collection keeps no versions, or so few that the save removes the last one with the text.
 
 ## What is refused
 
@@ -151,6 +160,8 @@ Nothing is saved, and the message says why:
 - **It would be live at once.** An entry can only be saved here where Draft/Published is on for its collection, and a published one only where its changes wait as drafts (`versions: { drafts: true }`). A Single likewise.
 - **Somebody has it open in the admin.** The message names them.
 - **It has changed since your read.** The message gives its revision now, and who changed it where you may know.
+- **A text couldn't be had back.** See [above](#a-text-that-couldnt-be-had-back).
+- **A whole group or list is given as `null`** on a published entry whose changes wait as drafts. Give `null` for each field of the group, or `[]` for the list with its rows in `removeRows`.
 - **You may not.** Each needs your own create or update permission, and a field its rule keeps from you is refused by its path.
 
 These end with code 2, and wrong values with code 1. An approval doesn't change that: neither command ever publishes.
