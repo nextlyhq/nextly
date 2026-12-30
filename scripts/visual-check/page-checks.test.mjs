@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { emptyScanReason } from "../../e2e/tests/support/axe-scan.mjs";
+import { routeFromPaths } from "../../packages/admin/scripts/route-addresses.mjs";
 
 import { chromium } from "./browser.mjs";
 import { startFixtureServer } from "./fixture-server.mjs";
@@ -9,7 +10,6 @@ import {
   describeFinding,
   readOverflow,
   routeFailure,
-  routeFromPaths,
   publicRoutesFrom,
   isPublicRoute,
   seriousViolations,

@@ -22,6 +22,14 @@
  * package that leaves the mode to the application is therefore judged by what
  * a production application keeps of it.
  *
+ * The schema builder: EVERY PAGE OF THE BUILDER IS IN THE PACKAGE, and one that
+ * is missing is refused. One package serves a development site and a production
+ * one, so what keeps the builder out of production is never this build: who may
+ * open a page of it is decided while the admin runs, by the server's
+ * `showBuilder`, off in production whatever the configuration says, and the
+ * guard each of those routes is wrapped in. A package without the pages would
+ * take the builder from every development site.
+ *
  * ⚠️ The limit, stated rather than covered badly. The error boxes and the
  * developer tools are recognised by text they contain, listed below. A new
  * development-only box with other text is not recognised. What keeps the list
@@ -58,6 +66,9 @@ import {
   walk,
 } from "@nextlyhq/module-specifiers/parse-source";
 
+import { textReader } from "./module-texts.mjs";
+import { builderAddresses } from "./route-addresses.mjs";
+
 const PACKAGE_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
 /** The expression a build or an application replaces with its mode. */
@@ -74,9 +85,6 @@ export const ERROR_DETAIL_TEXTS = ["View technical details", "Error details"];
 
 /** The class prefix every element of the query developer tools carries. */
 export const DEVELOPER_TOOLS_MARKER = "tsqd-";
-
-/** The names the builder's addresses have in the admin's route constants. */
-const BUILDER_NAME = /^BUILDER_/;
 
 // ---------------------------------------------------------------------------
 // The export map
@@ -123,9 +131,8 @@ export function scriptEntries(packageDir, targets) {
  *
  * Only the folding is switched on: the mode is replaced, the comparisons made
  * constant by that are evaluated, and the branches they leave dead are
- * dropped. Every other compression is off, on purpose. The defaults also
- * inline constants into their uses, and the route table below is read by the
- * names of its keys, which inlining would replace with their values.
+ * dropped. Every other compression is off, on purpose: what is judged below is
+ * the package's own code, not what a compressor would make of it.
  *
  * A module that never mentions the mode is returned as it is: there is nothing
  * to fold, and running megabytes of already-minified code through a compressor
@@ -286,16 +293,6 @@ export function eagerStreams(file, tree) {
   return found;
 }
 
-/** The name a non-computed member read spells, when it is a builder address. */
-function builderName(expression) {
-  const named =
-    expression?.type === "MemberExpression" &&
-    !expression.computed &&
-    expression.property.type === "Identifier" &&
-    BUILDER_NAME.test(expression.property.name);
-  return named ? expression.property.name : null;
-}
-
 /** A plain `key: value` property, as opposed to a shorthand, a method or an accessor. */
 function isAssignment(node) {
   return (
@@ -304,16 +301,6 @@ function isAssignment(node) {
     !node.method &&
     !node.shorthand
   );
-}
-
-function addressOf(node) {
-  if (!isAssignment(node) || node.computed || node.key.type !== "Identifier") {
-    return null;
-  }
-  const address = literalText(node.value);
-  return BUILDER_NAME.test(node.key.name) && address !== null
-    ? [node.key.name, address]
-    : null;
 }
 
 function isNamed(property, name) {
@@ -332,64 +319,70 @@ function hasComponent(value) {
   );
 }
 
-function routeOf(node) {
-  const isRoute =
-    isAssignment(node) && node.computed && hasComponent(node.value);
-  return isRoute ? builderName(node.key) : null;
+/** The expression that gives a route its address, where `node` is an entry of the route table. */
+function routeAddress(node) {
+  if (!isAssignment(node) || !hasComponent(node.value)) return null;
+  return node.computed || node.key.type === "Literal" ? node.key : null;
 }
 
-function removalOf(node) {
+/** The expression that names the address `node` deletes from a table, where it does. */
+function removedAddress(node) {
   const removes =
     node.type === "UnaryExpression" &&
     node.operator === "delete" &&
     node.argument.type === "MemberExpression" &&
     node.argument.computed;
-  return removes ? builderName(node.argument.property) : null;
+  return removes ? node.argument.property : null;
 }
 
 /**
- * The builder's addresses, and which of them the route table serves.
+ * The addresses the route table serves, and those it deletes as the package
+ * loads, each as the text the build spells it with.
  *
- * An address is a `BUILDER_*` route constant. It has a page when the route
- * table has an entry keyed by that constant, and none when the entry is absent
- * or the table deletes it as the package loads. The constant alone proves
- * nothing: links to a page outlive the page.
+ * An address is served when the table has an entry with a component under it.
+ * Its text alone proves nothing: links to a page outlive the page.
  */
-export function builderRoutes(trees) {
-  const routes = {
-    addresses: new Map(),
-    served: new Set(),
-    removed: new Set(),
-  };
-  for (const tree of trees) {
+export function routesServed(modules) {
+  const textOf = textReader(
+    new Map([...modules].map(([file, { tree }]) => [file, tree.program]))
+  );
+  const routes = { served: new Set(), removed: new Set() };
+  for (const [file, { tree }] of modules) {
+    const add = (set, expression) => {
+      const address = expression && textOf(file, expression);
+      if (address) set.add(address);
+    };
     walk(tree.program, node => {
-      const address = addressOf(node);
-      if (address) routes.addresses.set(...address);
-      const served = routeOf(node);
-      if (served) routes.served.add(served);
-      const removed = removalOf(node);
-      if (removed) routes.removed.add(removed);
+      add(routes.served, routeAddress(node));
+      add(routes.removed, removedAddress(node));
     });
   }
   return routes;
 }
 
-function builderFindings({ addresses, served, removed }) {
-  if (addresses.size === 0) {
-    return [
-      {
-        kind: "builder-pages-unread",
-        message:
-          "no BUILDER_* route constant was found, so the builder's pages cannot be checked",
-      },
-    ];
+/**
+ * The builder's addresses that have no page. A build whose table can't be read
+ * is refused as such: an address found nowhere is an answer only where others
+ * are found.
+ */
+function builderFindings(addresses, { served, removed }) {
+  const unread = message => [{ kind: "builder-pages-unread", message }];
+  if (addresses.length === 0) {
+    return unread(
+      "no address of the builder was given, so its pages cannot be checked"
+    );
+  }
+  if (served.size === 0) {
+    return unread(
+      "no route with an address was found, so the builder's pages cannot be checked"
+    );
   }
   const kind = "missing-builder-page";
-  return [...addresses].flatMap(([name, address]) => [
-    ...(served.has(name)
+  return addresses.flatMap(address => [
+    ...(served.has(address)
       ? []
       : [{ kind, message: `${address} has no page in the route table` }]),
-    ...(removed.has(name)
+    ...(removed.has(address)
       ? [
           {
             kind,
@@ -434,8 +427,13 @@ function readManifest(packageDir) {
  *
  * An empty answer means every check ran and found nothing. A package with no
  * script to read is itself a problem, never an empty answer.
+ *
+ * `addresses` are the builder's, as the admin's source writes them.
  */
-export async function checkPublishedBuild(packageDir) {
+export async function checkPublishedBuild(
+  packageDir,
+  addresses = [...builderAddresses().values()]
+) {
   const targets = exportTargets(readManifest(packageDir).exports);
   const entries = scriptEntries(packageDir, targets);
   const problems = missingTargets(packageDir, targets).map(target => ({
@@ -456,7 +454,7 @@ export async function checkPublishedBuild(packageDir) {
       message: `${file} is imported and the package does not hold it`,
     })),
     ...[...modules].flatMap(([file, module]) => moduleFindings(file, module)),
-    ...builderFindings(builderRoutes([...modules.values()].map(m => m.tree)))
+    ...builderFindings(addresses, routesServed(modules))
   );
   return { problems, modules: modules.size };
 }
@@ -525,7 +523,7 @@ async function runCheck(packageDir) {
     return 1;
   }
   console.log(
-    `check-published-build: ok, ${modules} module(s) reached from the export map; no development-only behaviour, and every builder address has its page.`
+    `check-published-build: ok, ${modules} module(s) reached from the export map; no development-only behaviour, and every page of the schema builder is there.`
   );
   return 0;
 }
