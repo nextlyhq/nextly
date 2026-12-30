@@ -94,7 +94,7 @@ const KEYS = {
 const APPS = {
   source: "mcp:apps",
   title: "Connected by web address",
-  about: "AI apps you approved on the consent page.",
+  about: "AI apps approved on the consent page.",
   kinds: { app: { one: "AI app", many: "AI apps" } },
 };
 
