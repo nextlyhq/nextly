@@ -219,24 +219,37 @@ export class VersionsService {
   /**
    * The numbers of the versions that stay once the next save of a draft is recorded, newest first:
    * those the save's own retention leaves (`selectVersionsToPrune`), without the save's own.
+   *
+   * A change that waits beside what is live may be recorded after a version of the live document
+   * (`recordSharedBase`). With `besideLive` both are counted, and a version that would stay only as
+   * the latest published one is not, since the live document's takes its place. Whether the save
+   * records it is known only as it is made, so this may leave out a version that stays, and never
+   * names one that goes.
    */
   async leftByNextSave(
     ref: VersionRef,
-    maxPerDoc: number | false
+    maxPerDoc: number | false,
+    { besideLive = false }: { besideLive?: boolean } = {}
   ): Promise<number[]> {
     const rows = await this.repo.listDurableForPrune(ref);
-    const next: PrunableVersion = {
-      id: "",
-      versionNo: (rows[0]?.versionNo ?? 0) + 1,
-      status: "draft",
-      locale: null,
-      label: null,
-      sourceVersionNo: null,
-    };
+    const newest = rows[0]?.versionNo ?? 0;
+    const added = (besideLive ? [2, 1] : [1]).map(
+      (after): PrunableVersion => ({
+        id: "",
+        versionNo: newest + after,
+        status: "draft",
+        locale: null,
+        label: null,
+        sourceVersionNo: null,
+      })
+    );
+    const judged = besideLive
+      ? rows.map((row): PrunableVersion => ({ ...row, status: "draft" }))
+      : rows;
     const pinned = await versionPins.list(this.db, ref);
     const pruned = new Set(
       selectVersionsToPrune(
-        [next, ...rows],
+        [...added, ...judged],
         maxPerDoc,
         [],
         pinned.map(pin => pin.versionNo)
