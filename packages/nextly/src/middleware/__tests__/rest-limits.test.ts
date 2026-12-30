@@ -325,9 +325,9 @@ describe("REST limit: an AI app's pass", () => {
   it("still bounds what is no pass at such a handler", async () => {
     const check = passes();
     const bound = 2 * UNRESOLVED_CEILING_MULTIPLE;
-    expect(
-      await letIn(bound + 1, () => check("junk", "door", "handler"))
-    ).toBe(bound);
+    expect(await letIn(bound + 1, () => check("junk", "door", "handler"))).toBe(
+      bound
+    );
   });
 
   it("counts nothing with the limit off", async () => {
