@@ -5070,7 +5070,9 @@ export class FieldGroupMutationService extends BaseService {
    * a level at a time, with the field groups listed once for the removal.
    * `ancestors` carries, for an instance of this level, the placements it is
    * stored beneath — the component each hangs from and the field of it that
-   * holds it — so its issues are asked by every placement above it too.
+   * holds it — so its issues are asked by every placement above it too. Each
+   * instance is named by its table and id (`storedKey`), since two field
+   * groups' tables may each hold one under the same id.
    */
   private async removalIssues(
     host: EntryWriteContext,
@@ -5096,15 +5098,21 @@ export class FieldGroupMutationService extends BaseService {
       groups ??
       (await this.registryService.getAllDefinitionsOn(tx?.getDrizzle()));
     const beneath = await this.storedBeneath(fresh, listed, tx);
-    const byParent = new Map(fresh.map(f => [String(f.row.id), f]));
+    const byParent = new Map(
+      fresh.map(f => [storedKey(f.tableName, String(f.row.id)), f])
+    );
     const below: Map<string, RemovedPlacement[]> = new Map();
     for (const held of beneath) {
       const parent = byParent.get(
-        String(held.row[STORAGE_FORMAT.columns.parentId])
+        storedKey(
+          String(held.row[STORAGE_FORMAT.columns.parentTable]),
+          String(held.row[STORAGE_FORMAT.columns.parentId])
+        )
       );
       if (parent === undefined) continue;
-      below.set(String(held.row.id), [
-        ...(ancestors.get(String(parent.row.id)) ?? []),
+      below.set(storedKey(held.tableName, String(held.row.id)), [
+        ...(ancestors.get(storedKey(parent.tableName, String(parent.row.id))) ??
+          []),
         {
           slug: parent.slug,
           placement: String(held.row[STORAGE_FORMAT.columns.parentField] ?? ""),
@@ -5171,6 +5179,8 @@ export class FieldGroupMutationService extends BaseService {
     ancestors: ReadonlyMap<string, readonly RemovedPlacement[]>
   ): Promise<ValidationIssue[]> {
     const issues: ValidationIssue[] = [];
+    // Each field group's own table, which names its instances in `ancestors`.
+    const tableOf = new Map(removed.map(r => [r.slug, r.tableName]));
     for (const [slug, { fields, ids }] of instancesBySlug(removed)) {
       const nested = await this.nestedComponentsOf(fields);
       if (!holdsJudgedField(fields, nested)) continue;
@@ -5187,7 +5197,7 @@ export class FieldGroupMutationService extends BaseService {
               languages: languages.get(storedId) ?? [],
             },
             req,
-            ancestors.get(storedId) ?? []
+            ancestors.get(storedKey(tableOf.get(slug) ?? "", storedId)) ?? []
           ))
         );
       }

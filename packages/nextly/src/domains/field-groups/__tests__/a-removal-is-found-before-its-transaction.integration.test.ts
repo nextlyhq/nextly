@@ -48,6 +48,10 @@ import {
   pluginField,
   text,
 } from "../../../config";
+import {
+  grantTo,
+  userWhoMay,
+} from "../../../__tests__/fixtures/permission-holders";
 import { createAdapter } from "../../../database/factory";
 import { Nextly } from "../../../direct-api/nextly";
 import type { PluginFieldValidateArgs } from "../../../plugins/contributions";
@@ -1435,6 +1439,123 @@ describe.each(getConfiguredTestDialects())(
         expect(said).toContain("A kept guard may not be dropped");
         expect(await ids("fg_pairleft")).toEqual([shared]);
         expect(await ids("fg_pairright")).toEqual([shared]);
+      }
+    );
+  }
+);
+
+/**
+ * Two removed instances stored in tables of their own under the same id,
+ * each holding a field group beneath it: the descendant of the one whose
+ * placement the caller may not read is told as hidden, by its own parent's
+ * placement, never the other's.
+ */
+describe.each(getConfiguredTestDialects())(
+  "a removed descendant judged by its own parent's placement (%s)",
+  (dialect: TestDialect) => {
+    let t: TestNextly | undefined;
+    const CALLER = { id: "anc-writer", isActive: true };
+
+    afterEach(async () => {
+      await t?.destroy();
+      t = undefined;
+    });
+
+    it.each(["one", "two"])(
+      "withholds what the descendant under %s holds, its placement hidden",
+      async (hidden: string) => {
+        const placement = (slug: string) =>
+          fieldGroup({
+            name: "held",
+            component: "ancleaf",
+            ...(slug === hidden ? { access: { read: () => false } } : {}),
+          });
+        t = await createTestNextly({
+          ...(dialect === "sqlite" ? {} : { dialect }),
+          plugins: [guardPlugin],
+          localization: { locales: ["en", "de"], defaultLocale: "en" },
+          fieldGroups: [
+            defineFieldGroup({ slug: "ancleaf", fields: [guard()] }),
+            defineFieldGroup({ slug: "ancone", fields: [placement("one")] }),
+            defineFieldGroup({ slug: "anctwo", fields: [placement("two")] }),
+            defineFieldGroup({
+              slug: "ancroot",
+              fields: [
+                text({ name: "label" }),
+                fieldGroup({ name: "one", component: "ancone" }),
+                fieldGroup({ name: "two", component: "anctwo" }),
+              ],
+            }),
+          ],
+          collections: [
+            defineCollection({
+              slug: "ancpages",
+              fields: [
+                text({ name: "title" }),
+                fieldGroup({ name: "root", component: "ancroot" }),
+              ],
+            }),
+          ],
+        } as never);
+        const handle = t;
+        await userWhoMay(handle, CALLER.id, "read", ["ancpages"]);
+        await grantTo(handle, CALLER.id, "update", ["ancpages"]);
+        const guarded = (slug: string) => ({
+          held: { guard: slug === hidden ? "kept" : "free" },
+        });
+        const { item } = await new Nextly({ overrideAccess: true }).create({
+          collection: "ancpages",
+          data: {
+            title: "Home",
+            root: { label: "r", one: guarded("one"), two: guarded("two") },
+          },
+        } as never);
+        const id = String((item as Doc).id);
+        // Both parents under one id, each in its own table, their descendants
+        // beneath that id: each table allows it on its own.
+        const shared = randomUUID();
+        for (const table of ["fg_ancone", "fg_anctwo"]) {
+          const [was] = await handle.adapter.select<Doc>(table, {});
+          await handle.adapter.update(
+            table,
+            { id: shared },
+            { and: [{ column: "id", op: "=", value: String(was!.id) }] }
+          );
+          await handle.adapter.update(
+            "fg_ancleaf",
+            { _parent_id: shared },
+            {
+              and: [
+                { column: "_parent_id", op: "=", value: String(was!.id) },
+                { column: "_parent_table", op: "=", value: table },
+              ],
+            }
+          );
+        }
+
+        const said = await outcome(
+          handle
+            .getService("collectionsHandler")
+            .updateEntry(
+              {
+                collectionName: "ancpages",
+                entryId: id,
+                user: CALLER,
+                overrideAccess: false,
+              } as never,
+              { root: null, _overwrite: true }
+            )
+            .then(result => {
+              if ((result as { success?: boolean }).success === false) {
+                throw result;
+              }
+              return result;
+            })
+        );
+
+        expect(said).toContain("UNREADABLE_FIELD");
+        expect(said).not.toContain("A kept guard may not be dropped");
+        expect(await handle.adapter.select("fg_ancleaf", {})).toHaveLength(2);
       }
     );
   }
