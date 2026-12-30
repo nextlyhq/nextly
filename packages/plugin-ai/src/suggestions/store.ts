@@ -50,13 +50,14 @@ function openKeyOf(
  * Keeps a suggestion, and takes away the one waiting for the same field, its
  * run marked discarded, in one transaction: a person never weighs two answers
  * for one field. Of two runs that finish at once, the later insert breaks the
- * key's uniqueness and is tried again, now finding the other. Answers its id.
+ * key's uniqueness and is tried again, now finding the other. Answers its id,
+ * and those it took the place of.
  */
 export async function keepSuggestion(
   db: Db,
   dialect: PluginContext["dialect"],
   suggestion: NewSuggestion
-): Promise<string> {
+): Promise<{ id: string; replaced: SuggestionRow[] }> {
   const id = newRunId();
   const openKey = openKeyOf(suggestion);
   const keep = () =>
@@ -66,14 +67,17 @@ export async function keepSuggestion(
         .select(suggestions)
         .where(eq(table.openKey, openKey))
         .all();
-      for (const row of older) await discard(tx, row);
+      const replaced: SuggestionRow[] = [];
+      for (const row of older) {
+        if (await discard(tx, row)) replaced.push(row);
+      }
       await tx.insert(suggestions, {
         ...suggestion,
         id,
         state: WAITING,
         openKey,
       });
-      return id;
+      return { id, replaced };
     });
   for (let tries = 1; ; tries += 1) {
     try {
