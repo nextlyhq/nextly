@@ -1,7 +1,7 @@
 /**
  * The operations a coding tool on a person's own machine builds pages with, as `nextly mcp` serves
  * them there and through a saved site, each a command too: what a page is built from, how each block
- * is written, a page, and what the site offers its pages.
+ * is written, a page, what the site offers its pages, a check of a change, and the change of a draft.
  *
  * They are for coding tools alone (`codingTools`), and run on no door apps from outside come by.
  * Each acts as the person it runs for, on the plugin's own pages.
@@ -16,7 +16,12 @@ import { defineOperation, type OperationDefinition } from "@nextlyhq/plugin-sdk"
 import { PAGES_SLUG } from "../collections/pages";
 import type { Definition } from "../plugin-definition/state";
 
-import { CHECK_PAGE_INPUT, CHECK_PAGE_OUTPUT } from "./change-shapes";
+import {
+  CHECK_PAGE_INPUT,
+  CHECK_PAGE_OUTPUT,
+  UPDATE_PAGE_INPUT,
+  UPDATE_PAGE_OUTPUT,
+} from "./change-shapes";
 import { PAGE_OPERATIONS } from "./names";
 import {
   DESCRIBE_BLOCKS_INPUT,
@@ -34,6 +39,17 @@ const READS: OperationDefinition["effects"] = {
   destroys: false,
   idempotent: true,
   outside: false,
+  spendsAi: false,
+};
+
+/**
+ * A save writes over what the draft said, and sends the page's event, which webhooks subscribed to
+ * it receive. Nothing visitors see is changed.
+ */
+const SAVES_A_DRAFT: OperationDefinition["effects"] = {
+  destroys: true,
+  idempotent: false,
+  outside: true,
   spendsAi: false,
 };
 
@@ -184,5 +200,69 @@ export function pageOperations(def: Definition): OperationDefinition[] {
     },
   });
 
-  return [listBlocks, describeBlocks, getPage, checkPage, siteContext];
+  const updatePage = defineOperation({
+    ...PAGE_OPERATIONS.updatePage,
+    version: 1,
+    aliases: [],
+    summary: "Change a page's draft",
+    description:
+      "Changes one page of the Page Builder as a draft: what is published stays as it is until a person publishes the change, which this never does, or a release that is planned already does; the answer's goesLiveAt says when. Read it with page-builder.get-page first, and give its _rev as rev. changes makes single changes, by the blocks' IDs: insert, insertPattern, update, move and remove; page takes the whole page instead, where a block left out is refused unless removeBlocks names it. Everything wrong is told at once, each with its block, and nothing is saved then. Refused where the page changed since rev, and where somebody has it open in the editor. Never changes custom CSS, the page's own code or a block's lock: what the page has stays. A separate save that one of the site's own hooks makes, and a release that is already planned, are not held back by this. As you: needs the update permission on the pages.",
+    input: UPDATE_PAGE_INPUT,
+    output: UPDATE_PAGE_OUTPUT,
+    level: "draft",
+    effects: SAVES_A_DRAFT,
+    doors: ["local", "site"],
+    // For coding tools alone. Whether apps from outside may build pages is for a person to decide.
+    codingTools: true,
+    permission: CHANGES_PAGES,
+    dryRun: true,
+    long: false,
+    content: "write",
+    savesDraftsOnly: true,
+    examples: [
+      {
+        summary: "A new heading, and other words in one there is",
+        input: {
+          id: AN_ID,
+          rev: "7.en:3",
+          changes: [
+            {
+              kind: "insert",
+              block: { type: "core/heading", props: { text: "Desserts" } },
+            },
+            {
+              kind: "update",
+              id: "b1f0c2d4",
+              props: { text: "Our summer menu" },
+            },
+          ],
+        },
+      },
+    ],
+    exitCodes: [
+      {
+        code: 2,
+        meaning:
+          "the revision is out of date, somebody is editing the page, or the change would go live",
+      },
+    ],
+    stability: "experimental",
+    plan: async (context, input) => {
+      const { planPageUpdate } = await import("./update-page");
+      return planPageUpdate(context, def, input);
+    },
+    run: async (context, input) => {
+      const { updatePage: update } = await import("./update-page");
+      return update(context, def, input);
+    },
+  });
+
+  return [
+    listBlocks,
+    describeBlocks,
+    getPage,
+    checkPage,
+    updatePage,
+    siteContext,
+  ];
 }

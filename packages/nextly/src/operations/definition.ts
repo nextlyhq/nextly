@@ -498,6 +498,64 @@ export interface OperationApprovalsContext {
 }
 
 /**
+ * The entry a draft is changed of: its collection and ID, and the revision (`_rev`) of the read the
+ * change is made from.
+ *
+ * @experimental
+ */
+export interface OperationDraftTarget {
+  readonly collection: string;
+  readonly id: string;
+  readonly rev: string;
+  /** The one language that is changed; the site's own where left out. */
+  readonly locale?: string;
+}
+
+/**
+ * A change of an entry's draft: the fields that change, as `content.update` takes them.
+ *
+ * @experimental
+ */
+export interface OperationDraftChange extends OperationDraftTarget {
+  readonly fields: Record<string, unknown>;
+}
+
+/**
+ * What a saved change of a draft came to.
+ *
+ * @experimental
+ */
+export interface OperationDraftSaved {
+  /** `nothing` where the entry says all of it already. */
+  readonly saved: "draft" | "nothing";
+  /** The revision to make the next change from. */
+  readonly _rev?: string;
+  /** When a release that is planned already publishes the draft, as an ISO 8601 time. */
+  readonly goesLiveAt?: string;
+  /** The fields that are different now. */
+  readonly changed: readonly string[];
+  /** Where the admin opens it, after a sign-in: never a link that shows a draft without one. */
+  readonly adminPath: string;
+}
+
+/**
+ * The one way an operation that saves drafts only (`savesDraftsOnly`) changes an entry, which is
+ * `content.update`'s: each call asks first whether the person may change entries of the collection,
+ * and is refused, with nothing saved, where they may not, where the entry changed since `rev`, where
+ * somebody has it open in the admin, and where visitors would see the change at once.
+ *
+ * @experimental
+ */
+export interface OperationDraftsContext {
+  /** The entry as the change is made to it, its waiting draft in place, once nothing stands in the way. */
+  open(target: OperationDraftTarget): Promise<Record<string, unknown>>;
+  /** What saving the change would do, for the operation's own plan: nothing is saved. */
+  plan(change: OperationDraftChange): Promise<OperationPlanDraft>;
+  /** Saves the change as a draft. Refused while planning, which writes nothing. */
+  save(change: OperationDraftChange): Promise<OperationDraftSaved>;
+}
+
+/**
  * How long an API key made for a run's person lasts: 7, 30 or 90 days. Never
  * unlimited, so a key an agent asked for always ends.
  *
@@ -635,6 +693,13 @@ export interface OperationContext {
    * @experimental
    */
   readonly approvals?: OperationApprovalsContext;
+  /**
+   * How it changes an entry's draft: given only to an operation that saves
+   * drafts only (`savesDraftsOnly`).
+   *
+   * @experimental
+   */
+  readonly drafts?: OperationDraftsContext;
   /**
    * The person's API keys: given only to an operation that hands a secret
    * over (`handsOver`), on a door that makes keys.
@@ -819,7 +884,9 @@ export interface OperationDefinition<
    * Set on an operation whose every save stays a draft: its run may create and update entries and
    * Singles and write nothing else, and a save that would change what visitors see is refused by
    * the service that makes it, with nothing written. Held by the handle its run is given, so its
-   * own code can't leave it out. Only core's operations may declare it, on the `draft` level.
+   * own code can't leave it out: an operation of a plugin that writes past that handle breaks its
+   * word. It is handed `drafts`, the one change of an entry's draft with all that asks. On the
+   * `draft` level.
    *
    * @experimental
    */

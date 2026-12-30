@@ -571,15 +571,18 @@ function refusedInput(
 // Looking, and saving
 // ============================================================
 
-/** Looks at what is there, and has the input checked against it: nothing is changed. */
-async function look(context: OperationContext, input: Input): Promise<Looked> {
-  assertMayAskForGood(context, input);
+/**
+ * The entry or Single a change is made to, as the person reads it, its waiting draft in place: none
+ * for a new one. Refused where it has moved on since the revision given, or somebody has it open.
+ */
+async function openedFor(
+  context: OperationContext,
+  input: Input
+): Promise<
+  Pick<Looked, "nextly" | "named" | "names" | "locale" | "before">
+> {
   const nextly = contentOf(context);
   const named = namedOf(input);
-  const source =
-    named.single === undefined
-      ? { collection: named.collection ?? "" }
-      : { single: named.single };
   const names = await declaredNames(
     named.single === undefined
       ? { kind: "collection", slug: named.collection ?? "" }
@@ -593,6 +596,28 @@ async function look(context: OperationContext, input: Input): Promise<Looked> {
     await assertRevision(context, update, names, before);
     await assertNotOpen(context, names, before);
   }
+  return { nextly, named, names, locale, before };
+}
+
+/** The entry a change of its draft is made to, once nothing stands in the way of one. */
+export async function openDraft(
+  context: OperationContext,
+  input: UpdateInput
+): Promise<ContentItem> {
+  const { named, before } = await openedFor(context, input);
+  if (before === undefined) throw noSuchContent(named);
+  return before;
+}
+
+/** Looks at what is there, and has the input checked against it: nothing is changed. */
+async function look(context: OperationContext, input: Input): Promise<Looked> {
+  assertMayAskForGood(context, input);
+  const opened = await openedFor(context, input);
+  const { nextly, named, names, locale, before } = opened;
+  const source =
+    named.single === undefined
+      ? { collection: named.collection ?? "" }
+      : { single: named.single };
   const described = await nextly.fields.describe(source);
   if (described.kind !== "described") throw noSuchContent(named);
   assertStaysDraft(described.source, before);
@@ -626,11 +651,7 @@ async function look(context: OperationContext, input: Input): Promise<Looked> {
   ];
   if (problems.length > 0) throw refusedInput(problems);
   return {
-    nextly,
-    named,
-    names,
-    locale,
-    before,
+    ...opened,
     checked,
     required: described.source.fields.flatMap(field =>
       field.required === true ? [field.name] : []

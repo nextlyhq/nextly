@@ -256,6 +256,9 @@ export interface FieldProblem {
   readonly message: string;
 }
 
+/** What the pages' field puts before a problem that names no place in it: its label. */
+const FIELD_LABEL = /^Page Builder: /;
+
 /** The start of a path that the page's blocks are at, in the check's words and in a save's. */
 const OF_THE_BLOCKS = [PAGES_CONTENT_FIELD, `fields.${PAGES_CONTENT_FIELD}`];
 
@@ -291,9 +294,10 @@ export function placedProblems(
             .filter(({ says }) => message.endsWith(says))
             .map(({ id }) => id)
         : blocksNamed(each, document);
+    const said = message.replace(FIELD_LABEL, "");
     return blocks.length === 0
-      ? [at(THE_PAGE)]
-      : [...new Set(blocks)].map(id => at(wholeOf(id)));
+      ? [at(THE_PAGE, said)]
+      : [...new Set(blocks)].map(id => at(wholeOf(id), said));
   });
 }
 

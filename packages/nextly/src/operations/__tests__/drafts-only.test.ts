@@ -130,10 +130,32 @@ describe("an operation that saves drafts only", () => {
     }
   });
 
-  it("is one of Nextly's own, on the draft level", async () => {
-    const problemsOf = async (op: OperationDefinition) => {
+  it("is on the draft level, a plugin's as Nextly's own", async () => {
+    const problemsOf = async (op: OperationDefinition, ofPlugin = false) => {
+      const source = { kind: "plugin", name: "@test/desk" } as const;
       try {
-        await assembleOperationList({ core: [op], plugins: [] });
+        await assembleOperationList(
+          ofPlugin
+            ? {
+                core: [],
+                plugins: [
+                  {
+                    name: source.name,
+                    operations: [
+                      {
+                        ...op,
+                        source,
+                        id: "desk.update",
+                        command: ["desk", "update"],
+                        permission: { kind: "permission", name: "update-desk" },
+                      },
+                    ],
+                    owns: { collections: [], permissions: ["update-desk"] },
+                  },
+                ],
+              }
+            : { core: [op], plugins: [] }
+        );
         return "";
       } catch (error) {
         return NextlyError.is(error)
@@ -142,10 +164,41 @@ describe("an operation that saves drafts only", () => {
       }
     };
     const code = () => Promise.resolve();
-    expect(await problemsOf(operation(code))).toBe("");
-    expect(await problemsOf(operation(code, { level: "change" }))).toContain(
-      "savesDraftsOnly"
-    );
+    for (const ofPlugin of [false, true]) {
+      expect(await problemsOf(operation(code), ofPlugin)).toBe("");
+      expect(
+        await problemsOf(operation(code, { level: "change" }), ofPlugin)
+      ).toContain("savesDraftsOnly");
+    }
+  });
+
+  it("is handed the one change of a draft, and any other operation isn't", async () => {
+    for (const savesDraftsOnly of [true, undefined] as const) {
+      const handed: unknown[] = [];
+      const { nextly } = siteCalls();
+      await run(
+        operation(() => Promise.resolve(), {
+          savesDraftsOnly,
+          plan: context => {
+            handed.push(context.drafts);
+            return Promise.resolve(PLAN);
+          },
+          run: context => {
+            handed.push(context.drafts);
+            return Promise.resolve({ id: "1" } as never);
+          },
+        }),
+        nextly
+      );
+      const drafts = {
+        open: expect.any(Function),
+        plan: expect.any(Function),
+        save: expect.any(Function),
+      };
+      expect(handed).toEqual(
+        savesDraftsOnly === true ? [drafts, drafts] : [undefined, undefined]
+      );
+    }
   });
 });
 
