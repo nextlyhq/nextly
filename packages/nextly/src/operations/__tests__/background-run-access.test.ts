@@ -57,6 +57,7 @@ function recordOf() {
     cancel: vi.fn(() => Promise.resolve(run)),
     resume: vi.fn(() => Promise.resolve(run)),
     kindOf: vi.fn(() => Promise.resolve("stub.export")),
+    maySteer: vi.fn(() => Promise.resolve(true)),
   } satisfies OperationRunRecord;
   return record;
 }
@@ -90,6 +91,7 @@ describe("the access step, for an operation judged on a background run", () => {
         command: ["jobs", "peek"],
         source: { kind: "plugin", name: "@nextlyhq/plugin-seo" },
         permission: FOLLOWS_RUNS,
+        level: "read",
         effects: {
           destroys: false,
           idempotent: true,
@@ -114,6 +116,7 @@ describe("the access step, for an operation judged on a background run", () => {
         command: ["jobs", "peek"],
         source: { kind: "core" },
         permission: FOLLOWS_RUNS,
+        level: "read",
         effects: {
           destroys: false,
           idempotent: true,
@@ -125,6 +128,71 @@ describe("the access step, for an operation judged on a background run", () => {
       MANAGER
     );
     expect(own).toMatchObject({ kind: "allowed", follows: "all" });
+  });
+});
+
+describe("the access step, for an operation that steers the run it names", () => {
+  const steerOp = (level: "read" | "change") => ({
+    id: level === "read" ? "jobs.get" : "jobs.cancel",
+    command: ["jobs", level === "read" ? "get" : "cancel"],
+    source: { kind: "core" } as const,
+    permission: FOLLOWS_RUNS,
+    level,
+    effects: {
+      destroys: false,
+      idempotent: true,
+      outside: false,
+      spendsAi: false,
+    },
+  });
+  const readsWith = (answer: boolean) => {
+    const maySteer = vi.fn((_id: string, _steerer: { id: string }) =>
+      Promise.resolve(answer)
+    );
+    return {
+      maySteer,
+      runs: {
+        kindOf: () => Promise.resolve("acme-billing.export"),
+        operations: [],
+        maySteer,
+      },
+    };
+  };
+
+  it("refuses a steer the run's kind refuses, even to someone who follows every run", async () => {
+    const { runs, maySteer } = readsWith(false);
+    const answer = await accessFor(steerOp("change"), "local", MANAGER, {
+      input: { id: "r1" },
+      runs,
+    });
+    expect(
+      answer.kind === "refused" && answer.error instanceof CliError
+        ? answer.error.code
+        : answer.kind
+    ).toBe("BACKGROUND_RUN_STEER_REFUSED");
+    expect(maySteer).toHaveBeenCalledWith(
+      "r1",
+      expect.objectContaining({ id: "u1" })
+    );
+  });
+
+  it("lets a steer the kind allows go on, and never asks it of a read (controls)", async () => {
+    const allowing = readsWith(true);
+    expect(
+      await accessFor(steerOp("change"), "local", MANAGER, {
+        input: { id: "r1" },
+        runs: allowing.runs,
+      })
+    ).toMatchObject({ kind: "allowed", follows: "all" });
+
+    const refusing = readsWith(false);
+    expect(
+      await accessFor(steerOp("read"), "local", MANAGER, {
+        input: { id: "r1" },
+        runs: refusing.runs,
+      })
+    ).toMatchObject({ kind: "allowed", follows: "all" });
+    expect(refusing.maySteer).not.toHaveBeenCalled();
   });
 });
 

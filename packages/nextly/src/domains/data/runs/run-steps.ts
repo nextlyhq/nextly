@@ -35,10 +35,32 @@
  * @module domains/data/runs/run-steps
  */
 
+import {
+  runDetachedFromRequest,
+  runWithCallerScope,
+  runWithRouteActor,
+} from "../../../auth/caller-scope";
+import { NextlyError } from "../../../errors";
+
+import {
+  inputWithoutRunAs,
+  STARTER_FELL_ERROR,
+  storedStarter,
+  type RunAsResolver,
+  type StandingStarter,
+} from "./run-as";
 import { LONGEST_STEP_MS } from "./run-hold";
 import type { RunHeldEffects } from "./run-held-effects";
-import type { AnyRunKind, RunKindRegistry } from "./run-kinds";
-import type { DataRunRow, RunsRepository } from "./runs-repository";
+import {
+  checkedPauseReason,
+  pauseStage,
+  RUN_RETRY_AT_MOST_MS,
+  type AnyRunKind,
+  type RunKindRegistry,
+  type RunJson,
+  type RunStepOutcome,
+} from "./run-kinds";
+import type { DataRunRow, RunsRepository, SavedStep } from "./runs-repository";
 
 /**
  * How long a step may take when the caller does not say. Never more than
@@ -79,6 +101,12 @@ export interface RunStepsDeps {
   store: RunsStore;
   kinds: RunKindRegistry;
   heldEffects: RunHeldEffects;
+  /**
+   * Rebuilds a run's starter before each step of a kind that runs as them
+   * (`run-as`). Absent, such a step never runs: its run fails as one whose
+   * starter can't be found standing.
+   */
+  runAs?: RunAsResolver;
   now?: () => Date;
 }
 
@@ -118,6 +146,9 @@ export interface RunStepsInput {
  * - `no_kind`: this instance does not know the run's kind, so it took no
  *   step and left the run as it was. During a rolling deploy an instance not
  *   replaced yet can meet a kind added since; the caller tries again later.
+ * - `paused`: a step paused the run; it waits for someone to resume it.
+ * - `later`: a step put the run's next pass off until `retryAt`; the caller
+ *   queues it for then.
  */
 export type RunStepsOutcome =
   | "done"
@@ -126,12 +157,16 @@ export type RunStepsOutcome =
   | "more"
   | "lost"
   | "idle"
-  | "no_kind";
+  | "no_kind"
+  | "paused"
+  | "later";
 
 export interface RunStepsResult {
   outcome: RunStepsOutcome;
   /** Steps this call saved. */
   steps: number;
+  /** For `later`: when the next pass is due. */
+  retryAt?: Date;
 }
 
 const IDLE: RunStepsResult = { outcome: "idle", steps: 0 };
@@ -159,6 +194,9 @@ export async function runSteps(
       startedAt,
       now,
     });
+    if (ended === "paused" || (typeof ended === "object" && ended !== null)) {
+      return waiting(deps, input, run.id, ended, steps + 1, now);
+    }
     if (ended !== null) return { outcome: ended, steps };
 
     steps += 1;
@@ -193,6 +231,53 @@ async function afterStep(
     return cancel(deps, run, runner, steps, now);
   }
   return null;
+}
+
+/**
+ * How the loop ends after a step that paused its run or put it off: the run
+ * waits now, so a cancel asked during the step is honoured here, as no pass
+ * may come for a day and none comes to a paused run.
+ */
+async function waiting(
+  deps: RunStepsDeps,
+  input: RunStepsInput,
+  runId: string,
+  then: "paused" | { later: Date },
+  steps: number,
+  now: () => Date
+): Promise<RunStepsResult> {
+  await input.beforeNextStep?.();
+  const stopped = await cancelAskedMeanwhile(
+    deps,
+    runId,
+    input.runner,
+    steps,
+    now
+  );
+  if (stopped !== null) return stopped;
+  return then === "paused"
+    ? { outcome: "paused", steps }
+    : { outcome: "later", steps, retryAt: then.later };
+}
+
+/**
+ * After a step that paused its run or put it off: a cancel asked while the
+ * step ran stops the run now, as it would have at the end of any step. `null`
+ * when none was asked, or the run is no longer this runner's to stop.
+ */
+async function cancelAskedMeanwhile(
+  deps: RunStepsDeps,
+  runId: string,
+  runner: RunRunner,
+  steps: number,
+  now: () => Date
+): Promise<RunStepsResult | null> {
+  const run = await deps.store.get(runId);
+  if (run === null || run.cancelRequestedAt === null) return null;
+  const ours =
+    run.state === "paused" ||
+    (run.state === "running" && run.runnerId === runner.id);
+  return ours ? cancel(deps, run, runner, steps, now) : null;
 }
 
 /**
@@ -303,9 +388,118 @@ function nextStepDeadline(
 }
 
 /**
- * Take one step and commit it with its writes. `null` when it was saved;
- * otherwise how the run ended here: `failed` when the step threw, `lost`
- * when the run moved under this runner.
+ * How a saved step left its run: going on (`null`), paused, or waiting for a
+ * later pass.
+ */
+type StepThen = null | "paused" | { later: Date };
+
+/**
+ * A step's outcome as the run saves it, and what follows it. A pause keeps
+ * its reason as the stage; a later pass is held between now and
+ * {@link RUN_RETRY_AT_MOST_MS} ahead. An outcome that asks for two of
+ * finishing, pausing and waiting at once, a pause reason that is not a short
+ * code and a line of plain text, or a `retryAt` that is not a time, fails
+ * the run rather than being guessed at.
+ */
+function savedOutcome(
+  outcome: RunStepOutcome<RunJson>,
+  now: Date
+): { saved: SavedStep; then: StepThen } {
+  const asked = [
+    outcome.finished !== undefined,
+    outcome.pause !== undefined,
+    outcome.retryAt !== undefined,
+  ].filter(Boolean).length;
+  if (asked > 1) {
+    throw NextlyError.invalidInput({
+      message:
+        "A data run step may finish its run, pause it or put it off, but only one of them.",
+    });
+  }
+  const base: SavedStep = {
+    position: outcome.position,
+    stage: outcome.stage,
+    counts: outcome.counts,
+  };
+  if (outcome.finished !== undefined) {
+    return { saved: { ...base, finished: outcome.finished }, then: null };
+  }
+  if (outcome.pause !== undefined) {
+    const reason = checkedPauseReason(outcome.pause.reason);
+    return {
+      saved: { ...base, stage: pauseStage(reason), paused: true },
+      then: "paused",
+    };
+  }
+  if (outcome.retryAt !== undefined) {
+    const at =
+      outcome.retryAt instanceof Date ? outcome.retryAt.getTime() : Number.NaN;
+    if (!Number.isFinite(at)) {
+      throw NextlyError.invalidInput({
+        message:
+          "A data run step put its run off with a retryAt that is not a time.",
+      });
+    }
+    const latest = now.getTime() + RUN_RETRY_AT_MOST_MS;
+    const later = new Date(Math.min(Math.max(at, now.getTime()), latest));
+    return { saved: base, then: { later } };
+  }
+  return { saved: base, then: null };
+}
+
+/**
+ * Who a step of `kind` acts as, rebuilt from the run's record: nobody
+ * for a kind that runs as nobody; `null` when the run's starter no longer
+ * stands (or the run keeps none to act as, or nothing here can judge them),
+ * so the step must not run.
+ */
+async function stepStarter(
+  deps: RunStepsDeps,
+  kind: AnyRunKind,
+  run: DataRunRow
+): Promise<StandingStarter | undefined | null> {
+  if (kind.runAs === undefined) return undefined;
+  const kept = storedStarter(run.input);
+  if (run.startedBy === null || kept === null || deps.runAs === undefined) {
+    return null;
+  }
+  const answer = await deps.runAs.resolve(
+    { startedBy: run.startedBy, keyId: kept.keyId },
+    kind.runAs
+  );
+  return answer.stands ? answer : null;
+}
+
+/**
+ * Run a step's code, and its writes, as its starter alone: outside whatever
+ * request the pass is driven from, and with a key's own scope in force for
+ * everything the code calls, as a request made on that key has it. So a call
+ * that names only the person is judged by the key too, never by all the
+ * person may do. What it writes as its starter is recorded under them as a
+ * request of theirs is: the key by its id, never the person who made it.
+ */
+function actingAs<T>(
+  starter: StandingStarter | undefined,
+  work: () => Promise<T>
+): Promise<T> {
+  if (starter === undefined) return runDetachedFromRequest(work);
+  const { caller, actor } = starter;
+  const { id: userId } = caller.user;
+  return runDetachedFromRequest(() =>
+    runWithRouteActor({ userId, actor }, () =>
+      runWithCallerScope(caller.authenticatedScope, work, userId)
+    )
+  );
+}
+
+/**
+ * Take one step and commit it with its writes. `null` when it was saved and
+ * the run goes on; `paused` or a later pass when the step said so; otherwise
+ * how the run ended here: `failed` when the step threw or its starter no
+ * longer stands, `lost` when the run moved under this runner.
+ *
+ * A kind that runs as its starter has them judged first, before the step is
+ * called: one who no longer stands fails the run with no work done for it.
  */
 async function takeStep(
   deps: RunStepsDeps,
@@ -313,34 +507,43 @@ async function takeStep(
   run: DataRunRow,
   runnerId: string,
   time: { stepDeadline: Date; startedAt: Date; now: () => Date }
-): Promise<"failed" | "lost" | null> {
+): Promise<"failed" | "lost" | StepThen> {
   const { now } = time;
   try {
-    const outcome = await kind.step({
-      runId: run.id,
-      runnerId,
-      input: run.input ?? {},
-      position: run.position ?? {},
-      step: run.step,
-      stepDeadline: time.stepDeadline,
-      now: time.startedAt,
+    const starter = await stepStarter(deps, kind, run);
+    if (starter === null) {
+      const failed = await deps.store.markFailed(
+        run.id,
+        run.step,
+        runnerId,
+        STARTER_FELL_ERROR,
+        now()
+      );
+      return failed ? "failed" : "lost";
+    }
+    return await actingAs(starter, async () => {
+      const outcome = await kind.step({
+        runId: run.id,
+        runnerId,
+        // The caller's own input: the key core keeps on it is not the kind's.
+        input: inputWithoutRunAs(run.input ?? {}),
+        position: run.position ?? {},
+        step: run.step,
+        stepDeadline: time.stepDeadline,
+        now: time.startedAt,
+        ...(starter === undefined ? {} : { runAs: starter.caller }),
+      });
+      const { saved, then } = savedOutcome(outcome, now());
+      const committed = await deps.store.commitStep(
+        run.id,
+        run.step,
+        runnerId,
+        saved,
+        outcome.write,
+        now()
+      );
+      return committed ? then : "lost";
     });
-    const committed = await deps.store.commitStep(
-      run.id,
-      run.step,
-      runnerId,
-      {
-        position: outcome.position,
-        stage: outcome.stage,
-        counts: outcome.counts,
-        ...(outcome.finished === undefined
-          ? {}
-          : { finished: outcome.finished }),
-      },
-      outcome.write,
-      now()
-    );
-    return committed ? null : "lost";
   } catch (error) {
     // A step that throws fails the run, keeping what earlier steps did; it
     // can be resumed from its position. If the run moved meanwhile, the

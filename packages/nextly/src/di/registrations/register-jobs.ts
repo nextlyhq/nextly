@@ -23,10 +23,12 @@ import { nextly } from "../../direct-api/nextly";
 import { APPROVAL_WAITING_NOTICE } from "../../domains/agent-access/approvals/approval-notice";
 import { approvalRunKind } from "../../domains/agent-access/approvals/approval-run-kind";
 import { createApiKeyExpiryAlertsJob } from "../../domains/auth/api-key-expiry-alerts";
+import type { ApiKeyService } from "../../domains/auth/services/api-key-service";
 import { heldRunEffects } from "../../domains/data/held-effects/end-held-run";
 import { createHeldReleaseJob } from "../../domains/data/held-effects/release-job";
 import { coreRunKinds, createDataRunJob } from "../../domains/data/runs";
 import { DataRuns } from "../../domains/data/runs/data-runs";
+import { liveRunAsReads, runAsResolver } from "../../domains/data/runs/run-as";
 import type { RunKindRegistry } from "../../domains/data/runs/run-kinds";
 import {
   createDocumentLockSweepJob,
@@ -78,6 +80,7 @@ import { createWebhookDrainJob } from "../../domains/webhooks/webhook-drain-job"
 import { createWorkflowNoticeEmailJob } from "../../domains/workflows/workflow-notices";
 import { env } from "../../lib/env";
 import { collectJobs } from "../../plugins/jobs/collect-jobs";
+import { registerPluginRunKinds } from "../../plugins/runs/collect-run-kinds";
 import type { CacheRevalidator } from "../../revalidation/types";
 import type { CollectionsHandler } from "../../services/collections-handler";
 import type { Logger } from "../../services/shared";
@@ -237,17 +240,30 @@ export function registerJobServices(ctx: RegistrationContext): void {
   // reads or steers a run uses this record, so a kind registered once runs
   // everywhere and a cancel from any door releases the run's held side
   // effects the same way.
-  container.registerSingleton<RunKindRegistry>("dataRunKinds", () => {
-    const kinds = coreRunKinds();
-    // A long approved plan's run, one item a step. Its steps reach the
-    // command door's operations and callers, loaded when a step runs.
-    kinds.register(
-      approvalRunKind(async () =>
-        (await import("../../api/approvals/live")).liveApprovedRunDeps()
-      )
+  //
+  // Built EAGERLY, here, like the job list above: a plugin's kind outside its
+  // namespace, or under a taken name, is a configuration error, and it stops
+  // the start that introduced it rather than every pass that meets the run.
+  // Core's kinds are registered first, so no plugin can take one's name.
+  const dataRunKinds = coreRunKinds();
+  // A long approved plan's run, one item a step. Its steps reach the
+  // command door's operations and callers, loaded when a step runs.
+  dataRunKinds.register(
+    approvalRunKind(async () =>
+      (await import("../../api/approvals/live")).liveApprovedRunDeps()
+    )
+  );
+  registerPluginRunKinds(dataRunKinds, ctx.config.plugins ?? []);
+  container.registerSingleton<RunKindRegistry>(
+    "dataRunKinds",
+    () => dataRunKinds
+  );
+  // The key a run was started on is looked up by the key service of this
+  // registration, on the database the run is kept in.
+  const runAs = () =>
+    runAsResolver(
+      liveRunAsReads(adapter, container.get<ApiKeyService>("apiKeyService"))
     );
-    return kinds;
-  });
   container.registerSingleton<DataRuns>(
     "dataRuns",
     () =>
@@ -255,6 +271,7 @@ export function registerJobServices(ctx: RegistrationContext): void {
         adapter,
         kinds: container.get<RunKindRegistry>("dataRunKinds"),
         heldEffects: heldRunEffects,
+        runAs: runAs(),
       })
   );
 
@@ -464,6 +481,7 @@ export function registerJobServices(ctx: RegistrationContext): void {
         db: () => adapter,
         kinds: container.get<RunKindRegistry>("dataRunKinds"),
         heldEffects: heldRunEffects,
+        runAs: runAs(),
       })
     );
     // What a data run's writes held back, done once its run ends: every

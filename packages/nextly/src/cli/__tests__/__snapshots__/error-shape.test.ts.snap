@@ -891,6 +891,13 @@ exports[`each code, as a command ends with it > BACKGROUND_RUN_NOT_FOUND 1`] = `
   Docs: https://nextlyhq.com/docs/cli/errors/background-run-not-found  (BACKGROUND_RUN_NOT_FOUND)"
 `;
 
+exports[`each code, as a command ends with it > BACKGROUND_RUN_STEER_REFUSED 1`] = `
+"✗ \`nextly jobs cancel\` may not steer background run 0b9e3c1e-6f0a-4d7e-9a43-2f1c5d8e7a10. Nothing was changed.
+  Why:  You may follow this run, but the kind of run it is lets only some people cancel or resume it, such as the person who started it.
+  Next: Ask the person who started the run, or someone who manages what it does, to steer it.
+  Docs: https://nextlyhq.com/docs/cli/errors/background-run-steer-refused  (BACKGROUND_RUN_STEER_REFUSED)"
+`;
+
 exports[`each code, as a command ends with it > BACKGROUND_RUN_STOPPED 1`] = `
 "✗ Background run 0b9e3c1e-6f0a-4d7e-9a43-2f1c5d8e7a10 was paused, so this command stopped waiting. The run keeps what it did.
   Why:  The run was paused, which keeps it where it is until it is resumed.
