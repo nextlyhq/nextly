@@ -7,6 +7,9 @@
  *
  * Each refused row stands beside the same submission without the second key, which is stored, so a
  * create that refused every visitor fails too.
+ *
+ * A long answer keeps the lines it was typed in, and its length is counted with each line break as
+ * one character, as a browser counts it.
  */
 process.env.NEXTLY_SECRET =
   process.env.NEXTLY_SECRET ??
@@ -41,6 +44,7 @@ describe.each(getConfiguredTestDialects())(
     let t: TestNextly;
     let form: string;
     let other: string;
+    let lines: string;
 
     const makeForm = async (slug: string, fields: Doc[]): Promise<string> => {
       const made = await t.nextly.create({
@@ -61,6 +65,15 @@ describe.each(getConfiguredTestDialects())(
         ],
       });
       form = await makeForm("contact", FIELDS);
+      lines = await makeForm("lines", [
+        { type: "text", name: "note", label: "Note" },
+        {
+          type: "textarea",
+          name: "address",
+          label: "Address",
+          validation: { maxLength: 17 },
+        },
+      ]);
       other = await makeForm("other", [
         { type: "text", name: "must", label: "Must", required: true },
       ]);
@@ -143,6 +156,20 @@ describe.each(getConfiguredTestDialects())(
         expect(await stored()).toHaveLength(before);
       }
     );
+
+    it("keeps the line breaks of a long answer, and makes a short one one line", async () => {
+      const typed = " 12  High <b\r\n>St</b>\r\n\r\nLeeds\r\n";
+      const sent = { note: typed, address: typed };
+      const made = await submit({ form: lines, data: sent });
+      expect(made.status, made.keys.join()).toBe(201);
+      const row = (await stored()).find(each => each.id === made.id);
+      expect(row?.data).toEqual({
+        note: "12 High St Leeds",
+        address: "12 High St\n\nLeeds",
+      });
+      const longer = { address: `${typed.trim()}!` };
+      expect((await submit({ form: lines, data: longer })).status).toBe(400);
+    });
 
     it.each(["data", "_data", "Data"])(
       "checks the answers sent as %s against the form",
