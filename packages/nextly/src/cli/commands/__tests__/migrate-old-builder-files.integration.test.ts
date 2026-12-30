@@ -11,6 +11,9 @@
  * The control is a hand-written file with no snapshot, which `nextly migrate`
  * still applies as written: what is ignored is a file with the whole
  * signature, not every file without a snapshot.
+ *
+ * The folder an earlier Builder wrote into, `src/db/migrations/dynamic`, is
+ * read by no command and no development start at all.
  */
 import {
   appendFileSync,
@@ -119,8 +122,15 @@ const quiet = {
   debug: () => {},
 };
 
-/** Write the migration a Builder create of `slug` writes, as the Builder writes it. */
-async function builderCreates(t: TestNextly, slug: string): Promise<string> {
+/**
+ * Write the migration a Builder create of `slug` writes, as the Builder writes it, into the
+ * migrations folder, or into `folder`, as an earlier Builder wrote into a folder of its own.
+ */
+async function builderCreates(
+  t: TestNextly,
+  slug: string,
+  folder: string = join(dir, "migrations")
+): Promise<string> {
   const adapter = t.adapter as unknown as DrizzleAdapter;
   const artifacts = (await new DynamicCollectionService(
     adapter,
@@ -134,7 +144,7 @@ async function builderCreates(t: TestNextly, slug: string): Promise<string> {
   };
   await new CollectionFileManager(adapter.getDrizzle() as never, {
     schemasDir: join(dir, "schemas"),
-    migrationsDir: join(dir, "migrations"),
+    migrationsDir: folder,
   }).saveMigration(artifacts.migrationSQL, artifacts.migrationFileName);
   return artifacts.migrationFileName;
 }
@@ -732,5 +742,90 @@ describe.each(getConfiguredTestDialects())(
         expect(marks.map(m => m.status)).toEqual(["applied"]);
       }
     );
+  }
+);
+
+describe.each(getConfiguredTestDialects())(
+  "an earlier Builder's own folder, src/db/migrations/dynamic (%s)",
+  dialect => {
+    /** Where an earlier Schema Builder wrote its migrations, beside the configured folder. */
+    const oldFolder = () => join(dir, "src", "db", "migrations", "dynamic");
+
+    beforeEach(async () => {
+      instance = await boot(dialect);
+    });
+
+    it("is read by none of nextly migrate, migrate:check and migrate:create", async () => {
+      const t = instance!;
+      const file = await builderCreates(t, "bf_old_dynamic", oldFolder());
+      // The control: the file is there, with the Builder's whole signature.
+      expect(readdirSync(oldFolder())).toContain(file);
+
+      const ran = await migrate();
+      expect(ran.code, ran.said.join("\n")).toBeUndefined();
+      // Not even named: the folder is no folder any command reads.
+      expect(ran.said.join("\n")).not.toContain(file);
+      const after = await state(t, dialect);
+      expect(after.tables).not.toContain("dc_bf_old_dynamic");
+      expect(after.ledger.filter(row => row.filename === file)).toEqual([]);
+      expect(
+        after.collections.filter(row => row.slug === "bf_old_dynamic")
+      ).toEqual([]);
+
+      const checked = command();
+      const checkCode = await exitCode(() =>
+        runMigrateCheck({ cwd: dir }, checked.context)
+      );
+      expect(checkCode, checked.said.join("\n")).toBeUndefined();
+      expect(checked.said.join("\n")).not.toContain(file);
+
+      const created = command();
+      setNonInteractive(true);
+      const createCode = await exitCode(() =>
+        runMigrateCreate("after", { cwd: dir }, created.context)
+      ).finally(() => setNonInteractive(false));
+      expect([undefined, 0], created.said.join("\n")).toContain(createCode);
+      // Nothing written: the configured folder holds no migration, as before.
+      expect(
+        readdirSync(join(dir, "migrations")).filter(name =>
+          name.endsWith(".sql")
+        )
+      ).toEqual([]);
+      expect(readdirSync(oldFolder())).toEqual([file]);
+    });
+
+    it("is read by no development start, which gains no table, ledger row or registry row from it", async () => {
+      const t = instance!;
+      const file = await builderCreates(t, "bf_old_dynamic", oldFolder());
+      await t.destroy();
+      instance = undefined;
+
+      // A development start from the project folder that holds it: on SQLite over the same
+      // database, on PostgreSQL and MySQL over a database of its own.
+      vi.stubEnv("NODE_ENV", "development");
+      const started =
+        dialect === "sqlite"
+          ? await createTestNextly({
+              adapter: (await createAdapter({
+                type: "sqlite",
+                url: `file:${join(dir, "test.db")}`,
+              } as Parameters<typeof createAdapter>[0])) as never,
+              basePath: dir,
+              db: { migrationsDir: "./migrations" },
+            })
+          : await createTestNextly({
+              dialect,
+              basePath: dir,
+              db: { migrationsDir: "./migrations" },
+            });
+      instance = started;
+
+      const after = await state(started, dialect);
+      expect(after.tables).not.toContain("dc_bf_old_dynamic");
+      expect(after.ledger.filter(row => row.filename === file)).toEqual([]);
+      expect(
+        after.collections.filter(row => row.slug === "bf_old_dynamic")
+      ).toEqual([]);
+    });
   }
 );

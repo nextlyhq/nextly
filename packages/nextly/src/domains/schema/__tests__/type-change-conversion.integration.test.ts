@@ -7,6 +7,7 @@
  * judged in each language, and its translations table's column takes the new type in the file the
  * save writes, where its column changes on the save's database; one whose column changes only on
  * another database is refused. Values are read back through the Direct API, as the app reads them.
+ * The collection's rules run again on per-language storage, the layout every installation runs.
  *
  * What separates the right answer from plausible wrong ones:
  * - a save that judges the entity's own table alone lets a value in another language through
@@ -89,7 +90,7 @@ describe.each(getConfiguredTestDialects())(
 
     async function boot(
       fields: Record<string, unknown>[],
-      options: { localized?: boolean } = {}
+      options: { localized?: boolean; perLanguage?: boolean } = {}
     ): Promise<TestNextly> {
       vi.stubEnv("NODE_ENV", "development");
       // A translated collection's saves write their migrations, as a Builder project's do: its
@@ -99,6 +100,9 @@ describe.each(getConfiguredTestDialects())(
       }
       const t = await createTestNextly({
         dialect,
+        // The layout every installation runs, for this test alone: a translatable value is kept
+        // per language.
+        ...(options.perLanguage === true ? { perLanguageStorage: true } : {}),
         ...(options.localized === true
           ? {
               localization: { locales: ["en", "es"], defaultLocale: "en" },
@@ -514,6 +518,95 @@ describe.each(getConfiguredTestDialects())(
       );
 
       expect(await read(t, "v")).toEqual({ kept: "12", lost: "abc" });
+    });
+
+    // The same rules on the layout every installation runs, where a translatable value is kept per
+    // language in the collection's translations table, and the site has languages whether or not
+    // the collection is translated.
+    describe("on per-language storage", () => {
+      it("converts an untranslated text field's whole numbers into a number field", async () => {
+        const t = await boot([{ name: "v", type: "text", localized: false }], {
+          localized: true,
+          perLanguage: true,
+        });
+        await write(t, "a", { v: "12" }, "en");
+        await write(t, "b", {}, "en");
+
+        expect(
+          await save(t, [{ name: "v", type: "number", localized: false }], {
+            localized: true,
+          })
+        ).toBeUndefined();
+
+        expect(await read(t, "v", "en")).toEqual({ a: 12, b: null });
+        expect(await read(t, "v", "es")).toEqual({ a: 12, b: null });
+      });
+
+      it("converts a translated field's whole numbers into a number field in every language", async () => {
+        const t = await boot([{ name: "v", type: "text", localized: true }], {
+          localized: true,
+          perLanguage: true,
+        });
+        const id = await write(t, "a", { v: "12" }, "en");
+        await t.nextly.update({
+          collection: SLUG,
+          id,
+          data: { v: "34", _overwrite: true },
+          locale: "es",
+        } as never);
+
+        expect(
+          await save(t, [{ name: "v", type: "number", localized: true }], {
+            localized: true,
+          })
+        ).toBeUndefined();
+
+        expect(await read(t, "v", "en")).toEqual({ a: 12 });
+        expect(await read(t, "v", "es")).toEqual({ a: 34 });
+      });
+
+      it("refuses a translated change over a value one language holds that cannot convert, and changes nothing", async () => {
+        const t = await boot([{ name: "v", type: "text", localized: true }], {
+          localized: true,
+          perLanguage: true,
+        });
+        const id = await write(t, "a", { v: "12" }, "en");
+        await t.nextly.update({
+          collection: SLUG,
+          id,
+          data: { v: "abc", _overwrite: true },
+          locale: "es",
+        } as never);
+
+        const refused = await save(
+          t,
+          [{ name: "v", type: "number", localized: true }],
+          { localized: true }
+        );
+
+        expect(refused).toMatchObject(
+          refusedAs("TYPE_CHANGE_LOSES_VALUES", "Clearing the values")
+        );
+        expect(JSON.stringify(refused)).toMatch(/\bes\b/);
+        expect(await read(t, "v", "en")).toEqual({ a: "12" });
+        expect(await read(t, "v", "es")).toEqual({ a: "abc" });
+      });
+
+      it("changes a translated field holding no value too, so a value written after is a number", async () => {
+        const t = await boot([{ name: "v", type: "text", localized: true }], {
+          localized: true,
+          perLanguage: true,
+        });
+
+        expect(
+          await save(t, [{ name: "v", type: "number", localized: true }], {
+            localized: true,
+          })
+        ).toBeUndefined();
+
+        await write(t, "a", { v: 7 }, "en");
+        expect(await read(t, "v", "en")).toEqual({ a: 7 });
+      });
     });
   }
 );
