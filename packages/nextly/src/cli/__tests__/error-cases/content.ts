@@ -20,7 +20,7 @@ export const CONTENT_CASES = {
           message:
             "A draft somebody left waiting would be written over here, and its text couldn't be had back.",
           needs:
-            "edits, which change only what they name; to do it all the same, --replace-for-good, given at a terminal on the site's own machine",
+            "edits that leave the rest of it as it is; to do it all the same, --replace-for-good, given at a terminal on the site's own machine",
         },
       ],
       logContext: { reason: CONTENT_INPUT_REFUSED },
@@ -76,7 +76,7 @@ export const CONTENT_CASES = {
     new NextlyError({
       code: "FORBIDDEN",
       publicMessage:
-        "A text is written over for good (--replace-for-good) only at a terminal on the site's own machine, where the command line asks first, and never for a coding tool. Nothing was saved. Change parts of the text with richText and its edits instead, or change it in the admin.",
+        "A text is written over for good (--replace-for-good) only at a terminal on the site's own machine, where the command line asks first, and not where a coding tool says that it runs the command. Nothing was saved. Change parts of the text with richText and its edits instead, or change it in the admin.",
       publicData: { draftRefusal: "for-a-person" },
       logContext: { reason: "content-replace-for-good-not-at-a-terminal" },
     }),

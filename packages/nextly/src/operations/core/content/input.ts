@@ -340,7 +340,7 @@ export const UPDATE_INPUT = z
       .boolean()
       .optional()
       .describe(
-        "Write a whole text over one that no version keeps and that couldn't be had back; the run then counts as one that removes data for good"
+        "Go on though nothing or little would be left of a text that no version keeps and that couldn't be had back; the run then counts as one that removes data for good"
       ),
     removeRows: z
       .array(z.string().min(1).max(200))

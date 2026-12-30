@@ -29,10 +29,17 @@ export interface EntryOfTexts {
   readonly source: DeclaredNames["source"];
   readonly before: ContentItem;
   readonly locale: string | undefined;
+  /** Whether a change of it waits beside it where it is live. */
+  readonly keepsDrafts: boolean;
 }
 
 /** Answers for one entry, the nearest places first: it reads no further than it has to. */
-export function keptTexts({ source, before, locale }: EntryOfTexts) {
+export function keptTexts({
+  source,
+  before,
+  locale,
+  keepsDrafts,
+}: EntryOfTexts) {
   const id = typeof before.id === "string" ? before.id : "";
   const waits = before._isWorkingDraft === true;
   const document: TranslatedDocument =
@@ -40,11 +47,16 @@ export function keptTexts({ source, before, locale }: EntryOfTexts) {
       ? { kind: "single", slug: source.slug }
       : { kind: "collection", slug: source.slug, id };
 
-  /** The live entry, where the change waits beside it. */
+  /**
+   * The entry beside which the change waits: the one that is live, or whatever stands under a change
+   * that waits already. A first change of an entry that isn't live in this language waits beside
+   * nothing: it is written over the words that are there.
+   */
   async function* live(): AsyncGenerator<unknown> {
-    if (!waits) return;
+    if (!waits && !keepsDrafts) return;
     yield await readDocumentIn(document, { overrideAccess: true }, locale, {
       hooksWaived: true,
+      ...(waits ? {} : { published: true }),
     });
   }
 

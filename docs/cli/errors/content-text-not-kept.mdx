@@ -7,7 +7,7 @@ description: "A new text would be written over one that no version of the entry 
 
 A new text would be written over one that no version of the entry keeps and that couldn't be had back, so nothing was saved.
 
-A text given whole replaces the one that is there, and one that is cleared, or was in a row that is removed or a group that is emptied, goes with it. Where that one stands in no version that stays, it would be gone: a waiting draft's text that was never saved as a version of its own, or a published text that would lose formatting Markdown can't carry.
+A text given whole replaces the one that is there, and one that is cleared, or was in a row that is removed or a group that is emptied, goes with it. The same is so of `edits` that leave little or nothing of it. Where that one stands in no version that stays, it would be gone: a waiting draft's text that was never saved as a version of its own, or a published text that would lose formatting Markdown can't carry.
 
 ## Fix
 
@@ -18,7 +18,7 @@ A text given whole replaces the one that is there, and one that is cleared, or w
 
 ```text
 ✗ A text would be written over that couldn't be had back. Nothing was saved.
-  Why:  richText.body: A draft somebody left waiting would be written over here, and its text couldn't be had back. Needs: edits, which change only what they name; to do it all the same, --replace-for-good, given at a terminal on the site's own machine.
+  Why:  richText.body: A draft somebody left waiting would be written over here, and its text couldn't be had back. Needs: edits that leave the rest of it as it is; to do it all the same, --replace-for-good, given at a terminal on the site's own machine.
   Next: Change parts of the text with `richText` and its `edits`, or, at a terminal on the site's own machine, add `--replace-for-good` to write over it all the same.
   Docs: https://nextlyhq.com/docs/cli/errors/content-text-not-kept  (CONTENT_TEXT_NOT_KEPT)
 ```
