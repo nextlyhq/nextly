@@ -393,21 +393,26 @@ describe("createPluginContext (P1 reshape)", () => {
   describe("a plugin emitting an event", () => {
     const plugin = { name: "@acme/billing", version: "1.0.0" };
 
-    it.each(["user.deleted", "user.created", "document.published", "auth.x"])(
-      "cannot emit the core event %s",
-      name => {
-        // A listener acting on `user.deleted` — unlinking an identity,
-        // dropping stored data — would act on a deletion that never happened.
-        const { ctx } = makeCtx(plugin);
-        const heard = vi.fn();
-        ctx.events.on(name, heard);
-        expect(() => ctx.events.emit(name, { userId: "live-user" })).toThrow(
-          expect.objectContaining({ code: "FORBIDDEN" })
-        );
-        expect(heard).not.toHaveBeenCalled();
-        ctx.events.off(name, heard);
-      }
-    );
+    it.each([
+      "user.deleted",
+      "user.created",
+      "document.published",
+      "auth.x",
+      "single.created",
+      "single.deleted",
+      "single.renamed",
+    ])("cannot emit the core event %s", name => {
+      // A listener acting on `user.deleted` — unlinking an identity,
+      // dropping stored data — would act on a deletion that never happened.
+      const { ctx } = makeCtx(plugin);
+      const heard = vi.fn();
+      ctx.events.on(name, heard);
+      expect(() => ctx.events.emit(name, { userId: "live-user" })).toThrow(
+        expect.objectContaining({ code: "FORBIDDEN" })
+      );
+      expect(heard).not.toHaveBeenCalled();
+      ctx.events.off(name, heard);
+    });
 
     it.each(["nextlyhq-plugin-form-builder.submitted", "billing.charged"])(
       "cannot emit %s, outside its own namespace",
