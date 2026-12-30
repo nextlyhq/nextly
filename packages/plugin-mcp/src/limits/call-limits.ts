@@ -75,12 +75,23 @@ export const MOST_REQUESTS_A_MINUTE = 1200;
 /** The rule those are counted under. */
 const REQUESTS = "endpoint-requests";
 
+/** The most refused calls of one credential recorded one by one in a minute. */
+const MOST_REFUSALS_RECORDED = 30;
+
 /**
- * The rule the records of refused requests are counted under: one a minute for
- * each credential and tool. A refused request takes nothing from what a caller
- * may ask, so without it a caller past a limit would have no end of records.
+ * What bounds the records of refused calls, which cost whoever makes them
+ * nothing and need no permission:
+ *
+ * - `calls`: refused calls recorded one by one;
+ * - `requests`: requests refused whole, one a minute for each credential and
+ *   tool, since such a request takes nothing from what its caller may ask;
+ * - `counted`: the one record a minute that says how many more there were.
  */
-const RECORDED_REFUSALS = "endpoint-refusals-recorded";
+const REFUSALS = {
+  calls: "endpoint-refused-calls",
+  requests: "endpoint-refused-requests",
+  counted: "endpoint-refusals-counted",
+} as const;
 
 const aMinute = (max: number): LimitRule => ({
   type: "window",
@@ -89,13 +100,15 @@ const aMinute = (max: number): LimitRule => ({
 
 /** The rules, as `contributes.limits` declares them. */
 export const CALL_LIMIT_RULES: Record<
-  Rule | typeof REQUESTS | typeof RECORDED_REFUSALS,
+  Rule | typeof REQUESTS | (typeof REFUSALS)[keyof typeof REFUSALS],
   LimitRule
 > = {
   "endpoint-reads": aMinute(MOST_A_MINUTE),
   "endpoint-changes": aMinute(MOST_A_MINUTE),
   [REQUESTS]: aMinute(MOST_REQUESTS_A_MINUTE),
-  [RECORDED_REFUSALS]: aMinute(1),
+  [REFUSALS.calls]: aMinute(MOST_REFUSALS_RECORDED),
+  [REFUSALS.requests]: aMinute(1),
+  [REFUSALS.counted]: aMinute(1),
 };
 
 /** What counting takes from the request's context: who is asking, and the limiter. */
@@ -161,7 +174,7 @@ const rulesOf = (body: unknown): Rule[] =>
   );
 
 /** Whom the calls are counted for (see the module comment). */
-function countedAs({ caller, user, agent }: CountedCaller): string {
+export function countedAs({ caller, user, agent }: CountedCaller): string {
   if (agent !== undefined) return `connection:${agent.pass.connectionId}`;
   const keyId = caller?.apiKeyId;
   if (keyId !== undefined) return `key:${keyId}`;
@@ -280,31 +293,65 @@ export async function refusalOfCalls(
     : countUnavailable(requestId);
 }
 
+/** What `reserve` answers, or undefined where it can't: a refused call stays refused. */
+async function counted<T>(reserve: () => Promise<T>): Promise<T | undefined> {
+  try {
+    return await reserve();
+  } catch {
+    return undefined;
+  }
+}
+
+/** Whether `caller` has room for `amount` more under one of the refusals' rules. */
+async function hasRoom(
+  rule: string,
+  caller: CountedCaller,
+  amount: number
+): Promise<boolean> {
+  const { limits } = caller;
+  if (limits === undefined) return false;
+  const entries = [{ rule, key: countedAs(caller), amount }];
+  const outcome = await counted(() => limits.reserve(entries));
+  return outcome?.status === "admitted";
+}
+
+/** Whether `rows` more refused calls of this caller are recorded one by one. */
+export function refusalsFit(
+  rows: number,
+  caller: CountedCaller
+): Promise<boolean> {
+  return hasRoom(REFUSALS.calls, caller, rows);
+}
+
+/** Whether it is time for a record of how many more were refused. */
+export function mayCountRefusals(caller: CountedCaller): Promise<boolean> {
+  return hasRoom(REFUSALS.counted, caller, 1);
+}
+
 /**
- * Those of `tools` whose refusal is to be recorded for this caller: the first of
- * each in a minute. None while the limiter can't say, since a record nobody
- * counted has no bound. `null` stands for every name that is no tool.
+ * Those of `tools`, called in a request refused whole, that are the first of
+ * their kind in this minute for this caller; `null` stands for every name that is
+ * no tool. Undefined while the limiter can't say: what nobody counts has no
+ * bound, so nothing of such a request is recorded.
  */
-export async function refusalsToRecord(
+export async function firstRefusedOf(
   tools: readonly (string | null)[],
   caller: CountedCaller
-): Promise<ReadonlySet<string | null>> {
-  if (tools.length === 0 || caller.limits === undefined) return new Set();
+): Promise<ReadonlySet<string | null> | undefined> {
+  const { limits } = caller;
+  if (tools.length === 0 || limits === undefined) return undefined;
   const who = countedAs(caller);
-  try {
-    const outcome = await caller.limits.reserve(
+  const outcome = await counted(() =>
+    limits.reserve(
       // Not enforced, so one tool told already keeps none of the others back.
       tools.map(tool => ({
-        rule: RECORDED_REFUSALS,
+        rule: REFUSALS.requests,
         key: `${who}:${tool ?? ""}`,
         enforce: false,
       }))
-    );
-    if (outcome.status !== "admitted") return new Set();
-    const { entries } = outcome.reservation;
-    return new Set(tools.filter((_, at) => entries[at]?.counted === true));
-  } catch {
-    // The request is refused already, whatever becomes of its record.
-    return new Set();
-  }
+    )
+  );
+  if (outcome?.status !== "admitted") return undefined;
+  const { entries } = outcome.reservation;
+  return new Set(tools.filter((_, at) => entries[at]?.counted === true));
 }

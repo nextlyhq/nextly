@@ -390,8 +390,8 @@ Sara Malik, approved on phone"), what happened, what it was about, its Type and 
 Pass `meta.nextBefore` back as `before` for the next page; it is sealed, so it says nothing
 about the records it skips, and it works only for the same reader and the same filters. A page
 can come back short while `meta.hasNext` is true, when most records near it are ones the reader
-may not see. `meta.incomplete` is true when records were left out because a check could not be
-answered. There is no total. `GET /api/activity-log/filters` lists the choices each filter has
+may not see. `meta.incomplete` is true when a check could not be answered, so records were left out
+or an agent's call is shown without the document it names. There is no total. `GET /api/activity-log/filters` lists the choices each filter has
 for the reader, with the site's time zone and retention windows, and
 `GET /api/activity-log/activity/<id>` or `/security/<id>` reads one record.
 

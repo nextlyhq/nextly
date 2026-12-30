@@ -381,6 +381,18 @@ describe.each(getConfiguredTestDialects())(
       expect(served.length).toBeGreaterThan(0);
       const logged = listenToTheLog();
       const traces = listenToTraces();
+      // Every refusal here is to have its own row, however many tools there are.
+      const { limits } = install.ctx;
+      if (limits === undefined) throw new Error("the plugin has no limits");
+      const reserve = limits.reserve.bind(limits);
+      vi.spyOn(limits, "reserve").mockImplementation(async entries =>
+        entries.every(({ rule }) => rule === "endpoint-refused-calls")
+          ? {
+              status: "admitted",
+              reservation: { id: "room", at: 0, entries: [], epochs: [] },
+            }
+          : reserve(entries)
+      );
 
       /** Everything else a caller writes: headers, the message's ID, `_meta`. */
       const headers = {
@@ -668,6 +680,35 @@ describe.each(getConfiguredTestDialects())(
           expect.objectContaining({ ...limited, tool: "get_review_state" }),
         ])
       );
+    });
+
+    it("keeps 30 refused calls of a credential in a minute, and every call that changed something", async () => {
+      const install = await boot();
+      const { key } = await keyGranting(install.handle, "loop", BOTH);
+      const other = await keyGranting(install.handle, "calm", BOTH);
+      const bad = Array.from({ length: 50 }, (_, i) =>
+        callOf(i + 1, "submit_for_review", {})
+      );
+      await send(install, bearer(key), bad);
+      await send(install, bearer(other.key), callOf(1, "submit_for_review", {}));
+      dataOf(
+        await callTool(
+          install.handlers,
+          bearer(key),
+          "submit_for_review",
+          await submitOf(install, install.post)
+        )
+      );
+      const rows = await rowsOf(install);
+      const ended = (outcome: string, credentialId?: string) =>
+        rows.filter(
+          row =>
+            row.facts.outcome === outcome &&
+            (credentialId === undefined || row.credentialId === credentialId)
+        ).length;
+      expect(ended("refused", other.id)).toBe(1);
+      expect(ended("refused")).toBe(31);
+      expect(ended("done")).toBe(1);
     });
 
     it("keeps no row of a caller without a credential that is good here", async () => {

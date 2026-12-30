@@ -1213,6 +1213,14 @@ describe("an agent's call of a tool", () => {
     ).toBe("called submit_for_review: may have finished");
   });
 
+  it("says how many more were refused than have rows, and not that a tool isn't there", () => {
+    const facts = { outcome: "refused", furtherRefused: 1_204 };
+    expect(said(facts)).toBe("had 1,204 more calls refused");
+    expect(said({ ...facts, furtherRefused: 1 })).toBe(
+      "had 1 more call refused"
+    );
+  });
+
   it("says that a tool isn't there, and leaves an operation's own read as it reads", () => {
     expect(said({ outcome: "refused", reason: "NOT_FOUND" })).toBe(
       "called a tool the site doesn’t have: refused (not found)"

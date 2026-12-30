@@ -10,8 +10,13 @@
  * trace state on into the site, so that is left off.
  *
  * A caller that is in a trace of its own names it as `traceparent` in the call's
- * `_meta`, and the span goes on in that one. Two numbers of a fixed length are
- * all that is taken, and only where they are ones.
+ * `_meta`, and the span is linked to that one. Linked, and not made a part of it:
+ * the caller is nobody the site trusts, and the parent of a span decides whether
+ * it is kept, so a caller could hide its calls from the site's traces or have
+ * every one of them kept. The span stays in the request's own trace, by the
+ * site's own sampling, and the link leads from it to the caller's. Two IDs of a
+ * fixed length are all that is taken, and only where they are ones; the
+ * caller's flags are not.
  *
  * @module transport/trace
  */
@@ -21,7 +26,8 @@ import {
   SpanKind,
   SpanStatusCode,
   trace,
-  type Context,
+  TraceFlags,
+  type Link,
   type Span,
 } from "@opentelemetry/api";
 import { z } from "zod";
@@ -32,55 +38,34 @@ interface TracedEnd {
   readonly reason?: string;
 }
 
-/** A W3C trace parent: its version, trace, span and flags. */
-const TRACEPARENT = /^00-([0-9a-f]{32})-([0-9a-f]{16})-([0-9a-f]{2})$/;
+/** A W3C trace parent: its version, trace, span, and flags, which aren't read. */
+const TRACEPARENT = /^00-([0-9a-f]{32})-([0-9a-f]{16})-[0-9a-f]{2}$/;
 
 const Meta = z.object({ traceparent: z.string().regex(TRACEPARENT) });
 
-/** The span the caller names in `meta`, or undefined where it names none that is one. */
-function callersSpan(meta: unknown) {
+/** A link to the span the caller names in `meta`; none where it names none that is one. */
+function callersSpan(meta: unknown): Link[] {
   const read = Meta.safeParse(meta);
-  const [, traceId, spanId, flags] = read.success
+  const [, traceId = "", spanId = ""] = read.success
     ? (TRACEPARENT.exec(read.data.traceparent) ?? [])
     : [];
-  if (traceId === undefined || spanId === undefined || flags === undefined) {
-    return undefined;
-  }
-  const span = {
-    traceId,
-    spanId,
-    // The one flag there is: whether the caller keeps this trace.
-    traceFlags: Number.parseInt(flags, 16) & 1,
-    isRemote: true,
-  };
-  return isSpanContextValid(span) ? span : undefined;
+  const span = { traceId, spanId, traceFlags: TraceFlags.NONE, isRemote: true };
+  return isSpanContextValid(span) ? [{ context: span }] : [];
 }
 
-/** A call's span, and the context its work runs in. */
-function started(tool: string | null, meta: unknown): [Span, Context] {
-  const here = context.active();
-  const caller = callersSpan(meta);
-  const request = trace.getSpanContext(here);
-  const parent =
-    caller === undefined ? here : trace.setSpanContext(here, caller);
-  const span = trace.getTracer("@nextlyhq/plugin-mcp").startSpan(
-    tool === null ? "tools/call" : `tools/call ${tool}`,
-    {
+/** A call's span, in whatever trace its request is in. */
+function started(tool: string | null, meta: unknown): Span {
+  return trace
+    .getTracer("@nextlyhq/plugin-mcp")
+    .startSpan(tool === null ? "tools/call" : `tools/call ${tool}`, {
       kind: SpanKind.SERVER,
       attributes: {
         "mcp.method.name": "tools/call",
         "gen_ai.operation.name": "execute_tool",
         ...(tool === null ? {} : { "gen_ai.tool.name": tool }),
       },
-      // The request's own trace, where the call goes on in the caller's.
-      links:
-        caller !== undefined && request !== undefined
-          ? [{ context: request }]
-          : [],
-    },
-    parent
-  );
-  return [span, trace.setSpan(parent, span)];
+      links: callersSpan(meta),
+    });
 }
 
 /**
@@ -91,9 +76,9 @@ export async function traced<T>(
   { tool, meta }: { tool: string | null; meta: unknown },
   work: (ended: (end: TracedEnd) => void) => Promise<T>
 ): Promise<T> {
-  const [span, inside] = started(tool, meta);
+  const span = started(tool, meta);
   try {
-    return await context.with(inside, () =>
+    return await context.with(trace.setSpan(context.active(), span), () =>
       work(({ outcome, reason }) => {
         span.setAttribute("nextly.mcp.outcome", outcome);
         if (outcome === "done") return;

@@ -890,13 +890,17 @@ function operationRunSentence(item: ActivityLogItem): Sentence {
  * get_review_state: done", "called submit_for_review: refused (forbidden)",
  * "called submit_for_review: may have finished". Always how it ended, so a
  * refused read never reads as one that was made. A row that names no tool is of
- * a call to one the site hasn't got; it is told by the request it kept.
- * Undefined for any other row.
+ * a call to one the site hasn't got, told by the request it kept, or says how
+ * many more calls were refused than have rows. Undefined for any other row.
  */
 function toolCallSentence(item: ActivityLogItem): Sentence | undefined {
   const { facts, target } = item;
   if (target?.kind !== "settings" || target.slug !== TOOL_CALLS) {
     return undefined;
+  }
+  const more = countFact(facts, "furtherRefused");
+  if (more !== undefined) {
+    return phrase(`had ${counted(more, "more call", "more calls")} refused`);
   }
   const tool = textFact(facts, "tool");
   const tail = runOutcomeTail(facts, CALL_REFUSAL_WORDS);

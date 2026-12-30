@@ -15,14 +15,20 @@
  *   is no such tool or its input isn't the tool's, is recorded as it is
  *   answered: {@link recordingCalls} stands around the library's own handler.
  * - A call of a request the limits have no room for is recorded before the
- *   request is answered, and none of it runs. Such a request takes nothing from
- *   what its caller may ask, so there is no end to how many can come: the first
- *   of a minute is recorded for each credential and tool, and no other.
+ *   request is answered, and none of it runs.
  * - A call the library refuses before that handler is recorded once the answer
  *   ends or its reader has gone, or at once where the whole request was refused.
  *
  * The last two are told by tool: one row for each tool the request called, with
  * how many of its calls it stands for.
+ *
+ * ## How many there can be
+ *
+ * A call that was let in is always recorded, and what may be let in is limited.
+ * A refused one needs no permission, so those are bounded for each credential:
+ * 30 a minute are recorded one by one, and of requests refused whole the first a
+ * minute for each tool. Any more are counted, and one record a minute says how
+ * many (`./further-refusals`).
  *
  * A request core refuses for its credential never gets here, so nobody without
  * one can fill the log. Nor is a request refused before its body is read (sent
@@ -42,11 +48,16 @@ import {
 import type { PluginRouteContext } from "@nextlyhq/plugin-sdk";
 import { z } from "zod";
 
-import { refusalsToRecord, type SentCall } from "../limits/call-limits";
+import {
+  firstRefusedOf,
+  refusalsFit,
+  type SentCall,
+} from "../limits/call-limits";
 import { CHANGING_TOOLS } from "../tools/changing";
 import { declaredInputs } from "../tools/served";
 
 import type { CallHandler, CallRecord } from "./call-record-types";
+import { countFurther } from "./further-refusals";
 import { traced } from "./trace";
 
 /** A row, as core takes it. */
@@ -68,7 +79,7 @@ const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 
 /** The codes that say a read went wrong while it worked; any other refused it. */
-export const WENT_WRONG: ReadonlySet<string> = new Set([
+const WENT_WRONG: ReadonlySet<string> = new Set([
   "DATABASE_BUSY",
   "DATABASE_ERROR",
   "EXTERNAL_SERVICE_ERROR",
@@ -82,7 +93,7 @@ export const WENT_WRONG: ReadonlySet<string> = new Set([
  * says that it went wrong: that a change was refused tells its reader nothing
  * was changed, so it is said only where it is known.
  */
-export const REFUSES_A_CHANGE: ReadonlySet<string> = new Set([
+const REFUSES_A_CHANGE: ReadonlySet<string> = new Set([
   "AI_ACCESS_LEVEL_EXCEEDED",
   "AUTH_REQUIRED",
   "COLLECTION_BEING_CHANGED",
@@ -197,6 +208,35 @@ export function callRecordOf({
     });
   }
 
+  /** `calls` more were refused, which are counted and not recorded one by one. */
+  function count(calls: number): void {
+    countFurther(ctx, calls, async furtherRefused => {
+      await ctx.recordToolCall?.({
+        tool: null,
+        changes: false,
+        inputs: [],
+        outcome: "refused",
+        requestId,
+        furtherRefused,
+        ...(address === undefined ? {} : { address }),
+      });
+    });
+  }
+
+  /** Refused calls, one row for each of `groups`, or counted where there is no room. */
+  async function tellRefused(
+    groups: readonly (readonly SentCall[])[],
+    end: End,
+    durationMs?: number
+  ): Promise<void> {
+    if (groups.length === 0) return;
+    if (await refusalsFit(groups.length, ctx)) {
+      await Promise.all(groups.map(same => tell(same, end, durationMs)));
+      return;
+    }
+    count(groups.flat().length);
+  }
+
   /** Every call nothing is known of yet, by its tool. */
   function theRest(): Map<string | null, SentCall[]> {
     const byTool = new Map<string | null, SentCall[]>();
@@ -230,7 +270,10 @@ export function callRecordOf({
         const began = performance.now();
         const ended = (end: End) => {
           traceEnd(end);
-          return tell([call], end, performance.now() - began);
+          const durationMs = performance.now() - began;
+          return end.outcome === "refused"
+            ? tellRefused([[call]], end, durationMs)
+            : tell([call], end, durationMs);
         };
         let answer: CallToolResult;
         try {
@@ -264,21 +307,23 @@ export function callRecordOf({
     },
     async refusedWhole(answer) {
       whole = true;
-      const byTool = theRest();
-      const toRecord = await refusalsToRecord([...byTool.keys()], ctx);
-      const end = { ...endOf(answer, false), outcome: "refused" } as const;
-      await Promise.all(
-        [...byTool].map(([tool, same]) =>
-          toRecord.has(tool) ? tell(same, end) : undefined
-        )
+      const byTool = [...theRest()];
+      const first = await firstRefusedOf(
+        byTool.map(([tool]) => tool),
+        ctx
       );
+      if (first === undefined) return;
+      const groups = (told: boolean) =>
+        byTool
+          .filter(([tool]) => first.has(tool) === told)
+          .map(([, same]) => same);
+      count(groups(false).flat().length);
+      await tellRefused(groups(true), {
+        ...endOf(answer, false),
+        outcome: "refused",
+      });
     },
-    async finish() {
-      const byTool = theRest();
-      await Promise.all(
-        [...byTool.values()].map(same => tell(same, INVALID))
-      );
-    },
+    finish: () => tellRefused([...theRest().values()], INVALID),
   };
 }
 

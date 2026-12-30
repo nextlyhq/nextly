@@ -270,9 +270,14 @@ the API key it uses, and the AI app where one is connected.
 | Request ID | The ID the agent was given, in its answer's `x-request-id` header and in a refusal |
 | Took | How long the call took |
 | Address | For a connected AI app, the checked host name of who publishes it |
+| Calls | How many calls of one request the record stands for: those of one tool that were refused together. Left out for a single call |
+| Further refused | How many more calls were refused in a minute than have a record of their own |
 
-Where one request holds several calls that were refused together, a record can stand for more than
-one, and says how many.
+A call that was done, failed or may have finished is recorded on its own, however many there are. Of
+the calls that were refused, up to 30 a minute are recorded one by one for each AI app's connection,
+API key or signed-in person. A request that is refused whole, because a limit was reached, is
+recorded once a minute for each tool it called. The others are counted, and one record a minute says
+how many they were, with the request ID of the last.
 
 A record of a read is kept 30 days, and one of a change as long as any change. The records are shown
 to people holding **Read settings**. One about an entry names it to those who may read that entry,
