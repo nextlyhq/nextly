@@ -18,6 +18,7 @@ import {
   mergeStaleMark,
   STALE_WINDOW_CAP_MS,
   type StaleMark,
+  type StaleMarkWritten,
   type TagStaleMarkLookup,
   type TagStaleMarks,
 } from "../tag-stale-marks";
@@ -65,7 +66,7 @@ export function memoryStaleMarks(skewMs = 0, lagMs = 0) {
       tags: readonly string[],
       windowMs: number,
       options?: { retried?: boolean }
-    ) => {
+    ): Promise<StaleMarkWritten | false> => {
       const at = now();
       for (const tag of tags) {
         rows.set(
@@ -78,7 +79,8 @@ export function memoryStaleMarks(skewMs = 0, lagMs = 0) {
           )
         );
       }
-      return true;
+      // The store's clock when it wrote them, as the database's answers.
+      return { at };
     }
   );
   const marksOf = vi.fn(

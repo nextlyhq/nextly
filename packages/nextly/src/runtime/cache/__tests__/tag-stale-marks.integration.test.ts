@@ -70,10 +70,19 @@ describeEachDialect("the cache tag stale marks", dialect => {
   it("reads a mark back by key, with the database's time", async () => {
     expect((await marks.marksOf(["posts"]))?.marks.size).toBe(0);
 
-    expect(await marks.record(["posts", "posts:hello", "posts"], 60_000)).toBe(
-      true
+    const written = await marks.record(
+      ["posts", "posts:hello", "posts"],
+      60_000
     );
     const found = await marks.marksOf(["posts", "posts:hello", "never"]);
+
+    // The record answers the database's time it wrote, which is the stale
+    // point the row holds: the time this process orders its own mark by.
+    expect(written).not.toBe(false);
+    const at = written === false ? undefined : written.at;
+    expect(Number.isFinite(at)).toBe(true);
+    expect(found?.marks.get("posts")?.staleAt).toBe(at);
+    expect(found?.marks.get("posts:hello")?.staleAt).toBe(at);
 
     expect([...(found?.marks.keys() ?? [])].sort()).toEqual([
       "posts",

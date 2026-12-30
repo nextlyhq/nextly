@@ -197,7 +197,7 @@ describe("the read rules for another instance's mark", () => {
     expect(await useCacheRead("k")).toBe("stale");
   });
 
-  it("keeps the earlier end while this process's mark and an older snapshot are not known to be ordered, and follows the row once a lookup reads it", async () => {
+  it("follows this process's later, longer mark over an older snapshot by the database's time it landed at, with no render spent", async () => {
     const marks = memoryStaleMarks();
     publishTagExpiryLedger(memoryLedger().ledger, marks.store);
     await HANDLERS["use cache"].fill("first", ["posts"]);
@@ -223,10 +223,11 @@ describe("the read rules for another instance's mark", () => {
     vi.advanceTimersByTime(19);
     answer();
     await reading;
-    // Within the lookup's clock error the two marks have no known order:
-    // the earlier end is kept, at the cost of one render (fail closed).
+    // The mark landed at a time on the database's clock, which orders it
+    // after the snapshot's one-second mark exactly: its minute sets the end,
+    // so past the snapshot's end the entry is still served stale.
     vi.advanceTimersByTime(1_001);
-    expect(await useCacheRead("first")).toBe("miss");
+    expect(await useCacheRead("first")).toBe("stale");
     // The next lookup reads the row this process's mark is in.
     vi.advanceTimersByTime(TAG_LOOKUP_TTL_MS);
 

@@ -180,20 +180,30 @@ export interface TagStaleMarkLookup {
   readonly marks: ReadonlyMap<string, StaleMark>;
 }
 
+/**
+ * A stale mark written: the database's time it was written at, which is the
+ * stale point the rows hold for it; `undefined` when no tag was given, so
+ * nothing was written.
+ */
+export interface StaleMarkWritten {
+  readonly at: number | undefined;
+}
+
 export interface TagStaleMarks {
   /**
    * Mark `tags` stale now, on the database's clock, with a window of
    * `windowMs` (capped at {@link STALE_WINDOW_CAP_MS}), joined to each tag's
    * mark by {@link mergeStaleMark}, as a `retried` mark when it is a retry of
-   * a refused one. Resolves `true` once written, or `false`, writing nothing,
-   * while the table does not exist. Throws when the database refuses the
-   * write, so the caller can keep the tags and retry.
+   * a refused one. Resolves, once written, the database's time the mark was
+   * written at (its stale point on the clock the shared rows use), or `false`,
+   * writing nothing, while the table does not exist. Throws when the database
+   * refuses the write, so the caller can keep the tags and retry.
    */
   record(
     tags: readonly string[],
     windowMs: number,
     options?: { retried?: boolean }
-  ): Promise<boolean>;
+  ): Promise<StaleMarkWritten | false>;
   /** Each of `tags`'s mark, read by key, or `undefined` while there is no table. */
   marksOf(tags: readonly string[]): Promise<TagStaleMarkLookup | undefined>;
   /**
@@ -256,7 +266,7 @@ export function createTagStaleMarks(
   return {
     async record(tags, windowMs, options) {
       const unique = [...new Set(tags)];
-      if (unique.length === 0) return true;
+      if (unique.length === 0) return { at: undefined };
       if (!(await present())) return false;
       // The database's time first, written as a value, as the ledger does: the
       // stale point and the window's end then differ by exactly the window,
@@ -345,7 +355,9 @@ export function createTagStaleMarks(
           },
         });
       }
-      return true;
+      // The time every row was written at: the caller orders its own mark
+      // against the shared rows by it, on their clock.
+      return { at };
     },
 
     async marksOf(tags) {

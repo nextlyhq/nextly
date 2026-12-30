@@ -35,6 +35,7 @@ import {
   staleVerdict,
   staleWindowMs,
   type StaleMark,
+  type StaleMarkWritten,
   type StaleVerdict,
   type TagStaleMarkLookup,
   type TagStaleMarks,
@@ -308,6 +309,14 @@ interface ViewState {
    * after then read a row that holds it. Optional, as `ownStale` is.
    */
   ownStaleLanded?: Map<string, number>;
+  /**
+   * The database's time each of this process's own stale marks, as
+   * `ownStale` holds it now, was written at, where it landed as a first record
+   * rather than a retry: its stale point on the clock the shared rows use, so
+   * it is ordered against them exactly. A retried mark has none, and is joined
+   * as before. Optional, as `ownStale` is.
+   */
+  ownStaleLandedAt?: Map<string, number>;
   /**
    * The stale counterpart of `again`: per tag and depth, a local stale mark
    * made as a `use cache` fill begun before a stale mark finished, so a page
@@ -602,6 +611,7 @@ function sweepOwnStaleMarks(view: ViewState, horizon: number): void {
     if (mark.staleAt < horizon) {
       view.ownStale?.delete(tag);
       view.ownStaleLanded?.delete(tag);
+      view.ownStaleLandedAt?.delete(tag);
     }
   }
   for (const [tag, marks] of view.againStale ?? []) {
@@ -964,17 +974,20 @@ function staleMarksOf(view: ViewState, tag: string): MarkToJudge[] {
     return [{ mark: shared, onDatabaseClock: true }];
   }
   if (startedAt !== undefined && own.staleAt > startedAt) {
-    // Joined by the merge rule, on the database's clock. The own mark's time
-    // there is a lower bound: past the shared mark it is surely the later and
-    // sets the end; before it, the order is not known, so it joins as a
-    // retried mark does, keeping or shortening the end (fail closed).
+    // Joined by the merge rule, on the database's clock. A mark that landed
+    // as a first record carries the database's time it was written at, so it
+    // joins exactly where the database joined it, in either order. Otherwise
+    // its time there is a lower bound: past the shared mark it is surely the
+    // later and sets the end; before it, the order is not known, so it joins
+    // as a retried mark does, keeping or shortening the end (fail closed).
     const offset = offsetOf(view);
-    const at = own.staleAt + offset;
+    const writtenAt = view.ownStaleLandedAt?.get(tag);
+    const at = writtenAt ?? own.staleAt + offset;
     const merged = mergeStaleMark(
       shared,
       at,
       own.staleExpiresAt - own.staleAt,
-      { retried: at < shared.staleAt }
+      { retried: writtenAt === undefined && at < shared.staleAt }
     );
     return [
       {
@@ -1231,9 +1244,15 @@ export async function markTagsStale(
     made.set(tag, mark);
     // Not in the shared row until this record lands.
     view.ownStaleLanded?.delete(tag);
+    view.ownStaleLandedAt?.delete(tag);
   }
-  const outcome = await recordStale(view, tags, { ms: windowMs }, false);
-  if (outcome === "recorded") noteOwnMarksLanded(view, made);
+  const { outcome, at } = await recordStale(
+    view,
+    tags,
+    { ms: windowMs },
+    false
+  );
+  if (outcome === "recorded") noteOwnMarksLanded(view, made, at);
   return outcome;
 }
 
@@ -1251,24 +1270,34 @@ export async function recordStaleMarksAgain(
 ): Promise<StaleRecord> {
   const view = state();
   const owned = new Map(tags.map(tag => [tag, view.ownStale?.get(tag)]));
-  const outcome = await recordStale(view, tags, { until }, true);
-  if (outcome === "recorded") noteOwnMarksLanded(view, owned);
+  const { outcome } = await recordStale(view, tags, { until }, true);
+  // A retry keeps no database time: its join is not exact (see `staleMarksOf`).
+  if (outcome === "recorded") noteOwnMarksLanded(view, owned, undefined);
   return outcome;
 }
 
 /**
  * Notes that this process's own marks `owned`, as they were when a record of
- * them began, are in the stale marks now. A mark made meanwhile is not.
+ * them began, are in the stale marks now, and, for a first record, the
+ * database's time `writtenAt` they were written at. A mark made meanwhile is
+ * not.
  */
 function noteOwnMarksLanded(
   view: ViewState,
-  owned: ReadonlyMap<string, StaleMark | undefined>
+  owned: ReadonlyMap<string, StaleMark | undefined>,
+  writtenAt: number | undefined
 ): void {
   const landedAt = Date.now();
   for (const [tag, mark] of owned) {
     if (mark === undefined || view.ownStale?.get(tag) !== mark) continue;
     view.ownStaleLanded ??= new Map();
     view.ownStaleLanded.set(tag, landedAt);
+    if (writtenAt === undefined) {
+      view.ownStaleLandedAt?.delete(tag);
+    } else {
+      view.ownStaleLandedAt ??= new Map();
+      view.ownStaleLandedAt.set(tag, writtenAt);
+    }
   }
 }
 
@@ -1284,24 +1313,29 @@ async function recordStale(
   tags: readonly string[],
   window: { ms: number } | { until: number },
   again: boolean
-): Promise<StaleRecord> {
+): Promise<{ outcome: StaleRecord; at?: number }> {
   const marks = view.staleMarks;
-  if (view.ledger === undefined || marks === undefined) return "no-store";
+  if (view.ledger === undefined || marks === undefined) {
+    return { outcome: "no-store" };
+  }
   let failure: unknown;
   try {
     // A retry is recorded as one: it never lengthens a newer mark's window.
     const answer = await withinLedgerBound(
       view,
       "record",
-      (): Promise<boolean | typeof WINDOW_ENDED> => {
+      (): Promise<StaleMarkWritten | false | typeof WINDOW_ENDED> => {
         const windowMs = "ms" in window ? window.ms : window.until - Date.now();
         if (!(windowMs > 0)) return Promise.resolve(WINDOW_ENDED);
         return marks.record(tags, windowMs, { retried: again });
       }
     );
-    if (answer === WINDOW_ENDED) return "ended";
-    if (answer === true) return "recorded";
-    if (answer === false) return "no-table";
+    if (answer === WINDOW_ENDED) return { outcome: "ended" };
+    if (answer === false) return { outcome: "no-table" };
+    // The database's time the mark was written at, for its own marks' order.
+    if (typeof answer === "object") {
+      return { outcome: "recorded", at: answer.at };
+    }
     failure =
       answer === NO_ANSWER
         ? `no answer within ${LEDGER_CALL_TIMEOUT_MS} ms`
@@ -1318,7 +1352,7 @@ async function recordStale(
       error: failure instanceof Error ? failure.message : String(failure),
     });
   }
-  return "failed";
+  return { outcome: "failed" };
 }
 
 /**

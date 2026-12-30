@@ -160,7 +160,7 @@ describe("a refused stale record", () => {
       for (const tag of tags) {
         marks.rows.set(tag, mergeStaleMark(marks.rows.get(tag), at, windowMs));
       }
-      return true;
+      return { at };
     });
     marks.record.mockRejectedValueOnce(new Error("deadlock detected"));
     publishTagExpiryLedger(ledger.ledger, marks.store);
@@ -301,7 +301,7 @@ describe("a refused stale record", () => {
         await new Promise<void>(resolve => {
           answer = resolve;
         });
-        return (await write?.(tags, windowMs, options)) ?? true;
+        return (await write?.(tags, windowMs, options)) ?? { at: undefined };
       })
       // A newer mark of the second group's tag is refused meanwhile.
       .mockRejectedValueOnce(new Error("deadlock detected"));

@@ -136,9 +136,11 @@ describe("the MySQL upsert of a stale mark", () => {
         tableExists: async () => true,
       });
 
-      await expect(marks.record(["posts"], 60_000, { retried })).resolves.toBe(
-        true
-      );
+      // The answer is the database's time the clock read gave, which the
+      // upsert wrote as the stale point.
+      await expect(
+        marks.record(["posts"], 60_000, { retried })
+      ).resolves.toEqual({ at: 1_000 });
 
       const upsert = statements.find(query => query.startsWith("insert")) ?? "";
       const set = upsert.slice(upsert.indexOf("on duplicate key update"));
