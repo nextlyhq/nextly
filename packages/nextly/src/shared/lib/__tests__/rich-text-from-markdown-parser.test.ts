@@ -10,7 +10,11 @@ import type { Construct, Resolver } from "micromark-util-types";
 import { describe, expect, it } from "vitest";
 
 import { CELL_TOKEN } from "../rich-text-from-markdown-parse";
-import { fromMarkdown, gfmTable } from "../rich-text-from-markdown-parser";
+import {
+  fromMarkdown,
+  gfmAutolinkLiteral,
+  gfmTable,
+} from "../rich-text-from-markdown-parser";
 
 const LOOK =
   "The bound on table cells hooks into micromark-extension-gfm-table, which has changed. Look at `boundedCells` in rich-text-from-markdown-parse.ts: it wraps the table construct's `resolveAll` and counts its `tableCellDivider` tokens, before the step whose time grows with the square of the cells.";
@@ -54,6 +58,40 @@ describe("the table extension", () => {
       `|a|b|\n|-|-|\n${"|c|d|\n".repeat(count)}`;
     expect(dividersIn(rows(1)), LOOK).toBeGreaterThan(0);
     expect(dividersIn(rows(11)) - dividersIn(rows(1)), LOOK).toBe(30);
+  });
+});
+
+describe("the extension for bare addresses", () => {
+  const LOOK =
+    "The reader remembers an open bracket for micromark-extension-gfm-autolink-literal, which has changed. Look at `boundedAddresses` in rich-text-from-markdown-parse.ts: it reads the marks `_balanced` and `_gfmAutolinkLiteralWalkedInto`, which say whether a bracket is open and how far back that was looked for.";
+
+  it("leaves its mark where no bracket is open, and links none where one is", () => {
+    const marksIn = (markdown: string) => {
+      const addresses = gfmAutolinkLiteral();
+      let marks = 0;
+      let open = 0;
+      const last: Construct = {
+        tokenize(_effects, _ok, nok) {
+          marks = this.events.filter(
+            ([, token]) => token._gfmAutolinkLiteralWalkedInto
+          ).length;
+          open = this.events.filter(
+            ([event, token]) =>
+              event === "enter" &&
+              token.type === "labelLink" &&
+              !token._balanced
+          ).length;
+          return nok;
+        },
+      };
+      fromMarkdown(markdown, {
+        extensions: [addresses, { text: { ["$".charCodeAt(0)]: last } }],
+      });
+      return { marks, open };
+    };
+    expect(marksIn("a www.b.c $"), LOOK).toMatchObject({ open: 0 });
+    expect(marksIn("a www.b.c $").marks, LOOK).toBeGreaterThan(0);
+    expect(marksIn("[a www.b.c $"), LOOK).toMatchObject({ marks: 0, open: 1 });
   });
 });
 

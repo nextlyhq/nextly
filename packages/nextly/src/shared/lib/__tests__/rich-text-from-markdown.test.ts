@@ -965,9 +965,9 @@ describe("the bounds", () => {
 
 describe("a text at full size is read or refused in time", () => {
   const SIZE = MARKDOWN_LIMITS.characters;
-  /** `part` over and over, as long as a text may be. */
-  const full = (part: string, start = ""): string =>
-    (start + part.repeat(Math.ceil(SIZE / part.length))).slice(0, SIZE);
+  /** `part` over and over, as long as a text may be, or as `size` says. */
+  const full = (part: string, start = "", size: number = SIZE): string =>
+    (start + part.repeat(Math.ceil(size / part.length))).slice(0, size);
   /** Paragraphs that each hold as many of `part` as the bounds allow. */
   const allowed = (part: string, count: number): string =>
     full(`${part.repeat(count)}\n\n`);
@@ -977,8 +977,79 @@ describe("a text at full size is read or refused in time", () => {
       .slice(0, 9_990)
       .join("\n");
 
-  let runs = "";
-  for (let i = 1; runs.length < SIZE; i++) runs += `${"`".repeat(i)}a`;
+  /** Runs of backticks, no two as long, so that none is closed. */
+  const runs = (size: number): string => {
+    let text = "";
+    for (let i = 1; text.length < size; i++) text += `${"`".repeat(i)}a`;
+    return text.slice(0, size);
+  };
+
+  /** Texts that are gone over again and again: each at the size it is asked at. */
+  const REPEATED: readonly [string, (size: number) => string][] = [
+    ["runs of backticks, each longer", runs],
+    [
+      "titles that never close, before a long text",
+      size => full("a ", "[a](b (".repeat(199), size),
+    ],
+    [
+      "lines that go on a quote without its sign",
+      size => full("b\n", "> a\n", Math.min(size, 19_900)),
+    ],
+    [
+      "lines that go on an item without its indent",
+      size => full("b\n", "- a\n", Math.min(size, 19_900)),
+    ],
+    ["plain text between other tokens", size => full("&\\;@", "", size)],
+    ["items in items", size => full("1. 1. - \n", "", Math.min(size, 89_000))],
+  ];
+  /** Texts that are read whole, however long. */
+  const READ_WHOLE: readonly [string, (size: number) => string][] = [
+    ["words", size => full("word ", "", size)],
+    ["words after a bracket", size => full("a ", "[a", size)],
+    [
+      "words after brackets and code",
+      size => full("a ", "[`a".repeat(199), size),
+    ],
+    [
+      "paragraphs",
+      size => full('The *quick* [fox](https://a.b "T") `jumps`.\n\n', "", size),
+    ],
+    ["bare web addresses", size => full("http://a.b ", "", size)],
+  ];
+  /** The answer to `markdown`, and the steps it took. */
+  const stepsOf = async (markdown: string) => {
+    const budget = createMarkdownBudget();
+    const reading = await readRichTextMarkdown(markdown, { budget });
+    return { reading, steps: MARKDOWN_LIMITS.steps - budget.steps };
+  };
+
+  // Counted and not timed, so that a slow machine gives the same answer.
+  it.each(REPEATED)("stops at the bound on steps: %s", async (_name, text) => {
+    const { reading } = await stepsOf(text(SIZE));
+    expect(reading).toMatchObject({
+      ok: false,
+      problems: [
+        {
+          code: "limit",
+          message: expect.stringContaining("too much work to read") as string,
+        },
+      ],
+    });
+    // One a person might write is read.
+    expect((await stepsOf(text(2_000))).reading.ok).toBe(true);
+  });
+
+  it.each(READ_WHOLE)(
+    "takes twice the steps for twice the text: %s",
+    async (_name, text) => {
+      const half = await stepsOf(text(SIZE / 2));
+      const whole = await stepsOf(text(SIZE));
+      expect(whole.reading.ok).toBe(true);
+      expect(whole.steps).toBeGreaterThan(SIZE);
+      expect(whole.steps / half.steps).toBeLessThan(2.2);
+      expect(whole.steps).toBeLessThan(MARKDOWN_LIMITS.steps / 5);
+    }
+  );
 
   it.each<[string, string]>([
     ["open brackets", full("[")],
@@ -991,7 +1062,8 @@ describe("a text at full size is read or refused in time", () => {
     ["such links, as many as allowed", allowed('[a](b "', 199)],
     ["images", full("![")],
     ["single backticks", full("` ")],
-    ["runs of backticks, each longer", runs.slice(0, SIZE)],
+    ...REPEATED.map(([name, text]): [string, string] => [name, text(SIZE)]),
+    ...READ_WHOLE.map(([name, text]): [string, string] => [name, text(SIZE)]),
     ["emphasis", full("*a **a ")],
     ["emphasis, as much as allowed", allowed("*a **a ", 99)],
     ["strikethrough, as much as allowed", allowed("~~a", 199)],
@@ -1004,7 +1076,6 @@ describe("a text at full size is read or refused in time", () => {
       `${"a|".repeat(70)}\n${"-|".repeat(70)}\n${`${"b|".repeat(70)}\n`.repeat(68)}`,
     ],
     ["a very long table", full("|b|\n", "|a|\n|-|\n")],
-    ["bare web addresses", full("http://a.b ")],
     ["bare hosts", full("www.a.b/(((( ")],
     ["bare e-mail addresses", full("a@a.a ")],
     ["an address that never ends", full("(", "http://a.b/")],
@@ -1038,18 +1109,17 @@ describe("a text at full size is read or refused in time", () => {
     ["definitions", everyLine("[a]: b")],
     ["a definition that never comes", full("[a]: ")],
     ["empty lines", full("\n")],
+    ["lines of one paragraph", full(`${"word ".repeat(16)}\n`)],
     ["backslashes", full("\\")],
     ["references", full("&a")],
   ])(
     "%s",
     async (_name, markdown) => {
       expect(markdown.length).toBeLessThanOrEqual(SIZE);
-      const start = performance.now();
       await readRichTextMarkdown(markdown);
-      // Each takes about a second at most on a developer's machine; without
-      // its bound, the slowest go on for minutes.
-      expect(performance.now() - start).toBeLessThan(5_000);
     },
+    // The slowest take well under a second on a developer's machine; without
+    // their bound, some go on for minutes.
     20_000
   );
 });
