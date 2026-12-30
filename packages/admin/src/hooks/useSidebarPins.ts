@@ -26,7 +26,9 @@ import {
 } from "@admin/hooks/queries/useDashboardPins";
 import { isApiError } from "@admin/lib/api/parseApiError";
 import {
+  confirmedPerson,
   deviceMemorySession,
+  onDeviceMemoryChange,
   recallPreference,
 } from "@admin/lib/device-memory/device-memory";
 import {
@@ -118,6 +120,12 @@ export function useSidebarPins({ storageKey }: UseSidebarPinsOptions): {
   // read, only on a later load.
   const lastRead = React.useRef(read);
   lastRead.current = read;
+  // Whose pins this page may send: known once the server has confirmed someone.
+  const person = React.useSyncExternalStore(
+    onDeviceMemoryChange,
+    confirmedPerson,
+    confirmedPerson
+  );
   const leftoverAwaitsRead =
     read === undefined && recallPreference(DEVICE_PINS_LEFT_KEY) === "1";
 
@@ -126,7 +134,7 @@ export function useSidebarPins({ storageKey }: UseSidebarPinsOptions): {
   // cards: Continue where you left off draws pins from its own answer, and
   // either may have been read before the move.
   React.useEffect(() => {
-    if (moving !== null || !holdsDevicePins()) return;
+    if (moving !== null || !holdsDevicePins(person)) return;
     // Pins left over from an earlier move, for want of room, move only into
     // the room the pins just read leave.
     const leftover = recallPreference(DEVICE_PINS_LEFT_KEY) === "1";
@@ -149,7 +157,7 @@ export function useSidebarPins({ storageKey }: UseSidebarPinsOptions): {
       .then(result => {
         if (result === "later") moving = null;
       });
-  }, [queryClient, leftoverAwaitsRead]);
+  }, [queryClient, leftoverAwaitsRead, person]);
 
   // The server lists pins newest first; the panel shows them in pin order.
   const shown = read?.shown;

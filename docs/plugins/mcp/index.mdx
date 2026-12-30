@@ -1,0 +1,346 @@
+---
+title: MCP
+description: A Model Context Protocol endpoint for AI agents, off by default, that reads review state and submits for review as the key it is given, and approves and publishes nothing.
+---
+
+> **Experimental: pin your versions.**
+>
+> `@nextlyhq/plugin-mcp` and the tools it serves are experimental. Their names, inputs and
+> answers may change between alpha releases. Pin your versions and read the release notes
+> before upgrading.
+
+The MCP plugin serves a [Model Context Protocol](https://modelcontextprotocol.io) endpoint, so
+an AI agent can learn what an install lets it read, read where documents stand in review, and
+submit its work for a person to review.
+
+It is off by default, and authenticated like every other Nextly route: an agent connects with
+an API key, and every tool answers for that key, judged on the grants stamped on the key and
+never on the roles of whoever minted it. An agent is bounded by the key you give it.
+
+## Installation
+
+```bash
+npm install @nextlyhq/plugin-mcp @nextlyhq/plugin-sdk
+```
+
+The endpoint needs `@nextlyhq/plugin-sdk`, an optional peer dependency a new Nextly project does
+not have, so it is installed beside the plugin. A coding tool on your own machine uses the same
+package without the SDK or this config: see [`nextly mcp`](/docs/cli/mcp).
+
+```ts
+import { mcpPlugin } from "@nextlyhq/plugin-mcp";
+import { defineConfig } from "nextly/config";
+
+export default defineConfig({
+  plugins: [mcpPlugin({ enabled: true })],
+});
+```
+
+While `enabled` is `false`, the default, the plugin contributes no route at all. Turned on, the
+endpoint answers at `/admin/api/mcp` in a scaffolded project (pass `path` to move it), on the
+hostname of `NEXT_PUBLIC_APP_URL` unless you name `allowedHosts`. With no app URL set, it answers
+on the hostnames in `NEXTLY_ALLOWED_ORIGINS` and Vercel's own addresses, else on `localhost`
+only, never on every host. The package README covers the
+address checks and the protocol revisions it serves.
+
+Then [make a key](/docs/plugins/mcp/connection-keys) and [connect your AI app](/docs/plugins/mcp/connect).
+If it is refused, look at [Allowed hosts](/docs/plugins/mcp/allowed-hosts) and [Troubleshooting](/docs/plugins/mcp/troubleshooting).
+
+## Apps added by hand (`@experimental`)
+
+AI apps will sign in to the endpoint with OAuth. This version serves no sign-in, so a site has
+nothing of this section yet: no address below answers, and the plugin keeps no table in your
+database. It is here to say how adding an app works once sign-in is served.
+
+An app that publishes a client metadata document
+uses its address as its client ID. An app that can't publish one is added by hand by someone
+who holds **Manage AI access**, and the site gives it a client ID to paste into the app:
+
+| Method   | Address                   | Does                                                    |
+| -------- | ------------------------- | ------------------------------------------------------- |
+| `GET`    | `/admin/api/mcp/apps`     | Lists the apps added by hand, newest first.             |
+| `POST`   | `/admin/api/mcp/apps`     | Adds one from `{ name, redirectUris }`.                 |
+| `DELETE` | `/admin/api/mcp/apps/:id` | Removes one. Its client ID never signs anyone in again. |
+
+Only a signed-in person can use them. An API key is refused, whatever it holds, so an agent can't
+add the app it signs in with. Each app gets a client ID like `nextly-app-` followed by 22 letters
+and digits, a name of up to 80 characters and from 1 to 10 return addresses. Every return address
+must be https, or http to this computer (`127.0.0.1`, `[::1]` or `localhost`, which match on any
+port). App links such as `cursor://` aren't accepted yet, and an address on your own site is
+refused, since no app may return there. One app holds a name, in any letter
+case: adding the same name and return addresses again gives back the app already added, so a
+request sent twice never makes two apps, and the same name with other addresses is refused until
+that app is removed. Adding and removing an app are both recorded in the audit log.
+
+### The AI apps page (`@experimental`)
+
+With sign-in comes a page in the admin, **Settings › AI › AI apps**, the last of the AI group. It is
+there whether or not your site lists the plugin in `auth.aiAppPassPlugins`:
+
+- **Connect an AI app** gives your site's address to copy and each app's own steps: by signing in
+  where your site has that on, with an [API key](/docs/guides/authentication#a-key-for-an-agent) otherwise. An app that
+  can't connect to your site as it is set up says why. The address is the one in
+  `NEXT_PUBLIC_APP_URL`; without it, the page says to set it.
+- **What AI apps may do** follows the level set in [Settings › AI › Access](/docs/ai/settings#access),
+  in the words of [the tools](#the-tools) the endpoint serves. It is what an app that signs in may do
+  at most. An app with an API key does what its key allows, with two exceptions for a key marked as an
+  agent's: at Off it is refused everywhere on your site, and at Read only the endpoint takes no change
+  from it, while it keeps its own permissions elsewhere, such as in the REST API. At Drafts and Full
+  every key keeps its own permissions.
+- **Connected AI apps** counts them: everybody's for people who hold **Manage AI access**, their own
+  for anyone else. They are listed, and revoked, in Access.
+- **Add an app by hand** is for people who hold **Manage AI access**. The apps added so are listed under
+  it with their client IDs, and each can be removed, which ends everyone's connections to it. The same
+  people are shown how to turn sign-in on while it is off.
+
+Everyone with a role on the site can open it.
+
+### The two route files (`@experimental`)
+
+No AI app signs in yet: this version serves no sign-in, and answers every address below with 404.
+It ships the two route files sign-in will need, so you can add them now or when you upgrade to the
+release that serves it.
+
+An AI app looks for two documents at your site's root, under `/.well-known`, which is outside the
+address your site serves Nextly from. Add one file for each. Neither answers any other address, so
+your site's own `/.well-known` files stay as they are:
+
+```ts title="app/.well-known/oauth-authorization-server/route.ts"
+import { authorizationServerRoute } from "@nextlyhq/plugin-mcp/next";
+import { createDynamicHandlers } from "nextly/runtime";
+
+import nextlyConfig from "../../../nextly.config";
+
+export const { GET, OPTIONS } = authorizationServerRoute(
+  createDynamicHandlers({ config: nextlyConfig })
+);
+```
+
+```ts title="app/.well-known/oauth-protected-resource/[...path]/route.ts"
+import { protectedResourceRoute } from "@nextlyhq/plugin-mcp/next";
+import { createDynamicHandlers } from "nextly/runtime";
+
+import nextlyConfig from "../../../../nextly.config";
+
+export const { GET, OPTIONS } = protectedResourceRoute(
+  createDynamicHandlers({ config: nextlyConfig })
+);
+```
+
+If your site serves Nextly somewhere other than `/admin/api`, or you gave the plugin a `path`, pass
+the same values to both, such as `authorizationServerRoute(handlers, { apiRoute, path })`, and give
+the plugin its `apiRoute` too. It must be inside `/admin`, where the browser sends a signed-in
+person's session.
+
+Sign-in will also need:
+
+- **`NEXT_PUBLIC_APP_URL`**, the address your site is served on. AI apps are given tokens for that
+  address and no other, so changing it later ends every connection. It must be https, except on
+  your own computer.
+- **Your site at the root of its host.** AI apps look for `/.well-known` there, so a Next.js
+  `basePath` keeps them from finding it.
+
+### What the app table doesn't check
+
+With sign-in come three tables: the AI apps the site knows, `mcp__apps`; the connections people make
+with them, `mcp__connections`; and the apps the site blocks, `mcp__blocked_apps`. As they are built
+today:
+
+- **An app can look like your site.** An app whose details are published on your site's own
+  address, or on a name under it, is refused. One published on another name of your domain is
+  not: with the site at `cms.example.com`, an app published at `uploads.example.com` is accepted,
+  and its domain reads as your own, `example.com`. If people can put files on another name of your
+  domain, an app published there can look like yours: keep that in mind before you let apps sign
+  in. No app can return to a page on your own site, whatever its details say. An app added by hand
+  can be removed at any time. Blocking an app comes with sign-in, and is by client ID: the same app
+  under another client ID is another app to your site.
+- **An app's details are what it publishes.** The site reads them
+  again once its copy expires, 5 minutes to 24 hours after it was read (an hour unless the app
+  says otherwise), and uses the new details from then on. Someone who connects the app again is
+  told that its details changed since they last did; nobody else is. Return addresses the site
+  can't use, such as app links, are left out. An app that lists none it can use, or that can't
+  connect without a secret of its own, is refused. An app
+  added by hand doesn't change: to give it other return addresses, remove it and add it again.
+- **Apps nobody uses are forgotten.** The row in `mcp__apps` of an app that publishes its own
+  details goes 30 days after the site last read them, or sooner once 1,000 others have been met
+  after it. If the site was refused the last time it asked for them, the 30 days count from when
+  it first met the app. One that someone's connection may still need stays, so the table can hold more than
+  that. A forgotten app is read again when someone connects it. This runs each night as a
+  [background job](/docs/jobs), and after a sign-in reads an app's details, so it needs no
+  scheduler. The row of an app added by hand stays, also once it is removed, so its client ID is
+  never given out again.
+- **Each consent is a connection of its own.** The same app on two computers has two, and a new
+  one ends none of the others. Nothing an app sends says which computer or which version of it is
+  asking, so a connection is known by when it was made, when its app last renewed its access, and
+  whether it returned to the person's own computer or to a website. An app in use renews every 15
+  minutes. A connection ends by itself 30 days after its last renewal, and 90 days after the
+  consent at the latest. One person can have 10 connections to one app: when an eleventh is picked
+  up, the one longest unused ends, and the audit log says so.
+- **A connection that is ended is over everywhere.** Blocking or removing an app marks
+  its connections ended in `mcp__connections`, and every address of your site on the same
+  database goes by that, a preview site included.
+- **An app works as the person who allowed it.** Each call may do the least of three things: what
+  that person may do now, what they allowed the app, and what your site's AI access allows now. The
+  person's role, the site's setting and the connection are read again for every call, and the calls
+  of one request are made one after another. An app reads, and submits for review: where the
+  connection or the site allows reading alone, a submit is refused too. It never publishes, deletes
+  or approves, whoever allowed it. What lies outside its connection is answered as something that
+  doesn't exist. What it submits is recorded as that person's.
+- **An app isn't told who works on your site.** A review says that a part is assigned to, waits for
+  or was moved by a person or a role, and an app is told that much and never which one. What people
+  wrote, such as a comment, it reads as they wrote it.
+- **A call that is running when its connection ends is finished and answered.** Every later call is
+  refused. A read that takes more than 2 seconds is answered only if the connection still stands. A
+  submit asks once more just before it is made, and one that has started may still finish. The work
+  a tool does for one call ends after 55 seconds; the wait for the calls before it isn't counted.
+- **Write access rules by what a caller must hold.** For an app, a rule is given the permissions its
+  call holds, not all of the person's. The user it sees carries an id, a name, an email and roles.
+- **Connections are kept.** A connection's row says who connected which app, what they allowed and
+  why it ended. It goes when the person's account is deleted.
+- **Taking the plugin's line out ends no connection.** While `auth.aiAppPassPlugins` doesn't name
+  the plugin, the tables stay, no app is let in and none is listed, and a connection that hasn't
+  ended by itself meanwhile stands again once the line is back, so block an app first if it is to
+  stay out.
+- **Names lose their joiners.** The zero-width joiner and non-joiner are taken out of an app's
+  name, except inside an emoji, so Persian and Sinhala words that use them can show differently
+  from how they were typed.
+
+## The tools
+
+Five tools. Four read, and exactly one writes: `submit_for_review`. These are the endpoint's tools;
+the ones a coding tool gets through `nextly mcp` are in
+[What agents can do](/docs/plugins/mcp/what-agents-can-do).
+
+Every answer carries a constant sentence as its text and the data as `structuredContent`. Text
+people wrote, such as a comment, a title or a stage's label, is never put into the sentence: it
+arrives only as data, so it cannot pose as an instruction to the agent.
+
+| Tool                      | Writes | Input                                       | Answer (`structuredContent`)                                |
+| ------------------------- | ------ | ------------------------------------------- | ----------------------------------------------------------- |
+| `get_initial_context`     | No     | none                                        | `{ entities, complete }`: what the key may read             |
+| `get_workflow`            | No     | `{ collection }` or `{ single }`            | `{ workflow }`: its stages and steps, or `null`             |
+| `get_review_state`        | No     | `{ document }`                              | `{ workflow, parts }`: each part's stage and steps          |
+| `list_waiting_for_review` | No     | `{ page?, limit? }`                         | `{ items, meta }`: what waits for the key, a page at a time |
+| `submit_for_review`       | Yes    | `{ document, parts, seen, comment, step? }` | `{ step, moved, left, reviewer, skippedReviewer }`          |
+
+A `document` is `{ "collection": "posts", "id": "…" }` for an entry and `{ "single": "homepage" }`
+for a Single. Every input is strict: a key a tool does not name is refused, not ignored.
+
+### `get_workflow`
+
+The review workflow attached to a collection or Single: its stages in order and the steps
+between them, each with its kind (`submit`, `approve`, `request-changes` or `move`), the stages it
+leaves from and the one it enters. Never the workflow's settings, who may take its steps, or the
+other collections and Singles it is attached to. Name exactly one of `collection` and `single`.
+
+### `get_review_state`
+
+Where a document stands, part by part: each language is a part, and so is the content every
+language shares (`part: null`). Each part carries its `stage`, whether it may be published, who it
+waits for, its last move, and each step out of its stage with `mayTake`, whether this key may take
+it. It also carries `revision` and `version`: what a submit must say it saw. The fields are those
+of the REST route's [review state](/docs/api-reference/rest-api#workflows).
+
+### `list_waiting_for_review`
+
+The parts assigned to the key's owner, in stages whose step the key may take, in documents it may
+read, as a list envelope: `{ items, meta }`. `page` starts at 1, and `limit` is 1 to 100 (20 unless
+named).
+
+### `submit_for_review`
+
+Submits parts of a document for review, with a comment the reviewer reads:
+
+```json
+{
+  "document": { "collection": "posts", "id": "…" },
+  "parts": ["es"],
+  "seen": [{ "part": "es", "revision": 0, "version": "…" }],
+  "comment": "Translated; ready for legal"
+}
+```
+
+- **`parts`:** each part named. There is no "every part": an agent says which it worked on.
+- **`seen`:** each part's `revision` and `version`, as `get_review_state` gave them. A part that
+  moved since is refused with `409 CONFLICT` (`data.reason: "stale"`): read it again before
+  deciding.
+- **`comment`:** required, and more than blanks.
+- **`step`:** a step of kind `submit`. Left out, the submit step out of the parts' stage is
+  taken.
+
+A submit approves nothing: a submitted part is not made publishable by it, and a person still
+reviews it. The history names the key that submitted, by its own id.
+
+## What an agent cannot do
+
+No tool approves, requests changes, publishes, publishes without review, assigns, or changes a
+workflow, and no tool takes an argument that would. An approval is a person's to give: an API key
+may never approve or request changes, whatever grants it holds, and `submit_for_review` refuses
+any step that is not a submit.
+
+| Code                       | Status | When                                                                                      |
+| -------------------------- | ------ | ----------------------------------------------------------------------------------------- |
+| `WORKFLOW_STEP_NOT_SUBMIT` | `400`  | `step` names a step that is not a submit, such as an approval or a move.                  |
+| `WORKFLOW_NO_SUBMIT_STEP`  | `409`  | No `step` is named, and no submit step leaves the stage a part stands in.                 |
+| `VALIDATION_ERROR`         | `400`  | With `WORKFLOW_STEP_REQUIRED` in `data.errors`: more than one submit step could be meant. |
+| `FORBIDDEN`                | `403`  | The key does not hold the step's permission, such as `update-posts`.                      |
+| `AI_ACCESS_LEVEL_EXCEEDED` | `403`  | The key is one made for an agent, and the site's AI access is Read only.                  |
+| `NOT_FOUND`                | `404`  | The key may not read the document, or not in a part it named.                             |
+
+A refusal answers with `isError: true` and the error as `structuredContent.error`: the same
+`{ code, message, requestId, data? }` the REST routes send. A failure that is not a deliberate
+refusal answers with one fixed sentence and `INTERNAL_ERROR`, never the failure's own message;
+the server's log has the detail under the `requestId`.
+
+## How often an agent may call
+
+An agent's calls to the endpoint are counted apart from your site's REST traffic. One credential may
+make 300 reads and 300 changes a minute; both numbers are built in.
+
+- **What counts:** each tool call. Connecting and listing the tools count as nothing.
+- **Who is counted:** an API key by its own id, or the signed-in person where a request came on no
+  key. Once sign-in is served, an AI app by its connection. What an agent calls itself, and the
+  address it calls from, make no difference.
+- **`POST` requests** from a signed-in person, with no key, are held to 1,200 a minute, whatever they
+  ask, refused ones included. Past it, a request answers `429` with `Retry-After`. A `GET` or `DELETE`
+  counts against your site's REST limit instead.
+- **An API key's own limit** ([`apiKeys.rateLimit`](/docs/configuration/nextly-config#apikeys), 1,000
+  requests an hour unless you set it) holds here as everywhere else, and counts every request. Raise
+  it for a site whose agents work through more.
+- **At the limit,** the call isn't run. It answers with `isError: true`, `RATE_LIMITED`, which limit
+  was reached and the seconds until there is room, also as `Retry-After`. The calls of one request
+  are let in together or not at all. Once let in, each runs on its own, and one can fail while the
+  others succeed.
+- **Where it is counted:** in the [limit store](/docs/configuration/limit-store) your site selects.
+  With `rateLimit.store: "database"`, all of your site's servers count together. A store of your own
+  that has only the earlier `RateLimitStore` contract can't hold these counts: they stay in memory,
+  and each server counts on its own. While the store can't be reached, calls are refused with
+  `SERVICE_UNAVAILABLE` rather than run uncounted.
+
+[`nextly mcp`](/docs/cli/mcp) on your own computer has no such limit.
+
+## What is recorded
+
+Tool calls at the endpoint are recorded in the [Activity log](/docs/audit-log), reads and refused
+calls as well as changes: who the agent acted for, through which app or key, which tool, the names of
+the inputs it sent, the collection and the entry it named, how it ended and its request ID. Never
+what an input held, and never what the tool answered. See
+[Agents' tool calls](/docs/audit-log/recorded#agents-tool-calls) for each fact, how long it is kept
+and who may read it.
+
+- **Match an answer to its record** by the request ID: the answer to a call carries it as
+  `x-request-id`, and a refusal in its `requestId` too.
+- **An input the tool doesn't have** is counted and not named, since its name is the agent's own text.
+- **Follow a call in your own traces.** Where your site registers an OpenTelemetry tracer, each call
+  that reaches a tool is a span named for it, with how it ended, in the trace of its request and
+  kept as your own sampling says. Where the call carries a valid `traceparent` in its `_meta`, as
+  the protocol names it, the span links to it. Nothing else an agent sends is in the span.
+
+## One language at a time
+
+A document's languages are reviewed separately, and a key is held to each one. Where a
+collection's read rule refuses a language (say `read: ({ locale }) => locale !== "es"`), a key is
+told nothing of that language's part: `get_review_state` leaves it out, `list_waiting_for_review`
+does not list it, and `submit_for_review` answers a part in it as `404 NOT_FOUND`, exactly as
+though the document had no such part. The other languages of the same document answer as
+usual.

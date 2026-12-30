@@ -290,6 +290,23 @@ describe("the endpoint's limits", () => {
     expect((await listTools(handlers, bearer(key))).length).toBeGreaterThan(0);
   }, 60_000);
 
+  it("counts a session's requests that were addressed somewhere else too, and answers 429 past the limit", async () => {
+    const { handle, handlers } = await boot();
+    const session = await sessionOfOwner(handle);
+    const elsewhere = { ...session, host: "evil.example.com" };
+    const list = message(1, "tools/list");
+    expect(await statuses(handlers, elsewhere, list, 1200)).toEqual([403]);
+
+    const over = await send(handlers, elsewhere, list);
+    expect(over.status).toBe(429);
+    expect(Number(over.headers.get("retry-after"))).toBeGreaterThanOrEqual(1);
+    // One budget, whatever became of each request.
+    expect((await send(handlers, session, list)).status).toBe(429);
+    // The control: an API key beside it, whose own limit counts its requests.
+    const { key } = await keyGranting(handle, "beside", ["read-posts"]);
+    expect((await listTools(handlers, bearer(key))).length).toBeGreaterThan(0);
+  }, 60_000);
+
   it("refuses calls while the limit store can't be reached, and says to try again", async () => {
     const away = () => Promise.reject(new Error("the store is away"));
     const { handle, handlers } = await boot({

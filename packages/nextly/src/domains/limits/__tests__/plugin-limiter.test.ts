@@ -804,6 +804,28 @@ describe("a rule that changes while its entries live", () => {
       "admitted"
     );
   });
+
+  it("gives back nothing of several taken under a window once the rule is a backoff, and leaves its count as it is", async () => {
+    const { limiter } = setup();
+    const before = limiter("@test/limits", {
+      r: { type: "window", windows: [{ max: 5, perMs: HOUR }] },
+    });
+    const taken = await before.reserve([{ rule: "r", key: "k", amount: 3 }]);
+    if (taken.status !== "admitted") throw new Error("not admitted");
+
+    const after = limiter("@test/limits", {
+      r: { type: "backoff", free: 2, waitsMs: [HOUR], forgetAfterMs: HOUR },
+    });
+    const once = async () =>
+      (await after.reserve([{ rule: "r", key: "k" }])).status;
+    expect(await once()).toBe("admitted");
+
+    expect(await after.release(taken.reservation)).toEqual({ status: "done" });
+
+    // The second of two free sets the wait, as it would with nothing released.
+    expect(await once()).toBe("admitted");
+    expect(await once()).toBe("refused");
+  });
 });
 
 describe("giving back however many reservations are outstanding", () => {

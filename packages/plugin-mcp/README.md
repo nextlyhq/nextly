@@ -14,9 +14,9 @@ approves, publishes or changes content. A person reviews what an agent submits.
 The endpoint serves five tools: `get_initial_context`, `get_workflow`, `get_review_state`,
 `list_waiting_for_review` and `submit_for_review`. It offers no resources and no prompts.
 
-A coding tool on your own machine gets six tools through `nextly mcp`, which only read, as you:
-`find_entries`, `get_entry` and `describe_collection` for content, and `get_workflow`,
-`get_review_state` and `list_waiting_for_review` for review. See
+A coding tool on your own machine gets seven tools through `nextly mcp`, which only read, as you:
+`find_entries`, `get_entry` and `describe_collection` for content, `list_media` for the media
+library, and `get_workflow`, `get_review_state` and `list_waiting_for_review` for review. See
 [`nextly mcp`](https://nextlyhq.com/docs/cli/mcp).
 
 ## Install
@@ -91,7 +91,8 @@ The answer names the server and says it offers tools.
   arguments may hold up to 10,000 array elements and object members, counted together at every
   depth. One credential may make 300 reads and 300 changes a minute, counted apart from the site's
   REST limit; past that a call answers `RATE_LIMITED`, with `Retry-After`. A person signed in with
-  no key may send 1,200 requests a minute of any kind.
+  no key may send 1,200 `POST` requests a minute, refused ones included; past that a request answers
+  `429`. `GET` and `DELETE` count against the site's REST limit.
 - **AI apps signing in: not served yet.** The package holds parts of the OAuth sign-in to come: how
   an app is identified, apps added by hand, the record of connections, blocking an app, and the
   authorization server. A site gets none of it before sign-in is served, so the plugin adds no

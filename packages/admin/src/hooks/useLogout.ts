@@ -7,6 +7,7 @@ import { toast } from "@admin/components/ui/toaster";
 import { getCsrfToken } from "@admin/lib/api/csrf";
 import { invalidateSessionCache } from "@admin/lib/auth/session";
 import { resetSetupStatusCache } from "@admin/lib/auth/setup-status";
+import { keepSignInNotice } from "@admin/lib/auth/sign-in-notice";
 import {
   announceSignedOut,
   forgetPerson,
@@ -21,8 +22,10 @@ import { useApi } from "./useApi";
  * Sign the current user out: end the session server-side, drop every cached
  * query, and land on the login page with a toast.
  *
- * `message` replaces the toast's text, for a sign-out the user did not ask for
- * directly — one that follows a change which ended their own sessions.
+ * `message` is said by the login page in place of that toast, for a sign-out
+ * the user did not ask for directly: one that follows a change which ended
+ * their own sessions. It is kept for that page before anything is asked of
+ * the server, since a request refused meanwhile opens the page first.
  *
  * `opens` is a path inside the admin to load once they are signed out, instead
  * of the login page and its toast: where the next person at the browser
@@ -37,6 +40,7 @@ export function useLogout(): (opts?: {
   const queryClient = useQueryClient();
 
   const logout = async (opts?: { message?: string; opens?: string }) => {
+    if (opts?.message !== undefined) keepSignInNotice(opts.message);
     try {
       // Use the shared CSRF helper so the wire-shape contract lives in
       // one place (lib/api/csrf.ts). Pre-Phase-4 this hook duplicated the
@@ -64,7 +68,9 @@ export function useLogout(): (opts?: {
         return;
       }
       // Show success message and redirect
-      toast.success(opts?.message ?? "You have been logged out successfully.");
+      if (opts?.message === undefined) {
+        toast.success("You have been logged out successfully.");
+      }
       // Redirect to login page
       navigateTo(ROUTES.LOGIN);
     } catch (_error: unknown) {

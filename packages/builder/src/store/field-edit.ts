@@ -149,7 +149,15 @@ export function useFieldEdit(
     handle.current?.end();
     handle.current = null;
   }, []);
-  React.useEffect(end, [stored, end]);
+  // A new stored value ends the edit: the field now shows what the document
+  // holds. Only a new one: on the field's first frame the effect would run
+  // after a keystroke that landed before it, and end that keystroke's edit.
+  const endedAt = React.useRef(stored);
+  React.useEffect(() => {
+    if (endedAt.current === stored) return;
+    endedAt.current = stored;
+    end();
+  }, [stored, end]);
   React.useEffect(() => end, [end]);
   return React.useCallback(
     (next: string) => {
