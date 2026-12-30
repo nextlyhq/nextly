@@ -58,6 +58,7 @@ import {
   openRestLimitGate,
   type ApiKeyMemory,
   type KnownApiKey,
+  type PassRequest,
   type PersonResolution,
   type RestLimitDecider,
   type RestLimitTarget,
@@ -235,7 +236,7 @@ class RestLimits implements RestLimitDecider {
   ): Promise<{ refused: Response } | { resolved: T }> {
     if (await this.exempt(request)) return { resolved: await person.resolve() };
     const operation = operationOf(request.method);
-    const bound = this.failedPersonBucket(request, plugin, operation);
+    const bound = this.failedBucket("person", request, plugin, operation);
     const before = await this.boundBefore(bound);
     if ("refused" in before) {
       return { refused: this.refusal(request, before.refused) };
@@ -255,6 +256,27 @@ class RestLimits implements RestLimitDecider {
     }
   }
 
+  async admitPass(
+    request: Request,
+    { plugin, target, identify }: PassRequest
+  ): Promise<Response | null> {
+    if (await this.exempt(request)) return null;
+    const operation = operationOf(request.method);
+    const id = await identify();
+    if (id === null) {
+      return this.count(
+        request,
+        this.failedBucket("pass", request, plugin, operation)
+      );
+    }
+    // Counted by the route's handler, as a session's calls are.
+    if (target === "handler") return null;
+    return this.count(request, {
+      key: `ratelimit:ai-app:${plugin}:${id}:${operation}`,
+      limit: this.settings.sessions[operation],
+    });
+  }
+
   async personBoundRefusal(
     request: Request,
     plugin: string
@@ -262,7 +284,8 @@ class RestLimits implements RestLimitDecider {
     // A store that cannot be asked without recording answers nothing here;
     // the person's request is then judged in full when its route settles.
     if (!this.store.consume || (await this.exempt(request))) return null;
-    const bound = this.failedPersonBucket(
+    const bound = this.failedBucket(
+      "person",
       request,
       plugin,
       operationOf(request.method)
@@ -309,11 +332,12 @@ class RestLimits implements RestLimitDecider {
   }
 
   /**
-   * The bound on a plugin's failed person resolutions: for a resolved source,
-   * the size of its own budget and apart from it; for unresolved sources, the
-   * ceiling's size, per plugin.
+   * The bound on a plugin's failed person resolutions, or on tokens at its
+   * route that are no pass: for a resolved source, the size of its own budget
+   * and apart from it; for unresolved sources, the ceiling's size, per plugin.
    */
-  private failedPersonBucket(
+  private failedBucket(
+    what: "person" | "pass",
     request: Request,
     plugin: string,
     operation: Operation
@@ -321,11 +345,11 @@ class RestLimits implements RestLimitDecider {
     const source = this.settings.sourceOf(request);
     return source === null
       ? {
-          key: `ratelimit:person-failed:${plugin}:unresolved:${operation}`,
+          key: `ratelimit:${what}-failed:${plugin}:unresolved:${operation}`,
           limit: this.settings.ceiling[operation],
         }
       : {
-          key: `ratelimit:person-failed:${plugin}:${source}:${operation}`,
+          key: `ratelimit:${what}-failed:${plugin}:${source}:${operation}`,
           limit: this.settings.perAddress[operation],
         };
   }
@@ -493,6 +517,7 @@ const UNLIMITED: RestLimitDecider = {
   async admitPerson(_request, _plugin, person) {
     return { resolved: await person.resolve() };
   },
+  admitPass: () => Promise.resolve(null),
   personBoundRefusal: () => Promise.resolve(null),
 };
 

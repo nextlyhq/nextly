@@ -3,6 +3,7 @@ import { buildErrorResponse } from "../../api/error-response";
 import { readBoundedJsonBody } from "../../api/read-json-body";
 import { readOrGenerateRequestId } from "../../api/request-id";
 import { applySessionCacheHeaders } from "../../api/response-shapes";
+import { recordRefusalReason } from "../../auth/access/refusal-message";
 import {
   apiKeyScopeFrom,
   type AuthenticatedScope,
@@ -58,6 +59,14 @@ import {
   MAX_ACTION_BODY_BYTES,
 } from "./action-route-check";
 import { composeMiddleware } from "./middleware";
+import {
+  appAtDoor,
+  openPassDoor,
+  presentedPass,
+  withChallenge,
+  type AppAtDoor,
+  type OpenPassDoor,
+} from "./pass-door";
 import { parsePermissionSlug } from "./permission-slug";
 import { noteRetiredManageAsked } from "./retired-manage-asked";
 import { buildPluginRouteCaller } from "./route-caller";
@@ -126,6 +135,8 @@ interface RouteAuth {
    * authenticating it again, which would spend an API key's limit twice.
    */
   account?: AuthenticatedRequest;
+  /** The AI app whose pass the request came with, on a route that takes them. */
+  app?: AppAtDoor;
 }
 
 /** A request's staff caller, as `requireAuthentication` resolves it. */
@@ -1013,18 +1024,81 @@ export function restLimitTargetOf(route: PluginRoute): RestLimitTarget {
 async function routeAuthWithinLimit(
   req: Request,
   matched: RouteMatch,
-  gate: RestLimitGate | undefined
+  gate: RestLimitGate | undefined,
+  presented: PresentedPass | null
 ): Promise<
   { refused: Response } | { resolved: RouteAuth | { error: NextlyError } }
 > {
   const resolve = () =>
-    resolvePluginRouteAuth(req, matched.route, matched.baseCtx.self);
+    presented === null
+      ? resolvePluginRouteAuth(req, matched.route, matched.baseCtx.self)
+      : passRouteAuth(matched, presented);
   if (!gate || matched.route.principal === undefined) {
     return { resolved: await resolve() };
   }
   return gate.settlePerson(matched.pluginName, {
     resolve,
     personOf: auth => ("error" in auth ? null : auth.principal),
+  });
+}
+
+/** A signed token presented at a door in force, judged there and nowhere else. */
+interface PresentedPass {
+  readonly open: OpenPassDoor;
+  readonly token: string;
+}
+
+/**
+ * Auth for a request that presents an AI app's pass at a route that takes them:
+ * the app, or its refusal. No staff user, key or person comes with it, so what
+ * the handler does for the app it does through the app's own agent.
+ */
+async function passRouteAuth(
+  matched: RouteMatch,
+  { open, token }: PresentedPass
+): Promise<RouteAuth | { error: NextlyError }> {
+  try {
+    return {
+      user: null,
+      caller: null,
+      principal: null,
+      credential: "bearer",
+      app: await appAtDoor(open, matched.baseCtx, token),
+    };
+  } catch (cause) {
+    if (NextlyError.is(cause)) return { error: cause };
+    return {
+      error: NextlyError.internal({
+        ...(cause instanceof Error ? { cause } : {}),
+        logContext: { reason: "ai-app-pass-unread", plugin: matched.pluginName },
+      }),
+    };
+  }
+}
+
+/**
+ * The REST limit for a route's request: an AI app's pass by the pass, and any
+ * other request by whoever its credential names.
+ */
+async function limitRequest(
+  gate: RestLimitGate | undefined,
+  matched: RouteMatch,
+  presented: PresentedPass | null
+): Promise<Response | null> {
+  if (gate === undefined) return null;
+  const target = restLimitTargetOf(matched.route);
+  if (presented === null) return gate.settle(target);
+  const { open, token } = presented;
+  return gate.settlePass({
+    plugin: matched.pluginName,
+    target,
+    identify: async () => {
+      const [{ aiAppPassIdOf }, { env }] = await Promise.all([
+        import("../../auth/cli-credentials/service"),
+        import("../../lib/env"),
+      ]);
+      return aiAppPassIdOf(token, open.audience, env.NEXTLY_SECRET || "");
+    },
   });
 }
 
@@ -1041,6 +1115,48 @@ function staffSignIn(
   error: NextlyError
 ): Response | null {
   return route.principal === undefined ? signInForNavigation(req, error) : null;
+}
+
+/** The answer a refusal is given, whoever asked. */
+function refusalAnswer(
+  req: Request,
+  matched: RouteMatch,
+  error: NextlyError
+): Response {
+  return markPluginResponse(
+    buildErrorResponse(error, {
+      requestId: readOrGenerateRequestId(req),
+      flattened: currentFlattenedErrors(),
+    }),
+    matched.route
+  );
+}
+
+/**
+ * The answer to a request refused at a door for AI apps: a 401 says where to
+ * sign in. Why a pass was refused goes to the log, by its reason alone: an app
+ * told to try again later does so, and that is no fault of the server's.
+ */
+function refusedAtDoor(
+  req: Request,
+  matched: RouteMatch,
+  error: NextlyError,
+  open: OpenPassDoor,
+  presented: PresentedPass | null
+): Response {
+  if (presented !== null) {
+    recordRefusalReason({
+      status: error.statusCode,
+      code: String(error.code),
+      reason: `${String(error.logContext?.reason)} at ${matched.pluginName} ${matched.route.path}`,
+      requestId: readOrGenerateRequestId(req),
+    });
+  }
+  const answer =
+    presented === null || error.code === "INTERNAL_ERROR"
+      ? refusedAuth(req, matched, error)
+      : refusalAnswer(req, matched, error);
+  return answer.status === 401 ? withChallenge(answer, open, req) : answer;
 }
 
 /** The answer to a request its route's auth refused with `error`. */
@@ -1068,13 +1184,7 @@ function refusedAuth(
       // the dispatcher and `withErrorHandler` hold for theirs.
     }
   }
-  return markPluginResponse(
-    buildErrorResponse(error, {
-      requestId,
-      flattened: currentFlattenedErrors(),
-    }),
-    matched.route
-  );
+  return refusalAnswer(req, matched, error);
 }
 
 /**
@@ -1090,8 +1200,11 @@ export async function runPluginRoute(
   // The REST limit, before any work the request costs. A route asking for a
   // person settles it around that person's resolution instead, below.
   const gate = currentRestLimitGate(incoming);
+  const open = openPassDoor(matched);
+  const token = open === null ? null : presentedPass(incoming);
+  const presented = open === null || token === null ? null : { open, token };
   if (matched.route.principal === undefined) {
-    const refused = await gate?.settle(restLimitTargetOf(matched.route));
+    const refused = await limitRequest(gate, matched, presented);
     if (refused) {
       return markPluginResponse(
         withNoStore(refused, matched.route),
@@ -1116,7 +1229,7 @@ export async function runPluginRoute(
       matched.route
     );
   }
-  const settled = await routeAuthWithinLimit(req, matched, gate);
+  const settled = await routeAuthWithinLimit(req, matched, gate, presented);
   if ("refused" in settled) {
     return markPluginResponse(
       withNoStore(settled.refused, matched.route),
@@ -1124,7 +1237,11 @@ export async function runPluginRoute(
     );
   }
   const auth = settled.resolved;
-  if ("error" in auth) return refusedAuth(req, matched, auth.error);
+  if ("error" in auth) {
+    return open === null
+      ? refusedAuth(req, matched, auth.error)
+      : refusedAtDoor(req, matched, auth.error, open, presented);
+  }
 
   // Before the handler: a rate limit that runs after the work it is limiting
   // has already paid for the request it meant to refuse. Through
@@ -1150,13 +1267,19 @@ export async function runPluginRoute(
     authenticatedScope: auth.authenticatedScope,
     caller: auth.caller,
     principal: auth.principal,
+    ...(auth.app === undefined ? {} : { agent: auth.app.agent }),
     params: matched.params,
   };
 
-  const run = composeMiddleware(
+  const composed = composeMiddleware(
     matched.route.middleware ?? [],
     matched.route.handler
   );
+  const { app } = auth;
+  const run: typeof composed =
+    app === undefined
+      ? composed
+      : (request, context) => app.serving(() => composed(request, context));
 
   // Declared OUTSIDE the try, so the failure path can read it too: a handler
   // that read a session and then threw produced a personal error response,
@@ -1164,9 +1287,11 @@ export async function runPluginRoute(
   // an answer it holds.
   // A route asking for a kind hides the staff session from the handler too:
   // `ctx.auth.currentUser` there answers no user, so the handler sees the
-  // person or nobody however it asks.
+  // person or nobody however it asks. So does a request with an AI app's pass,
+  // whatever cookie came with it.
   const session = beginSessionConsultation({
-    staffHidden: matched.route.principal !== undefined,
+    staffHidden:
+      matched.route.principal !== undefined || auth.app !== undefined,
   });
   // A public route's handler that asked for the user of a write another site
   // posted with a session cookie got "no user" from `ctx.auth.currentUser`.
