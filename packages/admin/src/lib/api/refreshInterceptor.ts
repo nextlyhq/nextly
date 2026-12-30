@@ -105,6 +105,40 @@ export function holdLoginRedirect(): () => void {
   };
 }
 
+/** Whether this page has set off for the sign-in page, opened as a new one. */
+let leavingForLogin = false;
+
+/**
+ * Whether the sign-in page is being opened as a new page. This one still runs
+ * until that one is there, and must leave to it what is said only once.
+ */
+export function isLeavingForLogin(): boolean {
+  return leavingForLogin;
+}
+
+/** How many changes are out whose answer the redirect to sign-in waits for. */
+let redirectDelays = 0;
+/** Whether a refused request asked for the redirect meanwhile. */
+let redirectAsked = false;
+
+/**
+ * Makes the redirect to sign-in wait until the returned release is called,
+ * and go then if a request was refused meanwhile. Unlike
+ * {@link holdLoginRedirect}, nothing is let go: only its moment moves.
+ */
+export function delayLoginRedirect(): () => void {
+  redirectDelays += 1;
+  let released = false;
+  return () => {
+    if (released) return;
+    released = true;
+    redirectDelays -= 1;
+    if (redirectDelays > 0 || !redirectAsked) return;
+    redirectAsked = false;
+    redirectToLogin();
+  };
+}
+
 /**
  * Navigate the browser to the configured login path unless we're already
  * on a public-auth route, or on the sign-in form drawn in place. The guard
@@ -116,6 +150,11 @@ export function redirectToLogin(): void {
   if (typeof window === "undefined") return;
   if (NO_REDIRECT_PUBLIC_PATHS.has(window.location.pathname)) return;
   if (signInFormsInPlace > 0) return;
+  if (redirectDelays > 0) {
+    redirectAsked = true;
+    return;
+  }
+  leavingForLogin = true;
   window.location.href = loginRedirectPath;
 }
 

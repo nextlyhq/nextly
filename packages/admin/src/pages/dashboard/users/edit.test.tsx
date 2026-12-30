@@ -148,6 +148,10 @@ describe("EditUserPage on your own account", () => {
     expect(logout).toHaveBeenCalledWith({
       message: USER_MESSAGES.OWN_PASSWORD_CHANGED,
     });
+    // Handed to the save itself too: another request can be refused first.
+    expect(mutate.mock.calls[0]?.[0]).toMatchObject({
+      signInNotice: USER_MESSAGES.OWN_PASSWORD_CHANGED,
+    });
     expect(navigateTo).not.toHaveBeenCalled();
   });
 
@@ -156,6 +160,9 @@ describe("EditUserPage on your own account", () => {
 
     expect(logout).toHaveBeenCalledWith({
       message: USER_MESSAGES.OWN_ACCOUNT_DEACTIVATED,
+    });
+    expect(mutate.mock.calls[0]?.[0]).toMatchObject({
+      signInNotice: USER_MESSAGES.OWN_ACCOUNT_DEACTIVATED,
     });
   });
 
@@ -175,6 +182,7 @@ describe("EditUserPage on your own account", () => {
 
     expect(logout).not.toHaveBeenCalled();
     expect(navigateTo).toHaveBeenCalled();
+    expect(mutate.mock.calls[0]?.[0]).not.toHaveProperty("signInNotice");
   });
 });
 

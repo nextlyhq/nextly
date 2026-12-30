@@ -235,7 +235,11 @@ export default function EditUserPage(): ReactElement {
     });
 
     updateUser(
-      { userId, updates },
+      {
+        userId,
+        updates,
+        ...(signOutMessage === null ? {} : { signInNotice: signOutMessage }),
+      },
       {
         onSuccess: () => {
           if (signOutMessage) {
