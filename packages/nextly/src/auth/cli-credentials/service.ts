@@ -461,6 +461,16 @@ export interface CliCredentialService {
     asker: AiAppPassAsker
   ): Promise<void>;
   /**
+   * The id of the credential each of these AI-app connections was issued, by
+   * the connection's own id, ended ones included: the id the activity log
+   * names a connection's calls by. Only for passes `plugin` issued; a
+   * connection of another plugin, or none, is left out.
+   */
+  credentialsOfAiApps(
+    connectionIds: readonly string[],
+    plugin: string
+  ): Promise<ReadonlyMap<string, string>>;
+  /**
    * End the connection of an AI-app pass by one of its own tokens: an access
    * token, a refresh token or its one-use code, one this site issued for a
    * pass {@link CliCredentialService.endAiAppConnection} would end for the
@@ -1492,6 +1502,19 @@ export function createCliCredentialService(
     async endAiAppConnection(connectionId, reason, asker) {
       if (typeof connectionId !== "string" || connectionId === "") return;
       await endConnectionFor(asker, connectionId, reason);
+    },
+
+    async credentialsOfAiApps(connectionIds, plugin) {
+      const asked = new Set(connectionIds);
+      const found = await store.findForConnections(connectionIds);
+      return new Map(
+        found.flatMap(({ connectionId, issuedBy, id }) =>
+          // MySQL takes two ids that differ in letter case alone for one.
+          connectionId !== null && asked.has(connectionId) && issuedBy === plugin
+            ? [[connectionId, id] as const]
+            : []
+        )
+      );
     },
 
     async revokeAiAppToken(token, asker) {

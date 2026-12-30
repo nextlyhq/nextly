@@ -3,6 +3,7 @@ import type { CheckedAiAppPass } from "../../auth/cli-credentials/ai-app-passes"
 import type { AuthLimitAnswer } from "../../auth/pipeline/types";
 import type { AiAppAgent } from "../../domains/agent-access/caller/ai-app-agent";
 import type { AIAccessLevel } from "../../domains/ai/ai-contract";
+import type { PluginToolCall } from "../../operations/run/tool-call";
 import type { ReadCaller } from "../../services/dashboard/readable-resources";
 import type { AuthUser } from "../../types/auth";
 import type { PermissionSlug } from "../contributions";
@@ -76,6 +77,16 @@ export interface PluginRouteContext extends PluginContext {
    * `agent.asPerson`, once for each thing the app asks.
    */
   agent?: AiAppAgent;
+  /**
+   * @experimental Record one call of a tool this route serves to AI agents in
+   * the activity log, once it has ended: refused calls and reads too. Core names
+   * who called and through which app or key; the route says which tool, the
+   * names of the inputs it declares, the document, how it ended and the request
+   * ID it answered with, and never what an input held. It never throws, and
+   * answers within two seconds whatever becomes of the row, so wait for it
+   * before answering. Absent where the request names nobody a row could.
+   */
+  recordToolCall?: (call: PluginToolCall) => Promise<void>;
   /** Path parameters captured from `:param` segments in the route's path. */
   params: Record<string, string>;
 }
