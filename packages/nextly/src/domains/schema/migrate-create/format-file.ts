@@ -329,6 +329,41 @@ SELECT 1;
 }
 
 /**
+ * The migration `nextly migrations snapshot` writes beside its snapshot, from which the
+ * hand-written migrations it names are accounted for. Applying it or rolling it back changes
+ * nothing, as the record file's: its UP is comments only, and its DOWN a statement that reads
+ * nothing. The record itself is the snapshot's (`accountsFor`); nothing reads this file for it.
+ */
+export function formatAccountingFile(
+  name: string,
+  dialect: SupportedDialect,
+  now: Date,
+  accountsFor: readonly string[]
+): string {
+  return `-- Migration: ${name}
+-- Generated: snapshot record
+${SCOPED_ENTITIES_MARKER}
+${GENERATED_FILE_LINE} ${now.toISOString()}
+-- Dialect: ${getDialectDisplayName(dialect)}
+--
+-- Written by \`nextly migrations snapshot\`. It changes nothing in the
+-- database: its snapshot records the schema the configuration makes, which
+-- these hand-written migrations make, as the developer confirmed:
+${[...accountsFor]
+  .sort()
+  .map(each => `--   ${each}`)
+  .join("\n")}
+
+-- UP
+
+
+-- DOWN
+-- Nothing to undo. A rollback needs a statement to run, so this one reads nothing.
+SELECT 1;
+`;
+}
+
+/**
  * The migration `nextly migrate:create --field-group-names=current` writes beside its snapshot:
  * the point where the project's history moves its field groups to the current names. It holds no
  * statement. The storage itself moves only through `nextly migrate:field-groups`, never inside
