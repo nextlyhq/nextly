@@ -1493,6 +1493,20 @@ export type {
   AITaskResultTarget,
   AITaskShape,
 } from "./plugins/ai-tasks/types";
+// @experimental Running an AI task from a plugin's code as a route's caller or
+// a run's starter, judged as `nextly.ai.run` judges them. Here for
+// `@nextlyhq/plugin-sdk` to publish. See `plugins/ai-tasks/run-as`.
+export {
+  aiTaskStatusAs,
+  checkBulkAIJobAs,
+  describeAITask,
+  runAITaskAs,
+} from "./plugins/ai-tasks/run-as";
+export type {
+  AITaskDescribed,
+  AITaskRunAsked,
+} from "./plugins/ai-tasks/run-as";
+export type { AIRunOutput } from "./domains/ai/ai-service";
 // @experimental What a plugin declares in `contributes.operations`, and the
 // facts each states: its risk level, its effects and the doors it runs on,
 // with the schema interface its input and output meet. Types only; the
