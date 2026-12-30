@@ -822,6 +822,23 @@ function withRecordedId(
   return recorded;
 }
 
+/**
+ * Every instance of `instances` under the id an earlier write of the same publish stored it
+ * under (`withRecordedId`), before the write judges what it leaves out: a later language's save
+ * sends the id first given, and read as that, the instance the first write stored would be
+ * judged removed although this write keeps it. An entry that is no instance (a cleared one-block
+ * zone's `null`) holds no id and is passed over, as the write passes it over.
+ */
+function withRecordedIds(
+  instances: readonly ComponentInstanceData[],
+  owner: InstanceOwner
+): void {
+  for (const instance of instances as readonly unknown[]) {
+    if (typeof instance !== "object" || instance === null) continue;
+    withRecordedId(instance as ComponentInstanceData, owner);
+  }
+}
+
 function newWriteScope(
   executor: unknown,
   access: FieldGroupWriteAccess,
@@ -3262,6 +3279,7 @@ export class FieldGroupMutationService extends BaseService {
 
       const instances = data as ComponentInstanceData[];
       refuseRepeatedInstanceIds(instances, fieldName);
+      withRecordedIds(instances, { parentId, parentTable, fieldName });
       // The instances the write leaves out, judged before anything is
       // written, so a refused removal stores nothing.
       const leftOut = listLeftOut(existing, instances, {
@@ -3419,6 +3437,7 @@ export class FieldGroupMutationService extends BaseService {
 
       const instances = data as ComponentInstanceData[];
       refuseRepeatedInstanceIds(instances, fieldName);
+      withRecordedIds(instances, { parentId, parentTable, fieldName });
       // The instances the write leaves out, judged before anything is
       // written, so a refused removal stores nothing.
       const leftOut = listLeftOut(existing, instances, {
@@ -3620,6 +3639,7 @@ export class FieldGroupMutationService extends BaseService {
       }
 
       const globalExistingMap = storedById(existingByTable);
+      withRecordedIds(instances, { parentId, parentTable, fieldName });
       // The instances the write leaves out, judged before anything is
       // written, so a refused removal stores nothing.
       const leftOut = zoneLeftOut(
@@ -3818,6 +3838,7 @@ export class FieldGroupMutationService extends BaseService {
       }
 
       const globalExistingMap = storedById(existingByTable);
+      withRecordedIds(instances, { parentId, parentTable, fieldName });
       // The instances the write leaves out, judged before anything is
       // written, so a refused removal stores nothing.
       const leftOut = zoneLeftOut(

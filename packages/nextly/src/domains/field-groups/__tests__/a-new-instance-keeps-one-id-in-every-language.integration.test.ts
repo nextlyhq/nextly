@@ -48,9 +48,10 @@ import {
 import { perLanguageStorageEnabled } from "../../i18n/per-language-storage";
 
 import { documentRequests, one, type Doc } from "./helpers/document-requests";
+import { guard, guardPlugin } from "./removal-judgement-fixtures";
 
 const MAKER = "one-id-maker";
-const SINGLES = 9;
+const SINGLES = 11;
 
 type Field = "cards" | "block";
 
@@ -91,6 +92,7 @@ describeEachDialectAndStorage(
       t = await createTestNextly({
         dialect,
         perLanguageStorage,
+        plugins: [guardPlugin],
         fieldGroups: [
           defineFieldGroup({
             slug: "card",
@@ -101,6 +103,8 @@ describeEachDialectAndStorage(
               text({ name: "words" }),
               json({ name: "meta" }),
               repeater({ name: "points", fields: [text({ name: "line" })] }),
+              // A value whose removal is refused, so an instance judged removed shows.
+              guard(),
             ],
           }),
           defineFieldGroup({
@@ -243,6 +247,29 @@ describeEachDialectAndStorage(
           expect(instancesOf(await by.read(otherPath, "en"), field)).toEqual([
             { id: taken, words: "theirs" },
           ]);
+        });
+      }
+
+      for (const field of ["cards", "block"] as const) {
+        // The first language's save stores the new instance under an id of its own and records
+        // it; the next language's sends the id first given. Read as that, the stored instance
+        // would be judged removed, its guard refusing the publish, although the save keeps it.
+        it(`${kind} ${field}: a taken id on a new instance whose removal is refused publishes in every language`, async () => {
+          const otherPath = await createEntry({
+            title: "other",
+            [field]: sent(field, { words: "theirs" }),
+          });
+          const taken = String(
+            instancesOf(await by.read(otherPath, "en"), field)[0]?.id
+          );
+          const path = await published(kind);
+
+          await heldInBothThenPublished(path, field, taken, { guard: "kept" });
+
+          const live = await liveInBoth(path, field);
+          expect(live.en).toHaveLength(1);
+          expect(live.en[0]?.id).not.toBe(taken);
+          expect(live.de).toEqual([{ id: live.en[0]?.id, words: "new de" }]);
         });
       }
 
