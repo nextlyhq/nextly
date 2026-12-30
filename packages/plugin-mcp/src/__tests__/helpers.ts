@@ -310,9 +310,7 @@ export async function keyGranting(
     tokenType: "role-based",
     roleId: role.item.id,
     // A key marked as an agent's always ends.
-    ...(forAgent
-      ? { expiresIn: "30d", forAgent }
-      : { expiresIn: "never" }),
+    ...(forAgent ? { expiresIn: "30d", forAgent } : { expiresIn: "never" }),
   });
   return { key, id: meta.id, roleId: role.item.id };
 }

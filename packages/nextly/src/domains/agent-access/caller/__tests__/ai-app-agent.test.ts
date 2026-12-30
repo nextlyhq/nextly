@@ -111,9 +111,7 @@ async function heldNow(): Promise<HeldPerson> {
   const one = agent();
   return servingAiApp(one, () => one.asPerson(async held => held, READ));
 }
-const held = async () => [
-  ...(await heldNow()).authenticatedScope.permissions,
-];
+const held = async () => [...(await heldNow()).authenticatedScope.permissions];
 
 beforeEach(() => {
   vi.clearAllMocks();

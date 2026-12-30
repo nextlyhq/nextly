@@ -1070,7 +1070,10 @@ async function passRouteAuth(
     return {
       error: NextlyError.internal({
         ...(cause instanceof Error ? { cause } : {}),
-        logContext: { reason: "ai-app-pass-unread", plugin: matched.pluginName },
+        logContext: {
+          reason: "ai-app-pass-unread",
+          plugin: matched.pluginName,
+        },
       }),
     };
   }
