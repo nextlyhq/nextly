@@ -115,12 +115,7 @@ export async function aiSuggestionsShownTo(
   asked: readonly AISuggestionAsked[]
 ): Promise<readonly ({ readonly current: unknown } | null)[]> {
   const { user, authenticatedScope } = identity;
-  const shown = await readDocumentIn(
-    { kind: "collection", slug: collection, id },
-    { user, authenticatedScope },
-    undefined,
-    { draft: true }
-  );
+  const shown = await entryShownTo(identity, { collection, id });
   if (shown === null) return asked.map(() => null);
   const stored = await storedEntry(collection, id);
   // Every rule is asked, whatever another answers, so an answer's time doesn't tell them apart.
@@ -150,6 +145,41 @@ export async function aiSuggestionsShownTo(
     )
   );
   return asked.length > 0 ? answers : [];
+}
+
+/**
+ * @experimental Of `fields` of one entry, those `identity` is shown there and may change: whom the
+ * record of what AI put in a field is for. None for an entry that isn't there or that they may not
+ * read, and never one the collection no longer has.
+ */
+export async function aiFieldsShownTo(
+  identity: PluginRouteIdentity,
+  entry: { readonly collection: string; readonly id: string },
+  fields: readonly string[]
+): Promise<readonly string[]> {
+  const shown = await entryShownTo(identity, entry);
+  if (shown === null) return [];
+  const may = await Promise.all(
+    fields.map(
+      async field =>
+        Object.hasOwn(shown, field) &&
+        mayChangeField(identity, { ...entry, field, value: shown[field] })
+    )
+  );
+  return fields.filter((_field, at) => may[at] === true);
+}
+
+/** The entry as `identity` would edit it, any waiting draft in place, or null where they may not read it. */
+function entryShownTo(
+  { user, authenticatedScope }: PluginRouteIdentity,
+  { collection, id }: { readonly collection: string; readonly id: string }
+): Promise<Fields | null> {
+  return readDocumentIn(
+    { kind: "collection", slug: collection, id },
+    { user, authenticatedScope },
+    undefined,
+    { draft: true }
+  );
 }
 
 /** Judged where nothing was asked about, and never answered. */

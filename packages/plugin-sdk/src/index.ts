@@ -1558,6 +1558,13 @@ export { aiSuggestionsShownTo, aiSuggestionToAccept } from "nextly";
 export type { AISuggestionAsked, AISuggestionToAccept } from "nextly";
 
 /**
+ * @experimental Of some fields of one entry, those a route's caller is shown
+ *   there and may change, any waiting draft in place: whom to tell of what AI
+ *   put in them. None for an entry that isn't there or that they may not read.
+ */
+export { aiFieldsShownTo } from "nextly";
+
+/**
  * @experimental Which waiting AI suggestions have nothing left to wait beside
  *   (`AISuggestionPlace`: a collection, an entry id and a field): the field is
  *   no longer the collection's, or the entry was deleted for good. An entry in

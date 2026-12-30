@@ -1,10 +1,8 @@
 import {
-  mayWriteEntry,
+  aiFieldsShownTo,
   NextlyError,
   respondList,
   type PluginRoute,
-  type PluginRouteContext,
-  type PluginRouteIdentity,
 } from "@nextlyhq/plugin-sdk";
 import { z } from "zod";
 
@@ -31,47 +29,6 @@ const QUERY = z.strictObject({
   page: z.coerce.number().int().min(1).max(100_000).default(1),
   limit: z.coerce.number().int().min(1).max(100).default(50),
 });
-
-/** The entry as the route's caller is shown it, or null where they aren't. */
-async function shownEntry(
-  ctx: PluginRouteContext,
-  identity: PluginRouteIdentity,
-  entry: { readonly collection: string; readonly id: string }
-): Promise<object | null> {
-  try {
-    return await ctx.services.collections.findEntryById(
-      entry.collection,
-      entry.id,
-      { as: "user", ...identity }
-    );
-  } catch (error) {
-    if (
-      NextlyError.is(error) &&
-      ["NOT_FOUND", "FORBIDDEN"].includes(error.code)
-    ) {
-      return null;
-    }
-    throw error;
-  }
-}
-
-/** Of `fields`, those the route's caller is shown in the entry and may change there. */
-async function toldFields(
-  ctx: PluginRouteContext,
-  entry: { readonly collection: string; readonly id: string },
-  fields: readonly string[]
-): Promise<string[]> {
-  if (ctx.caller === null || fields.length === 0) return [];
-  const identity = await ctx.caller.identity();
-  const shown = await shownEntry(ctx, identity, entry);
-  if (shown === null) return [];
-  const may = await Promise.all(
-    fields.map(field => mayWriteEntry(identity, { ...entry, fields: [field] }))
-  );
-  return fields.filter(
-    (field, at) => may[at] === true && Object.hasOwn(shown, field)
-  );
-}
 
 function viewOf(row: VersionOriginRow): AIVersionView {
   return {
@@ -115,8 +72,8 @@ export function versionRoutes(): PluginRoute[] {
         }
         const { collection, entry: entryId, page, limit } = asked.data;
         const entry = { collection, entryId };
-        const fields = await toldFields(
-          ctx,
+        const fields = await aiFieldsShownTo(
+          await ctx.caller.identity(),
           { collection, id: entryId },
           await recordedFields(ctx.db, entry)
         );

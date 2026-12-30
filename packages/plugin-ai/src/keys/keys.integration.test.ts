@@ -211,6 +211,7 @@ async function everythingStored(site: TestNextly): Promise<string> {
     "ai__suggestions",
     "ai__cache",
     "ai__keys",
+    "ai__version_origins",
     "audit_log",
     "nextly_plugin_settings",
   ]) {
