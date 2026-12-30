@@ -45,6 +45,7 @@ import type { NextlyContext } from "./context";
 import {
   accessOptions,
   authorizeChecked,
+  callAccess,
   checkedCaller,
   checkedScope,
   directApiActor,
@@ -212,7 +213,12 @@ function versionOperations(defaultConfig: DirectAPIConfig): VersionsNamespace {
 
   /** Run `operation` with the key scope the call is checked with. */
   function scoped<T>(args: VersionCall, operation: () => Promise<T>) {
-    return runWithCallerScope(checkedScope(defaultConfig, args), operation);
+    const access = callAccess(defaultConfig, args);
+    return runWithCallerScope(
+      access.authenticatedScope,
+      operation,
+      access.user?.id
+    );
   }
 
   /**

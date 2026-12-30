@@ -9,6 +9,9 @@
  * - a list, a create from field flags and from `--data`, and a change: each its one JSON
  *   document, on the local door, acting as the chosen person, and the database changed; the
  *   change writes exactly one operation-run row to the Activity log, and a dry run none;
+ * - as text, where a program or a file takes standard output: a read, a change and a dry run each
+ *   leave their own lines alone on it, with what the site's plugin prints as it starts on
+ *   standard error; at a terminal the plugin's line stays on standard output (the control);
  * - a dry run of the change: its plan, the operation's `run` never called, and not one statement
  *   that writes, from the first connection to the last: the start is plan-only, so even with a
  *   newly configured collection and a changed workflow it creates no table and withdraws no
@@ -48,7 +51,15 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import type { DrizzleAdapter } from "@nextlyhq/adapter-drizzle";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  onTestFinished,
+  vi,
+} from "vitest";
 
 import { createScratchDatabase } from "../../__tests__/helpers/fresh-database";
 import { recordStatements } from "../../__tests__/helpers/record-statements";
@@ -78,6 +89,7 @@ import type { Workflow } from "../../domains/workflows/types";
 import { writeOperation } from "../../operations/__tests__/fixtures";
 import { spiesOf } from "../../operations/__tests__/run-fixtures";
 import type { OperationDefinition } from "../../operations/definition";
+import { definePlugin } from "../../plugins/define-plugin";
 import {
   createTestNextly,
   getConfiguredTestDialects,
@@ -295,6 +307,8 @@ async function choose(userId: "ada" | "ed"): Promise<void> {
 interface Ran {
   code: number;
   out: string;
+  /** What reached standard output, alone. */
+  stdout: string;
   /** The one JSON document on standard output, under `--json`. */
   document: JsonDocument<unknown> | undefined;
 }
@@ -355,6 +369,7 @@ async function nextly(
   return {
     code,
     out: [...printed, written].join("\n"),
+    stdout: written,
     document:
       args.includes("--json") && written.length > 0
         ? (JSON.parse(written) as JsonDocument<unknown>)
@@ -606,6 +621,70 @@ describe.each(getConfiguredTestDialects())(
         { title: "Spring menu", state: "featured" },
         { title: "Summer", state: null },
       ]);
+    });
+
+    it("leaves its text alone on standard output a program takes, whatever the starting site prints", async () => {
+      const { postId } = await install(dialect);
+      await choose("ada");
+      const LOUD = "LOUD PLUGIN STARTED";
+      state.config = defineConfig({
+        collections: FIXTURE_COLLECTIONS,
+        plugins: [
+          definePlugin({
+            name: "loud",
+            version: "1.0.0",
+            nextly: "*",
+            init: async () => {
+              process.stdout.write(`${LOUD}\n`);
+            },
+          }),
+        ],
+      });
+      const was = Object.getOwnPropertyDescriptor(process.stdout, "isTTY");
+      const onTerminal = (isTerminal: boolean) =>
+        Object.defineProperty(process.stdout, "isTTY", {
+          value: isTerminal,
+          configurable: true,
+        });
+      onTestFinished(() => {
+        if (was === undefined) Reflect.deleteProperty(process.stdout, "isTTY");
+        else Object.defineProperty(process.stdout, "isTTY", was);
+      });
+
+      const read = ["fixture-posts", "list"];
+      const change = ["fixture-posts", "feature", "--id", postId];
+      onTerminal(true);
+      const shown = await nextly(read, operations);
+      expect(shown.code, shown.out).toBe(0);
+      expect(shown.stdout).toContain(LOUD);
+
+      onTerminal(false);
+      const listed = JSON.stringify(
+        { items: [{ title: "Spring menu", state: "draft" }] },
+        null,
+        2
+      );
+      const featured = JSON.stringify(
+        { title: "Spring menu", state: "featured" },
+        null,
+        2
+      );
+      for (const { args, lines } of [
+        { args: read, lines: listed },
+        {
+          args: [...change, "--dry-run"],
+          lines: expect.stringMatching(
+            /^Dry run: nothing was changed\.\nPlan \S+ · level change\n {2}- Feature "Spring menu"$/
+          ) as unknown,
+        },
+        { args: change, lines: featured },
+      ]) {
+        const ran = await nextly(args, operations);
+        expect(ran.code, ran.out).toBe(0);
+        // The site did start and print: its line is on standard error.
+        expect(ran.out, args.join(" ")).toContain(LOUD);
+        expect(ran.stdout, args.join(" ")).toEqual(lines);
+      }
     });
 
     it("names the environment its database is stamped with, HELD where its settings disagree", async () => {

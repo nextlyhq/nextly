@@ -254,13 +254,6 @@ export const KNOWN_ESCAPES: readonly KnownEscape[] = [
     reason: CALLER,
   },
   {
-    dialect: "mysql",
-    key: "packages/nextly/src/shared/lib/__tests__/transaction-scope.integration.test.ts#<anonymous> (opened the transaction) \u00b7 select dc_*",
-    witness:
-      "packages/nextly/src/shared/lib/__tests__/transaction-scope.integration.test.ts",
-    reason: CALLER,
-  },
-  {
     dialect: "postgresql",
     key: "* (opened the transaction) \u00b7 select dynamic_collections",
     witness: null,
@@ -436,13 +429,6 @@ export const KNOWN_ESCAPES: readonly KnownEscape[] = [
     key: "packages/nextly/src/plugins/__tests__/plugin-tx-after-commit.integration.test.ts#<anonymous> (opened the transaction) \u00b7 select users",
     witness:
       "packages/nextly/src/plugins/__tests__/plugin-tx-after-commit.integration.test.ts",
-    reason: CALLER,
-  },
-  {
-    dialect: "postgresql",
-    key: "packages/nextly/src/shared/lib/__tests__/transaction-scope.integration.test.ts#<anonymous> (opened the transaction) \u00b7 select dc_*",
-    witness:
-      "packages/nextly/src/shared/lib/__tests__/transaction-scope.integration.test.ts",
     reason: CALLER,
   },
   // A user's deletion inside a caller's transaction: the statements of it that run on another

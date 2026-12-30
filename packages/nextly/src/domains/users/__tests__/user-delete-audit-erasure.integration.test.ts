@@ -42,6 +42,7 @@ import { eraseActorPersonalData } from "../../audit/erase-actor-personal-data";
 import { UserMutationService } from "../services/user-mutation-service";
 
 import { makeAdministrator } from "./administrator-fixture";
+import { grantsNamed } from "../../../auth/__tests__/helpers/grants-named";
 
 const silentLogger = {
   debug: () => {},
@@ -422,6 +423,7 @@ describe.each(getConfiguredTestDialects())(
       const keyScope = {
         actorType: "apiKey" as const,
         permissions: ["read-users", "delete-users"],
+        grants: grantsNamed(["read-users", "delete-users"]),
       };
       const checkedGone = await users.createLocalUser({
         email: "deleted-by-checked-key@test.local",
@@ -520,7 +522,11 @@ describe.each(getConfiguredTestDialects())(
       // A user named without a key drops the instance's key scope.
       await usersOn({
         user: { id: "sentinel" },
-        actor: { actorType: "apiKey", permissions: ["delete-users"] },
+        actor: {
+          actorType: "apiKey",
+          permissions: ["delete-users"],
+          grants: grantsNamed(["delete-users"]),
+        },
       }).delete({ id: gone, user: { id: other }, overrideAccess: true });
 
       expect(await deletedBy(gone)).toEqual([["staff", other]]);

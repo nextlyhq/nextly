@@ -135,7 +135,8 @@ export function DynamicSingleNav({
           collapsed={isCollapsed}
           markKind={markKind}
           pinned={isPinned(single.slug)}
-          onTogglePin={() => togglePin(single.slug)}
+          // Named in a toast, as the row names it, should the pin not save.
+          onTogglePin={() => togglePin(single.slug, singleDisplayName(single))}
         />
       ))}
     </>
@@ -188,7 +189,11 @@ function SingleNavRow(props: SingleNavRowProps): React.JSX.Element {
       </Tooltip>
       {removed ? <RemovedFromCodeDescription {...removed} /> : null}
       {!collapsed && (
-        <SinglePinAction pinned={props.pinned} onToggle={props.onTogglePin} />
+        <SinglePinAction
+          name={displayName}
+          pinned={props.pinned}
+          onToggle={props.onTogglePin}
+        />
       )}
     </SidebarMenuItem>
   );
@@ -286,13 +291,17 @@ const SingleNavLink = React.forwardRef<
 
 /** A Single's pin, drawn while the list is open. */
 function SinglePinAction({
+  name,
   pinned,
   onToggle,
 }: {
+  /** The Single's name as the row shows it, which names the control. */
+  name: string;
   pinned: boolean;
   onToggle: () => void;
 }): React.JSX.Element {
-  const label = pinned ? "Unpin single" : "Pin single";
+  // Named for the item it pins, so a screen reader says which ("Pin Homepage").
+  const label = pinned ? `Unpin ${name}` : `Pin ${name}`;
   return (
     <SidebarMenuAction
       showOnHover={!pinned}
@@ -305,7 +314,14 @@ function SinglePinAction({
       aria-label={label}
       aria-pressed={pinned}
       title={label}
-      className={pinned ? "opacity-100 text-sidebar-accent-foreground" : ""}
+      // Always shown where nothing can hover (a touch screen), as well as on
+      // hover and keyboard focus. A 24px target, the smallest a pointer
+      // target may be (WCAG 2.5.8), centred in the 32px row.
+      className={cn(
+        "w-6 top-1 peer-data-[size=default]/menu-button:top-1",
+        "[@media(hover:none)]:opacity-100",
+        pinned && "opacity-100 text-sidebar-accent-foreground"
+      )}
     >
       <Bookmark
         className={

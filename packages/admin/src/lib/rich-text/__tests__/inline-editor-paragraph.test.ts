@@ -46,6 +46,7 @@ describe("a passage held to one paragraph", () => {
       collapsed: true,
       bold: false,
       italic: false,
+      wordStyles: [null],
       link: null,
       styles: { color: null, "background-color": null },
       block: "paragraph",

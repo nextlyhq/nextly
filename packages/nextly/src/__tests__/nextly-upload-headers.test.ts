@@ -167,10 +167,12 @@ describe("withNextly", () => {
       headers: async () => [...nextlyUploadHeaders(), site],
     }) as { headers: () => Promise<HeaderRule[]> };
     const rules = await config.headers();
-    // The upload rules after the site's. The admin's framing rule leads the
-    // list, so the site's rules override it (admin-frame-headers.test.ts).
-    const uploads = nextlyUploadHeaders({ adminFrameAncestors: false });
-    expect(rules.slice(-1 - uploads.length)).toEqual([site, ...uploads]);
+    // The two upload rules last, after the site's. The admin's framing rules
+    // are admin-frame-headers.test.ts's.
+    const uploads = nextlyUploadHeaders().slice(-2);
+    expect(sentFor(uploads, "/uploads/a.svg")).not.toEqual({});
+    expect(rules.slice(-2)).toEqual(uploads);
+    expect(rules).toContainEqual(site);
     expect(sentFor(rules, "/uploads/a.svg")["Content-Security-Policy"]).toBe(
       SVG_CSP_HEADER
     );
@@ -188,9 +190,9 @@ describe("withNextly", () => {
       headers: () => Promise<HeaderRule[]>;
     };
     const rules = await config.headers();
-    // Behind only the admin's framing rule, which leads so the site's own
-    // rules override it.
-    expect(rules[1]).toEqual(theirs);
+    // Behind only the admin's two framing rules, which lead so the site's
+    // own rules override them.
+    expect(rules[2]).toEqual(theirs);
     // The site's own policy for its pages stays; an SVG upload gets the
     // stricter one, whatever a site-wide rule says.
     expect(sentFor(rules, "/about")).toEqual({

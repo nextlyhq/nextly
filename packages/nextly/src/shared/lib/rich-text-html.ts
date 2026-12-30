@@ -18,6 +18,7 @@ import {
 import { consoleLogger } from "../types";
 
 import { blocksEngine } from "./blocks-engine-on-demand";
+import { isUrlSafe } from "./rich-text-address";
 
 // ============================================================
 // Types
@@ -234,31 +235,6 @@ function escapeUrl(url: string): string {
   }
 }
 
-/**
- * Validates that a URL uses a safe protocol (allowlist approach).
- * Blocks javascript:, vbscript:, data:, and any other non-standard protocol.
- * Normalizes control characters (tab, newline, CR, null byte) before checking
- * to prevent bypass via whitespace insertion.
- */
-function isUrlSafe(url: string): boolean {
-  if (!url || typeof url !== "string") return false;
-  const normalized = url
-    .replace(/[\t\n\r\0]/g, "")
-    .trim()
-    .toLowerCase();
-  if (!normalized) return false;
-  // Allow relative URLs, anchors, query strings
-  if (/^[/#?]/.test(normalized)) return true;
-  // Allow safe protocols
-  if (/^https?:\/\//.test(normalized)) return true;
-  if (normalized.startsWith("mailto:")) return true;
-  if (normalized.startsWith("tel:")) return true;
-  // Block anything with a colon (unknown/dangerous protocol)
-  if (normalized.includes(":")) return false;
-  // Allow bare paths (no protocol — treated as relative by browsers)
-  return true;
-}
-
 // ============================================================
 // Node Serializers
 // ============================================================
@@ -277,7 +253,10 @@ function formatWrapper(
 function applyTextFormat(
   content: string,
   format: number,
-  ctx: RenderContext
+  ctx: RenderContext,
+  // Bold's own look: 700, or `bolder` inside a word style, so bold draws
+  // bolder than the style's weight, as a `<strong>` does on the page.
+  boldLook = "font-weight:700"
 ): string {
   // Takes content that is ALREADY escaped, because the style span now sits
   // inside these wrappers and has to be built before they are applied.
@@ -328,7 +307,7 @@ function applyTextFormat(
     result = formatWrapper(ctx, "em", "italic", "font-style:italic", result);
   }
   if (format & blocksEngine().TEXT_FORMAT.BOLD) {
-    result = formatWrapper(ctx, "strong", "bold", "font-weight:700", result);
+    result = formatWrapper(ctx, "strong", "bold", boldLook, result);
   }
   if (format & blocksEngine().TEXT_FORMAT.HIGHLIGHT) {
     // Class, not an inline style, for the same reason as the code format
@@ -370,11 +349,21 @@ function serializeTextNode(
   // The same question the React renderer asks, from the same module: a wrapper
   // whose line the style already draws would add a second one, because a text
   // decoration propagates rather than being replaced.
-  return applyTextFormat(
+  // A word style, named by id in the node's own state, is a class OUTSIDE the
+  // format wrappers, as the React renderer draws it, so the site's sheet
+  // styles the words the same on both surfaces. Read through the engine's one
+  // reading, which lets only an id of its grammar through: nothing else the
+  // state holds reaches the HTML.
+  const wordStyle = blocksEngine().wordStyleOf(node);
+  const wrapped = applyTextFormat(
     inner,
     format & ~blocksEngine().formatsDrawnByStyle(node.style, format),
-    ctx
+    ctx,
+    wordStyle === undefined ? undefined : "font-weight:bolder"
   );
+  return wordStyle === undefined
+    ? wrapped
+    : `<span class="${blocksEngine().wordStyleClassName(wordStyle)}">${wrapped}</span>`;
 }
 
 function serializeLineBreakNode(): string {
@@ -541,7 +530,8 @@ function serializeCodeNode(
  * node; emitting it as a class hands the site the same information, so it can
  * colour code with its own tokens instead of receiving colours it cannot
  * change. Text with no type is emitted bare rather than wrapped in an
- * element that would say nothing.
+ * element that would say nothing. A word style on the token is its class
+ * around that, as on any other words and as the React renderer draws it.
  */
 function serializeCodeHighlightNode(node: LexicalSerializedNode): string {
   const text = escapeHtml(node.text || "");
@@ -549,9 +539,14 @@ function serializeCodeHighlightNode(node: LexicalSerializedNode): string {
   // disagree about which class a token type gets — or about which types are
   // safe to write into a class attribute at all.
   const className = blocksEngine().codeTokenClass(node.highlightType);
-  if (className === undefined) return text;
-
-  return `<span class="${className}">${text}</span>`;
+  const token =
+    className === undefined
+      ? text
+      : `<span class="${className}">${text}</span>`;
+  const wordStyle = blocksEngine().wordStyleOf(node);
+  return wordStyle === undefined
+    ? token
+    : `<span class="${blocksEngine().wordStyleClassName(wordStyle)}">${token}</span>`;
 }
 
 function serializeHorizontalRuleNode(ctx: RenderContext): string {

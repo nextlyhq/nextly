@@ -29,6 +29,7 @@ import {
 import { COLLECTION_DEFINITION_PERMISSIONS } from "../../auth/collection-definition-policy";
 import { requireListRead } from "../../auth/list-read-gates";
 import { container } from "../../di/container";
+import { aiTurnedOff } from "../../domains/ai/ai-switch";
 import { SYSTEM_WRITE_POLICY } from "../../domains/auth/system-write-policy";
 import {
   appLocalization,
@@ -220,6 +221,10 @@ async function buildAdminMeta(
   // Same resolver the schema-mutation endpoints enforce with, so what the
   // admin renders and what the API accepts can never disagree.
   workspace.showBuilder = isBuilderEnabled();
+
+  // Whether AI is turned off where the site is deployed or in its config: the
+  // Settings menu then draws one line in place of its AI group.
+  workspace.aiTurnedOff = aiTurnedOff();
 
   // The dev-reload subscription answer, from the same runtime comparison that
   // gates the route itself. The client's bundled `NODE_ENV` cannot say this —

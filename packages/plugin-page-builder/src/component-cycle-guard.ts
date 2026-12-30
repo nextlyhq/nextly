@@ -113,12 +113,20 @@ export function storedComponentSource(
   store: ComponentStoreAddress
 ): ComponentSource {
   // The ids asked for and not yet read, by form, each with who is waiting.
-  const asked = new Map<boolean, Map<string, ((read: ReadDocument) => void)[]>>();
+  const asked = new Map<
+    boolean,
+    Map<string, ((read: ReadDocument) => void)[]>
+  >();
   const readAsked = async (draft: boolean): Promise<void> => {
     const waiting = asked.get(draft);
     asked.delete(draft);
     if (waiting === undefined) return;
-    const answerFor = await readTogether(write, store, [...waiting.keys()], draft);
+    const answerFor = await readTogether(
+      write,
+      store,
+      [...waiting.keys()],
+      draft
+    );
     for (const [id, answers] of waiting) {
       for (const answer of answers) answer(answerFor(id));
     }
@@ -728,8 +736,9 @@ function namedPath(
  * - **`status: "published"`.** Core writes the live row and promotes any pending
  *   draft into it, consuming the draft — so both forms end up holding that
  *   document and both are judged.
- * - **`status: "draft"`, an UNPUBLISH.** Core writes the live row and consumes
- *   the draft the same way, but the row is no longer publicly resolvable, so the
+ * - **`status: "draft"`, an UNPUBLISH.** Core takes the row offline and leaves a
+ *   pending draft pending, and a save naming this status on an offline document
+ *   goes on in that draft. The row is no longer publicly resolvable, so the
  *   component leaves the public graph rather than joining it with new edges. A
  *   reader following a chain into it gets a missing-component placeholder, not a
  *   loop. Judging the published graph here refuses an unpublish that closes

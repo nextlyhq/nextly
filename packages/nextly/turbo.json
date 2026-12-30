@@ -2,6 +2,14 @@
   "$schema": "https://turbo.build/schema.json",
   "extends": ["//"],
   "tasks": {
+    "build": {
+      // The build writes the licences of what it bundles through a script
+      // outside this package, so the script is an input.
+      "inputs": [
+        "$TURBO_EXTENDS$",
+        "$TURBO_ROOT$/scripts/third-party-notices.mjs"
+      ]
+    },
     "test": {
       // This package's own build too, not only its dependencies': two suites
       // judge the BUILT `nextly/next` entry, loading it through the exports map

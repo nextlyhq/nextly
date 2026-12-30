@@ -83,9 +83,12 @@ export type ReadLockStrength = "share" | "update";
  * writes all take first, say) that reads rows another writer may be
  * updating. A locking read waits for that writer, and when the writer is
  * itself waiting for the caller's lock, the two wait on each other until the
- * database refuses one. The plain read does not wait. Under READ COMMITTED
- * (PostgreSQL's default) it sees the latest committed rows; under
- * REPEATABLE READ (MySQL's default) it answers from the transaction's
+ * database refuses one. The plain read does not wait. Under READ COMMITTED,
+ * PostgreSQL's default and the level Nextly opens its MySQL transactions at,
+ * it sees the latest committed rows. Under REPEATABLE READ, where a PostgreSQL
+ * database or role defaults to it, or a MySQL site keeps it
+ * (`db.mysql.transactionIsolation`, a statement-based binary log, or sessions
+ * that start with autocommit off), it answers from the transaction's
  * snapshot, which may predate a commit the caller's lock was meant to order
  * it after, and the caller must allow for that itself. Nothing it read is
  * held: another transaction may change those rows before this one ends.
@@ -133,6 +136,46 @@ export async function runReadsAndWritesInTransaction<T>(
   } finally {
     scope.live = false;
   }
+}
+
+/**
+ * Whether the calling flow is inside a live read scope
+ * ({@link runReadsInTransaction}), asked before any adapter is looked up, so
+ * code outside one pays a store lookup and nothing else.
+ */
+function inReadScope(): boolean {
+  return readTransaction.getStore()?.live === true;
+}
+
+/**
+ * Whether the calling flow's reads through `adapter` run on a transaction it
+ * holds ({@link runReadsInTransaction}, as a plugin's `ctx.db.transaction`
+ * routes them). A cache shared by the process must neither serve nor keep
+ * such a read: it sees what that transaction sees, its own uncommitted writes
+ * or, on MySQL, its snapshot, and an answer served from the cache is not what
+ * the transaction would read. `adapter` may be a lookup of it, made only
+ * inside a live scope, so code outside one looks no adapter up; one that
+ * cannot say (a stand-in with only the query surface), or none, holds none.
+ */
+export function readsRoutedOn(
+  adapter: object | (() => object | undefined)
+): boolean {
+  return inReadScope() && transactionOpenOn(adapter);
+}
+
+/**
+ * Whether the calling flow holds a transaction open on `adapter` (or the
+ * adapter a lookup answers), routed or not. One that cannot say (a stand-in
+ * with only the query surface), or none, holds none.
+ */
+export function transactionOpenOn(
+  adapter: object | (() => object | undefined)
+): boolean {
+  const held = typeof adapter === "function" ? adapter() : adapter;
+  if (held === undefined) return false;
+  const open = (held as { transactionOpenInFlow?: unknown })
+    .transactionOpenInFlow;
+  return typeof open === "function" && open.call(held) === true;
 }
 
 /** What the scope asks of an adapter. */

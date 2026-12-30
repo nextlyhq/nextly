@@ -1,6 +1,6 @@
 {
   "name": "nextly",
-  "version": "0.0.2-alpha.106",
+  "version": "0.0.2-alpha.106.7",
   "description": "Nextly is an open-source Next.js CMS with a visual page builder. It runs inside your Next.js app, keeps content in your own database, and is MIT licensed and in alpha.",
   "license": "MIT",
   "type": "module",
@@ -116,6 +116,10 @@
     "./slugify": {
       "types": "./dist/slugify.d.mts",
       "import": "./dist/slugify.mjs"
+    },
+    "./agent-tools": {
+      "types": "./dist/operations/agent-tools.d.mts",
+      "import": "./dist/operations/agent-tools.mjs"
     },
     "./field-label": {
       "types": "./dist/collections/fields/field-label.d.mts",
@@ -345,6 +349,7 @@
     "@nextlyhq/telemetry": "workspace:*",
     "@nextlyhq/tsconfig": "workspace:*",
     "@types/better-sqlite3": "^7.6.13",
+    "@types/mdast": "^4.0.4",
     "@types/node": "^22.20.5",
     "@types/pg": "^8.23.1",
     "@types/react": "19.3.3",
@@ -356,6 +361,16 @@
     "ajv-formats": "^3.0.1",
     "better-sqlite3": "^12.10.0",
     "esbuild": "^0.28.1",
+    "mdast-util-from-markdown": "2.0.3",
+    "mdast-util-gfm-autolink-literal": "2.1.2",
+    "mdast-util-gfm-strikethrough": "2.0.1",
+    "mdast-util-gfm-table": "2.0.1",
+    "mdast-util-gfm-task-list-item": "2.0.1",
+    "micromark-extension-gfm-autolink-literal": "2.1.0",
+    "micromark-extension-gfm-strikethrough": "2.1.0",
+    "micromark-extension-gfm-table": "2.1.2",
+    "micromark-extension-gfm-task-list-item": "2.1.0",
+    "micromark-util-types": "^2.0.2",
     "mysql2": "^3.26.5",
     "nodemailer": "^10.6.6",
     "oxc-parser": "^0.155.0",

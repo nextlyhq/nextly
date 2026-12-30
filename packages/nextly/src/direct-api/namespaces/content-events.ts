@@ -20,7 +20,7 @@ import type { ContentEventSubject } from "../../domains/content-events/record";
 import type { DirectAPIConfig, ListResult } from "../types/shared";
 
 import type { NextlyContext } from "./context";
-import { accessOptions, mergeConfig, runAsCaller } from "./helpers";
+import { contentAccess, mergeConfig, runAsCaller } from "./helpers";
 
 /** What `contentEvents.list` takes: a subject, a query, and the caller. */
 export type ContentEventsListArgs = DirectAPIConfig &
@@ -72,7 +72,7 @@ function queryOf(args: ContentEventsListArgs): SubjectEventsQuery {
  * answers the same caller here.
  */
 function callerOf(config: DirectAPIConfig): SubjectEventsCaller {
-  const access = accessOptions(config);
+  const access = contentAccess(config);
   return {
     // Trusted only when the merged config says so, as a collection read is: a
     // call forwarding `overrideAccess: undefined` replaces the instance's

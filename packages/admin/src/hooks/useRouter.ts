@@ -4,6 +4,10 @@ import { useMemo, useSyncExternalStore } from "react";
 
 import { forgetEntryBehind, recordPushFrom } from "@admin/lib/admin-history";
 import {
+  loadThisAddress,
+  unframedStanding,
+} from "@admin/lib/plugins/unframed-document";
+import {
   resolveRoute,
   startRouteCode,
   type RouteResult,
@@ -24,6 +28,9 @@ interface RouterState {
    */
   routedAt: number | null;
 }
+
+/** An address nothing is served at, which answers "not found". */
+const NOWHERE = "/admin/alone";
 
 const BEFORE_ROUTING: RouterState = {
   route: null,
@@ -64,6 +71,14 @@ function readLocation(fresh = false): void {
   ) {
     return;
   }
+  // A page nobody may frame is drawn only in a document loaded at its address,
+  // which is what the headers forbidding it came with. A move to it is made one:
+  // the screen being left stays until the browser has loaded the page.
+  const standing = unframedStanding(pathname);
+  if (standing === "load") {
+    loadThisAddress();
+    return;
+  }
   routerSearch = search;
 
   // Handle non-admin paths
@@ -71,7 +86,10 @@ function readLocation(fresh = false): void {
     routerState = { route: null, outside: true, pathname, routedAt: null };
   } else {
     // Resolve admin routes (keep full path with /admin)
-    const resolved = resolveRoute(pathname, search);
+    const resolved =
+      standing === "refuse"
+        ? resolveRoute(NOWHERE, "")
+        : resolveRoute(pathname, search);
     // The screen's code is fetched from here, beside the session check: a
     // private screen renders only once the server confirms the session, and
     // its page would otherwise start downloading after that answer.

@@ -497,6 +497,91 @@ padding, so the page lays itself out. A page that draws its own `PageFrame` is n
 a second time. To put something in the admin's top bar, such as a Save button, use
 `TopBarPlace`.
 
+### A page drawn on its own
+
+> **Experimental.** `frame` and `ApprovalFrame` may change before they are marked stable.
+
+Some pages are opened from a link to answer one thing, often on a phone, as the admin's own
+approval page is. Declare such a page with `frame: "solo"` and it is drawn outside the
+admin's frame: no rail, panel, top bar or phone menu.
+
+```ts
+pages: [
+  {
+    path: "allow",
+    component: "@acme/plugin/admin#AllowPage",
+    section: "none",
+    frame: "solo",
+  },
+],
+```
+
+The page then has no way back but its own. `ApprovalFrame` draws one: a bar with the site's
+mark, which leads to the admin, its name and who is signed in, over one card.
+
+```tsx
+// src/admin/AllowPage.tsx
+import { ApprovalFrame, Button } from "@nextlyhq/plugin-sdk/admin";
+
+export function AllowPage() {
+  return (
+    <ApprovalFrame>
+      <h1>Allow this app?</h1>
+      <Button>Allow</Button>
+    </ApprovalFrame>
+  );
+}
+```
+
+- The page is still signed in, and still asks its `requiredPermission`. A visitor who isn't
+  signed in signs in first and comes back to it.
+- To say the site's name or the person's in your own words, give `ApprovalFrame` a function:
+  `{({ site, personName }) => <h1>Allow this app on {site}?</h1>}`. `personName` is `null` for
+  someone without a name, and until it is known.
+- `nextPersonOpens` takes a path inside the admin, such as your page's own address. The bar then
+  asks "Not Sara?" beside who is signed in, which signs them out and opens that path for the next
+  person.
+- `ApprovalFrame` draws the page's `main`, so use it only on a page declared `frame: "solo"`.
+  It draws no heading: put the page's own `h1` first.
+- `frame` is for a plugin's own pages. A page hosted in Settings is always drawn there.
+- When the page is the first one a tab opens, the admin's outline is shown until the
+  site's plugins are known, and the page replaces it.
+
+### A page nobody may frame
+
+> **Experimental.** `forbidsFraming` may change before it is marked stable.
+
+Your own site may show the admin's pages in a frame. For a page whose one button hands
+something over, such as allowing an app to connect, forbid that too: a page laid over it
+could have a person press the button unseen. Declare it with `forbidsFraming: true`:
+
+```ts
+pages: [
+  {
+    path: "allow",
+    component: "@acme/plugin/admin#AllowPage",
+    section: "none",
+    forbidsFraming: true,
+  },
+],
+```
+
+The page is then at `/admin/alone/<plugin>/<path>` instead of `/admin/plugins/<plugin>/<path>`.
+Everything under `/admin/alone/` is sent `Content-Security-Policy: frame-ancestors 'none'` and
+`X-Frame-Options: DENY`, and nothing but such pages is served there. The headers are part of
+the site's build, so a site has them from its next build on.
+
+The headers come with the document, so the admin draws such a page only in one loaded at its own
+address: a link to it from another admin page, or signing in on the way to it, loads the page
+rather than moving to it.
+
+- A page can declare `frame: "solo"` as well, and is then drawn on its own at that address.
+- Only a page under `pages` can declare it. The app refuses to start on a page hosted in
+  Settings that does, since no such headers are sent for its address.
+- A site wrapped in `withNextly()` needs nothing more. A site that sends headers of its own
+  without it, or from its host or a proxy, has to send these for `/admin/alone/` as well: see
+  [Pages nobody may frame](/docs/configuration/nextly-config#pages-nobody-may-frame).
+
 ### Building blocks core pages use
 
 > **Experimental.** These may change before they are marked stable.
@@ -1930,7 +2015,8 @@ contributes: {
 
 - **Groups are joined by `id`.** A group's `id` is the address segment after
   `/admin/settings/`. Where core's Settings menu already has a group of that id (`site`,
-  `people`, `developers`), your pages are listed after core's own, under core's heading.
+  `people`, `ai`, `developers`), your pages are listed after core's own, under core's
+  heading. The `ai` group, core's Access with it, is not in the menu while AI is turned off.
   Where another plugin declared the same id first, its heading and place are used. So
   declare every group you host pages in; your pages keep their place when core or another
   plugin later adds a group of the same id.
@@ -1948,7 +2034,9 @@ The app refuses to start on a group `id` or page `path` that is not lower-case l
 digits and single dashes starting with a letter, a group with no label or declared twice
 by one plugin, a page in a group its own plugin does not declare, and two pages, yours or
 another plugin's, at one address, and a group whose `id` is an address core's own Settings
-pages use, such as `email` or `webhooks` (`CORE_SETTINGS_SEGMENTS` from `nextly/config`).
+pages use, such as `email` or `webhooks` (`CORE_SETTINGS_SEGMENTS` from `nextly/config`), and
+a page at the address of core's own page in a group plugins share, `/admin/settings/ai/access`
+(`CORE_PAGES_IN_SHARED_GROUPS`).
 
 A reader is sent only the pages whose `requiredPermission` they hold: a page they may not
 open is not in what the admin receives, so its label, address and permission are never told

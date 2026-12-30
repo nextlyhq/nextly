@@ -176,7 +176,25 @@ describe("assertPluginsInstalled", () => {
           { auth: installed, seo: record },
           production
         );
-        expect(thrown(run)).toMatchObject({ code });
+        // No command changes this state while it is off, so it is told to be
+        // switched on before the one that does.
+        expect(thrown(run)).toMatchObject({
+          code,
+          publicMessage: expect.stringMatching(
+            /Switch it on, then run "nextly plugins (un)?install seo/
+          ),
+        });
+        const on = judgeWith(
+          true,
+          { auth: installed, seo: record },
+          production
+        );
+        expect(thrown(on.run)).toMatchObject({
+          code,
+          publicMessage: expect.stringMatching(
+            /\. Run "nextly plugins (un)?install seo/
+          ),
+        });
       }
     });
   });

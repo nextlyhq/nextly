@@ -49,6 +49,8 @@ export interface BusyTableTriesOptions {
   readonly appliedBefore: readonly string[];
   /** Which way the change runs, for the report's next step (`BusyTableStop.direction`). */
   readonly direction?: "up" | "down";
+  /** The report's next step for a change that is no migration file (`BusyTableStop.resume`). */
+  readonly resume?: string;
   /** Prints one line on standard error at each try after the first. */
   readonly notify: (line: string) => void;
   /** The notice for a try after the first (`report.ts`'s `tryNotice`). */
@@ -154,6 +156,7 @@ export async function withBusyTableTries<T>(
         outcome: outcomeOf(ended),
         cause: "table-busy",
         endedAtLease,
+        ...(options.resume === undefined ? {} : { resume: options.resume }),
         ...(options.direction === undefined
           ? {}
           : { direction: options.direction }),

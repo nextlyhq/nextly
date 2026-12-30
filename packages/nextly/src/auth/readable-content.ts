@@ -11,7 +11,7 @@
  *
  * Every part of the answer is already published by the module that owns it. The
  * registry says which entities exist, {@link readAccessCaller} converts the
- * caller once, and {@link readableEntities} takes the decision per entity
+ * caller once, and {@link entityReadVerdicts} takes the decision per entity
  * through `canReadEntity`. Nothing is decided here; the value of this module is
  * that the three are put together in ONE place, so a second caller cannot
  * assemble them differently.
@@ -21,8 +21,9 @@
 
 import { registeredContentSnapshot } from "../services/lib/registered-content-slugs";
 
+import { withLookupsThatFail } from "./access/lookup-failures";
 import type { AuthenticatedScope } from "./authenticated-scope";
-import { readAccessCaller, readableEntities } from "./entity-read-access";
+import { entityReadVerdicts, readAccessCaller } from "./entity-read-access";
 
 /**
  * Who is asking, in exactly the fields the decision reads.
@@ -61,8 +62,10 @@ export interface ReadableContentEntity {
 export interface ReadableContent {
   entities: ReadableContentEntity[];
   /**
-   * False when a registry could not be enumerated, so `entities` is a FLOOR:
-   * everything in it is readable, and there may be more that went unseen.
+   * False when a registry could not be enumerated, or whether the caller may
+   * read an entity could not be told (their roles or permissions could not be
+   * read), so `entities` is a FLOOR: everything in it is readable, and there
+   * may be more that went unseen.
    */
   complete: boolean;
 }
@@ -85,19 +88,28 @@ export async function readableContent(
   caller: ReadableContentCaller
 ): Promise<ReadableContent> {
   const { kinds, degraded } = await registeredContentSnapshot();
-  const allowed = await readableEntities(
-    [...kinds.keys()],
-    readAccessCaller({
-      user: { id: caller.user.id, roles: caller.user.roles },
-      ...(caller.authenticatedScope
-        ? { authenticatedScope: caller.authenticatedScope }
-        : {}),
-    })
+  // A lookup that fails throws in here, and leaves its entity unanswered:
+  // elsewhere it counts as holding nothing, which would say of a caller whose
+  // roles could not be read that they may read nothing.
+  const verdicts = await withLookupsThatFail(() =>
+    entityReadVerdicts(
+      [...kinds.keys()],
+      readAccessCaller({
+        user: { id: caller.user.id, roles: caller.user.roles },
+        ...(caller.authenticatedScope
+          ? { authenticatedScope: caller.authenticatedScope }
+          : {}),
+      })
+    )
   );
-  return {
-    entities: [...kinds.entries()]
-      .filter(([slug]) => allowed.has(slug))
-      .map(([slug, kind]) => ({ slug, kind })),
-    complete: !degraded,
-  };
+  const entities: ReadableContentEntity[] = [];
+  let complete = !degraded;
+  for (const [slug, kind] of kinds) {
+    const verdict = verdicts.get(slug);
+    // A rule that could not run ends the request, as in every reader.
+    if (verdict?.kind === "rule-could-not-run") throw verdict.error;
+    if (verdict?.kind === "readable") entities.push({ slug, kind });
+    if (verdict?.kind === "unanswered") complete = false;
+  }
+  return { entities, complete };
 }

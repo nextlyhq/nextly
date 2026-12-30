@@ -23,7 +23,7 @@
  */
 
 import type React from "react";
-import { useEffect, useRef, useState, type ComponentType } from "react";
+import { useEffect, useId, useRef, useState, type ComponentType } from "react";
 
 import { ChevronDown } from "@admin/components/icons";
 import { rememberLayout } from "@admin/lib/device-memory/device-memory";
@@ -118,6 +118,8 @@ interface MarkTrigger {
   onFocus: () => void;
   "aria-expanded": boolean;
   "aria-haspopup": "dialog";
+  /** The open details, which exist in the page only while they are open. */
+  "aria-controls": string | undefined;
 }
 
 /**
@@ -136,6 +138,7 @@ function MarkDetails({
   children: (trigger: MarkTrigger) => React.ReactElement;
 }): React.JSX.Element {
   const [open, setOpen] = useState(false);
+  const detailsId = useId();
   // A component held in state, so its setter takes it through a function.
   const [Popover, setPopover] =
     useState<ComponentType<EnvironmentDetailsPopoverProps> | null>(() =>
@@ -159,6 +162,7 @@ function MarkDetails({
       }
     );
   };
+  const shown = open && Popover !== null;
   return (
     <>
       {children({
@@ -166,11 +170,13 @@ function MarkDetails({
         onClick: toggle,
         onPointerEnter: environmentDetails.preload,
         onFocus: environmentDetails.preload,
-        "aria-expanded": open && Popover !== null,
+        "aria-expanded": shown,
         "aria-haspopup": "dialog",
+        "aria-controls": shown ? detailsId : undefined,
       })}
       {Popover !== null && (
         <Popover
+          id={detailsId}
           anchor={anchor}
           open={open}
           onOpenChange={setOpen}

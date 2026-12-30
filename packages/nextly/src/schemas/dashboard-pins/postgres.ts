@@ -1,9 +1,10 @@
 /**
- * `nextly_dashboard_pins` on PostgreSQL: the entries and Singles each reader
- * pinned to their dashboard.
+ * `nextly_dashboard_pins` on PostgreSQL: every admin pin each person keeps, the
+ * dashboard's entries and Singles and the Content panel's whole collections.
  *
- * One row is one pin, of a collection entry or a Single, by one reader. A
- * Single has no entry, so its `entry_id` is "" rather than NULL: the unique
+ * One row is one pin, of a collection entry, a Single or a whole collection,
+ * by one reader. A Single or a whole collection has no entry, so its
+ * `entry_id` is "" rather than NULL: the unique
  * index over (reader, target) then holds on every dialect, with no partial
  * index. Losing access to a target keeps the pin; the reader sees it again if
  * access returns. The pin goes with its reader, and with its target when that
@@ -33,7 +34,8 @@ export const nextlyDashboardPinsPg = pgTable(
     userId: text("user_id")
       .notNull()
       .references(() => users.id, { onDelete: "cascade" }),
-    // "collection" or "single".
+    // "collection" (an entry), "single" or "collection-list" (a whole
+    // collection); within the column's 16 characters on MySQL.
     targetType: text("target_type").notNull(),
     targetSlug: text("target_slug").notNull(),
     // The pinned entry's id; "" for a Single.

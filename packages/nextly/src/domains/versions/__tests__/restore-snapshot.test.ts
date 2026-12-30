@@ -8,10 +8,17 @@
 import { describe, it, expect } from "vitest";
 
 import type { FieldConfig } from "../../../collections/fields/types";
+import { UNPLACED } from "../../i18n/shared-structure";
 import {
   buildRestorePayload,
   restoreLocaleIsUnknown,
 } from "../restore-snapshot";
+
+import {
+  TEXTS_RECORDED_FIELDS,
+  WITH_TEXTS,
+  WITHOUT_TEXTS,
+} from "./helpers/texts-recorded-cases";
 
 const fields = [
   { name: "title", type: "text" },
@@ -224,6 +231,7 @@ describe("buildRestorePayload", () => {
     expect(buildRestorePayload("corrupt", fields)).toEqual({
       payload: {},
       droppedFields: [],
+      withoutTexts: [],
     });
   });
 });
@@ -403,6 +411,27 @@ describe("buildRestorePayload — layered schemas", () => {
 
     expect(payload).toEqual({});
     expect(droppedFields).toEqual(["auth"]);
+  });
+
+  it("names a block whose text holds something told apart, never the key it is under", () => {
+    const { payload, droppedFields } = buildRestorePayload(
+      { lead: { words: "w", [UNPLACED]: { note: "n" } } },
+      [
+        { name: "lead", type: "component", component: "banner" },
+      ] as FieldConfig[],
+      {
+        ...ctx,
+        componentSchemas: componentSchemasOf({
+          banner: [
+            { name: "words", type: "text" },
+            { name: "note", type: "text" },
+          ] as FieldConfig[],
+        }),
+      }
+    );
+
+    expect(payload).toEqual({ lead: { words: "w" } });
+    expect(droppedFields).toEqual(["lead"]);
   });
 
   it("emits the RESOLVED type, not whichever discriminator the loop saw last", () => {
@@ -1076,6 +1105,47 @@ describe("buildRestorePayload — shared content under an unknown locale", () =>
 
     expect(payload).toEqual({ meta: { caption: "Shared" } });
     expect(droppedFields).toEqual([]);
+  });
+
+  describe("from a version that records no language", () => {
+    const restored = (name: string, value: unknown) =>
+      buildRestorePayload(
+        { [name]: value },
+        TEXTS_RECORDED_FIELDS as FieldConfig[],
+        {
+          hasStatus: true,
+          hasSlug: true,
+          hasTitle: true,
+          documentLocalized: true,
+          localeUnknown: true,
+          recordsNoLanguage: true,
+        }
+      );
+
+    it.each(WITHOUT_TEXTS)(
+      "names $name as held without its texts, held as $value",
+      ({ name, value }) => {
+        const held: unknown =
+          typeof value === "string" ? JSON.parse(value) : value;
+
+        expect(restored(name, value)).toEqual({
+          payload: { [name]: held },
+          droppedFields: [],
+          withoutTexts: [name],
+        });
+      }
+    );
+
+    it.each(WITH_TEXTS)("restores $name held as $value", ({ name, value }) => {
+      const held: unknown =
+        typeof value === "string" ? JSON.parse(value) : value;
+
+      expect(restored(name, value)).toEqual({
+        payload: { [name]: held },
+        droppedFields: [],
+        withoutTexts: [],
+      });
+    });
   });
 
   it("still holds back a group that contains a localized component", () => {

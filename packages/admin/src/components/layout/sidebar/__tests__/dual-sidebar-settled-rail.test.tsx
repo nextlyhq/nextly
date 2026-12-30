@@ -35,6 +35,9 @@ const localesOf = (...codes: string[]): LocalizationConfig => ({
 /** The site's locales once the workspace answer is in; two unless a case says otherwise. */
 let siteLocales: LocalizationConfig = localesOf("en", "fr");
 
+/** The site's plugins, none unless a case says otherwise. */
+let sitePlugins: object[] = [];
+
 const EVERYTHING: Partial<AdminCapabilities> = {
   isSuperAdmin: true,
   canViewCollections: true,
@@ -86,11 +89,16 @@ vi.mock("../SubSidebarPanel", () => ({
   SubSidebarPanel: (props: {
     contentTitleHref?: string;
     selectedMain: string;
+    contentAnswered?: boolean;
     onBack?: () => void;
   }) => {
     panel.contentTitleHref = props.contentTitleHref;
     return (
-      <div data-testid="panel" data-section={props.selectedMain}>
+      <div
+        data-testid="panel"
+        data-section={props.selectedMain}
+        data-content-answered={props.contentAnswered}
+      >
         {props.onBack ? (
           <button type="button" onClick={props.onBack}>
             Back to the menu
@@ -129,6 +137,10 @@ vi.mock("../lib/remembered-menu", async importOriginal => ({
 vi.mock("../RailAccount", () => ({ RailAccount: () => null }));
 /** The page the sidebar is drawn beside; the dashboard unless a case says otherwise. */
 let routedPath = "/admin";
+/** What the permissions request failed with, where a case has it fail. */
+let permissionsError: Error | null = null;
+/** Whether a permissions request that ended brought the reader's grants. */
+let grantsRead = true;
 vi.mock("@admin/hooks/useRouter", () => ({
   useRouter: () => ({ pathname: routedPath, route: null, isHydrated: true }),
 }));
@@ -143,7 +155,7 @@ vi.mock("@admin/context/providers/BrandingProvider", () => ({
     answers.workspacePending
       ? {}
       : {
-          plugins: [],
+          plugins: sitePlugins,
           showBuilder: false,
           locales: siteLocales,
           // Posts has translated fields, and the reader may update it below,
@@ -168,11 +180,15 @@ vi.mock("@admin/hooks/useCurrentUserPermissions", async importOriginal => ({
       canViewCollections: !answers.contentLoading,
       collections: answers.contentLoading ? {} : CONTENT_ANSWER,
     },
-    permissions: answers.permissionsLoading ? [] : ["read-media"],
-    hasPermission: () => !answers.permissionsLoading,
+    permissions:
+      answers.permissionsLoading || !grantsRead ? [] : ["read-media"],
+    hasPermission: () => !answers.permissionsLoading && grantsRead,
     isLoading: answers.permissionsLoading,
-    error: null,
-    content: { isLoading: answers.contentLoading },
+    error: permissionsError,
+    content: {
+      isLoading: answers.contentLoading,
+      hasAnswer: !answers.contentLoading,
+    },
   }),
 }));
 // The Content panel's lists, which the rail reads only to keep the menu on
@@ -192,13 +208,18 @@ const lists = vi.hoisted(() => ({
   generalSingles: [] as { slug: string; admin: object }[],
   contentMenuSingles: [] as { slug: string; admin: object }[],
 }));
+/** Whether the general list is on its way, where not together with the reader's access. */
+let listPending: boolean | undefined;
 vi.mock("@admin/hooks/queries/useCollections", () => ({
   NAV_COLLECTIONS_PARAMS: {},
-  useCollections: () => ({
-    data: answers.contentLoading ? undefined : { items: lists.general },
-    isLoading: answers.contentLoading,
-    isError: false,
-  }),
+  useCollections: () => {
+    const pending = listPending ?? answers.contentLoading;
+    return {
+      data: pending ? undefined : { items: lists.general },
+      isLoading: pending,
+      isError: false,
+    };
+  },
 }));
 vi.mock("@admin/hooks/queries/useContentMenu", () => ({
   useContentMenuCollections: () => ({
@@ -222,6 +243,7 @@ vi.mock("@admin/hooks/queries/useSingles", () => ({
 }));
 
 import { DualSidebar } from "../DualSidebar";
+import { isContentSection } from "../lib/content-rail";
 import { RailColumn } from "../RailColumn";
 import {
   isPaletteOpen,
@@ -242,6 +264,8 @@ afterEach(() => {
   lists.generalSingles = [];
   lists.contentMenuSingles = [];
   siteLocales = localesOf("en", "fr");
+  sitePlugins = [];
+  listPending = undefined;
   routedPath = "/admin";
 });
 
@@ -395,6 +419,110 @@ describe("the rail's Content entry and internal collections", () => {
     lists.contentMenuSingles = [{ slug: "plugin-state", admin: {} }];
     render(<DualSidebar />);
     expect(railLabels()).toContain("Content");
+  });
+});
+
+describe("the panel beside a plugin's own collection while its answers arrive", () => {
+  const FORMS = "standalone-acme-forms";
+  const section = () => screen.getByTestId("panel").dataset.section;
+  const readsForms = { forms: { canRead: true } };
+
+  beforeEach(() => {
+    routedPath = "/admin/collections/forms/f1/versions";
+    lists.general = [{ name: "forms", admin: { isPlugin: true } }];
+    lists.contentMenu = [];
+    sitePlugins = [
+      { name: "@acme/forms", placement: "standalone", collections: ["forms"] },
+    ];
+    Object.assign(CONTENT_ANSWER, readsForms);
+  });
+  afterEach(() => {
+    delete (CONTENT_ANSWER as Partial<typeof readsForms>).forms;
+  });
+
+  const ANSWERS = ["site", "permissions", "content", "list"] as const;
+  type Answer = (typeof ANSWERS)[number];
+  /** Every order `answers` can arrive in. */
+  const ordersOf = (answers: readonly Answer[]): Answer[][] =>
+    answers.length < 2
+      ? [[...answers]]
+      : answers.flatMap(first =>
+          ordersOf(answers.filter(each => each !== first)).map(rest => [
+            first,
+            ...rest,
+          ])
+        );
+  /** The plugin's own panel, or Content's, held open while its answer is out. */
+  const drawnPanel = () => {
+    const { section: name = "", contentAnswered } =
+      screen.getByTestId("panel").dataset;
+    return isContentSection(name) && contentAnswered === "false"
+      ? "content, held"
+      : name;
+  };
+  /** The panel with nothing answered, and after each of `order`. */
+  const panelsIn = (order: readonly Answer[]) => {
+    const waitFor = (pending: readonly Answer[]) => {
+      answers = {
+        workspacePending: pending.includes("site"),
+        permissionsLoading: pending.includes("permissions"),
+        contentLoading: pending.includes("content"),
+      };
+      listPending = pending.includes("list");
+    };
+    waitFor(order);
+    const { rerender, unmount } = render(<DualSidebar />);
+    const panels = [drawnPanel()];
+    order.forEach((_, answered) => {
+      waitFor(order.slice(answered + 1));
+      rerender(<DualSidebar />);
+      panels.push(drawnPanel());
+    });
+    unmount();
+    return panels;
+  };
+
+  // Content's panel until the site's plugins and the list say whose the
+  // collection is, then the plugin's: a page in no section has no panel, and
+  // closing it moves the page.
+  it.each(ordersOf(ANSWERS).map(order => [order.join(", "), order] as const))(
+    "is never closed as they arrive: %s",
+    (_, order) => {
+      const known = Math.max(order.indexOf("site"), order.indexOf("list")) + 1;
+      expect(panelsIn(order)).toEqual([
+        ...Array<string>(known).fill("content, held"),
+        ...Array<string>(order.length + 1 - known).fill(FORMS),
+      ]);
+    }
+  );
+
+  it("is no section's once the answer shows the reader no entry of the plugin's", () => {
+    delete (CONTENT_ANSWER as Partial<typeof readsForms>).forms;
+    answers = {
+      workspacePending: false,
+      permissionsLoading: false,
+      contentLoading: false,
+    };
+    render(<DualSidebar />);
+    expect(section()).not.toBe(FORMS);
+  });
+
+  it("is no section's where the permissions request failed and the plugin is hidden", () => {
+    delete (CONTENT_ANSWER as Partial<typeof readsForms>).forms;
+    answers = {
+      workspacePending: false,
+      permissionsLoading: false,
+      contentLoading: false,
+    };
+    permissionsError = new Error("the permissions could not be read");
+    grantsRead = false;
+    try {
+      render(<DualSidebar />);
+      expect(section()).not.toBe(FORMS);
+    } finally {
+      permissionsError = null;
+      grantsRead = true;
+    }
   });
 });
 

@@ -76,7 +76,7 @@ function CopyPathButton({ path }: { path: string }): React.JSX.Element {
 /**
  * Under the page's title: built in or defined in code, where it is registered (the built-in one
  * is registered by no file), and who uses it, each named as the Workflows list names it
- * (`useEntityNames`), or that nothing does yet.
+ * (`useContentNames`), or that nothing does yet.
  */
 export function WorkflowHeaderDescription({
   workflow,
