@@ -4,9 +4,14 @@ import {
   type AuthUser,
   type PluginWorkflowsService,
 } from "@nextlyhq/plugin-sdk";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { INTERNAL_ERROR_TEXT, REFUSED_TEXT, type ToolCaller } from "../answer";
+import {
+  forCaller,
+  INTERNAL_ERROR_TEXT,
+  REFUSED_TEXT,
+  type ToolCaller,
+} from "../answer";
 import { registerWorkflowTools } from "../workflows";
 
 /**
@@ -193,4 +198,56 @@ describe("a review tool that fails tells the agent nothing of the failure", () =
       expect(logged).toEqual([]);
     }
   );
+});
+
+describe("how long a tool may work for an AI app", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  /** A call of `tool` whose work never ends, and what it was answered so far. */
+  function endless(tool: string, agent?: ToolCaller["agent"]) {
+    vi.useFakeTimers();
+    const { caller } = callerFailingWith(new Error(RAW));
+    const heard: { error?: { code: string; message: string } }[] = [];
+    void forCaller(
+      { ...caller, ...(agent === undefined ? {} : { agent }) },
+      tool,
+      () => new Promise<never>(() => {})
+    ).then(({ structuredContent }) =>
+      heard.push(structuredContent as (typeof heard)[number])
+    );
+    return heard;
+  }
+
+  /** An agent that lets every call work, as the person of this suite. */
+  const agent = {
+    asPerson: (work: (as: { user: AuthUser }) => Promise<unknown>) =>
+      work({ user: PERSON }),
+  } as unknown as NonNullable<ToolCaller["agent"]>;
+
+  it("is 55 seconds, and a change that outlasts them is told it may still finish", async () => {
+    for (const [tool, mayFinish] of [
+      ["get_review_state", false],
+      ["submit_for_review", true],
+    ] as const) {
+      const heard = endless(tool, agent);
+      await vi.advanceTimersByTimeAsync(54_999);
+      expect(heard, tool).toEqual([]);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(heard, tool).toHaveLength(1);
+      expect(heard[0]?.error?.code).toBe("TOOL_TIMED_OUT");
+      expect(heard[0]?.error?.message).toContain("55 seconds");
+      expect(heard[0]?.error?.message.includes("may still finish")).toBe(
+        mayFinish
+      );
+      vi.useRealTimers();
+    }
+  });
+
+  it("isn't bounded for any other caller", async () => {
+    const heard = endless("get_review_state");
+    await vi.advanceTimersByTimeAsync(10 * 60_000);
+    expect(heard).toEqual([]);
+  });
 });

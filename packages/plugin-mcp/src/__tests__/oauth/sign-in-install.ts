@@ -40,6 +40,7 @@ import type {
 } from "../../oauth/sign-in/parts";
 import { buildMcpPlugin } from "../../plugin";
 import { ownerOf, permissionId, type Handlers } from "../helpers";
+import type { KeptSite } from "../scratch-database";
 
 export const HOST = "cms.example.com";
 export const ISSUER: string = `https://${HOST}`;
@@ -200,11 +201,6 @@ export async function endInstall(): Promise<void> {
   current = undefined;
   vi.unstubAllEnvs();
 }
-
-/** A database that outlives a start, and where the start writes its files. */
-export type KeptSite = Required<
-  Pick<CreateTestNextlyOptions, "adapter" | "basePath">
->;
 
 /**
  * Boot an install with every sign-in part, `parts` in place of the usual

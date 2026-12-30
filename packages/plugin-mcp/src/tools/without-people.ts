@@ -48,8 +48,6 @@ function strip(value: unknown): unknown {
 }
 
 /** The data of an answer, as an AI app is given it. */
-export function withoutPeople(
-  data: Record<string, unknown>
-): Record<string, unknown> {
-  return strip(data) as Record<string, unknown>;
+export function withoutPeople<T>(data: T): T {
+  return strip(data) as T;
 }

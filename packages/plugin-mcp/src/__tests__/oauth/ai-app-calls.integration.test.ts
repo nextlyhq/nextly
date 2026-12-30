@@ -9,10 +9,19 @@
  * whoever's cookie came along; one that says of a thing outside the connection
  * that it is there; and one tool that forgot to ask.
  */
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
 import { readableContent, type AuthUser } from "@nextlyhq/plugin-sdk";
 import { getConfiguredTestDialects } from "@nextlyhq/plugin-sdk/testing";
 import { signAccessToken } from "nextly/auth";
-import { defineCollection, defineWorkflow, text } from "nextly/config";
+import {
+  defineCollection,
+  defineSingle,
+  defineWorkflow,
+  text,
+} from "nextly/config";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { connectionRecorder } from "../../connections/recorder";
@@ -21,6 +30,7 @@ import {
   callTool,
   dataOf,
   draft,
+  editorial,
   keyGranting,
   listTools,
   params,
@@ -36,6 +46,7 @@ import {
   type PartState,
   type RpcBody,
 } from "../helpers";
+import { scratchDatabase, siteAt, type KeptSite } from "../scratch-database";
 
 import {
   anotherPerson,
@@ -74,6 +85,8 @@ function wordsOf(body: RpcBody): Record<string, unknown> {
   return rest;
 }
 
+const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
+
 /** The answers in a body, by the id of the message each answers. */
 async function answersOf(response: Response): Promise<Map<number, RpcBody>> {
   const text = await response.text();
@@ -108,17 +121,37 @@ const sendAll = (
 describe.each(getConfiguredTestDialects())(
   "an AI app's calls (%s)",
   dialect => {
-    afterEach(endInstall);
+    const after: (() => Promise<void> | void)[] = [];
+
+    afterEach(async () => {
+      await endInstall();
+      for (const undo of after.splice(0).reverse()) await undo();
+    });
+
+    /** A database no other test sees, reached by at most `connections` at once. */
+    async function ownDatabase(connections?: number): Promise<KeptSite> {
+      const basePath = mkdtempSync(join(tmpdir(), "mcp-calls-"));
+      after.push(() => rmSync(basePath, { recursive: true, force: true }));
+      const database = await scratchDatabase(dialect, basePath);
+      after.push(database.drop);
+      return siteAt(dialect, database.url, basePath, connections);
+    }
 
     /** A site with a post and a letter under review, and sign-in on. */
     async function boot(
-      more: typeof reviewCollections = []
+      more: typeof reviewCollections = [],
+      {
+        kept,
+        singles = [],
+      }: { kept?: KeptSite; singles?: ReturnType<typeof defineSingle>[] } = {}
     ): Promise<Install> {
       const install = await bootSignIn(dialect, {}, ISSUER, {
         content: {
           localization: { locales: ["en", "es"], defaultLocale: "en" },
           collections: [...reviewCollections, ...more],
+          singles,
         },
+        ...(kept === undefined ? {} : { kept }),
       });
       const { handle } = install;
       const letter = await handle.nextly.create({
@@ -198,19 +231,28 @@ describe.each(getConfiguredTestDialects())(
 
       const ask = async (name: string, args: Record<string, unknown>) =>
         wordsOf(await callTool(handlers, credential, name, args));
-      const absent = { ...letter, id: "00000000-0000-7000-8000-000000000000" };
-      expect(await ask("get_review_state", { document: letter })).toEqual(
-        await ask("get_review_state", { document: absent })
-      );
+      // What isn't there: a post, which the app could read, and a collection.
+      const id = "00000000-0000-7000-8000-000000000000";
+      const missing = [
+        { collection: "posts", id },
+        { collection: "nope", id },
+      ];
+      const unread = await ask("get_review_state", { document: letter });
+      expect(unread.code).toBe("NOT_FOUND");
+      for (const document of missing) {
+        expect(await ask("get_review_state", { document })).toEqual(unread);
+      }
       expect(await ask("get_workflow", { collection: "letters" })).toEqual(
         await ask("get_workflow", { collection: "nope" })
       );
       const submit = await submitOf(install, letter);
       const outside = await ask("submit_for_review", submit);
-      expect(outside).toEqual(
-        await ask("submit_for_review", { ...submit, document: absent })
-      );
       expect(outside.code).toBe("NOT_FOUND");
+      for (const document of missing) {
+        expect(await ask("submit_for_review", { ...submit, document })).toEqual(
+          outside
+        );
+      }
       expect(await stageOf(install, letter)).toBe("writing");
 
       // The control: the person may do all of it, and the app may in the posts.
@@ -317,16 +359,172 @@ describe.each(getConfiguredTestDialects())(
       for (const document of [install.post, install.letter]) {
         await trustedAssign(handle, document, "en", person.id);
       }
-      const body = await callTool<{ items: { document: DocRef }[] }>(
-        handlers,
-        await app(install, DRAFT_POSTS, person.credential),
-        "list_waiting_for_review",
-        {}
-      );
-      expect(dataOf(body).items.map(({ document }) => document)).toEqual([
-        install.post,
-      ]);
+      const waitingFor = async (collections: string[]) => {
+        const { items, meta } = dataOf(
+          await callTool<{
+            items: { document: DocRef }[];
+            meta: { total: number };
+          }>(
+            handlers,
+            await app(
+              install,
+              { level: "draft", collections },
+              person.credential
+            ),
+            "list_waiting_for_review",
+            {}
+          )
+        );
+        const documents = items.map(({ document }) => document.collection);
+        return { documents: documents.sort(), total: meta.total };
+      };
+      // The count tells no more than the list: a letter waits too.
+      expect(await waitingFor(["posts"])).toEqual({
+        documents: ["posts"],
+        total: 1,
+      });
+      expect(await waitingFor(["letters", "posts"])).toEqual({
+        documents: ["letters", "posts"],
+        total: 2,
+      });
     });
+
+    it("name nobody who works on the site, in any answer about a review", async () => {
+      const install = await boot();
+      const { handle, handlers } = install;
+      const person = await anotherPerson(install, "editor", BOTH);
+      const credential = await app(install, DRAFT_POSTS, person.credential);
+      await trustedAssign(handle, install.post, "en", person.id);
+      const answers = [
+        await callTool(handlers, credential, "get_review_state", {
+          document: install.post,
+        }),
+        await callTool(handlers, credential, "list_waiting_for_review", {}),
+        await callTool(
+          handlers,
+          credential,
+          "submit_for_review",
+          await submitOf(install, install.post)
+        ),
+        // Moved by the person now, and waiting for whoever may clear it.
+        await callTool(handlers, credential, "get_review_state", {
+          document: install.post,
+        }),
+      ];
+      const roles = await handle.adapter.select<{ id: string; name: string }>(
+        "roles",
+        { columns: ["id", "name"] }
+      );
+      const who = [
+        person.id,
+        install.ownerId,
+        ...roles.flatMap(role => [role.id, role.name]),
+        // As a value of its own: a label may hold a role's name in its words.
+      ].map(one => JSON.stringify(one));
+      for (const answer of answers) {
+        const said = JSON.stringify(dataOf(answer));
+        for (const one of who) expect(said).not.toContain(one);
+      }
+      // The control: the service itself names them, to whoever may read it.
+      const trusted = JSON.stringify(
+        await handle.nextly.workflows.reviewState({ document: install.post })
+      );
+      expect(trusted).toContain(person.id);
+      const named = roles.some(({ name }) =>
+        trusted.includes(JSON.stringify(name))
+      );
+      expect(named).toBe(true);
+    });
+
+    it("reach a Single of the connection, and tell of any other as of one that isn't there, its table unread", async () => {
+      const single = (slug: string) =>
+        defineSingle({
+          slug,
+          status: true,
+          versions: { drafts: true },
+          workflow: editorial,
+          fields: [text({ name: "title" })],
+        });
+      const install = await boot([], {
+        kept: await ownDatabase(),
+        singles: [single("homepage"), single("imprint")],
+      });
+      const { handle, handlers } = install;
+      for (const slug of ["homepage", "imprint"]) {
+        await handle.nextly.updateSingle({
+          slug: slug as never,
+          data: { title: SEALED },
+        } as never);
+      }
+      const credential = await app(install, {
+        level: "draft",
+        collections: ["homepage"],
+      });
+      expect(await entitiesOf(install, credential)).toEqual(["homepage"]);
+
+      const stateOf = async (slug: string) => {
+        const { parts } = await handle.nextly.workflows.reviewState({
+          document: { single: slug },
+        });
+        return parts.find(({ part }) => part === null);
+      };
+      const submit = async (slug: string, seenOf: string) => {
+        const seen = await stateOf(seenOf);
+        return callTool(handlers, credential, "submit_for_review", {
+          document: { single: slug },
+          parts: [null],
+          seen: [
+            {
+              part: null,
+              revision: seen?.revision ?? 0,
+              version: String(seen?.version),
+            },
+          ],
+          comment: "Ready for legal",
+        });
+      };
+      /** What each tool says of the Single `slug`, which must be a refusal. */
+      const saidOf = async (slug: string) => [
+        wordsOf(
+          await callTool(handlers, credential, "get_workflow", { single: slug })
+        ),
+        wordsOf(
+          await callTool(handlers, credential, "get_review_state", {
+            document: { single: slug },
+          })
+        ),
+        wordsOf(await submit(slug, "homepage")),
+      ];
+      const missing = await saidOf("nope");
+      expect(missing.map(({ code }) => code)).toEqual([
+        "NOT_FOUND",
+        "NOT_FOUND",
+        "NOT_FOUND",
+      ]);
+      expect(await saidOf("imprint")).toEqual(missing);
+
+      // On a database that was never migrated for it.
+      const registry = handle.getService(
+        "singleRegistryService"
+      ) as unknown as {
+        getSingleBySlug(slug: string): Promise<{ tableName: string } | null>;
+      };
+      const table = (await registry.getSingleBySlug("imprint"))?.tableName;
+      await handle.adapter.executeQuery(
+        `DROP TABLE ${String(table)}${dialect === "postgresql" ? " CASCADE" : ""}`
+      );
+      // The control: whoever may read it is told something else.
+      await expect(stateOf("imprint")).rejects.not.toMatchObject({
+        code: "NOT_FOUND",
+      });
+      expect(await saidOf("imprint")).toEqual(missing);
+
+      // And the one inside is read and submitted.
+      expect(dataOf(await submit("homepage", "homepage"))).toMatchObject({
+        step: "send",
+      });
+      expect((await stateOf("homepage"))?.stage).toBe("legal");
+    }, 60_000);
 
     it("hold a super-admin to the permissions the site lists, so what has none yet is closed", async () => {
       const install = await boot();
@@ -379,6 +577,71 @@ describe.each(getConfiguredTestDialects())(
         expect(wordsOf(body)).toMatchObject({ code: "AUTH_REQUIRED" });
       }
     });
+
+    it("are made one after another in a request, so what waits as the connection ends is never begun, on two connections to the database as on many", async () => {
+      let working = 0;
+      let most = 0;
+      const during = {
+        one: async (): Promise<unknown> => undefined,
+      };
+      const install = await boot(
+        [
+          defineCollection({
+            slug: "ledgers",
+            access: {
+              read: async () => {
+                working += 1;
+                most = Math.max(most, working);
+                await during.one();
+                await sleep(20);
+                working -= 1;
+                return true;
+              },
+            },
+            fields: [text({ name: "title" })],
+          }),
+        ],
+        { kept: await ownDatabase(2) }
+      );
+      const document = await draft(install.handle, "ledgers");
+      const credential = await app(install, {
+        level: "read",
+        collections: ["ledgers"],
+      });
+      const reads = (count: number) =>
+        Array.from({ length: count }, (_, i) =>
+          callOf(i + 1, "get_review_state", { document })
+        );
+      /** The most times the rule was at work at once in a request of `count`. */
+      const mostAtOnce = async (count: number) => {
+        most = 0;
+        await answersOf(await sendAll(install, credential, reads(count)));
+        return most;
+      };
+      const alone = await mostAtOnce(1);
+      expect(alone).toBeGreaterThan(0);
+      expect(await mostAtOnce(6)).toBe(alone);
+
+      // The connection ends while the first is at work: every other was asked
+      // for with it, and none is begun.
+      const [connection] = [...install.recorder.connections.keys()];
+      during.one = async () => {
+        during.one = async () => undefined;
+        await connectionRecorder.ended(
+          install.ctx,
+          String(connection),
+          "revoked"
+        );
+      };
+      const answers = await answersOf(
+        await sendAll(install, credential, reads(6))
+      );
+      const codes = [...answers.values()].map(body =>
+        body.result?.isError === true ? refusalOf(body).code : "served"
+      );
+      expect(codes.filter(code => code === "served")).toHaveLength(1);
+      expect(codes.filter(code => code === "AUTH_REQUIRED")).toHaveLength(5);
+    }, 60_000);
 
     it("change nothing once the connection ended, though the request came while it stood", async () => {
       const install = await boot();
@@ -494,7 +757,7 @@ describe.each(getConfiguredTestDialects())(
             String(connection),
             "revoked"
           );
-          await new Promise(resolve => setTimeout(resolve, slow));
+          await sleep(slow);
         };
         const body = (
           await answersOf(
@@ -512,11 +775,13 @@ describe.each(getConfiguredTestDialects())(
     }, 60_000);
 
     it("are each judged by a rule as it answers then, also within one request", async () => {
-      const rule = { lets: true };
+      // A rule that answers a filter: the read of one document keeps it for its
+      // request, so a second call would be judged by the first one's.
+      const rule = { title: "Hello" };
       const install = await boot([
         defineCollection({
           slug: "ledgers",
-          access: { read: async () => rule.lets },
+          access: { read: async () => ({ title: { equals: rule.title } }) },
           fields: [text({ name: "title" })],
         }),
       ]);
@@ -529,7 +794,7 @@ describe.each(getConfiguredTestDialects())(
       install.recorder.stands = (ctx, id) => {
         asked += 1;
         // Between the first call and the second.
-        if (asked === 3) rule.lets = false;
+        if (asked === 3) rule.title = "Another";
         return connectionRecorder.stands(ctx, id);
       };
       const answers = await answersOf(
@@ -569,8 +834,12 @@ describe.each(getConfiguredTestDialects())(
       expect(refused.code).toBe("NOT_FOUND");
     });
 
-    it("are held to a permission taken away on another server, though this one never hears of it", async () => {
-      const install = await boot();
+    /**
+     * An app's calls after another server took a permission of its person's
+     * away, where this one isn't told, or can't read whether roles changed.
+     */
+    async function afterAnothersChange(unread: boolean): Promise<void> {
+      const install = await boot([], { kept: await ownDatabase() });
       const { handle } = install;
       const person = await anotherPerson(install, "editor", BOTH);
       const credential = await app(
@@ -582,6 +851,12 @@ describe.each(getConfiguredTestDialects())(
         "letters",
         "posts",
       ]);
+      if (unread) {
+        // The version of the roles can't be read from here on, once what was
+        // last read of it is old enough to be asked for again.
+        await handle.adapter.executeQuery("DROP TABLE nextly_rbac_epoch");
+        await sleep(1_100);
+      }
       // The row alone, with no word of a change: what this server kept of the
       // person's permissions still says they may.
       const gone = await handle.adapter.delete("role_permissions", {
@@ -595,7 +870,15 @@ describe.each(getConfiguredTestDialects())(
       });
       expect(gone).toBeGreaterThan(0);
       expect(await entitiesOf(install, credential)).toEqual(["posts"]);
-    });
+    }
+
+    it("are held to a permission taken away on another server, though this one never hears of it", async () => {
+      await afterAnothersChange(false);
+    }, 60_000);
+
+    it("are held to it where this server can't read whether roles changed, too", async () => {
+      await afterAnothersChange(true);
+    }, 60_000);
 
     it("change nothing at Read only, whatever permission a workflow's submit asks for", async () => {
       /** A collection whose submit step asks for `permission`. */
@@ -653,38 +936,37 @@ describe.each(getConfiguredTestDialects())(
         );
         const stage = (await trustedPart(install.handle, document, null))
           ?.stage;
-        return body.result?.isError === true
-          ? [refusalOf(body).code, stage]
-          : ["submitted", stage];
+        if (body.result?.isError !== true) return { stage };
+        const { code, data } = refusalOf(body);
+        return { code, data, stage };
       };
+      // Refused by the level and not by the step, which names its permission:
+      // the step was never asked.
+      const byLevel = { code: "FORBIDDEN", data: undefined, stage: "writing" };
       for (const collection of collections) {
-        expect(await submitted(collection, reader), collection).toEqual([
-          "FORBIDDEN",
-          "writing",
-        ]);
+        expect(await submitted(collection, reader), collection).toEqual(
+          byLevel
+        );
       }
       await siteOpens(install, "drafts", "read-only");
       for (const collection of collections) {
-        expect(await submitted(collection, writer), collection).toEqual([
-          "FORBIDDEN",
-          "writing",
-        ]);
+        expect(await submitted(collection, writer), collection).toEqual(
+          byLevel
+        );
       }
       // The control: allowed drafts by both, it submits, but not by a step
       // whose permission is the workflow's own.
       await siteOpens(install, "read-only", "drafts");
-      expect(await submitted("asks-read", writer)).toEqual([
-        "submitted",
-        "legal",
-      ]);
-      expect(await submitted("asks-update", writer)).toEqual([
-        "submitted",
-        "legal",
-      ]);
-      expect(await submitted("asks-hand-in", writer)).toEqual([
-        "FORBIDDEN",
-        "writing",
-      ]);
+      for (const collection of ["asks-read", "asks-update"]) {
+        expect(await submitted(collection, writer), collection).toEqual({
+          stage: "legal",
+        });
+      }
+      expect(await submitted("asks-hand-in", writer)).toMatchObject({
+        code: "FORBIDDEN",
+        data: { reason: "no-permission", permission: "hand-in-asks-hand-in" },
+        stage: "writing",
+      });
     });
 
     it("are told of a language the person may not read as of a document that isn't there", async () => {
@@ -720,12 +1002,12 @@ describe.each(getConfiguredTestDialects())(
         );
       const unreadable = await ask(submit);
       expect(unreadable.code).toBe("NOT_FOUND");
-      expect(unreadable).toEqual(
-        await ask({
-          ...submit,
-          document: { ...letter, id: "00000000-0000-7000-8000-000000000000" },
-        })
-      );
+      for (const collection of ["letters", "posts", "nope"]) {
+        const id = "00000000-0000-7000-8000-000000000000";
+        expect(await ask({ ...submit, document: { collection, id } })).toEqual(
+          unreadable
+        );
+      }
     });
 
     it("stop where core itself ended the pass between two calls of a request", async () => {
@@ -827,17 +1109,17 @@ describe.each(getConfiguredTestDialects())(
       }
     });
 
-    it("reach no tool that writes content while no tool holds itself to drafts", async () => {
+    it("reach one tool that changes anything, and it submits for review", async () => {
       const install = await boot();
       const writes = (
         await listTools(install.handlers, await app(install, DRAFT_POSTS))
       )
         .filter(tool => tool.annotations?.readOnlyHint !== true)
         .map(tool => tool.name);
-      // A permission can't say "update, but only a draft": an app allowed drafts
-      // holds `update`, which reaches live content. So a tool that saves an entry
-      // or a Single is served here only once it saves drafts and nothing else,
-      // with a test of its own that a published document stays as it is.
+      // The list is whole, so a tool that saves an entry or a Single joins it by
+      // a decision, and with a test of its own that it saves drafts and leaves a
+      // published document as it is: an app's `update` permission alone doesn't
+      // say so.
       expect(writes).toEqual(["submit_for_review"]);
     });
   }
