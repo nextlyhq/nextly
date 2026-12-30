@@ -86,9 +86,7 @@ function row(overrides: Partial<DataRunRow> = {}): DataRunRow {
 const ON_KEY: RunCredential = { kind: "api-key", id: "key-1" };
 
 /** What a run keeps of its start, on the key `key-1` unless told. */
-const startedWith = (
-  over: Partial<RunStartedWith> = {}
-): RunStartedWith => ({
+const startedWith = (over: Partial<RunStartedWith> = {}): RunStartedWith => ({
   credential: ON_KEY,
   needs: [],
   actsAs: false,
@@ -1659,9 +1657,7 @@ describe("runSteps, for a run a person started, whatever its kind", () => {
   });
 
   it("stops a run a person asked to stop before asking anything", async () => {
-    const memory = memoryStore(
-      persons({ cancelRequestedAt: new Date(START) })
-    );
+    const memory = memoryStore(persons({ cancelRequestedAt: new Date(START) }));
     const { runAs, asked } = judge(new Error("the database is busy"));
     const { result } = await pass(memory, runAs);
     expect(result.outcome).toBe("cancelled");

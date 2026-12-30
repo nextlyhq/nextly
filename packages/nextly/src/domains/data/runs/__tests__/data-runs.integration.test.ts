@@ -17,7 +17,10 @@ import { setTimeout as sleep } from "node:timers/promises";
 
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { account, minute } from "../../../../cli/__tests__/helpers/local-people";
+import {
+  account,
+  minute,
+} from "../../../../cli/__tests__/helpers/local-people";
 import {
   continueDataRunLocally,
   runDataRunLocally,

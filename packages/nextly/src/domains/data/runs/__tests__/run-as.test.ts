@@ -137,10 +137,7 @@ function reads(
 describe("judging a run's starter before a step", () => {
   it("rebuilds a person who stands, holding what the kind needs, as an enforced read takes them", async () => {
     const { reads: r } = reads();
-    const answer = await runAsResolver(r).resolve(
-      startedWith(SESSION),
-      NEEDS
-    );
+    const answer = await runAsResolver(r).resolve(startedWith(SESSION), NEEDS);
     expect(answer).toMatchObject({
       stands: true,
       caller: { user: { id: "u1", roles: ["editor"] } },
@@ -154,10 +151,7 @@ describe("judging a run's starter before a step", () => {
     const { reads: r } = reads({
       key: activeKey({ grants: [grant("read-posts"), grant("update-posts")] }),
     });
-    const answer = await runAsResolver(r).resolve(
-      startedWith(KEY),
-      NEEDS
-    );
+    const answer = await runAsResolver(r).resolve(startedWith(KEY), NEEDS);
     if (!answer.stands) throw new Error(`refused: ${answer.cause}`);
     expect(answer.caller.apiKeyId).toBe("key-1");
     expect(answer.caller.user.roles).toEqual(["key-role"]);
@@ -197,12 +191,10 @@ describe("judging a run's starter before a step", () => {
       ["gone", "account-gone"],
     ] as const) {
       const { reads: r, asked } = reads({ person });
-      expect(
-        await runAsResolver(r).resolve(
-          startedWith(KEY),
-          NEEDS
-        )
-      ).toEqual({ stands: false, cause });
+      expect(await runAsResolver(r).resolve(startedWith(KEY), NEEDS)).toEqual({
+        stands: false,
+        cause,
+      });
       expect(asked).toEqual(["person:u1"]);
     }
   });
@@ -216,20 +208,19 @@ describe("judging a run's starter before a step", () => {
       ["ai-access-off", "ai-access-off"],
     ] as const) {
       const { reads: r } = reads({ key: { verdict } });
-      expect(
-        await runAsResolver(r).resolve(
-          startedWith(KEY),
-          NEEDS
-        )
-      ).toEqual({ stands: false, cause });
+      expect(await runAsResolver(r).resolve(startedWith(KEY), NEEDS)).toEqual({
+        stands: false,
+        cause,
+      });
     }
   });
 
   it("refuses a key someone else made, whatever it holds", async () => {
     const { reads: r } = reads({ key: activeKey({ userId: "u2" }) });
-    expect(
-      await runAsResolver(r).resolve(startedWith(KEY), NEEDS)
-    ).toEqual({ stands: false, cause: "key-not-starters" });
+    expect(await runAsResolver(r).resolve(startedWith(KEY), NEEDS)).toEqual({
+      stands: false,
+      cause: "key-not-starters",
+    });
   });
 
   it("refuses an agent's key that never expires, and takes one that does (control)", async () => {
@@ -237,49 +228,31 @@ describe("judging a run's starter before a step", () => {
       key: activeKey({ forAgent: true, expiresAt: null }),
     });
     expect(
-      await runAsResolver(unending.reads).resolve(
-        startedWith(KEY),
-        NEEDS
-      )
+      await runAsResolver(unending.reads).resolve(startedWith(KEY), NEEDS)
     ).toEqual({ stands: false, cause: "agent-key-never-expires" });
 
     const ending = reads({ key: activeKey({ forAgent: true }) });
     expect(
-      (
-        await runAsResolver(ending.reads).resolve(
-          startedWith(KEY),
-          NEEDS
-        )
-      ).stands
+      (await runAsResolver(ending.reads).resolve(startedWith(KEY), NEEDS))
+        .stands
     ).toBe(true);
     // A person's own key with no end is theirs to keep.
     const own = reads({ key: activeKey({ expiresAt: null }) });
     expect(
-      (
-        await runAsResolver(own.reads).resolve(
-          startedWith(KEY),
-          NEEDS
-        )
-      ).stands
+      (await runAsResolver(own.reads).resolve(startedWith(KEY), NEEDS)).stands
     ).toBe(true);
   });
 
   it("refuses a starter missing any permission the kind needs: a person's, or the key's own", async () => {
     const person = reads({ personHolds: ["read-posts"] });
     expect(
-      await runAsResolver(person.reads).resolve(
-        startedWith(SESSION),
-        NEEDS
-      )
+      await runAsResolver(person.reads).resolve(startedWith(SESSION), NEEDS)
     ).toEqual({ stands: false, cause: "missing-permission" });
 
     // The person holds both; the key holds only the read: judged as the key.
     const key = reads({ key: activeKey({ grants: [grant("read-posts")] }) });
     expect(
-      await runAsResolver(key.reads).resolve(
-        startedWith(KEY),
-        NEEDS
-      )
+      await runAsResolver(key.reads).resolve(startedWith(KEY), NEEDS)
     ).toEqual({ stands: false, cause: "missing-permission" });
   });
 });

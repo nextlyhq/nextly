@@ -45,7 +45,9 @@ describe.each(availableDialects())(
         // The premise: a fresh database has it, so its absence below is the
         // earlier shape and not a name this test misspells.
         expect(await fresh.columnsOf(DATA_RUNS_TABLE)).toContain(COLUMN);
-        await fresh.exec(`ALTER TABLE ${DATA_RUNS_TABLE} DROP COLUMN ${COLUMN}`);
+        await fresh.exec(
+          `ALTER TABLE ${DATA_RUNS_TABLE} DROP COLUMN ${COLUMN}`
+        );
         expect(await fresh.columnsOf(DATA_RUNS_TABLE)).not.toContain(COLUMN);
 
         const at = dialect === "sqlite" ? "1" : "'2026-12-01 10:00:00'";
