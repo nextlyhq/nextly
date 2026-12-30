@@ -1488,7 +1488,10 @@ describeEachDialect("a create takes the fields it declares", dialect => {
         const before = await hashesWithout(secret);
         const run = writes[write] as (typeof writes)[string];
         const { put } = PLACES[place] as (typeof PLACES)[string];
-        const { answer } = await run(put({ note: "n", [name]: secret }), person);
+        const { answer } = await run(
+          put({ note: "n", [name]: secret }),
+          person
+        );
         expect(answer.status).toBeLessThan(300);
         const added = [...(await hashesWithout(secret))].filter(
           hash => !before.has(hash)
