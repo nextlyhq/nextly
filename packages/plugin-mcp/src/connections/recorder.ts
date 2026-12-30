@@ -15,7 +15,7 @@
  *
  * @module connections/recorder
  */
-import type { PluginContext, PluginRouteContext } from "@nextlyhq/plugin-sdk";
+import type { PluginContext } from "@nextlyhq/plugin-sdk";
 import {
   asc,
   count,
