@@ -66,7 +66,7 @@ import {
   walk,
 } from "@nextlyhq/module-specifiers/parse-source";
 
-import { textReader } from "./module-texts.mjs";
+import { moduleReader } from "./module-texts.mjs";
 import { builderAddresses } from "./route-addresses.mjs";
 
 const PACKAGE_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -325,14 +325,14 @@ function routeAddress(node) {
   return node.computed || node.key.type === "Literal" ? node.key : null;
 }
 
-/** The expression that names the address `node` deletes from a table, where it does. */
-function removedAddress(node) {
+/** What `node` deletes by an address as the package loads, `{ object, property }`, or null. */
+function removalOf(node, ancestors) {
   const removes =
     node.type === "UnaryExpression" &&
     node.operator === "delete" &&
     node.argument.type === "MemberExpression" &&
     node.argument.computed;
-  return removes ? node.argument.property : null;
+  return removes && !runsOnlyWhenCalled(ancestors) ? node.argument : null;
 }
 
 /**
@@ -340,24 +340,37 @@ function removedAddress(node) {
  * loads, each as the text the build spells it with.
  *
  * An address is served when the table has an entry with a component under it.
- * Its text alone proves nothing: links to a page outlive the page.
+ * Its text alone proves nothing: links to a page outlive the page. The table is
+ * the object such an entry stands in, so the same address deleted from any
+ * other object takes no page away.
  */
 export function routesServed(modules) {
-  const textOf = textReader(
+  const reader = moduleReader(
     new Map([...modules].map(([file, { tree }]) => [file, tree.program]))
   );
-  const routes = { served: new Set(), removed: new Set() };
+  const tables = new Set();
+  const removals = [];
+  const served = new Set();
   for (const [file, { tree }] of modules) {
-    const add = (set, expression) => {
-      const address = expression && textOf(file, expression);
-      if (address) set.add(address);
-    };
-    walk(tree.program, node => {
-      add(routes.served, routeAddress(node));
-      add(routes.removed, removedAddress(node));
+    walk(tree.program, (node, ancestors) => {
+      const key = routeAddress(node);
+      const address = key && reader.textOf(file, key, ancestors);
+      if (address) {
+        served.add(address);
+        tables.add(ancestors.at(-1));
+      }
+      const removal = removalOf(node, ancestors);
+      if (removal) {
+        removals.push({
+          from: reader.valueOf(file, removal.object, ancestors),
+          address: reader.textOf(file, removal.property, ancestors),
+        });
+      }
     });
   }
-  return routes;
+  // Known only once every module is read: one chunk can delete from another's table.
+  const removed = removals.filter(({ from }) => tables.has(from));
+  return { served, removed: new Set(removed.map(({ address }) => address)) };
 }
 
 /**

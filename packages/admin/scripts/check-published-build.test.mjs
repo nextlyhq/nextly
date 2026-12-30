@@ -289,6 +289,121 @@ describe.each(SHAPES)("a build that holds the addresses as %s", (...shape) => {
   });
 });
 
+/** Today's shape of a build, with every page unless `served` says less, and `after` below the table. */
+const buildWith = (after, served = ["q", "z"]) =>
+  buildOf(SHAPES[1], served, after);
+
+const NO_NEW_PAGE = {
+  kind: "missing-builder-page",
+  message: `${ADDRESSES[1]} has no page in the route table`,
+};
+const NEW_PAGE_DELETED = {
+  kind: "missing-builder-page",
+  message: `${ADDRESSES[1]} is deleted from the route table at load`,
+};
+
+describe("a page's address deleted from an object", () => {
+  it.each([
+    [
+      "that is not the route table",
+      `const cache={[z]:1,"/admin":{component:h}.x};delete cache[z];`,
+    ],
+    [
+      "that nothing here can name",
+      `const cache=makeCache();delete cache[z];delete window.seen[z];`,
+    ],
+    [
+      "in a function nobody has called as the package loads",
+      `export function unregister(){delete table[z]}export const off=()=>{delete table[z]};`,
+    ],
+    [
+      "in a function whose own object has the table's name",
+      `(function(table){delete table[z]})({});`,
+    ],
+  ])("is no page deleted at load: one %s", async (_which, code) => {
+    expect((await check(buildWith(code))).problems).toEqual([]);
+  });
+
+  it.each([
+    ["under another name", `const same=table;delete same[z];`],
+    [
+      "in a function called where it is written",
+      `(()=>{delete table[z]})();(function(){delete table[q]})();`,
+      [`${ADDRESSES[0]} is deleted from the route table at load`],
+    ],
+    ["in a block", `if(!globalThis.window){delete table[z]}`],
+  ])(
+    "is a page deleted at load: the route table %s",
+    async (_which, code, others = []) => {
+      expect((await check(buildWith(code))).problems).toEqual([
+        ...others.map(message => ({ kind: "missing-builder-page", message })),
+        NEW_PAGE_DELETED,
+      ]);
+    }
+  );
+
+  it("is one deleted by another chunk that imports the table", async () => {
+    const directory = buildWith(`import"./late.mjs";`);
+    writeFileSync(
+      join(directory, "dist", "late.mjs"),
+      `import{table as t}from"./index.mjs";import{y as n}from"./addresses.mjs";delete t[n];`
+    );
+    expect((await check(directory)).problems).toEqual([NEW_PAGE_DELETED]);
+  });
+});
+
+/*
+ * A minified build gives the same few letters to a module's constants and to
+ * its functions' own names, so an address's name says nothing where an inner
+ * one hides it.
+ */
+describe("a name that an inner one hides", () => {
+  it.each([
+    ["a parameter", `export function f(z){return{[z]:{component:w}}}`],
+    [
+      "a parameter taken apart",
+      `export const f=({x:[z=1]})=>({[z]:{component:w}});`,
+    ],
+    ["a rest parameter", `export const f=(...z)=>({[z]:{component:w}});`],
+    [
+      "a function around the one that uses it",
+      `export function f(z){return()=>({[z]:{component:w}})}`,
+    ],
+    [
+      "a variable declared further down",
+      `export function f(){const r={[z]:{component:w}};var z=1;return r}`,
+    ],
+    ["a block's own", `{const z=g();use({[z]:{component:w}})}`],
+    ["a loop's own", `for(const z of list)use({[z]:{component:w}});`],
+    ["a caught error", `try{g()}catch(z){use({[z]:{component:w}})}`],
+    [
+      "an inner function's",
+      `export function f(){function z(){}return{[z]:{component:w}}}`,
+    ],
+    [
+      "the function's own",
+      `export const f=function z(){return{[z]:{component:w}}};`,
+    ],
+  ])("serves no page: %s", async (_which, code) => {
+    expect((await check(buildWith(code, ["q"]))).problems).toEqual([
+      NO_NEW_PAGE,
+    ]);
+  });
+
+  it("is hidden by no name of the statement it stands in, at the module's top level", async () => {
+    const directory = correctPackage({
+      "dist/index.mjs":
+        "const a=`/admin/builder/things`,b=`/admin/builder/things/new`,table={[a]:{component:h},[b]:{component:h}};export{table};",
+    });
+    expect((await check(directory)).problems).toEqual([]);
+  });
+
+  it("still leads to the address where another function has the name", async () => {
+    const code = `export function f(z){return z}const more=(()=>({[z]:{component:w}}))();`;
+    expect((await check(buildWith(code, ["q"]))).problems).toEqual([]);
+  });
+});
+
 describe("a package whose builder pages cannot be read", () => {
   it("is refused when no route has an address that can be read", async () => {
     const directory = correctPackage({

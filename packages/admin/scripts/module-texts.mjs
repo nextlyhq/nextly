@@ -7,13 +7,15 @@
  * and not for the name a build happened to leave.
  *
  * Only names a module declares or imports at its top level are followed, and
- * only to a string or into an object literal. Anything else has no text here.
+ * only to a string or into an object literal. Anything else has no text here,
+ * and neither has a name that something nearer declares: a minified build gives
+ * a function's parameters the letters it gave the module's constants.
  *
  * @module scripts/module-texts
  */
 import { posix } from "node:path";
 
-import { literalText } from "@nextlyhq/module-specifiers/parse-source";
+import { literalText, walk } from "@nextlyhq/module-specifiers/parse-source";
 
 /** The name an import or export specifier spells: an identifier, or a quoted name. */
 function specifierName(node) {
@@ -79,6 +81,56 @@ function scopeOf(file, program) {
   return scope;
 }
 
+/** The names a declaration's or a parameter's pattern gives: `a`, `{ x: [a = 1] }`, `...a`. */
+function patternNames(pattern) {
+  switch (pattern?.type) {
+    case "Identifier":
+      return [pattern.name];
+    case "AssignmentPattern":
+      return patternNames(pattern.left);
+    case "RestElement":
+      return patternNames(pattern.argument);
+    case "ArrayPattern":
+      return pattern.elements.flatMap(patternNames);
+    case "ObjectPattern":
+      return pattern.properties.flatMap(property =>
+        patternNames(property.value ?? property)
+      );
+    default:
+      return [];
+  }
+}
+
+const FUNCTION =
+  /^(FunctionDeclaration|FunctionExpression|ArrowFunctionExpression)$/;
+const NAMED = /^(Function|Class)(Declaration|Expression)$/;
+/** What can hold names of its own below a module's top level, functions apart. */
+const INNER_SCOPE =
+  /^(BlockStatement|StaticBlock|CatchClause|SwitchStatement|For(In|Of)?Statement|Class(Declaration|Expression))$/;
+
+/** Every name declared under `node`, but for those inside a further function. */
+function namesDeclaredIn(node) {
+  const names = new Set();
+  const add = pattern => patternNames(pattern).forEach(name => names.add(name));
+  walk(node, each => {
+    if (NAMED.test(each.type)) add(each.id);
+    if (each.type === "VariableDeclarator") add(each.id);
+    if (each.type === "CatchClause") add(each.param);
+    if (!FUNCTION.test(each.type)) return true;
+    if (each === node) each.params.forEach(add);
+    return each === node;
+  });
+  return names;
+}
+
+/** The name an expression starts with: `a` of `a`, `a.b` and `(a).b`. */
+function firstName(node) {
+  if (node.type === "ParenthesizedExpression")
+    return firstName(node.expression);
+  if (node.type === "MemberExpression") return firstName(node.object);
+  return node.type === "Identifier" ? node.name : null;
+}
+
 /** The property `name` of an object literal, as an expression, or undefined. */
 function propertyOf(object, name) {
   return object.properties.find(
@@ -96,10 +148,11 @@ function memberName({ computed, property }) {
 
 /**
  * A reader over `modules` (each module's syntax tree by its file, as the
- * specifiers between them name it): the text an expression in a file spells,
- * or null.
+ * specifiers between them name it). Asked of an expression in a file, with the
+ * nodes above it, it answers the expression its names lead to (`valueOf`) or
+ * the text that spells (`textOf`), or null.
  */
-export function textReader(modules) {
+export function moduleReader(modules) {
   const scopes = new Map();
   const scopeFor = file => {
     if (!scopes.has(file)) {
@@ -145,8 +198,28 @@ export function textReader(modules) {
     return value ? follow(object.file, value, passed) : null;
   }
 
-  return (file, node) => {
-    const end = follow(file, node, new Set());
-    return end?.node ? literalText(end.node) : null;
+  const declaredIn = new WeakMap();
+  /** Whether something between the module's top level and the expression declares `name`, before or after it. */
+  function isHidden(name, ancestors) {
+    return ancestors.some(node => {
+      if (!FUNCTION.test(node.type) && !INNER_SCOPE.test(node.type)) {
+        return false;
+      }
+      if (!declaredIn.has(node)) declaredIn.set(node, namesDeclaredIn(node));
+      return declaredIn.get(node).has(name);
+    });
+  }
+
+  function valueOf(file, node, ancestors) {
+    if (isHidden(firstName(node), ancestors)) return null;
+    return follow(file, node, new Set())?.node ?? null;
+  }
+
+  return {
+    valueOf,
+    textOf(file, node, ancestors) {
+      const value = valueOf(file, node, ancestors);
+      return value && literalText(value);
+    },
   };
 }
