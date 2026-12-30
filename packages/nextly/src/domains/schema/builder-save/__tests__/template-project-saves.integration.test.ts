@@ -4,12 +4,15 @@
  * template's entities with no tables and no migration hash. A Builder save reads the newest
  * snapshot more than once, and on such a project that is the template's: read as a snapshot of
  * the current format, it is refused or has no tables, so a first save failed before its change
- * reached the database. An edit of a template collection failed in its preview; a new field group
- * or Single failed as the save ran its file.
+ * reached the database. A new collection, field group or Single failed as the save ran its file;
+ * an edit of a template collection failed in its preview, with an internal error.
  *
  * Each case saves through the dispatcher, as the Builder's requests reach it, on every configured
- * dialect, and reads the migration the save wrote: it holds the save's change alone, with none of
- * the template's other tables made again or removed.
+ * dialect. A create writes a migration that holds its own table alone, with none of the
+ * template's tables made again or removed. A change to a template collection is refused, naming
+ * the template: its migration makes the table with more than Nextly declares for it (a status
+ * column on every collection, its own defaults, fewer indexes), so no history describes the table
+ * as it stands, and nothing is written.
  */
 // Set before the harness boots (env validation reads it once).
 process.env.NEXTLY_SECRET =
@@ -82,28 +85,41 @@ describe.each(getConfiguredTestDialects())(
       };
     };
 
-    it("saves a field added to a template collection, in a migration that adds that column alone", async () => {
+    /** The refusal of a change to the template's collection at `slug`, by what it says. */
+    const templateRefusal = (slug: string, table: string) => ({
+      code: "NEXTLY_MIGRATION_RESOLVE_PRECONDITION",
+      message: expect.stringMatching(
+        new RegExp(
+          `^Collection '${slug}' came with the project's template, whose migration made its table ${table} differently from how Nextly declares it: .+\\. The Schema Builder cannot save a change to it yet, so nothing was changed\\.$`
+        )
+      ),
+    });
+
+    it("refuses a field added to a template collection, naming the template, and changes nothing", async () => {
       const before = project.migrationFiles();
       const fields = await project.registeredFields("collection", "tags");
 
-      await project.saveFieldsAt("collection", "tags", [
-        ...fields,
-        { name: "colour", type: "text", label: "Colour" },
-      ]);
+      const refused = await project
+        .saveFieldsAt("collection", "tags", [
+          ...fields,
+          { name: "colour", type: "text", label: "Colour" },
+        ])
+        .then(
+          () => undefined,
+          (error: unknown) => error
+        );
 
-      const { written, sql } = writtenSince(before);
-      expect(written.length, sql).toBeGreaterThan(0);
-      expect(sql).toMatch(/colour/);
-      expect(sql).not.toMatch(/CREATE TABLE/i);
-      expect(sql).not.toMatch(/\bDROP\b/i);
-      for (const table of TEMPLATE_TABLES.filter(t => t !== "dc_tags")) {
-        expect(names(sql, table), `${table} in:\n${sql}`).toBe(false);
-      }
+      expect(refused).toMatchObject(templateRefusal("tags", "dc_tags"));
+      // Each difference is named: here, the status column the template gives every collection.
+      expect((refused as Error).message).toContain(
+        "dc_tags.status present in DB"
+      );
+      expect(project.migrationFiles()).toEqual(before);
       expect(
         (await project.registeredFields("collection", "tags")).map(
           field => field.name
         )
-      ).toContain("colour");
+      ).toEqual(fields.map(field => field.name));
     });
 
     it.each(["collection", "fieldGroup", "single"] as const)(

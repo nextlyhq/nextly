@@ -1949,7 +1949,12 @@ async function adoptionFor(
   const kind = kindOf(save);
   // The definition as it stood, which the adoption's migration is written from.
   const previous = withEntity(current, kind, save.slug, save.previous);
-  if (!(await needsAdopting(deps, table, previous))) return null;
+  const latest = await loadLatestSnapshot(
+    join(deps.migrationsDir, "meta"),
+    await templateStartOf(deps, previous)
+  );
+  await refuseTemplateTableChange(deps, save, table, latest);
+  if (!(await needsAdopting(deps, table, latest))) return null;
   const dialect = deps.adapter.getCapabilities().dialect;
   // Without what other owners built there (`liveTable`): a plugin's recorded column or index is
   // not the app's to bring up to date, and read as part of the table it would be offered for
@@ -3406,6 +3411,37 @@ async function newestReachedSnapshot(
 const migrationSlug = (slug: string) => slug.replace(/-/g, "_");
 
 /**
+ * Refuse a change to an entity whose table a template made, where the table in the database is not
+ * the one the template's snapshot is read as (`templateStartOf`): the table the one field-to-column
+ * mapping declares for the fields the template lists. A template's hand-written migration may make
+ * its tables with more than that (columns, defaults, indexes of its own), and the save's file,
+ * written against the mapping's table, would then be refused as drift when it runs, here and on
+ * every database it reaches. No history describes such a table as it stands, and adopting it would
+ * offer to convert what the template made, so the change is refused before anything is written,
+ * the preview included, naming each difference. `latest` is the folder's newest snapshot as the
+ * save reads it; a table equal to the template's start, or one the template did not make, is left
+ * to the save.
+ */
+async function refuseTemplateTableChange(
+  deps: CollectionSaveDeps,
+  save: CollectionSave,
+  table: string,
+  latest: LatestSnapshot | null
+): Promise<void> {
+  if (latest?.template !== true) return;
+  const made = onlyTable(latest.data.snapshot, table);
+  if (made.tables.length === 0) return;
+  const live = await liveTable(deps, table);
+  if (live.tables.length === 0 || snapshotsEquivalent(live, made)) return;
+  const differences = diffSnapshots(made, live).map(toDriftItem);
+  throw new NextlyError({
+    code: "NEXTLY_MIGRATION_RESOLVE_PRECONDITION",
+    publicMessage: `${entityLabel(kindOf(save).kind, save.slug)} came with the project's template, whose migration made its table ${table} differently from how Nextly declares it: ${differences.map(item => item.detail).join("; ")}. The Schema Builder cannot save a change to it yet, so nothing was changed.`,
+    logContext: { table, differences },
+  });
+}
+
+/**
  * How a save reads a template's older-format snapshot: as the tables the template's listed
  * entities were made with, for the entities the site declares (`templateStartFor`), which is how
  * `appMigrationInputs` reads it for the migration the save writes. The declarations are the
@@ -3436,20 +3472,16 @@ async function templateStartOf(
 /**
  * Whether the collection's table is in the database and in no snapshot: a
  * table an earlier Builder made, which the folder cannot replay until a file
- * describes it. A template's older-format snapshot records the tables of the
- * entities it lists as the template made them (`templateStartOf`, with the
- * definition `manifest` the save is planned from), so a table a template made
- * is no table to adopt.
+ * describes it. `latest` is the folder's newest snapshot as the save reads it:
+ * a template's older-format one records the tables of the entities it lists
+ * as the template made them (`templateStartOf`), so a table a template made is
+ * no table to adopt.
  */
 async function needsAdopting(
   deps: CollectionSaveDeps,
   table: string,
-  manifest: UiSchemaManifest
+  latest: LatestSnapshot | null
 ): Promise<boolean> {
-  const latest = await loadLatestSnapshot(
-    join(deps.migrationsDir, "meta"),
-    await templateStartOf(deps, manifest)
-  );
   if (latest?.data.snapshot.tables.some(t => t.name === table) === true) {
     return false;
   }
