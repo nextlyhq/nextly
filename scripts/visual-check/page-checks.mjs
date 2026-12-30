@@ -11,92 +11,44 @@ import path from "node:path";
 import {
   literalText,
   parseSource,
-  walk,
 } from "@nextlyhq/module-specifiers/parse-source";
 
 import { emptyScanReason, scanAxe } from "../../e2e/tests/support/axe-scan.mjs";
+import {
+  declared,
+  ROUTE_PATHS,
+  routeFromPaths,
+} from "../../packages/admin/scripts/route-addresses.mjs";
 
 import { ROOT } from "./browser.mjs";
 
-/** The admin's route table, the one place its paths are written. */
-const ROUTE_TABLE = path.join(
+const ADMIN_CONSTANTS = path.join(
   ROOT,
   "packages",
   "admin",
   "src",
-  "constants",
-  "routes.ts"
+  "constants"
 );
 
-/** An expression without the `as const` (or other assertion) wrapped round it. */
-function unwrapped(node) {
-  return node?.type === "TSAsExpression" ||
-    node?.type === "TSSatisfiesExpression"
-    ? unwrapped(node.expression)
-    : node;
-}
+/** Where the admin lists which of them a visitor reaches without a session. */
+const ROUTE_LIST = path.join(ADMIN_CONSTANTS, "routes.ts");
 
-/** What the variable `name` is declared as in `program`, its assertions unwrapped. */
-function declared(program, name) {
-  let init;
-  walk(program, node => {
-    if (node.type === "VariableDeclarator" && node.id?.name === name) {
-      init = unwrapped(node.init);
-    }
-  });
-  return init;
-}
-
-/** The name a property is keyed by, written bare or quoted. */
-function keyName(property) {
-  return property.key?.type === "Identifier"
-    ? property.key.name
-    : literalText(property.key);
-}
+const ROUTE_PATHS_TEXT = readFileSync(ROUTE_PATHS, "utf8");
+const adminPath = key => routeFromPaths(ROUTE_PATHS_TEXT, ROUTE_PATHS, key);
 
 /**
- * The path `ROUTES[key]` holds in a route table's source.
- *
- * Read with the repository's own parser rather than imported: the table is
- * TypeScript that imports `nextly`, which the check must not need built or
- * transpiled. Anything other than one literal path under that key is refused,
- * so a renamed table or a computed path fails the run instead of being guessed.
+ * Where the admin sends a visitor with no session, read from its addresses. A
+ * capture of it in place of the route asked for is a capture of the wrong page.
  */
-export function routeFromTable(text, fileName, key) {
-  const table = declared(parseSource(text, fileName).program, "ROUTES");
-  if (table?.type !== "ObjectExpression") {
-    throw new Error(
-      `${fileName} declares no ROUTES object to read ${key} from.`
-    );
-  }
-  const entry = table.properties.find(property => keyName(property) === key);
-  const value = literalText(entry?.value);
-  if (value === null) {
-    throw new Error(`${fileName} has no literal ROUTES.${key} path.`);
-  }
-  return value;
-}
+export const SIGN_IN_PATH = adminPath("LOGIN");
 
 /**
- * Where the admin sends a visitor with no session, read from its route table
- * (`ROUTES.LOGIN`). A capture of it in place of the route asked for is a
- * capture of the wrong page.
+ * The paths a source's `PUBLIC_ROUTE_PATHS` lists, each `ROUTES.<KEY>` entry
+ * resolved by `pathOf`, as the admin declares the screens a visitor reaches
+ * without a session. A list that is missing, or an entry that is not one of
+ * those keys or a literal path, is refused.
  */
-const ROUTE_TABLE_TEXT = readFileSync(ROUTE_TABLE, "utf8");
-
-export const SIGN_IN_PATH = routeFromTable(
-  ROUTE_TABLE_TEXT,
-  ROUTE_TABLE,
-  "LOGIN"
-);
-
-/**
- * The paths a route table's `PUBLIC_ROUTE_PATHS` lists, each `ROUTES.<KEY>`
- * entry resolved through the table's `ROUTES`, as the admin declares the
- * screens a visitor reaches without a session. A list that is missing, or an
- * entry that is not one of those keys or a literal path, is refused.
- */
-export function publicRoutesFromTable(text, fileName) {
+export function publicRoutesFrom(text, fileName, pathOf) {
   const list = declared(
     parseSource(text, fileName).program,
     "PUBLIC_ROUTE_PATHS"
@@ -116,13 +68,13 @@ export function publicRoutesFromTable(text, fileName) {
         `${fileName} lists a public route that is not a ROUTES key or a path.`
       );
     }
-    return routeFromTable(text, fileName, element.property.name);
+    return pathOf(element.property.name);
   });
 }
 
-/** The admin's public screens, from its route table. */
+/** The admin's public screens, from its own list. */
 const PUBLIC_PATHS = new Set(
-  publicRoutesFromTable(ROUTE_TABLE_TEXT, ROUTE_TABLE)
+  publicRoutesFrom(readFileSync(ROUTE_LIST, "utf8"), ROUTE_LIST, adminPath)
 );
 
 /**
