@@ -4325,6 +4325,8 @@ async function movesMadeInCode(
     previous: run.previous,
     previousTables: new Set(run.previousSnapshot.tables.map(t => t.name)),
     dialect: args.dialect,
+    // The language the generator's own translations statements default to.
+    defaultLocale: args.defaultLocale ?? "en",
     originOf: columnOriginOf,
     // Loaded only when there is something to ask, as the rename question is.
     decide: async candidates => {

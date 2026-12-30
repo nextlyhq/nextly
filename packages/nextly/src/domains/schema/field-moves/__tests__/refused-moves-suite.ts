@@ -649,26 +649,17 @@ export function describeRefusedMoves(): void {
         }
       }
 
-      // A translated entity's save goes to the push, which carries no values, so the road refuses
-      // every move of it: one its fields alone refuse is told why first, and one they would allow is
-      // told it waits, as before. The Single's and the field group's say so in their planner's words:
-      // the group keeps its text for each language, and the field moved is one such text.
+      // A translated entity's save takes its migration file where nothing else in it needs the push,
+      // so a move of its text kept for each language is carried (`translated-moves*.integration`).
+      // A move its fields refuse is refused on every road, told why, as on an entity that is not
+      // translated.
       describe("a translated entity's moves, on each road", () => {
         const UNIQUE = person({ unique: true, localized: true });
         const WORDS_HERE: Field = { ...WORDS, localized: true };
-        const KEEPS_TEXT =
-          "cannot be moved into or out of meta: meta keeps the text inside it for each language, and the move would leave those translations behind. This is not available yet.";
         const FIELDS = [UNIQUE, WORDS_HERE, HEADLINE, ...CONTAINERS];
-        const WAITS = [
-          "Fields in a translated collection can't be moved yet.",
-          KEEPS_TEXT,
-          KEEPS_TEXT,
-        ];
-        it.each(
-          roadsFor(FIELDS, true).map((road, at) => ({ road, waits: WAITS[at] }))
-        )(
-          "$road.road refuses a field kept unique for that, and any other for its road",
-          async ({ road, waits }) => {
+        it.each(roadsFor(FIELDS, true).map(road => ({ road })))(
+          "$road.road refuses a field kept unique for that",
+          async ({ road }) => {
             const t = await boot();
             await road.create(t);
             await expectRoadRefuses(
@@ -686,17 +677,6 @@ export function describeRefusedMoves(): void {
                   ],
                   moves: UNIQUE_MOVE,
                   message: UNIQUE_MESSAGE,
-                },
-                {
-                  fields: [
-                    UNIQUE,
-                    HEADLINE,
-                    META([WORDS_HERE]),
-                    OUTER(),
-                    ITEMS(),
-                  ],
-                  moves: WORDS_MOVE,
-                  message: waits ?? "",
                 },
               ]
             );

@@ -19,8 +19,13 @@ function refusal(message: string) {
 
 describe("refuseMovesOffTheFile", () => {
   it("asks nothing of a save that moves nothing", async () => {
-    const pushReason = reason("translated");
-    await refuseMovesOffTheFile({ moves: [], writes: false, pushReason });
+    const pushReason = reason("carries-values");
+    await refuseMovesOffTheFile({
+      moves: [],
+      writes: false,
+      translationChanges: false,
+      pushReason,
+    });
     expect(pushReason).not.toHaveBeenCalled();
   });
 
@@ -29,6 +34,7 @@ describe("refuseMovesOffTheFile", () => {
     await refuseMovesOffTheFile({
       moves: [{ from: ["title"], to: ["title"] }],
       writes: false,
+      translationChanges: false,
       pushReason,
     });
     expect(pushReason).not.toHaveBeenCalled();
@@ -36,20 +42,32 @@ describe("refuseMovesOffTheFile", () => {
 
   it("lets a save whose moves take the file through", async () => {
     await expect(
-      refuseMovesOffTheFile({ moves, writes: true, pushReason: reason(null) })
+      refuseMovesOffTheFile({
+        moves,
+        writes: true,
+        translationChanges: false,
+        pushReason: reason(null),
+      })
     ).resolves.toBeUndefined();
   });
 
-  it("refuses moves in a translated collection, every save of which takes the push", async () => {
+  // The save would take its file, and is refused all the same: its moves are planned where each
+  // language's text is kept now, which the same save changes.
+  it("refuses moves in a save that turns translation on or off, whatever road it takes", async () => {
+    const pushReason = reason(null);
     await expect(
       refuseMovesOffTheFile({
         moves,
         writes: true,
-        pushReason: reason("translated"),
+        translationChanges: true,
+        pushReason,
       })
     ).rejects.toThrow(
-      refusal("Fields in a translated collection can't be moved yet.")
+      refusal(
+        "Translation is turned on or off in the same save. Save that change first, then move the field."
+      )
     );
+    expect(pushReason).not.toHaveBeenCalled();
   });
 
   it("refuses moves in a save whose other change only the push carries", async () => {
@@ -57,6 +75,7 @@ describe("refuseMovesOffTheFile", () => {
       refuseMovesOffTheFile({
         moves,
         writes: true,
+        translationChanges: false,
         pushReason: reason("carries-values"),
       })
     ).rejects.toThrow(
@@ -68,7 +87,12 @@ describe("refuseMovesOffTheFile", () => {
 
   it("refuses moves in an app that writes no migration file", async () => {
     await expect(
-      refuseMovesOffTheFile({ moves, writes: false, pushReason: reason(null) })
+      refuseMovesOffTheFile({
+        moves,
+        writes: false,
+        translationChanges: false,
+        pushReason: reason(null),
+      })
     ).rejects.toThrow(
       refusal(
         "Moving a field keeps its values only through a migration file, and this app writes none for the Schema Builder."
@@ -84,7 +108,8 @@ describe("refuseMovesOffTheFile", () => {
         refuseMovesOffTheFile({
           moves,
           writes: true,
-          pushReason: reason("translated"),
+          translationChanges: false,
+          pushReason: reason("carries-values"),
           refusedFirst: async () => ({
             path: "meta.title",
             message: "title cannot be moved into the group meta: it is unique.",
@@ -100,11 +125,14 @@ describe("refuseMovesOffTheFile", () => {
         refuseMovesOffTheFile({
           moves,
           writes: true,
-          pushReason: reason("translated"),
+          translationChanges: false,
+          pushReason: reason("carries-values"),
           refusedFirst: async () => undefined,
         })
       ).rejects.toThrow(
-        refusal("Fields in a translated collection can't be moved yet.")
+        refusal(
+          "Moving a field keeps its values only through the migration file, and this save also makes a change that needs a direct apply. Save the move on its own."
+        )
       );
     });
 
@@ -113,13 +141,15 @@ describe("refuseMovesOffTheFile", () => {
       await refuseMovesOffTheFile({
         moves,
         writes: true,
+        translationChanges: false,
         pushReason: reason(null),
         refusedFirst,
       });
       await refuseMovesOffTheFile({
         moves: [{ from: ["title"], to: ["title"] }],
         writes: false,
-        pushReason: reason("translated"),
+        translationChanges: false,
+        pushReason: reason("carries-values"),
         refusedFirst,
       });
       expect(refusedFirst).not.toHaveBeenCalled();
@@ -130,7 +160,8 @@ describe("refuseMovesOffTheFile", () => {
       await refuseMovesOffTheFile({
         moves: [...moves, { from: ["slug"], to: ["slug"] }],
         writes: true,
-        pushReason: reason("translated"),
+        translationChanges: false,
+        pushReason: reason("carries-values"),
         refusedFirst,
       }).catch(() => undefined);
       expect(refusedFirst).toHaveBeenCalledWith(moves);

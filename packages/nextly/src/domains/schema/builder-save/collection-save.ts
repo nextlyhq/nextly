@@ -97,6 +97,7 @@ import {
 } from "../../i18n/migration/plan-companion-type-change";
 import {
   mainTableFields,
+  publishesPerLanguage,
   storesPerLanguage,
 } from "../../i18n/per-language-storage";
 import {
@@ -3860,7 +3861,8 @@ function plannedMovesOf(
       translations: {
         slug: save.slug,
         defaultLocale: defaultLanguage(deps.config.localization?.defaultLocale),
-        status: save.entity.status === true,
+        // Each language's own `_status` exists only where the entity is translated and publishes.
+        status: publishesPerLanguage(save.entity),
       },
       // A fill answer writes every entry's value before the copy, so it needs no stop.
       filledColumns: (save.resolutions ?? [])

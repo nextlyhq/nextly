@@ -1945,6 +1945,7 @@ const SINGLES_METHODS: Record<string, MethodHandler<SinglesServices>> = {
           await refuseMovesOffTheFile({
             moves,
             writes: builderSave !== undefined,
+            translationChanges: wasLocalized !== isLocalized,
             pushReason: () => entityPushReason(builderSave, pushes),
             refusedFirst: travelling =>
               movesRefusedFirst(adapter, travelling, {

@@ -926,6 +926,7 @@ export const COMPONENTS_METHODS: Record<
           await refuseMovesOffTheFile({
             moves,
             writes: builderSave !== undefined,
+            translationChanges: wasLocalized !== isLocalized,
             pushReason: () => entityPushReason(builderSave, pushes),
             refusedFirst: travelling =>
               movesRefusedFirst(adapter, travelling, {

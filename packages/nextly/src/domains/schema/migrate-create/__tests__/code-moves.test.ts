@@ -51,6 +51,7 @@ function recorded(
 function run(warned: string[]) {
   return {
     dialect: "postgresql" as const,
+    defaultLocale: "en",
     originOf: () => "codeFirst" as const,
     decide: async (candidates: { from: readonly string[] }[]) =>
       candidates.map(candidate => ({

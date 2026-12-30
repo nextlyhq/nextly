@@ -164,6 +164,8 @@ export async function writeBuilderSchemaChange(
   await refuseMovesOffTheFile({
     moves: change.moves ?? [],
     writes: deps !== undefined,
+    // The stored entity's flag against the save's: a save turning translation on or off.
+    translationChanges: (change.stored.localized === true) !== change.localized,
     pushReason: () => entityPushReason(deps, pushesNow),
     refusedFirst: travelling =>
       movesRefusedFirst(deps?.adapter, travelling, {

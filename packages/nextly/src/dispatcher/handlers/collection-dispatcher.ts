@@ -1552,17 +1552,19 @@ const COLLECTIONS_METHODS: Record<
           const pushReason = pushReasonOf({
             adapter,
             tableName,
-            wasLocalized,
             isLocalized,
             before: (collection.fields ?? []) as unknown as FieldDefinition[],
             after: fields as unknown as FieldDefinition[],
             renames: renameResolutions ?? [],
+            // The road this save takes, so the moves are refused exactly where it pushes.
+            carries: road.pushCarriesValues,
           });
           // A save that moves fields keeps their values only through its migration file: one the
           // push would apply instead is refused here, before anything is written or run.
           await refuseMovesOffTheFile({
             moves,
             writes: container.has("builderSaveSetup"),
+            translationChanges: wasLocalized !== isLocalized,
             pushReason,
             refusedFirst: travelling =>
               movesRefusedFirst(adapter, travelling, {
@@ -2580,31 +2582,37 @@ async function writerSaveOf(change: WriterChange): Promise<
 
 /**
  * Why a collection's save that moves fields would not keep their values through its migration
- * file (`PushReason`), asked at most once: a translated collection, or one turning translation on
- * or off, whose moves wait for the saves that move each language's row; or a change only the push
- * applies, judged by the same rule as the road the save takes (`pushCarriesValues`, which
- * `collectionChangeCarriesValues` asks of a collection with nothing stored per language). The one
- * answer for the review and the apply, so a move one accepts the other never sends to the push.
+ * file (`PushReason`), asked at most once: a change only the push applies. The apply asks the road
+ * it takes (`carries`, `collectionFileRoad`), so a move it accepts is never sent to the push; the
+ * review, which has no road yet, asks the same rule (`pushCarriesValues`) of where the collection
+ * keeps its translatable values. A save turning translation on or off is refused before this is
+ * asked (`refuseMovesOffTheFile`).
  */
 function pushReasonOf(args: {
   adapter: NonNullable<ReturnType<typeof getAdapterFromDI>>;
   tableName: string;
-  wasLocalized: boolean;
+  /** Whether the collection is translated, before the save and after it alike. */
   isLocalized: boolean;
   before: readonly FieldDefinition[];
   after: readonly FieldDefinition[];
   /** The renames the save answers, which keep their columns rather than change them. */
   renames: readonly BrowserRenameResolution[];
+  /** Whether the road the apply takes goes to the push (`collectionFileRoad`). */
+  carries?: () => Promise<boolean>;
 }): () => Promise<PushReason> {
   let answer: Promise<PushReason> | undefined;
   const ask = async (): Promise<PushReason> => {
-    if (args.wasLocalized || args.isLocalized) return "translated";
+    if (args.carries !== undefined) {
+      return (await args.carries()) ? "carries-values" : null;
+    }
     const { adapter } = args;
+    // Translation stays as it is, so the values stay where they are kept.
+    const stored = storesPerLanguage({ localized: args.isLocalized });
     const carries = await pushCarriesValues({
       oldFields: args.before,
       newFields: args.after,
-      wasStored: false,
-      isStored: false,
+      wasStored: stored,
+      isStored: stored,
       renamed: undefined,
       liveTable: async () =>
         (
@@ -2637,14 +2645,15 @@ async function reviewedMoves(args: {
   renames: readonly BrowserRenameResolution[];
 }): Promise<readonly FieldMoveRequest[]> {
   const moves = readRequestedMoves(args.body);
+  const isLocalized = args.requestedLocalized ?? args.wasLocalized;
   await refuseMovesOffTheFile({
     moves,
     writes: container.has("builderSaveSetup"),
+    translationChanges: args.wasLocalized !== isLocalized,
     pushReason: pushReasonOf({
       adapter: args.adapter,
       tableName: args.tableName,
-      wasLocalized: args.wasLocalized,
-      isLocalized: args.requestedLocalized ?? args.wasLocalized,
+      isLocalized,
       before: args.before,
       after: args.after,
       renames: args.renames,

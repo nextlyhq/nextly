@@ -15,7 +15,10 @@ import type { SupportedDialect } from "@nextlyhq/adapter-drizzle/types";
 import { NextlyError } from "../../../errors/nextly-error";
 import type { ValidationPublicData } from "../../../errors/public-data";
 import type { FieldDefinition } from "../../../schemas/dynamic-collections";
-import { storesPerLanguage } from "../../i18n/per-language-storage";
+import {
+  publishesPerLanguage,
+  storesPerLanguage,
+} from "../../i18n/per-language-storage";
 import { movesFileFacts, planMovingEntity } from "../field-moves/entity-moves";
 import { refuseMovesWhereHeld } from "../field-moves/held-field-groups";
 import { moveCandidates } from "../field-moves/move-candidates";
@@ -100,6 +103,8 @@ interface CodeMovesRun {
   previous: EntitySettingsRecord | undefined;
   previousTables: ReadonlySet<string>;
   dialect: SupportedDialect;
+  /** The default language, whose row takes a value a group's structure holds on the way out. */
+  defaultLocale: string;
   originOf: (
     entity: MinimalConfigEntity,
     kind: SettingsEntityKind
@@ -304,6 +309,13 @@ export async function planCodeMoves(run: CodeMovesRun): Promise<CodeMovesPlan> {
           builtBy: run.originOf(entity, kind),
           // The settings the config's declaration keeps, which may name a field it moves.
           admin: adminReferencesOf(entity),
+          // The translations table a move of text kept for each language runs in, with each
+          // language's own `_status` only where the entity is translated and publishes.
+          translations: {
+            slug: entity.slug,
+            defaultLocale: run.defaultLocale,
+            status: publishesPerLanguage(entity),
+          },
         },
         run.dialect,
         run.entities

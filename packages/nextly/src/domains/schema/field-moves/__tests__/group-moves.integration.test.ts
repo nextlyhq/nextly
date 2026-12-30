@@ -423,6 +423,34 @@ describe.each(getConfiguredTestDialects())(
       await expectEachOutOfTheGroup(t, before);
     });
 
+    // A translated collection's save takes its migration file as any other's does, where nothing
+    // else in it needs the push: its text kept for each language moves in the translations table,
+    // the rest in the group's structure. Read through the API in the default language, so a value
+    // the move dropped, or left where it was, reads as missing from where it went.
+    it("through the Builder's schema dialog on a translated collection: in, then back out", async () => {
+      const t = await boot(dialect);
+      await createPosts(t, SLUG, { localized: true });
+      await seed(t);
+      const before = await readAll(t);
+
+      await save(t, INSIDE, INTO);
+      const inside = await readAll(t);
+      for (const entry of ENTRIES) {
+        expect(
+          movedValues(inside.get(entry.slug)?.meta),
+          `${entry.slug} in the group`
+        ).toEqual(asJson(movedValues(before.get(entry.slug))));
+      }
+
+      await save(t, OUTSIDE, OUT);
+      const outside = await readAll(t);
+      for (const entry of ENTRIES) {
+        expect(movedValues(outside.get(entry.slug)), entry.slug).toEqual(
+          movedValues(before.get(entry.slug))
+        );
+      }
+    });
+
     it("never sends a move to the push: one in a save another field's column change sends there is refused, else carried by the file", async () => {
       const t = await boot(dialect);
       const summary: Field = { name: "summary", type: "text" };
@@ -2543,22 +2571,6 @@ describe.each(getConfiguredTestDialects())(
           expect(await readAll(t)).toEqual(before);
         }
       );
-
-      // Every save of a translated collection is applied by the push today (`pushReasonOf`
-      // answers "translated"), which would drop a moved column without copying it. Once saves
-      // whose values only the push carries are the only ones it applies, this collection's move
-      // takes its migration file, and this test is the one to change.
-      it("a move in a translated collection, while the push applies all of its saves", async () => {
-        const t = await boot(dialect);
-        await createPosts(t, "gmv_tposts", { localized: true });
-        await expectRefused(
-          t,
-          INSIDE,
-          INTO,
-          "Fields in a translated collection can't be moved yet.",
-          "gmv_tposts"
-        );
-      });
     });
   }
 );

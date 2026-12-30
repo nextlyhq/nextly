@@ -6,7 +6,9 @@
  * dropped in silence.
  *
  * Which saves go to the push is the caller's one answer (`PushReason`), the same one that picks
- * the road for every other save, so the refusal narrows as that answer does.
+ * the road for every other save, so the refusal narrows as that answer does. A save that turns
+ * translation on or off is refused whichever road it takes: it changes where each language's text
+ * is kept, or how each language publishes, while its moves are planned where that text is now.
  *
  * @module domains/schema/field-moves/moves-road
  */
@@ -15,19 +17,15 @@ import { NextlyError } from "../../../errors/nextly-error";
 import type { FieldMoveRequest } from "./check-move";
 
 /**
- * Why a save goes to the push rather than its migration file: a translated entity, every save of
- * which the push applies; a change whose values only the push carries; or a Single's or a field
- * group's save outside development, which the push applies at once while the file waits for the
- * deploy. Null when it takes the file.
+ * Why a save goes to the push rather than its migration file: a change whose values only the push
+ * carries; or a Single's or a field group's save outside development, which the push applies at
+ * once while the file waits for the deploy. Null when it takes the file.
  */
-export type PushReason =
-  | "translated"
-  | "carries-values"
-  | "applied-directly"
-  | null;
+export type PushReason = "carries-values" | "applied-directly" | null;
 
 const MESSAGES = {
-  translated: "Fields in a translated collection can't be moved yet.",
+  translated:
+    "Translation is turned on or off in the same save. Save that change first, then move the field.",
   "carries-values":
     "Moving a field keeps its values only through the migration file, and this save also makes a change that needs a direct apply. Save the move on its own.",
   "applied-directly":
@@ -53,6 +51,8 @@ export interface RefusedMove {
 export async function refuseMovesOffTheFile(args: {
   moves: readonly FieldMoveRequest[];
   writes: boolean;
+  /** Whether the save turns translation on or off for its entity. */
+  translationChanges: boolean;
   pushReason: () => Promise<PushReason>;
   /** Asked of the moves that travel, before the road's own refusal. */
   refusedFirst?: (
@@ -68,7 +68,11 @@ export async function refuseMovesOffTheFile(args: {
   );
   const [first] = travelling;
   if (first === undefined) return;
-  const reason = args.writes ? await args.pushReason() : "no-writer";
+  const reason = !args.writes
+    ? "no-writer"
+    : args.translationChanges
+      ? "translated"
+      : await args.pushReason();
   if (reason === null) return;
   const refused = await args.refusedFirst?.(travelling);
   throw NextlyError.validation({
