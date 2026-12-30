@@ -621,16 +621,24 @@ async function askedOf(
   return { mine, asked };
 }
 
+/** A source opened for questions about its fields. */
+export interface OpenedSource {
+  readonly top: Level;
+  readonly asked: Asked;
+  /** A change of a published entry is kept as a draft until it is published. */
+  readonly keepsDrafts: boolean;
+}
+
 /** A source `caller` may read, opened for questions about its fields. */
 export async function openedSource(
   source: SourceEntity,
   caller: FieldsCaller | undefined
-): Promise<{ readonly top: Level; readonly asked: Asked } | undefined> {
+): Promise<OpenedSource | undefined> {
   const found = await topOf(source, caller);
   if (found === undefined) return undefined;
-  const { top, readable } = found;
+  const { top, readable, record } = found;
   const { asked } = await askedOf(top, readable, caller);
-  return { top, asked };
+  return { top, asked, keepsDrafts: record.keepsDrafts };
 }
 
 /** The answer to a question about a source: its description, or that it has no such field. */

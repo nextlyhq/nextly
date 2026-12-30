@@ -66,29 +66,23 @@ export async function judgeInput(input: InputToJudge): Promise<JudgedInput> {
     entry,
     locale: input.locale,
     keepsDraft: input.keepsDraft,
+    waits: entry?.live !== undefined,
     requiresTexts: input.inOwnLanguage,
     remove: new Set(input.removeRows),
     removed: new Set(),
     named: new Map(),
     taken: [],
+    unusable: new Set(),
     entities: [],
     problems: [],
     links: [],
   };
   const { fields } = top;
-  const whole = {
-    kind,
-    slug,
-    at: [],
-    fields,
-    made: new Map(),
-    inline: false,
-    inOwnRow: false,
-  };
+  const whole = { kind, slug, at: [], fields, levels: new Map() };
   const data = await judgedEntity(whole, top, given, entry?.seen, judging);
   const made = await madeEntities(judging);
-  const refused = await askTheRules(data, made.refused, judging);
-  await askTheFields(data, refused, made.values, judging);
+  const ruled = await askTheRules(data, made.refused, judging);
+  await askTheFields({ data, made: made.values, ...ruled }, judging);
   for (const [at, id] of input.removeRows.entries()) {
     if (judging.removed.has(id)) continue;
     judging.problems.push({

@@ -23,8 +23,11 @@ import {
   applyInlineFieldGroupWriteAccess,
   fieldGroupWritesRefused,
   keepDeniedAtStoredOnUpdate,
+  keepDeniedFieldGroupsInDraft,
   type StoredFieldGroupsInLanguages,
+  unreadBy,
 } from "../../field-groups/field-group-write-access";
+import { resolveComponentFieldMap } from "../../versions/tag-component-types";
 
 /** The collection or Single a body is of. */
 interface DocumentKind {
@@ -46,6 +49,8 @@ interface JudgedBody {
   readonly stored: Record<string, unknown>;
   /** The stored document in each of its languages: what is removed is removed from them all. */
   readonly storedIn?: StoredFieldGroupsInLanguages;
+  /** The live document, for a body that waits beside it as a draft. */
+  readonly live?: Record<string, unknown>;
 }
 
 /** The fields a document's collection or Single declares, as it is registered. */
@@ -120,22 +125,36 @@ export async function componentWritesRefused(
 /**
  * An update's body as its save leaves it once the field rules have judged it, the document's own and
  * its components' (`keepDeniedAtStoredOnUpdate`): with each row and each instance put back that the
- * caller may not take away. `id` is the document's, as stored.
+ * caller may not take away. One that waits as a draft has the instances in it judged as well
+ * (`keepDeniedFieldGroupsInDraft`), which no save of their own judges then. `id` is the document's,
+ * as stored.
  */
 export async function bodyLeftByRules(
   { kind, slug, id }: DocumentKind & { readonly id: string | undefined },
   caller: RuleCaller,
-  { data, stored, storedIn }: JudgedBody
+  { data, stored, storedIn, live }: JudgedBody
 ): Promise<Record<string, unknown>> {
   const access = accessOf(caller);
   const left = detachData(data);
-  await keepDeniedAtStoredOnUpdate({
+  const fields = await declaredFields({ kind, slug });
+  const source = getService("fieldGroupDataService");
+  // What the caller may not read stays in what is written whole.
+  const unread = await unreadBy({
+    entity: { kind, slug },
+    id,
+    stored: () => Promise.resolve(detachData(stored)),
+    fields,
+    source,
+    access,
+  });
+  const { putBack } = await keepDeniedAtStoredOnUpdate({
     data: left,
     stored,
     storedIn,
-    fields: await declaredFields({ kind, slug }),
-    source: getService("fieldGroupDataService"),
+    fields,
+    source,
     access,
+    unread,
     // Told of what stays, whatever a list also adds.
     idlessCopies: "keep",
     ownRules: (document, entry) =>
@@ -149,5 +168,41 @@ export async function bodyLeftByRules(
         entry,
       }),
   });
+  if (live !== undefined) {
+    await keepDeniedFieldGroupsInDraft({
+      draft: left,
+      replaces: stored,
+      live,
+      names: Object.keys(left),
+      fields,
+      fieldGroupFields:
+        unread?.fieldGroupFields ??
+        (await resolveComponentFieldMap([...fields], fieldsOfGroup)),
+      access,
+      storedIn,
+      putBack,
+    });
+  }
   return left;
+}
+
+const fieldsOfGroup = (slug: string): Promise<FieldConfig[] | null> =>
+  getService("fieldGroupDataService").getComponentFields(slug);
+
+/**
+ * Takes from `data`, in place, what the caller may not give a component that is made with what holds
+ * it, in a group or a list among `fields`: as the save of a new document, or of a new instance, does.
+ */
+export function applyInlineCreateRules(
+  data: Record<string, unknown>,
+  fields: readonly FieldConfig[],
+  caller: RuleCaller
+): Promise<void> {
+  return applyInlineFieldGroupWriteAccess({
+    data,
+    fields,
+    source: getService("fieldGroupDataService"),
+    operation: "create",
+    access: accessOf(caller),
+  });
 }

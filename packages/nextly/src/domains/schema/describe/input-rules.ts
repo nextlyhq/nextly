@@ -5,6 +5,8 @@
  *
  * @module domains/schema/describe/input-rules
  */
+import { isDeepStrictEqual } from "node:util";
+
 import { withoutEmpty } from "../../../shared/lib/denied-change";
 import { detachData } from "../../../shared/lib/detach";
 import { fieldWritesRefused } from "../../../shared/lib/field-level-registry";
@@ -40,20 +42,31 @@ const documentOf = (
 ): TranslatedDocument =>
   kind === "single" ? { kind, slug } : { kind, slug, id: id ?? "" };
 
+/** What the rules make of some input. */
+export interface AskedOfRules {
+  /** The paths of what the writer may not change. */
+  readonly refused: ReadonlySet<string>;
+  /** A change as its save leaves it, with what is put back; none for a new entry. */
+  readonly left: Item | undefined;
+}
+
 /**
  * Tells of each field the writer named that they may not change, and of what they may not take
  * away. A field in a group or a row that is given as they read it changes nothing, and is no
- * problem. `inNew` is what the rules take from what the save makes. Answers the paths of the fields.
+ * problem. `inNew` is what the rules take from what the save makes.
  */
 export async function askTheRules(
   data: Item,
   inNew: readonly Steps[],
   judging: Judging
-): Promise<ReadonlySet<string>> {
+): Promise<AskedOfRules> {
+  const { entry } = judging;
   const places = await inWriteLanguage(judging, () =>
     writesRefused(data, judging)
   );
   const refused = new Set([...places, ...inNew].map(pathOf));
+  const left = entry && (await leftOf(data, entry, judging));
+  if (left !== undefined) addReplaced(data, left, refused, judging);
   for (const [path, { steps }] of judging.named) {
     if (!refused.has(path)) continue;
     // Told of by the refusal of the field it is in, which was named as well.
@@ -64,11 +77,54 @@ export async function askTheRules(
     const message = "You may not change this field. Leave it out.";
     problem(judging, path, "FIELD_NOT_YOURS_TO_CHANGE", message);
   }
-  if (judging.taken.length > 0 && judging.entry !== undefined) {
-    await askOfRemovals(data, judging.entry, refused, judging);
+  if (entry && left && judging.taken.length > 0) {
+    await askOfRemovals(data, left, entry, refused, judging);
   }
-  return refused;
+  return { refused, left };
 }
+
+/** The change as the save's own pass over the rules leaves it. */
+const leftOf = (
+  data: Item,
+  entry: EntryChanged,
+  judging: Judging
+): Promise<Item> =>
+  inWriteLanguage(judging, () =>
+    bodyLeftByRules({ ...judging.source, id: entry.id }, writerOf(judging), {
+      data,
+      stored: entry.stored,
+      storedIn: storedInEachLanguage(documentOf(judging, entry)),
+      live: entry.live,
+    })
+  );
+
+/** Adds to `refused` each value the writer named that isn't in `left`, where another stands. */
+function addReplaced(
+  data: Item,
+  left: Item,
+  refused: Set<string>,
+  { named }: Judging
+): void {
+  const rows = new RowsById();
+  for (const [path, { steps, whole }] of named) {
+    if (!whole || refused.has(path)) continue;
+    const given = valueAt(data, steps);
+    const row = steps.findLastIndex(step => typeof step === "number");
+    // A new row has no ID to be found by, and nothing stands in its place.
+    const isNew =
+      row >= 0 && rowId(valueAt(data, steps.slice(0, row + 1))) === undefined;
+    if (given === undefined || isNew) continue;
+    const kept = takenFrom(left, { at: steps }, data, rows);
+    if (!isDeepStrictEqual(kept, given)) refused.add(path);
+  }
+}
+
+/** What stands in `data` at `steps`. */
+const valueAt = (data: Item, steps: Steps): unknown =>
+  steps.reduce<unknown>(
+    (held, step) => (held as Item | undefined)?.[step],
+    data
+  );
 
 /**
  * Every place in `data` that holds what the writer may not set, but for what is sent as `shown`,
@@ -120,6 +176,7 @@ async function writesRefused(
  */
 async function askOfRemovals(
   data: Item,
+  left: Item,
   entry: EntryChanged,
   refused: ReadonlySet<string>,
   judging: Judging
@@ -132,20 +189,13 @@ async function askOfRemovals(
       putBack(each, inPlace, takenFrom(entry.stored, each, data, rows))
     ),
   }));
-  const [theirs, left] = await inWriteLanguage(judging, async () => [
-    await writesRefused(inPlace, judging, null),
-    await bodyLeftByRules(
-      { ...judging.source, id: entry.id },
-      writerOf(judging),
-      {
-        data,
-        stored: entry.stored,
-        storedIn: storedInEachLanguage(documentOf(judging, entry)),
-      }
-    ),
-  ]);
+  const theirs = await inWriteLanguage(judging, () =>
+    writesRefused(inPlace, judging, null)
+  );
+  // What stands in the place itself is there for the fields in it: its own rule has been asked of
+  // the change, which takes it away.
   const holdsTheirs = new Set(
-    theirs.flatMap(steps => [...placesAround(pathOf(steps))])
+    theirs.flatMap(steps => [...placesAround(pathOf(steps))].slice(1))
   );
   for (const { each, place } of asked) {
     const { at, row } = each;
@@ -185,7 +235,7 @@ export function takenFrom(
   held: Item,
   { at, row }: TakenAway,
   data: Item,
-  rows = new RowsById()
+  rows: RowsById
 ): unknown {
   let value: unknown = held;
   let given: unknown = data;
@@ -199,7 +249,7 @@ export function takenFrom(
 }
 
 /** The rows of lists by their IDs, each list gone over once. */
-class RowsById {
+export class RowsById {
   readonly #lists = new Map<unknown, ReadonlyMap<string, unknown>>();
 
   find(list: unknown, id: string | undefined): unknown {
