@@ -20,6 +20,7 @@ import { openRestLimitGate, type RestLimitTarget } from "../rest-limit-gate";
 import {
   createRateLimiter,
   createRestLimits,
+  PASS_REQUESTS_A_MINUTE,
   restLimitCounts,
   SESSION_BUDGET_MULTIPLE,
   UNRESOLVED_CEILING_MULTIPLE,
@@ -303,12 +304,26 @@ describe("REST limit: an AI app's pass", () => {
     expect(readers.lookupKey).not.toHaveBeenCalled();
   });
 
-  it("leaves a good pass to a handler that counts its own callers, and still bounds the others", async () => {
+  it("holds a good pass at a handler that counts its own callers to a budget far above the site's, each by itself", async () => {
+    // A second's worth, so the count is quick to reach.
+    const check = passes(testReaders(), { windowMs: 1_000 });
+    const budget = PASS_REQUESTS_A_MINUTE / 60;
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      expect(
+        await letIn(budget + 5, () => check("pass-one", "door", "handler"))
+      ).toBe(budget);
+      expect(await check("pass-two", "door", "handler")).toBeNull();
+      // Apart from what the same pass spends at a route core counts.
+      expect(await check("pass-one")).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+    expect(budget).toBeGreaterThan(2 * SESSION_BUDGET_MULTIPLE);
+  });
+
+  it("still bounds what is no pass at such a handler", async () => {
     const check = passes();
-    const many = 2 * SESSION_BUDGET_MULTIPLE + 5;
-    expect(
-      await letIn(many, () => check("pass-one", "door", "handler"))
-    ).toBe(many);
     const bound = 2 * UNRESOLVED_CEILING_MULTIPLE;
     expect(
       await letIn(bound + 1, () => check("junk", "door", "handler"))

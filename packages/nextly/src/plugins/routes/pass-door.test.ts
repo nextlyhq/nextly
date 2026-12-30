@@ -15,12 +15,28 @@ vi.mock("../../auth/middleware", () => ({
 
 vi.mock("../../di/service-access", () => ({ getService: () => ({}) }));
 
+// The test's one token is told by its text, as a signed one is by its claims.
+vi.mock("../../auth/cli-credentials/service", async original => ({
+  ...(await original<typeof import("../../auth/cli-credentials/service")>()),
+  aiAppPassIdOf: async (token: string) =>
+    token === "head.body.signature" ? "pass-1" : null,
+}));
+
 import type {
   AiAppPassRefusal,
   AiAppPasses,
   CheckedAiAppPass,
 } from "../../auth/cli-credentials/ai-app-passes";
 import { requireAuthentication } from "../../auth/middleware";
+import { InMemoryRateLimitStore } from "../../middleware/rate-limit";
+import {
+  openRestLimitGate,
+  runWithRestLimitGate,
+} from "../../middleware/rest-limit-gate";
+import {
+  createRestLimits,
+  PASS_REQUESTS_A_MINUTE,
+} from "../../middleware/rest-limits";
 import { setNextlyLogger } from "../../observability/logger";
 import type { PluginContext } from "../plugin-context";
 
@@ -218,6 +234,63 @@ describe("a route that takes AI apps' passes", () => {
     expect(ctx).not.toHaveProperty("agent");
     expect(check).not.toHaveBeenCalled();
   });
+
+  it.each([
+    ["that stands", () => undefined, 200],
+    [
+      "at a site whose AI access is off",
+      () => check.mockResolvedValue({ ok: false, reason: "ai-access-off" }),
+      503,
+    ],
+    [
+      "ended on the plugin's record alone",
+      () => stands.mockResolvedValue(false),
+      401,
+    ],
+  ])(
+    "looks a pass %s up no more than its budget lets it, however fast it asks",
+    async (_which, arrange, status) => {
+      arrange();
+      const windowMs = 1_000;
+      const budget = PASS_REQUESTS_A_MINUTE / 60;
+      const limits = createRestLimits(
+        {
+          enabled: true,
+          windowMs,
+          store: new InMemoryRateLimitStore(),
+        },
+        {
+          sessionUser: async () => null,
+          lookupKey: async () => null,
+          debitKey: async () => null,
+        }
+      );
+      const at = door();
+      const counted = {
+        ...at,
+        route: { ...at.route, rateLimit: "handler" as const },
+      };
+      vi.useFakeTimers({ toFake: ["Date"] });
+      const statuses: number[] = [];
+      try {
+        for (let i = 0; i < budget + 5; i += 1) {
+          const req = request(withPass);
+          const response = await runWithRestLimitGate(
+            openRestLimitGate(limits, req),
+            () => runPluginRoute(req, counted)
+          );
+          statuses.push(response.status);
+        }
+      } finally {
+        vi.useRealTimers();
+      }
+      expect(statuses).toEqual([
+        ...Array.from({ length: budget }, () => status),
+        ...Array.from({ length: 5 }, () => 429),
+      ]);
+      expect(check).toHaveBeenCalledTimes(budget);
+    }
+  );
 
   it("answers a fault while the pass is read as a fault, never as a refusal", async () => {
     check.mockRejectedValueOnce(new Error("postgres://admin:hunter2@db"));

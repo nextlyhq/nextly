@@ -70,6 +70,15 @@ export const SESSION_BUDGET_MULTIPLE = 5;
 /** The unresolved sources' ceiling, as a multiple of the per-address budgets. */
 export const UNRESOLVED_CEILING_MULTIPLE = 10;
 
+/**
+ * The requests one AI app's pass may make in a minute at a route whose handler
+ * counts its callers. Checking a pass reads the database before the handler
+ * runs, so the requests are bounded here first: well above what such a handler
+ * lets through, and not taken from the site's REST numbers, so that only a loop
+ * meets it.
+ */
+export const PASS_REQUESTS_A_MINUTE = 2400;
+
 type Operation = "read" | "write";
 
 interface Budgets {
@@ -269,8 +278,14 @@ class RestLimits implements RestLimitDecider {
         this.failedBucket("pass", request, plugin, operation)
       );
     }
-    // Counted by the route's handler, as a session's calls are.
-    if (target === "handler") return null;
+    if (target === "handler") {
+      return this.count(request, {
+        key: `ratelimit:ai-app:${plugin}:${id}:handler`,
+        limit: Math.ceil(
+          (PASS_REQUESTS_A_MINUTE * this.settings.windowMs) / 60_000
+        ),
+      });
+    }
     return this.count(request, {
       key: `ratelimit:ai-app:${plugin}:${id}:${operation}`,
       limit: this.settings.sessions[operation],

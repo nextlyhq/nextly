@@ -73,7 +73,8 @@ export interface RestLimitDecider {
   /**
    * Count a request with an AI app's pass by that pass, never as an API key's.
    * The pass is told first, which reads no database, so tokens that are none
-   * spend a bound of the plugin's own and never one a good pass is held to.
+   * spend a bound of the plugin's own and never one a good pass is held to. A
+   * good one is counted whatever becomes of it, before it is looked up.
    */
   admitPass(request: Request, pass: PassRequest): Promise<Response | null>;
   /**
