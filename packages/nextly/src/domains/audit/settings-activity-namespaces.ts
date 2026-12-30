@@ -262,7 +262,8 @@ export const SETTINGS_ACTIVITY_KINDS = {
   // named as `member`, shown only as far as a reader may read it, the
   // `requestId` the caller was given, how long it took, how many `calls` the
   // row stands for where a request was refused whole, and the checked
-  // `address` of the app. Never what an input held.
+  // `address` of the app. A row with `furtherRefused` names no tool: it says how
+  // many more calls were refused than were recorded. Never what an input held.
   "operation-runs": {
     type: "data",
     label: "Operation runs",
@@ -281,6 +282,7 @@ export const SETTINGS_ACTIVITY_KINDS = {
       "requestId",
       "durationMs",
       "calls",
+      "furtherRefused",
       "address",
     ],
     readWith: "read-settings",

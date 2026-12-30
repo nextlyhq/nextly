@@ -265,7 +265,9 @@ describe("the numbers", () => {
       "endpoint-reads": window(300),
       "endpoint-changes": window(300),
       "endpoint-requests": window(1200),
-      "endpoint-refusals-recorded": window(1),
+      "endpoint-refused-calls": window(30),
+      "endpoint-refused-requests": window(1),
+      "endpoint-refusals-counted": window(1),
     });
   });
 });

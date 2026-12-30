@@ -325,7 +325,7 @@ export interface ActivityLogPage {
   /** Whether more may follow: pass `nextBefore` back as `before`. */
   hasNext: boolean;
   nextBefore?: string;
-  /** Whether rows were left out because a check could not be answered. */
+  /** Whether rows were left out, or name no document, because a check could not be answered. */
   incomplete: boolean;
 }
 

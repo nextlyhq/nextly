@@ -90,6 +90,12 @@ export interface PluginToolCall {
   readonly durationMs?: number;
   /** How many calls the row stands for, where it is more than one. */
   readonly calls?: number;
+  /**
+   * For a row that stands for calls no other row names: how many more were
+   * refused since the last such row. It names no tool, and `requestId` is the
+   * last one's.
+   */
+  readonly furtherRefused?: number;
   /** The checked host name of the app that called, where the route knows one. */
   readonly address?: () => Promise<string | null>;
 }
@@ -221,7 +227,10 @@ async function write(caller: ToolCaller, call: PluginToolCall): Promise<void> {
     metadata: {
       ...(tool === null ? {} : { tool }),
       outcome: call.outcome,
-      level: call.changes ? "change" : "read",
+      // Calls counted together are of no one level.
+      ...(call.furtherRefused === undefined
+        ? { level: call.changes ? "change" : "read" }
+        : { furtherRefused: call.furtherRefused }),
       ...(call.reason !== undefined && CODE.test(call.reason)
         ? { reason: call.reason }
         : {}),

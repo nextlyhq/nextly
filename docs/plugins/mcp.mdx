@@ -323,9 +323,9 @@ and who may read it.
   `x-request-id`, and a refusal in its `requestId` too.
 - **An input the tool doesn't have** is counted and not named, since its name is the agent's own text.
 - **Follow a call in your own traces.** Where your site registers an OpenTelemetry tracer, each call
-  that reaches a tool is a span named for it, with how it ended. A call that carries a valid
-  `traceparent` in its `_meta`, as the protocol names it, goes on in that trace. Nothing else an
-  agent sends is in the span.
+  that reaches a tool is a span named for it, with how it ended, in the trace of its request and
+  kept as your own sampling says. Where the call carries a valid `traceparent` in its `_meta`, as
+  the protocol names it, the span links to it. Nothing else an agent sends is in the span.
 
 ## One language at a time
 

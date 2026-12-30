@@ -275,7 +275,8 @@ async function readableLists(
 
 /**
  * What {@link visibleActivityRows} answers: the rows the reader is shown, and
- * whether any were left out because a read rule could not run.
+ * whether any were left out, or shown without the document they name, because a
+ * read rule could not run.
  *
  * @experimental
  */
@@ -1508,13 +1509,14 @@ function shownAs<T extends ActivityLogRow>(
  * A row's IP address and browser are left in for an owner only, and taken
  * out of every row anyone else is given.
  *
- * `incomplete` is true when rows were left out because a check could not be
- * answered: a collection's or Single's read rule that could not run (its
+ * `incomplete` is true when rows were left out, or a tool call's row was shown
+ * without the document it names, because a check could not be answered: a
+ * collection's or Single's read rule that could not run (its
  * query waited out the database's connection bound), a document read that
  * failed, a reader whose access could not be worked out, or an owner check
  * that could not be answered. A door can then say the answer is partial. One
- * warning per call names the collections and Singles left out and a code
- * saying why.
+ * warning a call for each of the two names the collections and Singles it is
+ * about and a code saying why.
  *
  * Every door onto the log takes its rows through this: the list, a row read
  * by id (refused when this leaves it out), the counts, the filter choices
@@ -1535,13 +1537,33 @@ export async function visibleActivityRows<T extends ActivityLogRow>(
   if (rows.length === 0) return { rows: [], incomplete: false };
   const judged = needsOf(rows, viewer.documents);
   const content = await contentVerdicts(judged, viewer);
-  const withheld = withheldRows(judged, content);
+  // A tool call's row is shown whatever its document's check says, naming less.
+  const callsShown = judged.filter(({ need }) => need.kind === "areaCall");
+  const withheld = withheldRows(
+    judged.filter(({ need }) => need.kind !== "areaCall"),
+    content
+  );
+  const unnamed = withheldRows(
+    callsShown.filter(
+      ({ entry, need }) =>
+        need.kind === "areaCall" &&
+        (viewer.owner || viewer.areas.has(need.area)) &&
+        !content.shown.has(entry)
+    ),
+    content
+  );
+  // Each said once per request, naming whose check and why (a code), never a
+  // row's content.
   if (withheld.length > 0) {
-    // Said once per request, naming whose check and why (a code), never a
-    // row's content.
     getNextlyLogger().warn({
       msg: "The Activity log left out rows whose read could not be checked.",
       withheld,
+    });
+  }
+  if (unnamed.length > 0) {
+    getNextlyLogger().warn({
+      msg: "The Activity log showed agents' tool calls without the document they name, whose read could not be checked.",
+      unnamed,
     });
   }
   // The owner-only fields are taken out here, so nothing this returns carries
@@ -1554,7 +1576,8 @@ export async function visibleActivityRows<T extends ActivityLogRow>(
           ? entry
           : { ...entry, row: withoutOwnerOnlyFields(entry.row) }
       ),
-    incomplete: withheld.length > 0 || viewer.ownerUnknown,
+    incomplete:
+      withheld.length > 0 || unnamed.length > 0 || viewer.ownerUnknown,
   };
 }
 
@@ -1568,15 +1591,15 @@ function documentCheckFailed<T>(
   );
 }
 
-/** A collection or Single some of whose rows were left out, and why. */
+/** A collection or Single some of whose rows say less than they might, or nothing, and why. */
 interface WithheldRows {
   slug: string;
   code: string;
 }
 
 /**
- * The collections and Singles some of whose rows were left out because a
- * check could not be answered, each with the code saying why, once each.
+ * The collections and Singles a check of whose could not be answered for some
+ * of these rows, each with the code saying why, once each.
  */
 function withheldRows<T extends ActivityLogRow>(
   judged: readonly Judged<T>[],
