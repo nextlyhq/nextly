@@ -19,6 +19,9 @@ import type { ContentItem, SavedOutput } from "./input";
 
 type Fields = readonly SensitiveFieldSource[];
 
+/** A text that was changed, as far as what became of it goes. */
+type TextOfChange = Pick<ChangedText, "field" | "change">;
+
 /** A look that was in a stored text and is not in the new one. */
 export type LostFormatting = { readonly field: string } & Extract<
   RichTextChange,
@@ -88,14 +91,14 @@ export function changedFields(
 
 /** Every look the changes of an entry's texts could not carry over, each with its field. */
 export const lostFormatting = (
-  texts: readonly ChangedText[]
+  texts: readonly TextOfChange[]
 ): LostFormatting[] =>
   texts.flatMap(({ field, change }) =>
     change.lost.map(loss => ({ field, ...loss }))
   );
 
 /** Every block the changes of an entry's texts removed, each with its field. */
-export const removedBlocks = (texts: readonly ChangedText[]): RemovedBlock[] =>
+export const removedBlocks = (texts: readonly TextOfChange[]): RemovedBlock[] =>
   texts.flatMap(({ field, change }) =>
     change.removed.map(block => ({ field, ...block }))
   );

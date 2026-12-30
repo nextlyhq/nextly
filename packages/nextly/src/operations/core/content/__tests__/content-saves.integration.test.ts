@@ -248,7 +248,7 @@ describe.each(getConfiguredTestDialects())("saving content (%s)", dialect => {
         changed: ["slug", "title", "body"],
         missing: ["summary"],
       });
-      const now = await stored(PAPERS, result.id);
+      const now = await stored(PAPERS, String(result.id));
       expect(now).toMatchObject({ title: "Autumn", status: "draft" });
       expect(JSON.stringify(now.body)).toContain("soup");
       const changed = await site.run(reader, "content.update", {
