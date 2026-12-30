@@ -320,7 +320,10 @@ describeEachDialect("an approved change", dialect => {
       ],
     };
     // Every version is kept, however many a language is saved in.
-    const whole = { ...kept, versions: { drafts: true, maxPerDoc: false } };
+    const whole = {
+      ...kept,
+      versions: { drafts: true, maxPerDoc: false as const },
+    };
     t = await createTestNextly({
       dialect,
       localization: { locales: ["en", "es", "fr"], defaultLocale: "en" },
