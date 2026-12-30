@@ -120,7 +120,9 @@ const holding = (name: string, part: ReturnType<typeof text>) => [
   group({ name: `${name}Group`, fields: [text({ name: "words" }), part] }),
   group({
     name: `${name}Deep`,
-    fields: [group({ name: "inner", fields: [text({ name: "words" }), part] })],
+    fields: [
+      group({ name: "nested", fields: [text({ name: "words" }), part] }),
+    ],
   }),
   repeater({ name: `${name}List`, fields: [text({ name: "words" }), part] }),
 ];
@@ -180,10 +182,10 @@ describeEachDialect("an AI result kept as a suggestion", dialect => {
           status: true,
           hooks: {
             afterRead: [
-              ({ doc, user }: { doc?: Doc; user?: { id?: string } }) =>
-                user?.id === NARROW && doc?.masked
-                  ? { ...doc, masked: "***" }
-                  : doc,
+              ({ data, user }: { data?: Doc; user?: { id?: string } }) =>
+                user?.id === NARROW && data?.masked
+                  ? { ...data, masked: "***" }
+                  : data,
             ],
           } as never,
           fields: fields(),
@@ -196,6 +198,7 @@ describeEachDialect("an AI result kept as a suggestion", dialect => {
       await grantTo(t, id, "update", [POSTS]);
     }
     await userWhoMay(t, READER, "read", [POSTS]);
+    await grantTo(t, EDITOR, "use", ["ai"]);
   }, 300_000);
   afterEach(() => {
     answer = undefined;

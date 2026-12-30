@@ -110,7 +110,7 @@ const fields = () => [
       text({ name: "locked", access: { update: no } }),
       text({ name: "hidden", access: { read: no, update: no } }),
       group({
-        name: "inner",
+        name: "nested",
         fields: [
           text({ name: "open" }),
           text({ name: "veiled", access: { read: no } }),
@@ -401,7 +401,7 @@ describeEachDialect("an AI result kept as a draft", dialect => {
 
     it("no part the person isn't shown, which stays without a word", async () => {
       const id = await make(POSTS, {
-        seo: { words: "old", inner: { open: "seen", veiled: "secret" } },
+        seo: { words: "old", nested: { open: "seen", veiled: "secret" } },
       });
       answer = { words: "old" };
       const { draft: kept } = await run({
@@ -410,9 +410,9 @@ describeEachDialect("an AI result kept as a draft", dialect => {
         field: "seo",
       });
       expect(kept).toEqual({ keptBack: [] });
-      const { inner } = (await draft(POSTS, id)).seo as Doc;
-      expect(inner).toMatchObject({ veiled: "secret" });
-      expect((inner as Doc).open ?? null).toBeNull();
+      const { nested } = (await draft(POSTS, id)).seo as Doc;
+      expect(nested).toMatchObject({ veiled: "secret" });
+      expect((nested as Doc).open ?? null).toBeNull();
     });
 
     it("either where it was all the result changed, saving nothing", async () => {

@@ -120,6 +120,20 @@ describe.each(getConfiguredTestDialects())(
         target: { collection: "posts", id: post, field },
         ...over,
       } as never) as Promise<{ suggestion?: { id: string } }>;
+    /** The newest activity line of a kind of the package's, its facts read. */
+    const lineOf = async (kind: string) => {
+      const rows = await site.adapter.select<Doc>("audit_log", {});
+      const line = rows.findLast(
+        row => row["kind"] === `nextlyhq-plugin-ai.${kind}`
+      );
+      const metadata = line?.["metadata"];
+      return {
+        ...line,
+        metadata: (typeof metadata === "string"
+          ? JSON.parse(metadata)
+          : metadata) as Doc,
+      };
+    };
     const edit = (data: Doc) =>
       site.nextly.update({
         collection: "posts",
@@ -193,8 +207,8 @@ describe.each(getConfiguredTestDialects())(
       const roleOf = async (name: string, slugs: readonly string[]) => {
         const role = await site.nextly.roles.create({
           data: {
-            name,
-            slug: name,
+            name: `holds ${name}`,
+            slug: `holds-${name}`,
             permissionIds: slugs.map(slug => {
               const found = permissions.find(each => each.slug === slug);
               if (found === undefined) throw new Error(`no permission ${slug}`);
@@ -322,11 +336,15 @@ describe.each(getConfiguredTestDialects())(
           overrideAccess: true,
         } as never);
         expect(entry).toMatchObject({ summary: "Before" });
-        const lines = await site.adapter.select<Doc>("activity_log", {});
-        expect(JSON.stringify(lines)).toContain(
-          "Docs Agent, using the site's AI"
-        );
-        expect(JSON.stringify(lines)).not.toContain("From AI");
+        const line = await lineOf("suggestion-made");
+        expect(line).toMatchObject({ actorUserId: ids["editor"] });
+        expect(line.metadata).toMatchObject({
+          madeBy: "Docs Agent, using the site's AI",
+          task: "@test/words/suggest",
+          entryId: post,
+          field: "summary",
+        });
+        expect(JSON.stringify(line)).not.toContain("From AI");
       },
       SLOW
     );
@@ -417,6 +435,12 @@ describe.each(getConfiguredTestDialects())(
         expect(first.status).toBe(200);
         expect(await kept()).toEqual([]);
         expect(await results()).toEqual(["discarded"]);
+        const line = await lineOf("suggestion-dismissed");
+        expect(line).toMatchObject({ actorUserId: ids["narrow"] });
+        expect(line.metadata).toMatchObject({
+          madeBy: "AI (suggest, small)",
+          suggestionId: id,
+        });
         const again = await call("DELETE", `/${id}`, who["narrow"] ?? null);
         expect(again.status).toBe(404);
       },
