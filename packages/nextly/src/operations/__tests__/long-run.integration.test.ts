@@ -184,7 +184,11 @@ async function install(
   kinds.register(
     defineRunKind<{ answers: "holder" | "throws" | "yes" }, { at: number }>({
       kind: READ_KIND,
-      start: async () => ({ position: { at: 0 }, stage: "reading", counts: {} }),
+      start: async () => ({
+        position: { at: 0 },
+        stage: "reading",
+        counts: {},
+      }),
       step: async () => ({
         position: { at: 1 },
         stage: "done",

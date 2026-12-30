@@ -560,9 +560,9 @@ describe.each(getConfiguredTestDialects())(
         const first = await start(runner.as, entries.slice(0, 2), "kept");
         await driveOn(first);
         expect(asked()).toBe(2);
-        expect(
-          (await estimate(runner.as, entries, "kept")).body
-        ).toMatchObject({ saved: 2, toSend: 1, costMicroUsd: ESTIMATED });
+        expect((await estimate(runner.as, entries, "kept")).body).toMatchObject(
+          { saved: 2, toSend: 1, costMicroUsd: ESTIMATED }
+        );
         const id = await start(runner.as, entries, "kept");
         await driveOn(id);
         expect(asked()).toBe(3);
@@ -980,9 +980,9 @@ describe.each(getConfiguredTestDialects())(
         // Said from the start, before it has had a step to find out.
         const listed = async () =>
           Object.fromEntries(
-            (
-              (await call("GET", "jobs", runner.as)).body["items"] as Doc[]
-            ).map(each => [each["id"], each["waitsForTurn"]])
+            ((await call("GET", "jobs", runner.as)).body["items"] as Doc[]).map(
+              each => [each["id"], each["waitsForTurn"]]
+            )
           );
         expect(await listed()).toMatchObject({
           [first]: false,

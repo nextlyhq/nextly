@@ -40,12 +40,7 @@ import { waitsBehind } from "./queue";
 import { bulkSiteOf, type BulkSite } from "./started";
 import { keptBy } from "./suggestions";
 import { ledgerOfJob, progressOf } from "./view";
-import {
-  budgetPause,
-  outagePause,
-  pricePause,
-  tooLongPause,
-} from "./words";
+import { budgetPause, outagePause, pricePause, tooLongPause } from "./words";
 
 /** How long a job waits before it asks again whether its turn has come. */
 const TURN_RETRY_MS = 30_000;
@@ -128,7 +123,12 @@ async function onFrom(work: Work, position: JobPosition): Promise<Outcome> {
     return finished(site, step.runId, position, total);
   }
   const back = heldPutBack(position);
-  return (await hasRoom(site.db, runtime, job.task, step.runAs?.user.id ?? null))
+  return (await hasRoom(
+    site.db,
+    runtime,
+    job.task,
+    step.runAs?.user.id ?? null
+  ))
     ? at(back, total, "running")
     : paused(back, total, budgetPause(position.heldFor, step.now));
 }

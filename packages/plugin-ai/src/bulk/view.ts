@@ -118,10 +118,7 @@ function pauseOf({ state, stage }: RunView): JobView["pause"] {
 }
 
 /** What a job paused over a changed price asks, or null for any other. */
-function newPriceOf(
-  { run, position }: Job,
-  left: number
-): JobView["newPrice"] {
+function newPriceOf({ run, position }: Job, left: number): JobView["newPrice"] {
   const { agreed, asked } = position.price;
   if (run.state !== "paused" || asked === null) return null;
   const { entryCost } = asked;

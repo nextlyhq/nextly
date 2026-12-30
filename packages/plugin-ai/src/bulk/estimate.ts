@@ -187,12 +187,7 @@ export async function planOf(
     task,
     role,
     entryCost,
-    shown: shownOf(
-      asked,
-      task.declaration.version,
-      role,
-      costKept(entryCost)
-    ),
+    shown: shownOf(asked, task.declaration.version, role, costKept(entryCost)),
   };
 }
 

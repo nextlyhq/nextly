@@ -132,9 +132,7 @@ async function acceptAsPerson(
     });
   }
   const person = String(ctx.user.id);
-  const saved = await accept(ctx.db, row, person, within =>
-    found.save(within)
-  );
+  const saved = await accept(ctx.db, row, person, within => found.save(within));
   if (saved === null) throw notThere();
   await writeSuggestionLine(
     ctx.audit,

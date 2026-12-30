@@ -246,11 +246,7 @@ function contextFor(
   dependencies: OperationRunDependencies
 ): OperationContext | { outcome: OperationRunOutcome } {
   const { access } = ready;
-  const runs = runsContextOf(
-    ready.follows,
-    dependencies.runs,
-    request.caller
-  );
+  const runs = runsContextOf(ready.follows, dependencies.runs, request.caller);
   const approvals = approvalsContextOf(op, dependencies.approvals);
   // The person's keys only for an operation that hands a secret over: no
   // other operation's code is handed a way to make one.

@@ -423,8 +423,7 @@ function keepDismissed(task: JobTask, ids: readonly string[]): void {
 }
 
 /** Whether a job is still to come to its end: it moves, or waits for somebody. */
-const isOpen = (job: JobView): boolean =>
-  isLive(job) || job.state === "paused";
+const isOpen = (job: JobView): boolean => isLive(job) || job.state === "paused";
 
 /**
  * Of `jobs`, those not over, the one the others wait for first: the first

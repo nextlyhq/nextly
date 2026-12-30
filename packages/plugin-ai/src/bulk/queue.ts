@@ -56,9 +56,7 @@ export function startedBefore(
   a: { readonly id: string; readonly startedAt: string },
   b: { readonly id: string; readonly startedAt: string }
 ): boolean {
-  return a.startedAt === b.startedAt
-    ? a.id < b.id
-    : a.startedAt < b.startedAt;
+  return a.startedAt === b.startedAt ? a.id < b.id : a.startedAt < b.startedAt;
 }
 
 /**
@@ -82,10 +80,7 @@ function hasTurn({ run, position }: LiveJob): boolean {
  * come at once, each finds the other: the later one waits, and the earlier
  * one waits too until the later has said that it does.
  */
-export async function waitsBehind(
-  runs: Runs,
-  own: Queued
-): Promise<boolean> {
+export async function waitsBehind(runs: Runs, own: Queued): Promise<boolean> {
   return (await jobInFront(runs, own)) !== null;
 }
 

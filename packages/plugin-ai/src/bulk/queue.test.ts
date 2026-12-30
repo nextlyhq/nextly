@@ -95,10 +95,7 @@ describe("the queue of a task's jobs", () => {
   );
 
   it("never lets two that come at once both work, and lets the earlier go once the later waits", async () => {
-    const both = [
-      job("a", 0, "running", "new"),
-      job("b", 0, "running", "new"),
-    ];
+    const both = [job("a", 0, "running", "new"), job("b", 0, "running", "new")];
     expect([await waits(both, "a"), await waits(both, "b")]).toEqual([
       true,
       true,

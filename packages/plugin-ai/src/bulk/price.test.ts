@@ -79,7 +79,10 @@ describe("what an estimate shows", () => {
   });
 
   it.each([
-    ["an entry more", shownOf({ ...asked, entries: ["1", "2", "3"] }, 1, role, 100)],
+    [
+      "an entry more",
+      shownOf({ ...asked, entries: ["1", "2", "3"] }, 1, role, 100),
+    ],
     ["the task's version", shownOf(asked, 2, role, 100)],
     ["the model", shownOf(asked, 1, { ...role, model: "other" }, 100)],
     ["the provider", shownOf(asked, 1, { ...role, provider: "other" }, 100)],

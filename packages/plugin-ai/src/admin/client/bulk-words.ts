@@ -187,7 +187,9 @@ export function jobSaid(job: JobDetail, words: AIBulkWords): JobSaid {
   }
   switch (job.state) {
     case "paused": {
-      const [why, next] = firstSentence(job.pause?.text ?? "Resume it to go on.");
+      const [why, next] = firstSentence(
+        job.pause?.text ?? "Resume it to go on."
+      );
       return { look: "attention", title: `Paused: ${why}`, note: next };
     }
     case "failed":
@@ -292,7 +294,9 @@ export function jobFigures(job: JobDetail): Figure[] {
 }
 
 /** What a job waits for on a site where nothing runs background work. */
-export function noRunnerWords({ maySteer }: Pick<JobDetail, "maySteer">): string {
+export function noRunnerWords({
+  maySteer,
+}: Pick<JobDetail, "maySteer">): string {
   return maySteer
     ? "Nothing runs this site’s background work, so the job moves only while this page is open."
     : "Nothing runs this site’s background work, so the job may stand still.";
@@ -323,7 +327,8 @@ function keptWords(done: number, waiting: number): string {
     done === 1
       ? ["1 finished result", "is", "waits"]
       : [`${count(done)} finished results`, "are", "wait"];
-  if (waiting === done) return `The ${results} ${are} kept and ${wait} for review.`;
+  if (waiting === done)
+    return `The ${results} ${are} kept and ${wait} for review.`;
   const still =
     waiting === 0
       ? "none waits for review any more"

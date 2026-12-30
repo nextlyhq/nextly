@@ -113,7 +113,8 @@ const STATES: Readonly<Record<string, Job>> = {
   stopped: {
     ...RUNNING,
     state: "failed",
-    error: "FORBIDDEN: This job stopped: the person who started it lost a right.",
+    error:
+      "FORBIDDEN: This job stopped: the person who started it lost a right.",
   },
   cancelled: { ...RUNNING, state: "cancelled" },
   done: DONE,
@@ -172,7 +173,8 @@ async function answerFrom(page: Page, first: Job | null) {
     }
     if (request.method() === "GET") return route.fulfill({ json: state.now });
     if (path === "/jobs" || path.endsWith("/resume")) state.now = RUNNING;
-    if (path.endsWith("/cancel")) state.now = { ...RUNNING, state: "cancelled" };
+    if (path.endsWith("/cancel"))
+      state.now = { ...RUNNING, state: "cancelled" };
     return route.fulfill({ json: { message: "Done.", item: state.now } });
   });
   return state;
@@ -286,7 +288,9 @@ for (const theme of THEMES) {
       const box = await dialog.boundingBox();
       expect(box?.x ?? -1).toBeGreaterThanOrEqual(0);
       expect((box?.x ?? 0) + (box?.width ?? 0)).toBeLessThanOrEqual(width);
-      await expect(dialog.getByRole("button", { name: "Start" })).toBeInViewport();
+      await expect(
+        dialog.getByRole("button", { name: "Start" })
+      ).toBeInViewport();
     }
     await expectNoAxeViolations(page, { include: '[role="dialog"]' });
   });

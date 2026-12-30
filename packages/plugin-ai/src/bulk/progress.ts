@@ -67,11 +67,7 @@ function withFailed(
 }
 
 /** The position once the entry `index`, whose turn it was, is taken off what is to come. */
-function past(
-  position: JobPosition,
-  index: number,
-  spent: Spent
-): JobPosition {
+function past(position: JobPosition, index: number, spent: Spent): JobPosition {
   const taken =
     index === position.next
       ? { next: index + 1 }

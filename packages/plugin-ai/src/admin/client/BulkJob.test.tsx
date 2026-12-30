@@ -120,7 +120,9 @@ describe("a job's card", () => {
       },
     });
     expect(title()).toBe("Paused: The price changed");
-    expect(screen.getByText(/at \$0\.0061 now, and was at \$0\.0042/)).toBeTruthy();
+    expect(
+      screen.getByText(/at \$0\.0061 now, and was at \$0\.0042/)
+    ).toBeTruthy();
     expect(
       screen.getByText("The rest comes to about $0.56 at the new price.")
     ).toBeTruthy();
@@ -299,7 +301,9 @@ describe("a job's card", () => {
     expect(text).toContain("cost not known");
     expect(text).toContain("$0.0020, and more at a cost not known");
     expect(text).not.toContain("not charged");
-    expect(text).toContain("$0.71 in all (estimated), without what had no price");
+    expect(text).toContain(
+      "$0.71 in all (estimated), without what had no price"
+    );
   });
 
   it("says before a cancel how much of what is done waits for review still", () => {
@@ -335,9 +339,7 @@ describe("a job's card", () => {
     });
     expect(title()).toBe("Stopped: alt text isn’t finished");
     expect(
-      screen.getByText(
-        "The person who started this run can no longer run it."
-      )
+      screen.getByText("The person who started this run can no longer run it.")
     ).toBeTruthy();
     expect(buttons()).toContain("Resume");
   });
@@ -353,7 +355,9 @@ describe("a job's card", () => {
     expect(screen.getByText(/only while this page is open/)).toBeTruthy();
     expect(screen.queryByText(/You can leave this page/)).toBeNull();
     expect(
-      screen.getByRole("link", { name: "How to set it up" }).getAttribute("href")
+      screen
+        .getByRole("link", { name: "How to set it up" })
+        .getAttribute("href")
     ).toBe("https://nextlyhq.com/docs/jobs");
   });
 
@@ -521,7 +525,11 @@ describe("a task's panel", () => {
   });
 
   it("draws a stopped job below a newer one that goes on, as the page is opened again too, until it is put away", async () => {
-    const stopped = job({ startedAt: EARLIER, state: "failed", error: "Gone." });
+    const stopped = job({
+      startedAt: EARLIER,
+      state: "failed",
+      error: "Gone.",
+    });
     const newer = job({ id: "newer" });
     answerEach({ "job-1": stopped, newer });
     const both = [

@@ -262,12 +262,7 @@ describe("the order a run takes its steps in", () => {
     });
     await expect(runPipeline(RUN, steps, noTracer)).rejects.toBe(refusal);
 
-    expect(taken).toEqual([
-      "permissions",
-      "data",
-      "instructions",
-      "usage",
-    ]);
+    expect(taken).toEqual(["permissions", "data", "instructions", "usage"]);
     expect(records).toMatchObject([
       { result: "failed", code: "SERVICE_UNAVAILABLE" },
     ]);

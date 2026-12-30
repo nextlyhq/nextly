@@ -99,7 +99,9 @@ describe("a job's progress", () => {
     expect(position).toMatchObject({
       runs: 3,
       costMicroUsd: 350,
-      failed: { AI_ANSWER_UNUSABLE: { entries: 1, costMicroUsd: 250, unpriced: 0 } },
+      failed: {
+        AI_ANSWER_UNUSABLE: { entries: 1, costMicroUsd: 250, unpriced: 0 },
+      },
     });
   });
 

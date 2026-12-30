@@ -352,10 +352,8 @@ export const BULK_ROUTES = {
   estimate: "/bulk/estimate",
   jobs: "/bulk/jobs",
   job: (id: string): string => `/bulk/jobs/${encodeURIComponent(id)}`,
-  cancel: (id: string): string =>
-    `/bulk/jobs/${encodeURIComponent(id)}/cancel`,
-  resume: (id: string): string =>
-    `/bulk/jobs/${encodeURIComponent(id)}/resume`,
+  cancel: (id: string): string => `/bulk/jobs/${encodeURIComponent(id)}/cancel`,
+  resume: (id: string): string => `/bulk/jobs/${encodeURIComponent(id)}/resume`,
   advance: (id: string): string =>
     `/bulk/jobs/${encodeURIComponent(id)}/advance`,
 } as const;
