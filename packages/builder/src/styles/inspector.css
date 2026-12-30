@@ -816,6 +816,12 @@
   color: var(--nx-muted-foreground);
 }
 
+/* Which shared style is edited, said first, in the bar's own ink. */
+.nx-editing-bar__usage .nx-editing-bar__editing {
+  color: var(--nx-builder-text, var(--nx-foreground));
+  font-weight: 500;
+}
+
 /*
  * The line a state other than Normal adds, in the state's amber, pinned with
  * the bar: "Editing Hover · Back to Normal".

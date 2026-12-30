@@ -218,14 +218,20 @@ test.describe("the editing bar", () => {
     // Choosing it as the target is the one change that adds a line.
     await targetChip(page).click();
     await page
-      .getByRole("menuitemradio", { name: new RegExp(`^${CARD.label}`) })
+      .getByRole("menuitemradio", {
+        name: new RegExp(`^Edit ${CARD.label} style`),
+      })
       .click();
     await expect(targetChip(page)).toHaveAccessibleName(
       `Editing: shared style ${CARD.label}`
     );
-    await expect(bar(page).locator("[data-shared-reach]")).toContainText(
-      /^Shared style · .*Changes here change all of them\.$/
+    await expect(bar(page).locator("[data-shared-editing]")).toHaveText(
+      `Editing shared style: ${CARD.label}`
     );
+    await expect(bar(page).locator("[data-shared-reach]")).not.toBeEmpty();
+    await expect(
+      bar(page).getByRole("button", { name: "Back to this block" })
+    ).toBeVisible();
     await scrollPanelTop(page);
     const shared = await box(bar(page));
     expect(shared.y).toBe(start.bar.y);
@@ -271,14 +277,22 @@ test.describe("the editing bar", () => {
     await expect(
       page.getByRole("menuitem", { name: /^Remove\s*Bar saved/ })
     ).toBeVisible();
-    await page.getByRole("menuitemradio", { name: /^Bar saved/ }).click();
+    await page
+      .getByRole("menuitemradio", { name: /^Edit Bar saved style/ })
+      .click();
     await expect(targetChip(page)).toHaveAccessibleName(
       "Editing: shared style Bar saved"
     );
     await expect(targetChip(page)).toHaveText(/◆\s*Bar saved/);
-    await expect(bar(page).locator("[data-shared-reach]")).toContainText(
-      "Changes here change all of them."
+    await expect(bar(page).locator("[data-shared-editing]")).toHaveText(
+      "Editing shared style: Bar saved"
     );
+
+    // "Back to this block" ends it, focus back on the target chip.
+    await bar(page).getByRole("button", { name: "Back to this block" }).click();
+    await expect(targetChip(page)).toHaveAccessibleName("Editing: This block");
+    await expect(targetChip(page)).toBeFocused();
+    await expect(bar(page).locator("[data-shared-editing]")).toHaveCount(0);
   });
 
   test("goes back to Normal when another block is selected while Hover is edited", async ({

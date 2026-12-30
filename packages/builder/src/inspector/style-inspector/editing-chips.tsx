@@ -6,8 +6,9 @@
  * The chip says what the next style edit changes: "● This block" in pink, or
  * "◆ <style>" in green while a shared style the block wears is the target. It
  * opens one menu that never changes shape: "This block", each shared style
- * the block wears with Detach and Remove under it, then "Apply a shared
- * style…" and "Save as shared style…". An edit only enables or holds an item;
+ * the block wears ("Edit Card style", where editing the style starts) with
+ * Detach and Remove under it, then "Apply a shared style…" and "Save as
+ * shared style…". An edit only enables or holds an item;
  * a held item stays where it is with its reason under it, so nothing in the
  * menu, or in the panel below the bar, moves after the first edit.
  *
@@ -29,6 +30,7 @@ import {
 import { Check, ChevronDown, Lock } from "lucide-react";
 import * as React from "react";
 
+import { EDIT_REACH_WORDS } from "../../glossary/editor-words";
 import { BlockPopoverContent } from "../../popups/block-popover";
 
 /** One shared style the block wears, as the target menu lists it. */
@@ -339,7 +341,8 @@ function SharedItems({
       <TargetItem
         mark="◆"
         tone="shared"
-        label={chip.name}
+        // Where editing the style starts, so the item says so (R-60).
+        label={EDIT_REACH_WORDS.editShared(chip.name)}
         hint={chip.hint ?? chip.className}
         checked={checked}
         held={held}

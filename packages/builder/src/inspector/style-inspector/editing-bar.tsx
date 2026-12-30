@@ -10,12 +10,12 @@
  * own values, handed down and never a second copy kept here.
  *
  * The line keeps one height whatever the author does to the block: a value
- * changed, a block style or a shared style applied, a font picked. A state
- * other than Normal adds a line saying so, with the way back (R-60):
- * "Editing Hover · Back to Normal", in view however far the panel scrolls,
- * since the bar is pinned. Choosing a shared style as the target adds a line
- * too, which says how widely it is used and that an edit changes every block
- * wearing it.
+ * changed, a block style or a shared style applied, a font picked. Two things
+ * add a line, each saying what an edit reaches while it lasts, with the way
+ * back (R-60): a state other than Normal ("Editing Hover · Back to Normal"),
+ * and a shared style chosen as the target ("Editing shared style: Card", how
+ * widely it is used, and "Back to this block"). The bar is pinned, so both
+ * stay in view however far the panel scrolls.
  *
  * Escape on a shared target returns to this block, and a switch of target is
  * announced.
@@ -117,16 +117,6 @@ function targetAnnouncement(target: EditTarget): string {
     : `Now editing shared style ${target.name}`;
 }
 
-/** The line a shared target adds: how far it reaches, and what that means. */
-export function sharedUsageLine(reach: string): string {
-  // The reach sentence starts a sentence of its own; here it follows a dot.
-  const said =
-    reach === "" ? "" : reach.charAt(0).toLowerCase() + reach.slice(1);
-  return said === ""
-    ? "Shared style. Changes here change all of them."
-    : `Shared style · ${said}. Changes here change all of them.`;
-}
-
 /** The state line's words while a state other than Normal is edited. */
 export function stateLookLine(state: StyleState): string {
   return EDIT_REACH_WORDS.editingState(stateLabel(state));
@@ -204,7 +194,12 @@ export function EditingBar({
         </div>
         <StateLine state={state} onBackToNormal={onBackToNormal} />
         {target.kind === "shared" ? (
-          <UsageLine reach={target.reach} readOnly={sharedReadOnly} />
+          <UsageLine
+            name={target.name}
+            reach={target.reach}
+            readOnly={sharedReadOnly}
+            onBack={onTargetChange}
+          />
         ) : null}
         <p className="nx-sr-only" role="status">
           {announced}
@@ -296,20 +291,45 @@ export function StateLine({
   );
 }
 
-/** A shared target's line under the chips, and why it is read-only, if so. */
+/**
+ * A shared target's lines under the chips: which style is edited, how widely
+ * it is used, the way back to this block, and why it is read-only, if so.
+ * "Back to this block" hands focus to the target chip, as the lines go.
+ */
 function UsageLine({
+  name,
   reach,
   readOnly,
+  onBack,
 }: {
+  name: string;
   reach: string;
   readOnly: string | undefined;
+  onBack: ((id: string | null) => void) | undefined;
 }): React.JSX.Element {
   return (
     <div className="nx-editing-bar__usage">
-      <p data-shared-reach="">{sharedUsageLine(reach)}</p>
+      <p className="nx-editing-bar__editing" data-shared-editing="">
+        {EDIT_REACH_WORDS.editingShared(name)}
+      </p>
+      {reach === "" ? null : <p data-shared-reach="">{reach}</p>}
       {readOnly === undefined ? null : (
         <p className="nx-editing-bar__note" data-shared-read-only="">
           {readOnly}
+        </p>
+      )}
+      {onBack === undefined ? null : (
+        <p>
+          <button
+            type="button"
+            className="nx-editing-bar__back"
+            onClick={event => {
+              focusInBar(event.currentTarget, ".nx-editing-bar__target");
+              onBack(null);
+            }}
+          >
+            {EDIT_REACH_WORDS.backToBlock}
+          </button>
         </p>
       )}
     </div>

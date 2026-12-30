@@ -156,7 +156,9 @@ describe("what InspectorPanel forwards to the style tab", () => {
       screen.getByRole("button", { name: "Editing: This block" }),
       { button: 0, ctrlKey: false }
     );
-    expect(screen.getByRole("menuitemradio", { name: /^Hero/ })).toBeDefined();
+    expect(
+      screen.getByRole("menuitemradio", { name: /^Edit Hero style/ })
+    ).toBeDefined();
   });
 
   it("names Content and Style for the inspector's own tab rules", () => {

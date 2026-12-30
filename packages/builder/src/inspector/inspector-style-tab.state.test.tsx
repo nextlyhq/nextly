@@ -139,7 +139,7 @@ function chooseTarget(name: string): void {
   );
   fireEvent.click(
     within(screen.getByRole("menu")).getByRole("menuitemradio", {
-      name: new RegExp(`^.?\\s*${name}`),
+      name: new RegExp(`^.?\\s*Edit ${name} style`),
     })
   );
 }
