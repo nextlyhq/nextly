@@ -11,10 +11,14 @@ import path from "node:path";
 import {
   literalText,
   parseSource,
-  walk,
 } from "@nextlyhq/module-specifiers/parse-source";
 
 import { emptyScanReason, scanAxe } from "../../e2e/tests/support/axe-scan.mjs";
+import {
+  declared,
+  ROUTE_PATHS,
+  routeFromPaths,
+} from "../../packages/admin/scripts/route-addresses.mjs";
 
 import { ROOT } from "./browser.mjs";
 
@@ -26,46 +30,8 @@ const ADMIN_CONSTANTS = path.join(
   "constants"
 );
 
-/** The admin's addresses, the one place its paths are written, each an export of its own. */
-const ROUTE_PATHS = path.join(ADMIN_CONSTANTS, "route-paths.ts");
-
 /** Where the admin lists which of them a visitor reaches without a session. */
 const ROUTE_LIST = path.join(ADMIN_CONSTANTS, "routes.ts");
-
-/** An expression without the `as const` (or other assertion) wrapped round it. */
-function unwrapped(node) {
-  return node?.type === "TSAsExpression" ||
-    node?.type === "TSSatisfiesExpression"
-    ? unwrapped(node.expression)
-    : node;
-}
-
-/** What the variable `name` is declared as in `program`, its assertions unwrapped. */
-function declared(program, name) {
-  let init;
-  walk(program, node => {
-    if (node.type === "VariableDeclarator" && node.id?.name === name) {
-      init = unwrapped(node.init);
-    }
-  });
-  return init;
-}
-
-/**
- * The path the address `key` holds in the source of the admin's addresses.
- *
- * Read with the repository's own parser rather than imported: the module is
- * TypeScript, which the check must not need built or transpiled. Anything other
- * than one literal path under that name is refused, so a renamed address or a
- * computed path fails the run instead of being guessed.
- */
-export function routeFromPaths(text, fileName, key) {
-  const value = literalText(declared(parseSource(text, fileName).program, key));
-  if (value === null) {
-    throw new Error(`${fileName} declares no literal path ${key}.`);
-  }
-  return value;
-}
 
 const ROUTE_PATHS_TEXT = readFileSync(ROUTE_PATHS, "utf8");
 const adminPath = key => routeFromPaths(ROUTE_PATHS_TEXT, ROUTE_PATHS, key);

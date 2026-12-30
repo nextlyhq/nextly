@@ -114,7 +114,12 @@ import type { InTransactionHandlerSet } from "../../../hooks/in-transaction-phas
 import { resolveRequestFacts } from "../../../hooks/request-facts";
 import { toSnakeCase } from "../../../lib/case-conversion";
 import {
+  declaredBodyOf,
   isStatusOnlyWrite,
+  refuseUnknownFields,
+  rowByColumn,
+  settleColumnNames,
+  storedIn,
   stripImmutableSystemFields,
   valueKeysOf,
   withoutContributedColumns,
@@ -305,6 +310,7 @@ import {
   answerWithFieldGroups,
   type AnsweredFieldGroups,
 } from "../../field-groups/answered-field-groups";
+import { withDeclaredNamesInside } from "../../field-groups/declared-names-inside";
 import { directComponentFields } from "../../field-groups/direct-component-fields";
 import {
   applyFieldGroupWriteAccessToDocument,
@@ -3316,6 +3322,53 @@ export class CollectionMutationService extends BaseService {
       }
     }
     return componentFieldData;
+  }
+
+  /**
+   * A create's body, or that of an update in a caller's transaction, with every value under the
+   * name its field declares: the entry's own ({@link declaredBodyOf}), then its field groups'
+   * ({@link namedInside}).
+   */
+  private namedBodyOf(
+    body: Record<string, unknown>,
+    fields: FieldDefinition[],
+    tableName: string,
+    executor?: unknown
+  ): Promise<Record<string, unknown>> {
+    return this.namedInside(
+      declaredBodyOf(body, "collection", fields, tableName),
+      fields,
+      executor
+    );
+  }
+
+  /** `body` with its field groups' values under their fields' names (`withDeclaredNamesInside`). */
+  private namedInside(
+    body: Record<string, unknown>,
+    fields: FieldDefinition[],
+    executor?: unknown,
+    from: "caller" | "hooks" = "caller"
+  ): Promise<Record<string, unknown>> {
+    return withDeclaredNamesInside({
+      data: body,
+      fields: fields as unknown as FieldConfig[],
+      source: this.fieldGroupDataService,
+      executor,
+      from,
+    });
+  }
+
+  /**
+   * What the last hook left in `data`'s field groups, each value the site wrote under a column's
+   * name put under the field's, in place, since the save finds a value by that name alone.
+   */
+  private async nameWhatHooksLeft(
+    data: Record<string, unknown>,
+    fields: FieldDefinition[],
+    executor?: unknown
+  ): Promise<void> {
+    const named = await this.namedInside(data, fields, executor, "hooks");
+    if (named !== data) Object.assign(data, named);
   }
 
   /**
@@ -10313,6 +10366,8 @@ export class CollectionMutationService extends BaseService {
     params: Parameters<CollectionMutationService["createEntryInParts"]>[0];
     body: Record<string, unknown>;
     fields: FieldDefinition[];
+    /** The collection's SQL table, whose columns a hook's values are settled by. */
+    tableName: string;
     storedHooks: ReturnType<CollectionHookService["getStoredHooks"]>;
     sharedContext: Record<string, unknown>;
     requestFacts: ReturnType<typeof resolveRequestFacts>;
@@ -10325,7 +10380,7 @@ export class CollectionMutationService extends BaseService {
     data: Record<string, unknown>;
     defaults: Record<string, unknown>;
   }> {
-    const { params, body, fields, storedHooks } = args;
+    const { params, body, fields, tableName, storedHooks } = args;
     const { sharedContext, requestFacts, isSlugTaken } = args;
     const { keepsEmptyTitle, waitsForAddress } = args;
     // Execute beforeOperation hooks FIRST (before operation-specific hooks)
@@ -10404,6 +10459,7 @@ export class CollectionMutationService extends BaseService {
       )
     );
 
+    let handed = new Set(Object.keys(seededBody));
     const beforeOpArgs =
       await this.hookService.hookRegistry.executeBeforeOperation({
         collection: params.collectionName,
@@ -10467,6 +10523,8 @@ export class CollectionMutationService extends BaseService {
       string,
       unknown
     >;
+    // What the hooks left, each value under its field's name before a rule reads it.
+    settleColumnNames(finalData, "collection", fields, tableName, handed);
 
     // Password fields store bcrypt hashes, never the submitted value.
     // Runs after hooks (so hooks see the plaintext they may validate
@@ -10505,6 +10563,7 @@ export class CollectionMutationService extends BaseService {
 
     // Field-level beforeValidate hooks transform values ahead of the
     // validation gate (functions resolved via the field-level registry).
+    handed = new Set(Object.keys(finalData));
     await runFieldHooks({
       kind: "collection",
       slug: params.collectionName,
@@ -10513,6 +10572,7 @@ export class CollectionMutationService extends BaseService {
       operation: "create",
       user: params.user,
     });
+    settleColumnNames(finalData, "collection", fields, tableName, handed);
 
     return { data: finalData, defaults };
   }
@@ -10659,6 +10719,10 @@ export class CollectionMutationService extends BaseService {
       );
       const { fields, storedHooks, tableName, requestFacts, ...setup } =
         this.operationSetup(collection, params);
+      // Every value under the name its field declares, once the create is allowed and before a
+      // rule, a validator, a hook or the publish gate reads the body. A name that is no field's is
+      // the hooks' to take out, and refused after the last of them.
+      body = await this.namedBodyOf(body, fields, tableName);
       // One context for every hook of the create, however often it is made.
       const sharedContext = await tries.once(
         "context",
@@ -10723,6 +10787,7 @@ export class CollectionMutationService extends BaseService {
             params,
             body,
             fields,
+            tableName,
             storedHooks,
             sharedContext,
             requestFacts,
@@ -10785,6 +10850,7 @@ export class CollectionMutationService extends BaseService {
       const validated = finalData;
       finalData = asDefinedNow(
         await tries.kept("changed", async () => {
+          const handed = new Set(Object.keys(validated));
           await this.hookService.runBeforeChange({
             // The language the write stores, which a stored uniqueness hook judges in.
             locale: params.locale ?? null,
@@ -10810,6 +10876,9 @@ export class CollectionMutationService extends BaseService {
             operation: "create",
             user: params.user,
           });
+          settleColumnNames(validated, "collection", fields, tableName, handed);
+          refuseUnknownFields(validated, "collection", fields, tableName);
+          await this.nameWhatHooksLeft(validated, fields);
           return validated;
         })
       );
@@ -10978,10 +11047,10 @@ export class CollectionMutationService extends BaseService {
         // tell who made the row. Null for system/seed creates (no user context).
         created_by: params.user?.id ?? null,
       };
-      const entryData: Record<string, unknown> = {};
-      for (const [key, value] of Object.entries(rawEntryData)) {
-        entryData[toSnakeCase(key)] = value;
-      }
+      const entryData = rowByColumn(rawEntryData, "collection", fields);
+      // The status the row is stored with, which every verdict on this create reads: taken before
+      // the locale split below, which removes it from a non-default-locale main payload.
+      const storedStatus = storedIn(entryData, "status");
       // Who created it is the document's first changer, at the moment it was
       // created; its counter starts at the column default, 1.
       Object.assign(
@@ -10991,13 +11060,12 @@ export class CollectionMutationService extends BaseService {
       );
 
       // A create has no prior status, so landing on published IS a first publication. Read from
-      // the post-hook `finalData`: a hook that derives `status: "published"`, or a status the
-      // caller could not write itself, must stamp the value actually stored. Taken before the
-      // locale split, which strips `status` from a non-default-locale main payload.
+      // the row as it is stored: a hook that derives `status: "published"`, or a status the caller
+      // could not write itself, must stamp that value.
       const createStamp = resolveFirstPublishedStamp({
         hasStatus: (collection as { status?: boolean }).status === true,
         previousStatus: null,
-        nextStatus: finalData.status,
+        nextStatus: storedStatus,
         existingMarker: null,
         now,
       });
@@ -11006,19 +11074,18 @@ export class CollectionMutationService extends BaseService {
       }
 
       // Authorize the published state this create will persist, judged on the
-      // post-hook `finalData` rather than the raw body: a beforeCreate/stored
-      // hook that derives `status: "published"`, or a status field the caller
-      // may not write (stripped by field-write-access above), must be gated on
-      // the value actually stored. A create has no prior status, so landing
+      // row's own status rather than the raw body: a beforeCreate/stored hook
+      // that derives `status: "published"`, or a status field the caller may
+      // not write (stripped by field-write-access above), must be gated on the
+      // value actually stored. A create has no prior status, so landing
       // directly on published is a publish and needs `publish-<slug>` on top of
-      // create. Read before the locale split below removes `status` from the
-      // non-default-locale main payload.
+      // create.
       const createTransitionDenied = await this.checkStatusTransitionAccess({
         collectionName: params.collectionName,
         collectionHasStatus:
           (collection as { status?: boolean }).status === true,
         previousStatus: null,
-        nextStatus: finalData.status,
+        nextStatus: storedStatus,
         accessUser,
         overrideAccess: params.overrideAccess,
         authenticatedScope: params.authenticatedScope,
@@ -11109,7 +11176,7 @@ export class CollectionMutationService extends BaseService {
           const settleCreateGate = await this.judgeCreateOnTx(
             tx,
             { ...params, entryId: String(entry.id) },
-            { status: finalData.status, locale: params.locale, withoutReview },
+            { status: storedStatus, locale: params.locale, withoutReview },
             collection
           );
 
@@ -20949,6 +21016,9 @@ export class CollectionMutationService extends BaseService {
       // in the database. The keys a read adds are taken off, so a document sent back as it was
       // read still saves.
       body = writableBodyOf(body, "collection", fields, tableName);
+      // A field group's value may name its field by its column: moved to the declared name before a
+      // rule, a validator or a hook reads it.
+      body = await this.namedInside(body, fields);
       // A language the body says a value was translated from must be one it may be, as the caller
       // may know of it: asked once they may update the entry, and before any hook.
       await assertSourcesEligible({
@@ -21279,6 +21349,7 @@ export class CollectionMutationService extends BaseService {
           operation: "update",
           user: params.user,
         });
+        await this.nameWhatHooksLeft(validated, fields);
         return validated;
       });
       // Every hook has run: a conditional write made whole is judged here, on
@@ -27185,6 +27256,9 @@ export class CollectionMutationService extends BaseService {
         params.collectionName,
         loadedRegistryRowOf(collection, body, { insertsOnly: true })
       );
+      // Every value under the name its field declares, before a rule, a validator, a hook or the
+      // publish gate reads the body; see createEntry.
+      body = await this.namedBodyOf(body, fields, tableName, tx.getDrizzle());
 
       // Authorization is resolved once by the batch caller before this shared
       // transaction (or here when called directly), so no permission read runs
@@ -27238,6 +27312,7 @@ export class CollectionMutationService extends BaseService {
       const requestFacts = resolveRequestFacts(params.request);
 
       // Execute hooks (unless skipped)
+      let handed = new Set(Object.keys(currentData));
       if (options.runHooks) {
         // Execute beforeOperation hooks FIRST (before operation-specific hooks)
         // Can modify operation arguments or throw to abort
@@ -27313,6 +27388,8 @@ export class CollectionMutationService extends BaseService {
       }
 
       const finalData = currentData;
+      // What the hooks left, each value under its field's name before a rule reads it.
+      settleColumnNames(finalData, "collection", fields, tableName, handed);
 
       // Password fields store bcrypt hashes, never the submitted value —
       // same guarantee as the non-transaction paths.
@@ -27382,6 +27459,7 @@ export class CollectionMutationService extends BaseService {
       // hook can set `slug`, so re-sanitize after it so the validated and
       // stored value stays URL-safe.
       if (options.runHooks) {
+        handed = new Set(Object.keys(finalData));
         await runFieldHooks({
           kind: "collection",
           slug: params.collectionName,
@@ -27390,6 +27468,7 @@ export class CollectionMutationService extends BaseService {
           operation: "create",
           user: params.user,
         });
+        settleColumnNames(finalData, "collection", fields, tableName, handed);
         await this.reSanitizeSlug(
           finalData,
           isSlugTaken,
@@ -27427,6 +27506,7 @@ export class CollectionMutationService extends BaseService {
       // collection-level handler running while the field-level one is skipped
       // would be the gate half-applied.
       if (options.runHooks) {
+        handed = new Set(Object.keys(finalData));
         await this.hookService.runBeforeChange({
           // This pipeline writes the default language, as its params name none.
           locale: null,
@@ -27450,6 +27530,7 @@ export class CollectionMutationService extends BaseService {
           operation: "create",
           user: params.user,
         });
+        settleColumnNames(finalData, "collection", fields, tableName, handed);
         // The whole-number floor judges what the hooks changed: a fraction a
         // hook produced would reach the integer column and let the database
         // decide, on every verb this gate guards.
@@ -27463,6 +27544,11 @@ export class CollectionMutationService extends BaseService {
         if (hookIssues.length > 0) {
           throw NextlyError.validation({ errors: hookIssues });
         }
+      }
+      // Whatever the hooks did, and where none ran: a name that is no field's has no place to go.
+      refuseUnknownFields(finalData, "collection", fields, tableName);
+      if (options.runHooks) {
+        await this.nameWhatHooksLeft(finalData, fields, tx.getDrizzle());
       }
       // A beforeChange hook can also set `slug`, so re-sanitize before
       // storage. Outside the hooks' gate: a write that skips hooks still
@@ -27537,6 +27623,10 @@ export class CollectionMutationService extends BaseService {
         // tell who made the row. Null for system/seed creates (no user context).
         created_by: params.user?.id ?? null,
       };
+      // The status the row is stored with, which every verdict on this create reads; see
+      // createEntry. By its own name alone: the row's keys are still the fields' names here, and a
+      // field of the collection may be spelt like it.
+      const storedStatus = finalData.status;
 
       // The bulk worker is a separate, streamlined path — the batch service calls it rather than
       // `createEntryInTransaction` — so it needs the rule too. Leaving it out is how batch writes
@@ -27544,7 +27634,7 @@ export class CollectionMutationService extends BaseService {
       const createStamp = resolveFirstPublishedStamp({
         hasStatus: (collection as { status?: boolean }).status === true,
         previousStatus: null,
-        nextStatus: finalData.status,
+        nextStatus: storedStatus,
         existingMarker: null,
         now: nowForTxCreate,
       });
@@ -27561,14 +27651,14 @@ export class CollectionMutationService extends BaseService {
 
       // The bulk create worker inserts status like any other field, so publishing
       // through it needs `publish-<slug>` the same as a single create — otherwise
-      // batch create is a way around the gate. Judged on the post-hook `finalData`
-      // (hooks run unless skipped); a create has no prior status, and a trusted
-      // server write bypasses via overrideAccess.
+      // batch create is a way around the gate. Judged on the status the row is
+      // stored with (hooks run unless skipped); a create has no prior status, and
+      // a trusted server write bypasses via overrideAccess.
       //
       // Authorization was resolved once, before the hooks (`transitionAuth`).
       const transitionDenied = await this.enforceTransitionUnderLock(tx, {
         tableName,
-        nextStatus: finalData.status,
+        nextStatus: storedStatus,
         isCreate: true,
         auth: transitionAuth,
         createDocument: entryData,
@@ -27705,7 +27795,7 @@ export class CollectionMutationService extends BaseService {
         settleCreateGate = await this.judgeCreateOnTx(
           tx,
           { ...params, entryId: String((entry as { id: unknown }).id) },
-          { status: finalData.status, locale: undefined, withoutReview },
+          { status: storedStatus, locale: undefined, withoutReview },
           collection
         );
 
@@ -29898,6 +29988,10 @@ export class CollectionMutationService extends BaseService {
         }
         if (gate !== "update") rowAllowed = gate;
       }
+      // Every value under the name its field declares, once the write is allowed and before the row
+      // is locked or a hook, a rule or a validator reads the body. A name that is no field's is the
+      // hooks' to take out, and refused after the last of them; see createEntryWrite.
+      body = await this.namedBodyOf(body, fields, tableName, tx.getDrizzle());
 
       // No owner predicate: write access is decided for the collection rather
       // than per row, so the fetch is by id alone and the access service holds
@@ -30241,6 +30335,13 @@ export class CollectionMutationService extends BaseService {
         if (hookIssues.length > 0) {
           throw NextlyError.validation({ errors: hookIssues });
         }
+      }
+
+      // Whatever the hooks did, and where none ran: a name that is no field's has no place to go.
+      // A hook's own value under a column's name keeps the column it names.
+      refuseUnknownFields(finalData, "collection", fields, tableName, "leave");
+      if (options.runHooks) {
+        await this.nameWhatHooksLeft(finalData, fields, tx.getDrizzle());
       }
 
       // A collection storing slug paths has its slug held to them here too,
