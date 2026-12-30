@@ -213,6 +213,7 @@ import { planFieldGroupRenames } from "./field-group-renames";
 import {
   formatFieldGroupTransitionFile,
   formatMigrationFile,
+  formatAccountingFile,
   formatSnapshotRecordFile,
   migrationBaseName,
   slugify,
@@ -552,6 +553,13 @@ export interface GenerateArgs {
    * null when the latest snapshot already records them.
    */
   recordSnapshot?: boolean;
+  /**
+   * `nextly migrations snapshot`: the hand-written migrations the developer confirmed make what the
+   * configuration holds beyond the newest snapshot, by name. The run writes a migration that
+   * changes nothing, whose snapshot is the configuration as it is and accounts for them
+   * (`accountsFor`), whatever the comparison finds pending: those migrations make it.
+   */
+  accountFor?: readonly string[];
   /**
    * The field-group names `components` were resolved under. Omitted, the newest snapshot's (the
    * history's) naming; given and different from it, the run is refused, naming the transition
@@ -2320,7 +2328,8 @@ function refuseUnrecordedTranslations(
 /**
  * A recording run's result, or `undefined` for any other run and for a recording run that writes
  * a settings change: refused while a table change is pending (`refuseChangesToRecord`), and
- * otherwise the record migration (`recordSnapshot`). A settings change alone is written as the
+ * otherwise the record migration (`recordSnapshot`). An accounting run (`accountFor`) writes its
+ * migration whatever is pending (`accountingSnapshot`). A settings change alone is written as the
  * settings-only migration it is, and its snapshot records the translated fields as every snapshot
  * does.
  */
@@ -2346,6 +2355,11 @@ async function recordedUnlessChanged(
       beyondTables: run.hasSettingsChanges,
     });
     return transitionSnapshot(args, run.record);
+  }
+  // Before every refusal of a pending change: the hand-written migrations the developer confirmed
+  // make what is pending, so the snapshot that accounts for them records it as made.
+  if (args.accountFor !== undefined && args.accountFor.length > 0) {
+    return accountingSnapshot(args, run.record, args.accountFor);
   }
   if (args.recordSnapshot !== true) return undefined;
   refuseChangesToRecord(run.pendingTables);
@@ -2512,6 +2526,28 @@ async function recordSnapshot(
   return writeUnchangedMigration(args, {
     ...record,
     sqlContent: formatSnapshotRecordFile(args.name, args.dialect, record.now),
+  });
+}
+
+/**
+ * `nextly migrations snapshot`: a migration that changes nothing, whose snapshot is the
+ * configuration as it is and accounts for the hand-written migrations named (`accountFor`). From
+ * it, the changes not yet in a migration are compared again, and those migrations are verified.
+ */
+async function accountingSnapshot(
+  args: GenerateArgs,
+  record: Omit<MigrationPair, "sqlContent">,
+  accountFor: readonly string[]
+): Promise<GenerateResult> {
+  return writeUnchangedMigration(args, {
+    ...record,
+    accountsFor: accountFor,
+    sqlContent: formatAccountingFile(
+      args.name,
+      args.dialect,
+      record.now,
+      accountFor
+    ),
   });
 }
 
