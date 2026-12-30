@@ -157,6 +157,9 @@ type ForwardedOption =
   | "limit"
   | "page"
   | "offset"
+  // Whether a list counts its total. Shaping, not authority: the rows are the
+  // same either way, and only the count beside them goes.
+  | "count"
   // Can only make a read refuse more, never widen it.
   | "unknownSort"
   | "pagination"
