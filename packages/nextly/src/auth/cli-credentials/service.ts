@@ -1510,7 +1510,9 @@ export function createCliCredentialService(
       return new Map(
         found.flatMap(({ connectionId, issuedBy, id }) =>
           // MySQL takes two ids that differ in letter case alone for one.
-          connectionId !== null && asked.has(connectionId) && issuedBy === plugin
+          connectionId !== null &&
+          asked.has(connectionId) &&
+          issuedBy === plugin
             ? [[connectionId, id] as const]
             : []
         )

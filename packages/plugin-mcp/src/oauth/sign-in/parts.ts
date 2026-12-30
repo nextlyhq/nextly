@@ -13,10 +13,7 @@
  *
  * @module oauth/sign-in/parts
  */
-import type {
-  PluginContext,
-  PluginRouteContext,
-} from "@nextlyhq/plugin-sdk";
+import type { PluginContext, PluginRouteContext } from "@nextlyhq/plugin-sdk";
 
 import { CONSENT_PAGE_ADDRESS } from "../../admin/contract";
 import { connectionRecorder } from "../../connections/recorder";

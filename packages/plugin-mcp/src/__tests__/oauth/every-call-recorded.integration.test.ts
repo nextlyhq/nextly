@@ -223,7 +223,9 @@ describe.each(getConfiguredTestDialects())(
       }
       for (const stream of [process.stdout, process.stderr]) {
         vi.spyOn(stream, "write").mockImplementation(chunk => {
-          keep(typeof chunk === "string" ? chunk : Buffer.from(chunk).toString());
+          keep(
+            typeof chunk === "string" ? chunk : Buffer.from(chunk).toString()
+          );
           return true;
         });
       }
@@ -331,7 +333,8 @@ describe.each(getConfiguredTestDialects())(
 
       const rows = await rowsOf(install);
       expect(rows).toHaveLength(2);
-      const of = (tool: string) => rows.find(({ facts }) => facts.tool === tool);
+      const of = (tool: string) =>
+        rows.find(({ facts }) => facts.tool === tool);
       const submitted = of("submit_for_review");
       const read = of("get_review_state");
       const who = {
@@ -426,7 +429,11 @@ describe.each(getConfiguredTestDialects())(
       let sent = 0;
       for (const credential of [bearer(accessToken), bearer(key)]) {
         const ask = async (name: string, inputs: unknown) => {
-          await send(install, { ...headers, ...credential }, calls(name, inputs));
+          await send(
+            install,
+            { ...headers, ...credential },
+            calls(name, inputs)
+          );
           sent += 1;
         };
         await install.handlers
@@ -690,7 +697,11 @@ describe.each(getConfiguredTestDialects())(
         callOf(i + 1, "submit_for_review", {})
       );
       await send(install, bearer(key), bad);
-      await send(install, bearer(other.key), callOf(1, "submit_for_review", {}));
+      await send(
+        install,
+        bearer(other.key),
+        callOf(1, "submit_for_review", {})
+      );
       dataOf(
         await callTool(
           install.handlers,
@@ -734,9 +745,9 @@ describe.each(getConfiguredTestDialects())(
           expect(response.status).toBe(401);
         }
       }
-      expect(
-        await install.handle.adapter.select("activity_log")
-      ).toHaveLength(before.length);
+      expect(await install.handle.adapter.select("activity_log")).toHaveLength(
+        before.length
+      );
     });
 
     it("answers a call whose row can't be written, or isn't in time, as it would have", async () => {

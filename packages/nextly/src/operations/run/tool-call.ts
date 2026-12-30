@@ -204,7 +204,9 @@ async function memberOf(
 }
 
 /** A call's document and app, each left out where it can't be read. */
-async function lookedUp(call: PluginToolCall): Promise<Record<string, unknown>> {
+async function lookedUp(
+  call: PluginToolCall
+): Promise<Record<string, unknown>> {
   const [member, address] = await Promise.all([
     memberOf(call.document).catch(() => ({})),
     call.address?.().catch(() => null) ?? null,

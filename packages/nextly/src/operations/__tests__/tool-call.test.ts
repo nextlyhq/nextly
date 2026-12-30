@@ -28,7 +28,9 @@ const site = vi.hoisted(() => ({
 vi.mock("../../di/container", () => {
   const named = (slug: string) => async (asked: string) => {
     if (site.away) throw new Error("away");
-    return asked.toLowerCase() === slug ? { slug, tableName: `t_${slug}` } : null;
+    return asked.toLowerCase() === slug
+      ? { slug, tableName: `t_${slug}` }
+      : null;
   };
   const services: Record<string, unknown> = {
     collectionRegistryService: { getCollectionBySlug: named("posts") },
@@ -211,12 +213,15 @@ describe("a row's own write", () => {
     ["sqlite", 1],
     ["postgresql", 0],
     ["mysql", 0],
-  ])("waits its turn on %s where requests share a connection", async (dialect, turns) => {
-    site.dialect = dialect;
-    await recordToolCall(APP, callOf());
-    expect(written().entityTitle).toBe("get_review_state");
-    expect(site.transactions).toBe(turns);
-  });
+  ])(
+    "waits its turn on %s where requests share a connection",
+    async (dialect, turns) => {
+      site.dialect = dialect;
+      await recordToolCall(APP, callOf());
+      expect(written().entityTitle).toBe("get_review_state");
+      expect(site.transactions).toBe(turns);
+    }
+  );
 });
 
 describe("a row that isn't written", () => {

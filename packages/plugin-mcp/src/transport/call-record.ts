@@ -120,7 +120,8 @@ const INVALID: End = { outcome: "refused", reason: "VALIDATION_ERROR" };
 const FAILED: End = { outcome: "failed", reason: "INTERNAL_ERROR" };
 
 /** How the library words an input a tool doesn't take, which it refuses itself. */
-const INPUT_REFUSED = /^(?:Input validation error|Invalid arguments for tool)\b/;
+const INPUT_REFUSED =
+  /^(?:Input validation error|Invalid arguments for tool)\b/;
 
 /** What `code` says of a call that `changes` something, or only reads. */
 function outcomeOf(code: string, changes: boolean): End["outcome"] {
