@@ -2,7 +2,7 @@
 
 /**
  * "How did you hear about Nextly?" on the first-admin screen, under the
- * usage data switch: six answers drawn as chips, none chosen, optional. A
+ * usage data switch: ten answers drawn as chips, none chosen, optional. A
  * chip is a radio, so the answers read as one choice to a screen reader and
  * arrow keys move between them; choosing the chosen one again, or "Clear
  * answer", leaves it unanswered. The screen shows it only while usage data
@@ -15,14 +15,19 @@ import { useRef, type JSX } from "react";
 
 /**
  * The answers, each with the value the server's usage-data catalog spells it
- * as. The server validates the value against that catalog, so a spelling
- * that drifted would be refused, never stored.
+ * as. The server validates the value against that catalog and refuses the
+ * whole setup over one it does not list, so the two lists are held together
+ * by this screen's test.
  */
 const HEARD_FROM_ANSWERS = [
   { value: "search", label: "Search" },
   { value: "friend", label: "A friend" },
   { value: "youtube", label: "YouTube" },
   { value: "x", label: "X" },
+  { value: "reddit", label: "Reddit" },
+  { value: "linkedin", label: "LinkedIn" },
+  { value: "github", label: "GitHub" },
+  { value: "hacker_news", label: "Hacker News" },
   { value: "ai_assistant", label: "An AI assistant suggested it" },
   { value: "other", label: "Other" },
 ] as const;

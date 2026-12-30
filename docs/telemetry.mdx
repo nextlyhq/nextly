@@ -99,7 +99,7 @@ Every event is sent under your machine's random ID, 64 hexadecimal characters, m
 | Property | Sent | Values | What it is |
 | --- | --- | --- | --- |
 | `source` | Always | One of `installer`, `cli`. | Which tool sent the event. |
-| `catalog_version` | Always | `5`. | The version of this list the event was sent under. |
+| `catalog_version` | Always | `6`. | The version of this list the event was sent under. |
 | `nextly_version` | Always | A version number, such as `0.0.2-alpha.83`. | The version of Nextly that sent it. |
 | `run_by` | Always | One of `person`, `agent`. | Whether a person or a coding agent ran it. |
 | `os` | Always | One of `darwin`, `linux`, `win32`, `freebsd`, `other`. | The operating system. |
@@ -201,7 +201,7 @@ Every event is sent under the site's random ID, 32 hexadecimal characters, made 
 | Property | Sent | Values | What it is |
 | --- | --- | --- | --- |
 | `source` | Always | `site`. | Always `site`. |
-| `catalog_version` | Always | `5`. | The version of this list the event was sent under. |
+| `catalog_version` | Always | `6`. | The version of this list the event was sent under. |
 | `nextly_version` | Always | A version number, such as `0.0.2-alpha.83`. | The version of Nextly that sent it. |
 | `environment` | Always | One of `local`, `staging`, `production`. | The site's environment, as its own environment rule gives it: local, staging (a host's preview deployments included) or production. |
 
@@ -211,7 +211,7 @@ Sent once, when the site's first admin account is made.
 
 | Property | Sent | Values | What it is |
 | --- | --- | --- | --- |
-| `heard_from` | Always | One of `search`, `friend`, `youtube`, `x`, `ai_assistant`, `other`, `skipped`, `not_asked`. | The answer to "How did you hear about Nextly?": `skipped` when it was skipped, `not_asked` when the first admin was made without the screen. |
+| `heard_from` | Always | One of `search`, `friend`, `youtube`, `x`, `reddit`, `linkedin`, `github`, `hacker_news`, `ai_assistant`, `other`, `skipped`, `not_asked`. | The answer to "How did you hear about Nextly?": `skipped` when it was skipped, `not_asked` when the first admin was made without the screen. |
 | `run_by` | Always | One of `person`, `agent`. | Whether a person or a coding agent made the first admin. |
 | `agent` | When it applies | One of `antigravity`, `augment-cli`, `claude`, `codex`, `cowork`, `cursor`, `cursor-cli`, `devin`, `eve`, `fx`, `gemini`, `github-copilot`, `opencode`, `replit`, `v0`, `other`. | Which coding agent, when one made the first admin. |
 | `install_id` | When it applies | A random ID of 32 hexadecimal characters. | The project's random install ID, made when the installer creates the project and kept in the project outside git. |
@@ -270,13 +270,15 @@ The installer's and the CLI's notice version rises whenever the list adds an eve
 
 | What | Version |
 | --- | --- |
-| This list of events and properties | 5 |
+| This list of events and properties | 6 |
 | The installer's and the CLI's notice | 2 |
 | A site's notice in the admin | 1 |
 
 {/* telemetry-catalog:versions end */}
 
 ## Earlier releases
+
+Releases from 0.0.2-alpha.88 on whose `catalog_version` is `5` send what this page lists, except that their "How did you hear about Nextly?" has no `reddit`, `linkedin`, `github` or `hacker_news`: `other` was the answer for them.
 
 Releases before 0.0.2-alpha.88 sent the following, so you can check what an older version you run sends. A running site sent nothing in any of them.
 

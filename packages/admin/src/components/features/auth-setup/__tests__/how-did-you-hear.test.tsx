@@ -1,5 +1,5 @@
 /**
- * "How did you hear about Nextly?" on the first-admin screen: six answers,
+ * "How did you hear about Nextly?" on the first-admin screen: ten answers,
  * none chosen, under the usage data switch. It is optional, shown only while
  * usage data is shared, and its answer goes only with the setup request,
  * where the server hands it to the first-admin usage event. Left empty it is
@@ -9,6 +9,9 @@
  * answer, served here as the server would send it, and what it posts is the
  * setup request the server receives.
  */
+import { dirname, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -16,6 +19,15 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { resetSetupStatusCache } from "@admin/lib/auth/setup-status";
 
 import { Setup } from "../index";
+
+/**
+ * The usage-data catalog's own list, read at run time from its source: the
+ * admin does not depend on that package, and a list copied here would drift.
+ */
+const CATALOG_FILE = resolve(
+  dirname(fileURLToPath(import.meta.url)),
+  "../../../../../../telemetry/src/usage/catalog.ts"
+);
 
 const server = vi.hoisted(() => ({
   status: {} as Record<string, unknown>,
@@ -110,6 +122,10 @@ const ANSWERS = [
   "A friend",
   "YouTube",
   "X",
+  "Reddit",
+  "LinkedIn",
+  "GitHub",
+  "Hacker News",
   "An AI assistant suggested it",
   "Other",
 ];
@@ -127,7 +143,7 @@ async function ready(checked: boolean): Promise<HTMLElement> {
 }
 
 describe("the first-admin screen's how did you hear question", () => {
-  it("asks, optionally, with six answers and none chosen", async () => {
+  it("asks, optionally, with ten answers and none chosen", async () => {
     render(<Setup />);
     await ready(true);
     const group = question();
@@ -160,6 +176,10 @@ describe("the first-admin screen's how did you hear question", () => {
     ["Search", "search"],
     ["YouTube", "youtube"],
     ["X", "x"],
+    ["Reddit", "reddit"],
+    ["LinkedIn", "linkedin"],
+    ["GitHub", "github"],
+    ["Hacker News", "hacker_news"],
     ["An AI assistant suggested it", "ai_assistant"],
     ["Other", "other"],
   ])("sends %s as %s", async (label, value) => {
@@ -169,6 +189,20 @@ describe("the first-admin screen's how did you hear question", () => {
     await user.click(screen.getByRole("radio", { name: label }));
     expect(await createAccount(user)).toMatchObject({ heardFrom: value });
   });
+
+  it("offers every answer the server takes, and none it would refuse", async () => {
+    const { HEARD_FROM } = (await import(/* @vite-ignore */ CATALOG_FILE)) as {
+      HEARD_FROM: readonly string[];
+    };
+    render(<Setup />);
+    await ready(true);
+    const offered = within(question() as HTMLElement)
+      .getAllByRole<HTMLInputElement>("radio")
+      .map(answer => answer.value);
+    // What the screen sends for no answer, and what the server records where
+    // nothing asked, are the catalog's too, and no one's to choose.
+    expect([...offered, "skipped", "not_asked"]).toEqual(HEARD_FROM);
+  }, 60_000);
 
   it("creates the account unanswered, sending it as skipped", async () => {
     const user = userEvent.setup();
