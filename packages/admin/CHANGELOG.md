@@ -1,5 +1,16 @@
 # @nextlyhq/admin
 
+## 0.0.2-alpha.106.9
+
+### Patch Changes
+
+- [#6791](https://github.com/nextlyhq/nextly/pull/6791) [`5f1fc7d`](https://github.com/nextlyhq/nextly/commit/5f1fc7d1fba3718113119868f237f5f705024528) Thanks [@mobeenabdullah](https://github.com/mobeenabdullah)! - A password reset or verification link is sent to the address stored on the account.
+
+- Updated dependencies [[`5f1fc7d`](https://github.com/nextlyhq/nextly/commit/5f1fc7d1fba3718113119868f237f5f705024528)]:
+  - nextly@0.0.2-alpha.106.9
+  - @nextlyhq/blocks-react@0.0.2-alpha.106.9
+  - @nextlyhq/ui@0.0.2-alpha.106.9
+
 ## 0.0.2-alpha.106.8
 
 ### Patch Changes
