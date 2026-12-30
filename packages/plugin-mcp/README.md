@@ -89,7 +89,9 @@ The answer names the server and says it offers tools.
   `DELETE` get `405`.
 - **Limits.** A request body may be up to 4 MiB; a larger one gets `413`. One tool call's
   arguments may hold up to 10,000 array elements and object members, counted together at every
-  depth.
+  depth. One credential may make 300 reads and 300 changes a minute, counted apart from the site's
+  REST limit; past that a call answers `RATE_LIMITED`, with `Retry-After`. A person signed in with
+  no key may send 1,200 requests a minute of any kind.
 - **AI apps signing in: not served yet.** The package holds parts of the OAuth sign-in to come: how
   an app is identified, apps added by hand, the record of connections, blocking an app, and the
   authorization server. A site gets none of it before sign-in is served, so the plugin adds no

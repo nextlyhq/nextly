@@ -134,6 +134,7 @@ export function registerInitialContext(
       description:
         "Read this first. Returns what this Nextly install lets you read, and how this CMS expects to be asked. Call it once before any other tool.",
       outputSchema: OUTPUT,
+      annotations: { readOnlyHint: true },
     },
     // A failure answers as every tool's does (`answering`): the protocol library would otherwise
     // put a thrown message, which can quote a connection string, in front of the agent.

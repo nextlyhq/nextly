@@ -6,6 +6,7 @@ import { iconsTheAdminCannotDraw } from "@nextlyhq/plugin-sdk/testing/admin";
 
 import { CONSENT_PAGE } from "../admin/contract";
 import { BLOCKS_AUDIT, blockedAppsRoutes } from "../blocks/routes";
+import { CALL_LIMIT_RULES } from "../limits/call-limits";
 import { APPS_AUDIT, appsByHandRoutes } from "../oauth/apps-by-hand";
 import { FORGET_SCHEDULE, forgetJob } from "../oauth/document-rows";
 import { CLIENT_DOCUMENT_LIMIT_RULES } from "../oauth/registry";
@@ -132,7 +133,8 @@ describe("the plugin is published and inert", () => {
     // version to be behind of, an audit kind or a limit added to it fails here.
     const on = mcpPlugin({ enabled: true });
     expect(on.schemaVersion).toBeUndefined();
-    expect(Object.keys(on.contributes ?? {})).toEqual(["routes"]);
+    expect(Object.keys(on.contributes ?? {})).toEqual(["routes", "limits"]);
+    expect(on.contributes?.limits).toEqual(CALL_LIMIT_RULES);
     // A site must list a plugin that asks for AI-app passes before it starts.
     expect(on.capabilities).toBeUndefined();
     expect(on.init).toBeUndefined();
@@ -171,6 +173,7 @@ describe("the plugin is published and inert", () => {
       },
     ]);
     expect(on.contributes?.limits).toEqual({
+      ...CALL_LIMIT_RULES,
       ...CLIENT_DOCUMENT_LIMIT_RULES,
       ...TOKEN_LIMIT_RULES,
     });
@@ -202,7 +205,10 @@ describe("the plugin is published and inert", () => {
     const { fetchDocument: _missing, ...short } = EVERY_PART;
     const without = buildMcpPlugin({ enabled: true }, short);
     expect(without.schemaVersion).toBeUndefined();
-    expect(Object.keys(without.contributes ?? {})).toEqual(["routes"]);
+    expect(Object.keys(without.contributes ?? {})).toEqual([
+      "routes",
+      "limits",
+    ]);
     expect(places(without.contributes?.routes)).toEqual(
       places(mcpPlugin({ enabled: true }).contributes?.routes)
     );

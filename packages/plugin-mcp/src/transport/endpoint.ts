@@ -14,6 +14,9 @@ import {
   DEFAULT_NEGOTIATED_PROTOCOL_VERSION,
   McpServer,
   createMcpHandler,
+  isJsonContentType,
+  readRequestBody,
+  type CallToolResult,
   type McpHttpHandler,
 } from "@modelcontextprotocol/server";
 import type {
@@ -22,10 +25,16 @@ import type {
   RouteMethod,
 } from "@nextlyhq/plugin-sdk";
 
+import {
+  countUnavailable,
+  MOST_REQUESTS_A_MINUTE,
+  refusalOfCalls,
+  waitOfRequests,
+} from "../limits/call-limits";
 import { registerInitialContext } from "../tools/initial-context";
 import { registerWorkflowTools } from "../tools/workflows";
 
-import { callerNow, whileServing } from "./caller";
+import { callerNow, refusalNow, whileServing } from "./caller";
 import { refuseUnlessAddressedHere } from "./guard";
 import {
   MAX_REQUEST_BYTES,
@@ -55,6 +64,27 @@ export interface EndpointOptions {
  * CMS in that list.
  */
 const SERVER_NAME = "nextly";
+
+/**
+ * Have every tool registered on `server` from here on answer `refusal` instead
+ * of doing its work, for a request the endpoint's limits have no room for.
+ *
+ * In place of the work, where each tool is registered, so no tool has to ask
+ * and none can forget to. The tools stay what they are otherwise: a name that
+ * is no tool, or an input a tool doesn't take, is still answered as that, and
+ * neither of those runs anything.
+ */
+function answerEveryToolWith(server: McpServer, refusal: CallToolResult): void {
+  // Narrowed to what is used of it: its own type infers each tool's input and
+  // answer, and a refusal is the same whatever those are.
+  const register: (
+    name: string,
+    config: object,
+    work: () => CallToolResult
+  ) => ReturnType<McpServer["registerTool"]> = server.registerTool.bind(server);
+  server.registerTool = (name: string, config: object) =>
+    register(name, config, () => refusal);
+}
 
 /**
  * Build the protocol server for one request.
@@ -96,6 +126,8 @@ export function buildServer(options: EndpointOptions): McpServer {
       },
     }
   );
+  const refusal = refusalNow();
+  if (refusal) answerEveryToolWith(server, refusal);
   // Registered per request, with THIS caller closed over. A tool reading the
   // ambient scope instead would run when the callback fires rather than when
   // the server was built, and the two are not the same request.
@@ -147,6 +179,57 @@ function withRevisionHeader(request: Request): Request {
 }
 
 /**
+ * The request's JSON body, read from a copy so the request itself stays whole,
+ * or undefined where there is none to read: another method or media type, a body
+ * past the endpoint's bound, or one that is no JSON. The protocol library
+ * refuses each of those itself, before any tool runs.
+ */
+async function jsonBodyOf(request: Request): Promise<unknown> {
+  if (
+    request.method !== "POST" ||
+    !isJsonContentType(request.headers.get("content-type"))
+  ) {
+    return undefined;
+  }
+  try {
+    const read = await readRequestBody(request.clone(), MAX_REQUEST_BYTES);
+    return read.tooLarge ? undefined : (JSON.parse(read.text) as unknown);
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * The answer to a request past what one person may send, whatever it asks: a
+ * JSON-RPC error with no `id`, as the address guard answers, since the request
+ * hasn't been read.
+ */
+function tooManyRequests(seconds: number): Response {
+  return Response.json(
+    {
+      jsonrpc: "2.0",
+      error: {
+        code: -32000,
+        message: `Limit reached: this site's MCP endpoint takes at most ${MOST_REQUESTS_A_MINUTE} requests a minute from one person. Try again in ${seconds} ${seconds === 1 ? "second" : "seconds"}.`,
+      },
+      id: null,
+    },
+    { status: 429, headers: { "Retry-After": String(seconds) } }
+  );
+}
+
+/** `response`, saying when to try again. */
+function withRetryAfter(response: Response, seconds: number): Response {
+  const headers = new Headers(response.headers);
+  headers.set("Retry-After", String(seconds));
+  return new Response(response.body, {
+    status: response.status,
+    statusText: response.statusText,
+    headers,
+  });
+}
+
+/**
  * The endpoint, as routes a plugin contributes.
  *
  * One handler backs all three methods and it is built once, not per request.
@@ -192,15 +275,37 @@ export function mcpEndpointRoutes(options: EndpointOptions): PluginRoute[] {
     const refused = refuseUnlessAddressedHere(request, options.allowedHosts);
     if (refused) return refused;
 
+    // Then the request itself, once and for good, before its body is read. Only
+    // a POST is counted here: the others are under the site's REST limit.
+    const wait = request.method === "POST" ? await waitOfRequests(ctx) : null;
+    if (wait !== null) return tooManyRequests(wait);
+
     // The body bound is the library's to apply, since it reads the body; it is
     // stated here so a larger request is refused at a size this door chose.
     const serving = (handler ??= createMcpHandler(() => buildServer(options), {
       maxRequestBodySize: MAX_REQUEST_BYTES,
     }));
+    const named = withRevisionHeader(request);
+    // Read here, counted, and handed on parsed, so what was counted is exactly
+    // what is served. Where there was nothing to read, the library refuses the
+    // request itself; were it to find a call after all, that call is refused.
+    const parsedBody = await jsonBodyOf(named);
+    const refusal =
+      parsedBody === undefined
+        ? countUnavailable()
+        : await refusalOfCalls(parsedBody, ctx);
     // The context reaches the protocol layer as itself. Declaring only
     // `request` was enough while the endpoint exposed nothing, and it discards
     // the services facade and the user that every tool will read.
-    return whileServing(ctx, () => serving.fetch(withRevisionHeader(request)));
+    const response = await whileServing(
+      ctx,
+      () =>
+        serving.fetch(named, parsedBody === undefined ? {} : { parsedBody }),
+      refusal?.result
+    );
+    return refusal?.retryAfterSeconds === undefined
+      ? response
+      : withRetryAfter(response, refusal.retryAfterSeconds);
   };
 
   return ENDPOINT_METHODS.map(method => ({
@@ -213,6 +318,10 @@ export function mcpEndpointRoutes(options: EndpointOptions): PluginRoute[] {
     // same step rules as a REST request: the handler judges every caller, so
     // signing in is required and nothing more is.
     checksAccess: true as const,
+    // Tool calls are counted by who is calling (`limits/call-limits`), not by
+    // the site's REST limit, which would count every message as a write. Only a
+    // POST can hold one.
+    ...(method === "POST" ? { rateLimit: "handler" as const } : {}),
     handler: serve,
   }));
 }
