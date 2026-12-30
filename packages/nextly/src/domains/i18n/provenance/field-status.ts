@@ -488,3 +488,37 @@ export async function outOfDateRecordsOf(
     actorId: typeof row.actorId === "string" ? row.actorId : null,
   }));
 }
+
+/**
+ * How many live records of one field's values are out of date, across a collection's or Single's
+ * entries and languages, by {@link recordOutOfDateSql}, the answer every out-of-date reader gives:
+ * the marks a reader would see on that field's translations. One read.
+ *
+ * @experimental Until per-field provenance is complete.
+ */
+export async function outOfDateCountOf(
+  db: ProvenanceSelectDb,
+  dialect: SupportedDialect,
+  field: {
+    scopeKind: ProvenanceScopeKind;
+    scopeSlug: string;
+    /** The field, or the text inside one, by its names joined with dots. */
+    fieldPath: string;
+  }
+): Promise<number> {
+  const { nextlyTranslationProvenance: table } =
+    translationProvenanceTables(dialect);
+  const rows = await db
+    .select({ entryId: table.entryId })
+    .from(table as never)
+    .where(
+      and(
+        eq(table.scopeKind as never, field.scopeKind),
+        eq(table.scopeSlug as never, field.scopeSlug),
+        eq(table.fieldPath as never, field.fieldPath),
+        eq(table.partState as never, "live"),
+        recordOutOfDateSql(PROVENANCE)
+      )
+    );
+  return rows.length;
+}

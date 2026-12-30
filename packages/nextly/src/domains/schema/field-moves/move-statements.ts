@@ -130,7 +130,10 @@ const POSTGRES: JsonDialect = {
   isObject: (c, k) => `jsonb_typeof(${c} #> ${pgPath(k)}) = 'object'`,
   isEmptyObject: (c, k) => `(${c} #> ${pgPath(k)}) = '{}'::jsonb`,
   toJson: (c, target) => {
-    if (target.kind === "json") return c;
+    // A JSON value kept in a text column (a rich text's, in a translations table) is parsed first.
+    if (target.kind === "json") {
+      return /^jsonb?$/i.test(target.columnType) ? c : `(${c})::jsonb`;
+    }
     if (target.kind === "timestamp") {
       // A zone-aware column is first read at UTC; a plain one already holds UTC.
       const utc = zoned(target.columnType) ? `${c} AT TIME ZONE 'UTC'` : c;
@@ -173,6 +176,10 @@ const MYSQL: JsonDialect = {
   toJson: (c, target) => {
     if (target.kind === "boolean") {
       return `IF(${c}, CAST('true' AS JSON), CAST('false' AS JSON))`;
+    }
+    // A JSON value kept in a text column (a rich text's, in a translations table) is parsed first.
+    if (target.kind === "json" && !/^json$/i.test(target.columnType)) {
+      return `CAST(${c} AS JSON)`;
     }
     if (target.kind === "timestamp") {
       // Milliseconds, as a date is written in an entry's JSON.

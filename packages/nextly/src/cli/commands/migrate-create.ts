@@ -1170,7 +1170,17 @@ export async function runMigrateCreate(
         nonInteractive,
         autoAcceptRenames: options.acceptRenames === true,
         // Fields moved into or out of a group are looked for, and asked about as renames are.
-        codeMoves: { acceptAll: options.acceptMoves === true },
+        codeMoves: {
+          acceptAll: options.acceptMoves === true,
+          // Read from the database this migration is for, where one is reached.
+          leftBehind: async places =>
+            (await readReachableDatabase(dialect, async adapter => {
+              const { leftBehindNotices } = await import(
+                "../../domains/schema/field-moves/left-behind"
+              );
+              return leftBehindNotices(adapter, places);
+            })) ?? [],
+        },
         recordSnapshot: options.recordSnapshot === true,
         fieldGroupTransition: options.fieldGroupNames === "current",
         liveCompanionColumns: live.read,

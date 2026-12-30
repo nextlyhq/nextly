@@ -111,6 +111,7 @@ import {
 } from "../../i18n/shared-structure";
 import { resolveSingleTableName } from "../../singles/services/resolve-single-table-name";
 import type { MovedTranslationColumns } from "../field-moves/entity-moves";
+import type { LeftBehindPlace } from "../field-moves/left-behind";
 import type { Deletion } from "../migrate/data-loss-consent";
 import { coveredEntity, type CoveredEntity } from "../migrate/entity-coverage";
 import { mergedBy } from "../migrate/history-line";
@@ -549,7 +550,15 @@ export interface GenerateArgs {
    * otherwise each is declined. Absent (a Schema Builder save, which is told its moves and hands
    * their statements in as `appendedStatements`), none are looked for.
    */
-  codeMoves?: { acceptAll: boolean };
+  codeMoves?: {
+    acceptAll: boolean;
+    /**
+     * What the accepted moves of text kept for each language leave at each field's old path, read
+     * from the database the migration is for (`leftBehindNotices`), said as a warning. Absent, or
+     * answering nothing where no database is reached, nothing is said.
+     */
+    leftBehind?: (places: readonly LeftBehindPlace[]) => Promise<string[]>;
+  };
   /** Skip interactive prompts (non-TTY / CI). */
   nonInteractive?: boolean;
   /** Only meaningful with nonInteractive=true. Default = decline. */
@@ -4373,6 +4382,7 @@ async function movesMadeInCode(
     },
     interactive: args.nonInteractive !== true,
     warn: args.onWarning ?? (() => {}),
+    ...(asked.leftBehind === undefined ? {} : { leftBehind: asked.leftBehind }),
   });
 }
 

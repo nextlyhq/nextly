@@ -263,10 +263,10 @@ describe.each(getConfiguredTestDialects())(
             summary: "Resumen",
             meta: { subtitle: "Hola" },
           });
+          // Read before `migrate:check` and the second database start, which close this connection.
+          const { translations } = await project.columns();
           const checked = await migrateCheck(project.db, project.declared);
           expect(checked.ok, checked.said).toBe(true);
-          // Read before the second database starts, which closes this one's connection.
-          const { translations } = await project.columns();
 
           const second = await project.deployed(ROW);
           await second.write("one", "es", { subtitle: "Hola" });

@@ -121,6 +121,10 @@ import {
 import { movesFileFacts, planMovingEntity } from "../field-moves/entity-moves";
 import { keptValuesOf, type KeptValues } from "../field-moves/kept-values";
 import {
+  leftBehindNotices,
+  leftBehindPlaces,
+} from "../field-moves/left-behind";
+import {
   heldValueAt,
   holdsValueAt,
   repeatedValuesAt,
@@ -1832,6 +1836,7 @@ export async function previewCollectionSave(
         ...conversions.map(conversionNotice),
         ...(await settledRows(deps, save, plan.table)).map(resolutionNotice),
         ...moved.values(),
+        ...(await leftBehindOf(deps, save)),
       ],
       files: await Promise.all(
         names.map(async name => ({
@@ -1843,6 +1848,42 @@ export async function previewCollectionSave(
   } finally {
     await rm(scratch, { recursive: true, force: true });
   }
+}
+
+/**
+ * What the save's moves of text kept for each language leave at each field's old path, as the
+ * review says it (`leftBehindNotices`): a field group's, under every place a collection or Single
+ * puts it, read from the registries.
+ */
+async function leftBehindOf(
+  deps: CollectionSaveDeps,
+  save: CollectionSave
+): Promise<string[]> {
+  if (
+    save.moves === undefined ||
+    save.moves.length === 0 ||
+    save.previous === null ||
+    save.entity === null
+  ) {
+    return [];
+  }
+  const kind = save.kind ?? "collection";
+  const owners =
+    kind === "fieldGroup"
+      ? await (
+          await import("../../collections/services/collection-dependents")
+        ).readFieldOwners(deps.adapter)
+      : undefined;
+  const places = leftBehindPlaces({
+    kind,
+    slug: save.slug,
+    before: (save.previous.fields ?? []) as FieldDefinition[],
+    after: (save.entity.fields ?? []) as FieldDefinition[],
+    moves: save.moves,
+    localized: storesPerLanguage(save.entity),
+    ...(owners === undefined ? {} : { owners }),
+  });
+  return places.length === 0 ? [] : leftBehindNotices(deps.adapter, places);
 }
 
 /** A column a save brings from how an earlier version made it to the one mapping. */

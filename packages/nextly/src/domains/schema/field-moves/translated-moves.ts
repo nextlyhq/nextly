@@ -22,12 +22,14 @@
  * @module domains/schema/field-moves/translated-moves
  */
 import type { FieldDefinition } from "../../../schemas/dynamic-collections";
+import { isJsonFieldType } from "../../collections/services/collection-utils";
 import { ddlType } from "../../i18n/migration/ddl-types";
 import { deriveCompanionTableSpec } from "../../i18n/migration/derive-companion-spec";
 import { fieldToLocalizedColumnSpec } from "../../i18n/migration/field-to-column-spec";
 import { quoteIdent } from "../pipeline/sql-templates/identifier-quoting";
 import {
   classifyFieldKind,
+  isTextStorageKind,
   type ColumnOrigin,
   type SupportedDialect,
 } from "../services/field-column-descriptor";
@@ -97,6 +99,17 @@ function spellingOf(tables: TranslatedMoveTables): Spelling {
  * string): blank text is what a language that has said nothing holds, so only text that is not
  * blank needs a structure made for it, and must arrive.
  */
+/**
+ * Whether a column of `target`'s holds text, and so can hold it blank: a date's or a number's
+ * compares with no text on PostgreSQL.
+ */
+function blankable(target: MoveColumn): boolean {
+  return (
+    isTextStorageKind(target.kind) ||
+    (target.kind === "json" && !/^jsonb?$/i.test(target.columnType))
+  );
+}
+
 function textAt(
   s: Spelling,
   place: StoragePlace,
@@ -106,11 +119,15 @@ function textAt(
   if (place.kind === "column") {
     return {
       holds: `${column} IS NOT NULL`,
-      filled: `${column} IS NOT NULL AND ${column} <> ''`,
+      filled: blankable(target)
+        ? `${column} IS NOT NULL AND ${column} <> ''`
+        : `${column} IS NOT NULL`,
       asJson: s.json.toJson(column, target),
     };
   }
-  const read = s.json.fromJson(column, place.keys, target);
+  // Blank is judged on the text read, whatever the value is: a JSON value read as JSON compares with
+  // no text on PostgreSQL.
+  const read = s.json.fromJson(column, place.keys, { ...target, kind: "text" });
   return {
     holds: s.json.holds(column, place.keys),
     filled: `${s.json.holds(column, place.keys)} AND ${read} <> ''`,
@@ -141,7 +158,11 @@ export function translatedMoveStatements(
       : { stops: [], copies: [], arrivals: [] };
   return {
     stops: outOf.stops,
-    copies: [...into.copies, ...outOf.copies, ...leftoverCarried(s, move)],
+    copies: [
+      ...into.copies,
+      ...outOf.copies,
+      ...leftoverCarried(s, move, target),
+    ],
     arrivals: [...into.arrivals, ...outOf.arrivals],
     clears: clearsOf(s, move),
   };
@@ -255,7 +276,8 @@ function outOfGroup(
  */
 function leftoverCarried(
   s: Spelling,
-  move: { from: StoragePlace; to: StoragePlace }
+  move: { from: StoragePlace; to: StoragePlace },
+  target: MoveColumn
 ): string[] {
   if (move.from.kind !== "json") return [];
   const { json, q, l, t, tables } = s;
@@ -283,17 +305,17 @@ function leftoverCarried(
   }
   const locale = tables.defaultLocale;
   const literal = `'${locale.replace(/'/g, "''")}'`;
-  const value = json.fromJson(onMain, from.keys, {
-    kind: "text",
-    columnType: "text",
-    table: tables.main,
-    dialect: tables.dialect,
-  });
+  // Read as the field's own column takes it, as its copy from the group reads each language's.
+  const value = json.fromJson(onMain, from.keys, target);
+  const dest = `${l}.${q(to.column)}`;
+  const blank = blankable(target)
+    ? `(${dest} IS NULL OR ${dest} = '')`
+    : `${dest} IS NULL`;
   // The entry's state where each language keeps its own, as a seeded row takes it; the column's
   // default where the entry's is not there.
   const status = tables.status === true;
   return [
-    `UPDATE ${l} SET ${q(to.column)} = (SELECT ${value} FROM ${t} WHERE ${s.onRow}) WHERE ${defaultRow(locale)} AND (${l}.${q(to.column)} IS NULL OR ${l}.${q(to.column)} = '') AND EXISTS (SELECT 1 FROM ${t} WHERE ${s.onRow} AND ${leftover});`,
+    `UPDATE ${l} SET ${q(to.column)} = (SELECT ${value} FROM ${t} WHERE ${s.onRow}) WHERE ${defaultRow(locale)} AND ${blank} AND EXISTS (SELECT 1 FROM ${t} WHERE ${s.onRow} AND ${leftover});`,
     `INSERT INTO ${l} (${q("_parent")}, ${q("_locale")}, ${q(to.column)}${status ? `, ${q("_status")}` : ""}) SELECT ${t}.${q("id")}, ${literal}, ${value}${status ? `, COALESCE(${t}.${q("status")}, 'draft')` : ""} FROM ${t} WHERE ${leftover} AND NOT EXISTS (SELECT 1 FROM ${l} WHERE ${s.onRow} AND ${defaultRow(locale)});`,
   ];
 }
@@ -453,9 +475,11 @@ function targetOf(
   return {
     table: tables.locales,
     dialect: tables.dialect,
-    // What the value is, as a move on the entity's own table reads it (`moveColumn`): a rich text
-    // is JSON however the dialect's column holds it, so it arrives in a group as an object.
-    kind: classifyFieldKind(field, builtBy),
+    // What the value is, as an entry's write stores it (`isJsonFieldType`): a rich text is JSON
+    // kept in a text column, so it arrives in a group as the object it is, and leaves as its text.
+    kind: isJsonFieldType(field.type, field)
+      ? "json"
+      : classifyFieldKind(field, builtBy),
     columnType: column
       ? ddlType(column, tables.dialect)
       : ddlType({ name: "", kind: "text" }, tables.dialect),

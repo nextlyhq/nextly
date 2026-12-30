@@ -26,6 +26,10 @@ import {
   type MovedTranslationColumns,
 } from "../field-moves/entity-moves";
 import { refuseMovesWhereHeld } from "../field-moves/held-field-groups";
+import {
+  leftBehindPlaces,
+  type LeftBehindPlace,
+} from "../field-moves/left-behind";
 import { moveCandidates } from "../field-moves/move-candidates";
 import {
   workingDraftsClearStop,
@@ -133,6 +137,8 @@ interface CodeMovesRun {
   decide: (candidates: MoveCandidate[]) => Promise<MoveDecision[]>;
   interactive: boolean;
   warn: (message: string) => void;
+  /** What the moves leave at each field's old path, as lines to say (`leftBehindNotices`). */
+  leftBehind?: (places: readonly LeftBehindPlace[]) => Promise<string[]>;
 }
 
 /** One entity's accepted moves, with its fields on both sides, and its declined moves' row columns. */
@@ -396,6 +402,7 @@ export async function planCodeMoves(run: CodeMovesRun): Promise<CodeMovesPlan> {
   const planned: { moves: EntityMoves; table: string }[] = [];
   const unrecorded: string[] = [];
   const declined: CodeMovesPlan["declined"] = [];
+  const left: LeftBehindPlace[] = [];
   for (const { kind, entity } of run.entities) {
     const accepted = await acceptedMovesOf(run, kind, entity);
     if (accepted === "unrecorded") unrecorded.push(entity.slug);
@@ -436,6 +443,25 @@ export async function planCodeMoves(run: CodeMovesRun): Promise<CodeMovesPlan> {
     );
     refuseUnrecordedSources(run, entity, accepted.moves, entityMoves);
     planned.push({ table: entity.tableName, moves: entityMoves });
+    // A field group's records are kept under each place the config's collections and Singles put it.
+    left.push(
+      ...leftBehindPlaces({
+        kind,
+        slug: entity.slug,
+        before: accepted.before,
+        after: accepted.after,
+        moves: accepted.moves,
+        localized: storesPerLanguage(entity),
+        owners: run.entities.map(({ kind: entityType, entity: owner }) => ({
+          entityType,
+          entitySlug: owner.slug,
+          fields: owner.fields,
+        })),
+      })
+    );
+  }
+  if (left.length > 0 && run.leftBehind !== undefined) {
+    for (const line of await run.leftBehind(left)) run.warn(line);
   }
   // Named whatever the diff shows: a field moved between two groups changes their JSON alone, no
   // column, and the record a later snapshot keeps lets the next run show its moves.
