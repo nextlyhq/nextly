@@ -17,6 +17,7 @@ import {
 } from "../../../domains/schema/migrate/first-run";
 import { withOldBuilderMarks } from "../../../domains/schema/migrate/old-builder-ledger";
 import { orphanScopeOf } from "../../../domains/schema/migrate/permission-orphans";
+import { assertDeclaredTablesProduced } from "../../../domains/schema/migrate/plugin/declared-tables";
 import { assertPluginListsSound } from "../../../domains/schema/migrate/plugin/plugin-history";
 import { reconcileMigrationMetadata } from "../../../domains/schema/migrate/reconcile-metadata";
 import {
@@ -107,6 +108,13 @@ export async function migrateCore(
   assertPluginTablesAreMigratable(
     deps.extensionSchema,
     new Set(deps.pluginsWithMigrations ?? [])
+  );
+  // And a plugin declaring a table its own modules do not make, refused here for the same reason,
+  // before any module of any plugin runs: a later module would fail on the missing table.
+  assertDeclaredTablesProduced(
+    deps.extensionSchema,
+    deps.pluginMigrationSets ?? [],
+    deps.dialect
   );
   // The history checks that need no database, before the lock is waited on:
   // a list edited by hand is refused with nothing changed.

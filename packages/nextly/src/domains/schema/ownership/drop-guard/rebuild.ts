@@ -39,6 +39,32 @@ export function columnsAfter(
 }
 
 /**
+ * Every complete rebuild block of `statements`, each read as keeping its table whatever columns
+ * that table had: what a reading that asks only which tables stand once the list has run takes a
+ * block to be (`tablesStandingAfter`). Found as `followColumns` finds them; a block judged for what
+ * it takes from a live table's columns is `followColumns`'s, and one whose columns were never read
+ * is the drop it then is there.
+ */
+export function rebuildBlocksKeepingTables(
+  statements: readonly string[],
+  dialect: SupportedDialect
+): KeptTable[] {
+  const blocks: KeptTable[] = [];
+  for (let i = 0; i < statements.length; i += 1) {
+    const block = rebuildBlockAt(statements, i, dialect);
+    if (!block) continue;
+    blocks.push({
+      dropAt: i + 2,
+      table: block.table,
+      droppedColumns: [],
+      recreated: recreatedBy(block, statements, i + 4, dialect),
+    });
+    i += 3;
+  }
+  return blocks;
+}
+
+/**
  * Walks a statement list with the tables' columns in hand: a rebuild block is
  * judged against the columns its table has at that point (`keptBy`), and
  * single-clause `ALTER TABLE ... ADD|DROP|RENAME COLUMN` statements before it

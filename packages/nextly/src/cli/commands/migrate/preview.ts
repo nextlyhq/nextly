@@ -28,6 +28,7 @@ import {
   markedFileChange,
   readOldBuilderLedger,
 } from "../../../domains/schema/migrate/old-builder-ledger";
+import { assertDeclaredTablesProduced } from "../../../domains/schema/migrate/plugin/declared-tables";
 import {
   appliedPluginShas,
   pluginMigrationArgs,
@@ -124,7 +125,9 @@ export async function previewMigrate(args: {
    */
   extensionSchema?:
     | (Pick<ExtensionSchema, "pluginPrefixes"> &
-        Partial<Pick<ExtensionSchema, "entityColumns" | "entityIndexes">>)
+        Partial<
+          Pick<ExtensionSchema, "entityColumns" | "entityIndexes" | "owners">
+        >)
     | undefined;
   /** The core upgrade's plan; injected for tests (`planCoreReconcile`). */
   planCoreReconcileFn?: typeof planCoreReconcile;
@@ -141,6 +144,13 @@ export async function previewMigrate(args: {
     : [];
   const { pluginMigrationSets, declaredPlugins, leftOutModules } =
     await pluginMigrationArgs(args.plugins);
+  // A plugin declaring a table its own modules do not make, refused before anything is listed, as
+  // a real run refuses it (`assertDeclaredTablesProduced`).
+  assertDeclaredTablesProduced(
+    args.extensionSchema,
+    pluginMigrationSets,
+    dialect
+  );
   const modules = await previewPluginMigrations(pluginMigrationSets, {
     dialect,
     rows,

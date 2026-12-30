@@ -706,6 +706,12 @@ async function connect(
       server: drizzleAdapter.getCapabilities(),
       logger: { warn: m => context.logger.warn(m) },
     });
+    // A table the plugin declares that its own modules do not make is refused before any of them
+    // runs, as `nextly migrate` refuses it: nothing of the install is written yet.
+    const { assertDeclaredTablesProduced } = await import(
+      "../../domains/schema/migrate/plugin/declared-tables"
+    );
+    assertDeclaredTablesProduced(extensionSchema, pluginMigrationSets, dialect);
 
     await runPluginPhase({
       extensionSchema,

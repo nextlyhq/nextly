@@ -177,7 +177,12 @@ import type {
   LiveColumns,
   KeptTable,
 } from "./drop-guard/rebuild";
-import { keptTables, followColumns, shapeKept } from "./drop-guard/rebuild";
+import {
+  keptTables,
+  followColumns,
+  rebuildBlocksKeepingTables,
+  shapeKept,
+} from "./drop-guard/rebuild";
 import {
   MADE_BY_LIST,
   physicalName,
@@ -639,6 +644,15 @@ class DropReader {
   replace(table: TableRef): void {
     if (!this.absentBefore(table)) this.drop(table);
     this.create(table);
+  }
+
+  /**
+   * The tables this list created that stand once it has run, by their current
+   * names: each made by a CREATE, or a table it made renamed there, and not
+   * dropped, renamed or moved away since.
+   */
+  standing(): ReadonlySet<string> {
+    return this.created;
   }
 
   /**
@@ -2606,6 +2620,38 @@ export function tablesCreatedBy(
   dialect: SupportedDialect
 ): string[] {
   return [...(readAsIfNoTableExisted(statements, dialect)?.creating ?? [])];
+}
+
+/**
+ * The local tables a list creates and leaves standing once it has run, lower-cased: each one a
+ * CREATE TABLE made, or a table it made renamed to that name, that no later statement dropped,
+ * renamed or moved away. Read as if no table existed before the list, as `tablesCreatedBy` reads
+ * it, with every complete rebuild block read as keeping its table (`rebuildBlocksKeepingTables`):
+ * the question is only whether the table stands, not what the block takes from it. MySQL's runs
+ * built from the live catalog are read as the plain statements each amounts to, as the guard reads
+ * them. Undefined where the list cannot be read, or holds a statement that may change which table
+ * an unqualified name reaches, after which no creation is credited: what it leaves is then not
+ * known.
+ */
+export function tablesStandingAfter(
+  statements: readonly string[],
+  dialect: SupportedDialect
+): ReadonlySet<string> | undefined {
+  const list =
+    dialect === "mysql" ? plainMysqlEquivalents(statements) : statements;
+  const reader = new DropReader(dialect, new Set());
+  try {
+    readWith(
+      list,
+      reader,
+      keptTables(rebuildBlocksKeepingTables(list, dialect))
+    );
+  } catch (error) {
+    if (error instanceof UnparsableDropTarget) return undefined;
+    throw error;
+  }
+  if (reader.resolutionMayChange) return undefined;
+  return new Set(reader.standing());
 }
 
 /**
