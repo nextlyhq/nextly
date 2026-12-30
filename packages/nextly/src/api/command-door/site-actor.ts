@@ -57,6 +57,7 @@ import {
   siteActivityLogFor,
   type OperationRunCredential,
 } from "../../operations/run/activity";
+import { onlyForAI, personIdentity } from "../../operations/run/ai-caller";
 import type { RunCaller, SiteHandles } from "../../operations/run/request";
 import type { PluginDefinition } from "../../plugins/plugin-context";
 import { pluginOperationSources } from "../../plugins/plugin-operations";
@@ -251,9 +252,14 @@ function runCallerOf(
 /**
  * The handle to the site's data for `acting`: the Direct API checked as the
  * person, and for a key on the key's own scope. The run path gives this door
- * no other access: maintenance and project work run only elsewhere.
+ * no other access: maintenance and project work run only elsewhere. An AI run
+ * is made as the same caller, and names the agent whose credential it is.
  */
-function siteFor(acting: Acting): SiteHandles {
+function siteFor(
+  adapter: Pick<DrizzleAdapter, "select" | "getDrizzle">,
+  acting: Acting
+): SiteHandles {
+  const { scope, credential } = acting;
   return Object.freeze<SiteHandles>({
     forAccess(access) {
       if (access.kind !== "person") {
@@ -268,6 +274,20 @@ function siteFor(acting: Acting): SiteHandles {
         }),
       };
     },
+    aiCallerFor: (source, person) =>
+      onlyForAI(source, {
+        identity: () =>
+          scope === undefined
+            ? personIdentity(adapter, person.id)
+            : Promise.resolve({
+                user: { id: person.id, roles: [...(acting.roles ?? [])] },
+                authenticatedScope: scope,
+              }),
+        agent:
+          credential.agent === undefined
+            ? null
+            : { id: credential.id, name: credential.agent.name },
+      }),
   });
 }
 
@@ -296,7 +316,7 @@ export function siteActorFor(
     return {
       credential: acting.kind,
       caller: runCallerOf(adapter, acting, person),
-      site: siteFor(acting),
+      site: siteFor(adapter, acting),
       activity: siteActivityLogFor(
         approval === undefined
           ? acting.credential

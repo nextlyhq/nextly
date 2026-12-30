@@ -161,3 +161,14 @@ export interface AITaskDeclaration<
    */
   toResult?(output: z.infer<Output>, ctx: AITaskContext): unknown;
 }
+
+/**
+ * @experimental An AI task with the plugin that declares it, as the package
+ * that provides AI is handed every running plugin's to make their operations
+ * from (`contributes.aiTaskOperations`). The declaration as its owner wrote it,
+ * read before any start, so nothing of it is checked yet.
+ */
+export interface AITaskOfPlugin extends AITaskDeclaration {
+  /** The declaring plugin's name: with `name`, the task's identity. */
+  readonly owner: string;
+}

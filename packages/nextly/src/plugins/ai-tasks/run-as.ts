@@ -20,6 +20,7 @@ import {
   type AICallerArgs,
 } from "../../direct-api/namespaces/ai";
 import type {
+  AIAgent,
   AIModelRole,
   AIProviderTaskDeclaration,
   AIRunTarget,
@@ -53,6 +54,10 @@ export interface AITaskRunAsked {
    * underscores or hyphens. Recorded with the run, and no authority.
    */
   readonly jobId?: string;
+  /** That it was asked for on the command line: attribution alone, kept as a run's `startedBy` is. */
+  readonly startedBy?: "cli";
+  /** The agent acting for the caller, recorded with the run; the checks stay the caller's. */
+  readonly agent?: AIAgent | null;
   /** Ask only whether a saved answer exists: calls no model and records nothing. */
   readonly probe?: boolean;
   /** The most the run may take, in milliseconds. */
@@ -117,8 +122,10 @@ export async function aiTaskStatusAs(
  */
 export function runAITaskAs(
   caller: PluginRouteIdentity,
-  { task, input, target, jobId, probe, deadlineMs }: AITaskRunAsked
+  asked: AITaskRunAsked
 ): Promise<AIRunOutput> {
+  const { task, input, target, jobId, startedBy, agent } = asked;
+  const { probe, deadlineMs } = asked;
   // Each part by its name, never the object as given: whatever else it holds,
   // an `overrideAccess` among it, asks for nothing.
   return calls().run({
@@ -128,7 +135,10 @@ export function runAITaskAs(
     ...(target === undefined ? {} : { target }),
     ...(probe === undefined ? {} : { probe }),
     ...(deadlineMs === undefined ? {} : { deadlineMs }),
-    ...(jobId === undefined ? {} : { startedBy: "bulk" as const, jobId }),
+    ...(agent === undefined ? {} : { agent }),
+    ...(jobId === undefined
+      ? { startedBy }
+      : { startedBy: "bulk" as const, jobId }),
   });
 }
 

@@ -45,6 +45,7 @@
 import { z } from "zod";
 
 import { approvalsNotAvailable } from "../../cli/errors/areas/operations";
+import { CliError } from "../../cli/errors/cli-error";
 import type { JsonValue } from "../../direct-api/types/jobs";
 import {
   approvalRequestRef,
@@ -530,13 +531,20 @@ export async function commandDoorCallOf(
  * names one, else as a refusal of the caller (`FORBIDDEN`'s status), its
  * code and message kept. A run refused before anything was changed asks the
  * caller to fix something named, which is what a 403 says; the command
- * line's own refusal codes name no HTTP status of their own.
+ * line's own refusal codes name no HTTP status of their own. An error that is
+ * none of the command line's was made with its status (a used-up AI budget's
+ * 429, with when to ask again), and goes out as it is.
  *
  * @experimental
  */
 export function refusalOf(error: unknown): NextlyError {
   if (!NextlyError.is(error)) return NextlyError.forbidden();
-  if (Object.hasOwn(NEXTLY_ERROR_STATUS, error.code)) return error;
+  if (
+    Object.hasOwn(NEXTLY_ERROR_STATUS, error.code) ||
+    !(error instanceof CliError)
+  ) {
+    return error;
+  }
   return new NextlyError({
     code: error.code,
     publicMessage: error.publicMessage,
