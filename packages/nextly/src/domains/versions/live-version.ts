@@ -8,7 +8,8 @@
  * It records what is live and changes nothing: no part of the document is
  * written by it, nobody is its author, and it is no save, so no event, review
  * or delivery comes of it. Its time is when the live content was last written,
- * so history never shows it as published just now. It carries no name, which are people's to give, so
+ * so history never shows it as published just now, and never before the
+ * version it follows, since history lists versions by time. It carries no name, which are people's to give, so
  * once no change needs it, retention may remove it as any other.
  *
  * @module domains/versions/live-version
@@ -18,7 +19,7 @@ import { captureInTx } from "./capture-in-tx";
 import { NO_PART } from "./changed-parts";
 import type { VersionsDbApi } from "./db-api";
 import type { VersionCaptureService } from "./version-capture-service";
-import type { VersionRef } from "./versions-repository";
+import { VersionsRepository, type VersionRef } from "./versions-repository";
 
 /** A stored time as a date, or undefined where it holds none. */
 function writtenAt(value: unknown): Date | undefined {
@@ -52,7 +53,10 @@ export async function captureLiveVersion(
     parts: AssembleDocumentParts;
   }
 ): Promise<number | null> {
-  const createdAt = writtenAt(args.parts.parentRow.updatedAt);
+  const written = writtenAt(args.parts.parentRow.updatedAt);
+  const newest = await new VersionsRepository(tx).findNewest(args.ref);
+  const follows = writtenAt(newest?.createdAt);
+  const createdAt = written && follows && follows > written ? follows : written;
   const { versionNo } = await captureInTx(tx, capture, {
     ref: args.ref,
     locale: args.locale,

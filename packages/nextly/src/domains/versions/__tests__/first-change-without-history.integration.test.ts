@@ -19,6 +19,7 @@
  */
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
+import { userWhoMay } from "../../../__tests__/fixtures/permission-holders";
 import { perLanguageStorageSuite } from "../../../__tests__/storage-layout";
 import {
   defineCollection,
@@ -50,13 +51,22 @@ const TYPES = [
   "restored",
   "racing",
   "quiet",
+  "loud",
+  "loud-bare",
+  "moved",
+  "hidden",
 ] as const;
+
+/** Types that hold no draft over a live document: with a history, and with none. */
+const DIRECT = { recorded: { drafts: false }, unversioned: false } as const;
 
 const fields = () => [
   text({ name: "title" }),
   // Shared by every language, as the group's `word` is.
   number({ name: "total" }),
   password({ name: "code", localized: false }),
+  // Nobody reads it through a request.
+  text({ name: "secret", localized: false, access: { read: () => false } }),
   relationship({
     name: "links",
     relationTo: "targets",
@@ -97,6 +107,15 @@ describe.each(getConfiguredTestDialects())(
           status: true,
           versions: { drafts: true, maxPerDoc: 1 },
         };
+        const types = [
+          ...TYPES.map(slug => ({ slug, ...options, fields: fields() })),
+          ...Object.entries(DIRECT).map(([slug, versions]) => ({
+            slug,
+            ...options,
+            versions,
+            fields: fields(),
+          })),
+        ];
         t = await createTestNextly({
           dialect,
           localization: { locales, defaultLocale: "en" },
@@ -116,18 +135,15 @@ describe.each(getConfiguredTestDialects())(
               fields: [text({ name: "title" })],
             }),
             ...(kind === "entry"
-              ? TYPES.map(slug =>
-                  defineCollection({ slug, ...options, fields: fields() })
-                )
+              ? types.map(type => defineCollection({ ...type }))
               : []),
           ],
           singles:
             kind === "Single"
-              ? TYPES.map(slug =>
-                  defineSingle({ slug, ...options, fields: fields() })
-                )
+              ? types.map(type => defineSingle({ ...type }))
               : [],
         });
+        await userWhoMay(t, "reader", "read", ["hidden"]);
         const made = (await t.nextly.create({
           collection: "targets",
           data: { title: "Target" },
@@ -176,6 +192,19 @@ describe.each(getConfiguredTestDialects())(
               ...(draft ? { draft: true } : {}),
             } as never)) as Doc;
 
+      const addressOf = (ref: Ref) =>
+        kind === "entry"
+          ? { collection: ref.slug, id: ref.id }
+          : { single: ref.slug };
+
+      const restore = (ref: Ref, versionNo: number) =>
+        t.nextly.versions.restore({
+          ...addressOf(ref),
+          versionNo,
+          overrideAccess: true,
+          _overwrite: true,
+        } as never);
+
       const rowsOf = async (table: string, ref: Ref) =>
         t.adapter.select<Doc>(table, {
           where: {
@@ -206,6 +235,7 @@ describe.each(getConfiguredTestDialects())(
           title: "en title",
           total: 10,
           code: "correct horse battery",
+          secret: "unread",
           links: [target],
           card: { word: "Old", line: "en line" },
           cards: [{ word: "One", line: "en one" }],
@@ -376,20 +406,135 @@ describe.each(getConfiguredTestDialects())(
         expect(await published()).toBe(eventsBefore);
       });
 
+      it("tells receivers what a first change over a kept history tells them, and no more", async () => {
+        const told = async (ref: Ref) => {
+          const all = () =>
+            t.adapter.select<{ id: string; type: string }>("nextly_events");
+          const known = new Set((await all()).map(event => event.id));
+          await save(ref, { card: { word: "New" } });
+          return (await all())
+            .filter(event => !known.has(event.id))
+            .map(event => event.type)
+            .sort();
+        };
+
+        const over = await told(await live("loud", true));
+
+        // A delivery is only ever made from one of these events.
+        expect(await told(await live("loud-bare"))).toEqual(over);
+      });
+
+      it("is recorded where the live content was changed outside Nextly, after the versions there are", async () => {
+        const ref = await live("moved", true);
+        const known = (await versionsOf(ref)).length;
+        // The shared word, straight in the database: no version, no new time.
+        const word = await t.adapter.update(
+          "comp_card",
+          { word: "Moved" },
+          { and: [{ column: "word", op: "=", value: "Old" }] }
+        );
+        expect(word).toBeDefined();
+        expect(cardOf((await read(ref)).card).word).toBe("Moved");
+
+        await save(ref, { card: { word: "New" } });
+        await save(ref, { total: 12 });
+
+        const [asLive, ...more] = await asLiveOf(ref);
+        expect(more).toEqual([]);
+        expect(known).toBeGreaterThan(0);
+        expect(cardOf(parsed(asLive?.snapshot).card).word).toBe("Moved");
+        // The history lists by time and pages by number: both one order.
+        const listed = (
+          (await t.nextly.versions.list({
+            ...addressOf(ref),
+            overrideAccess: true,
+          } as never)) as { items: Doc[] }
+        ).items
+          .map(version => Number(version.versionNo))
+          .filter(versionNo => versionNo > 0);
+        expect(listed).toEqual([...listed].sort((a, b) => b - a));
+        expect(listed).toContain(Number(asLive?.versionNo));
+
+        await save(ref, { status: "published" });
+        expect(cardOf((await read(ref)).card).word).toBe("New");
+      });
+
+      it("keeps from a reader what the field rules keep from them", async () => {
+        const ref = await live("hidden");
+        await save(ref, { card: { word: "New" } });
+        const [asLive] = await asLiveOf(ref);
+
+        const shown = (await t.nextly.versions.get({
+          ...addressOf(ref),
+          versionNo: Number(asLive?.versionNo),
+          overrideAccess: false,
+          user: { id: "reader" },
+        } as never)) as unknown as Doc;
+
+        expect(cardOf(parsed(shown.snapshot).card).word).toBe("Old");
+        expect(JSON.stringify(shown)).not.toContain("unread");
+      });
+
+      it("is not needed where no draft is held: with versions off, a change goes live at once", async () => {
+        const ref = await live("unversioned");
+
+        await save(ref, { card: { word: "New" } });
+        await save(ref, { status: "published" });
+
+        expect(cardOf((await read(ref)).card).word).toBe("New");
+        expect(await versionsOf(ref)).toEqual([]);
+      });
+
+      it("leaves what a restore sets aside as it was: the whole live document, named so", async () => {
+        const ref = await live("recorded", true);
+        const [source] = await versionsOf(ref);
+        await save(ref, {
+          title: "en second",
+          total: 20,
+          card: { word: "Second", line: "en second" },
+        });
+        // Nothing kept holds what is live, so the restore must set it aside.
+        for (const version of (await versionsOf(ref)).slice(1)) {
+          await t.adapter.delete("nextly_versions", {
+            and: [{ column: "id", op: "=", value: version.id as string }],
+          });
+        }
+
+        await restore(ref, Number(source?.versionNo));
+
+        const aside = (await versionsOf(ref)).find(
+          version => version.label === "Before restore"
+        );
+        expect(aside).toMatchObject({ status: "published", locale: "en" });
+        const held = parsed(aside?.snapshot);
+        expect(held).toMatchObject({
+          id: ref.id,
+          title: "en second",
+          total: 20,
+          secret: "unread",
+          status: "published",
+        });
+        expect(cardOf(held.card)).toEqual({
+          word: "Second",
+          line: "en second",
+        });
+        expect((held.cards as Doc[]).map(cardOf)).toEqual([
+          { word: "One", line: "en one" },
+        ]);
+        expect(JSON.stringify(held.links)).toContain(target);
+        for (const kept of ["code", "created_by", "createdBy", "updated_at"]) {
+          expect(held).not.toHaveProperty(kept);
+        }
+        expect((await read(ref)).title).toBe("en title");
+      });
+
       it("gives the live content back when that version is restored", async () => {
         const ref = await live("restored");
         const before = await read(ref);
         await save(ref, { total: 11, card: { word: "New", line: "en new" } });
         const [asLive] = await asLiveOf(ref);
 
-        await t.nextly.versions.restore({
-          ...(kind === "entry"
-            ? { collection: ref.slug, id: ref.id }
-            : { single: ref.slug }),
-          versionNo: Number(asLive?.versionNo),
-          overrideAccess: true,
-          _overwrite: true,
-        } as never);
+        await restore(ref, Number(asLive?.versionNo));
 
         const draft = await read(ref, "en", true);
         expect(draft.title).toBe(before.title);
