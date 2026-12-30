@@ -1,6 +1,7 @@
 import { vi } from "vitest";
 
 import type { Logger } from "../../../services/shared";
+import { columnsNamedApart } from "../columns-named-apart";
 
 type MockRecord = Record<string, any>;
 
@@ -143,6 +144,14 @@ export function createMockComponentRegistry(): MockRecord {
       .fn()
       .mockImplementation(async () =>
         [...components.values()].map(meta => meta.tableName as string)
+      ),
+    // The columns named other than their fields, told of what is registered as the registry does.
+    getColumnsNamedApart: vi
+      .fn()
+      .mockImplementation(async () =>
+        [...components.values()].flatMap(meta =>
+          columnsNamedApart(meta.fields as unknown[])
+        )
       ),
   };
 }
