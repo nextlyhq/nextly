@@ -289,12 +289,7 @@ function contextFor(
     return { door: request.door, access, site: null, ...handed };
   }
   try {
-    const aiCaller = aiCallerOf(
-      op,
-      access,
-      request.caller,
-      dependencies.site
-    );
+    const aiCaller = aiCallerOf(op, access, request.caller, dependencies.site);
     return {
       door: request.door,
       access,

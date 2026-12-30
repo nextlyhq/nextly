@@ -581,9 +581,10 @@ describe.each(getConfiguredTestDialects())(
         ).rejects.toMatchObject({ code: "CONFLICT" });
         expect(await summaryOf(entry)).toBe("Before");
 
-        expect(
-          await run("ai.suggestions.accept", said, person)
-        ).toMatchObject({ live: false, keptBack: [] });
+        expect(await run("ai.suggestions.accept", said, person)).toMatchObject({
+          live: false,
+          keptBack: [],
+        });
         expect(await waiting()).toEqual([]);
         expect(await summaryOf(entry)).toBe("From AI");
       },

@@ -222,9 +222,7 @@ export function suggestionOperations(
     permission: USE,
     dryRun: true,
     long: false,
-    examples: [
-      { summary: "Dismiss one", input: { id: "<suggestion-id>" } },
-    ],
+    examples: [{ summary: "Dismiss one", input: { id: "<suggestion-id>" } }],
     exitCodes: [],
     stability: "experimental",
     plan: async (context, { id }) => {

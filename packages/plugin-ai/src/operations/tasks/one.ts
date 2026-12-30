@@ -176,7 +176,9 @@ export function taskText({
           ]
         : JSON.stringify(result ?? null, null, 2).split("\n");
   const usd = (micro: number | null): string =>
-    micro === null ? "unknown (the model has no price)" : `$${microToUsd(micro)}`;
+    micro === null
+      ? "unknown (the model has no price)"
+      : `$${microToUsd(micro)}`;
   return [
     ...kept,
     before.saved
@@ -223,7 +225,8 @@ export function runTaskOperation(
       : z
           .strictObject({ ...READ_ALONE, input: given })
           .refine(
-            ({ collection, id }) => id === undefined || collection !== undefined,
+            ({ collection, id }) =>
+              id === undefined || collection !== undefined,
             { path: ["collection"], message: "name the entry's collection" }
           )) as z.ZodType<Pointed & { input: unknown }>,
     output: resultShape(task),

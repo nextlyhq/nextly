@@ -2,7 +2,6 @@ import { NextlyError, type PluginContext } from "@nextlyhq/plugin-sdk";
 
 import type { AIRuntime } from "../runtime";
 
-
 /**
  * What a job's steps, and an operation that starts one, reach once the plugin
  * has started: its database, its own runs and its logger. Handed over at the

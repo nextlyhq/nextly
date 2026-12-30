@@ -30,7 +30,12 @@ import type { SiteHandles } from "../run/request";
 import { boundedSite } from "../run/site-boundary";
 
 import { readOperation, writeOperation } from "./fixtures";
-import { newWorld, NO_ROWS, personCaller, recordingRules } from "./run-fixtures";
+import {
+  newWorld,
+  NO_ROWS,
+  personCaller,
+  recordingRules,
+} from "./run-fixtures";
 
 const AI_PLUGIN = "@test/ai";
 const PERSON = { kind: "person", person: { id: "p1", name: "Ada" } } as const;

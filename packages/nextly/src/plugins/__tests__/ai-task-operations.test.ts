@@ -105,19 +105,16 @@ describe("AI tasks as operations", () => {
   it("are none on a site no plugin gives AI, and none for a plugin turned off", async () => {
     expect(await added([withTask("first")])).toEqual([]);
     expect(
-      await added([
-        { ...withTask("first"), enabled: false },
-        aiPlugin(maker()),
-      ])
+      await added([{ ...withTask("first"), enabled: false }, aiPlugin(maker())])
     ).toEqual([]);
   });
 
   it("are none while AI is turned off, and nothing is asked for them", async () => {
     const makes = maker();
     const plugins = [withTask("first"), aiPlugin(makes)];
-    expect(await added(aiPluginsForStart(plugins, { environment: {} }))).toEqual(
-      ["ai.tasks.first.alt-text"]
-    );
+    expect(
+      await added(aiPluginsForStart(plugins, { environment: {} }))
+    ).toEqual(["ai.tasks.first.alt-text"]);
     makes.mockClear();
     expect(
       await added(
