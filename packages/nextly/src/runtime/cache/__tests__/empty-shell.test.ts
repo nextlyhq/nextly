@@ -18,6 +18,7 @@ import {
   type NextlyLogger,
 } from "../../../observability/logger";
 import IncrementalHandler from "../incremental-cache-handler";
+import { withoutExpiredReads } from "../resume-data-tags";
 import { LEDGER_RETENTION_MS } from "../tag-expiry-ledger";
 import {
   expireTags,
@@ -36,8 +37,18 @@ const T0 = Date.UTC(2026, 11, 30, 3, 0, 0);
 const KEY = "/blog/[slug]";
 const ctx = { kind: "APP_PAGE" as const };
 
+/** How long a read may be used, in seconds, as `cacheLife` states it. */
+interface Life {
+  revalidate?: number;
+  expire?: number;
+}
+
 /** A cached function's read, as a prerender of the installed Next.js keeps it. */
-const read = (text: string, tags: string[]) =>
+const read = (
+  text: string,
+  tags: string[],
+  { revalidate = 31_536_000, expire = 31_536_000 }: Life = {}
+) =>
   Promise.resolve({
     entry: {
       value: new ReadableStream<Uint8Array>({
@@ -49,8 +60,8 @@ const read = (text: string, tags: string[]) =>
       tags,
       stale: 300,
       timestamp: T0,
-      expire: 31_536_000,
-      revalidate: 31_536_000,
+      expire,
+      revalidate,
     },
     hasExplicitRevalidate: true,
     hasExplicitExpire: true,
@@ -58,7 +69,7 @@ const read = (text: string, tags: string[]) =>
   });
 
 interface ShellOptions {
-  reads?: Record<string, [text: string, tags: string[]]>;
+  reads?: Record<string, [text: string, tags: string[], life?: Life]>;
   /** Reads by `unstable_cache` or a cached `fetch`, by key: their bodies. */
   fetches?: Record<string, string>;
   compressed?: boolean;
@@ -75,8 +86,8 @@ async function shell({
   tags = "_N_T_/blog/[slug]/page",
 }: ShellOptions) {
   const held = createPrerenderResumeDataCache();
-  for (const [key, [text, named]] of Object.entries(reads)) {
-    held.cache.set(key, read(text, named) as never);
+  for (const [key, [text, named, life]] of Object.entries(reads)) {
+    held.cache.set(key, read(text, named, life) as never);
   }
   for (const [key, body] of Object.entries(fetches)) {
     // As `unstable_cache` keeps one: its tags are told to the cache alone.
@@ -203,6 +214,33 @@ describe("an empty shell whose stored read expired", () => {
     // Every visit after it as well, which takes nothing apart again.
     expect((await get())?.value).toBe(answer?.value);
   });
+
+  it.each([
+    ["its revalidate time", 60, { revalidate: 60, expire: 3600 }],
+    ["its expire time, the shorter", 600, { revalidate: 3600, expire: 600 }],
+    // As the default lifetime is: no expire, which JSON writes as null.
+    ["its revalidate time alone", 60, { revalidate: 60, expire: Infinity }],
+  ])(
+    "loses a read once %s has passed, with no tag and no write",
+    async (_name, seconds, life) => {
+      // Next.js shows a stored read however old it is.
+      await new IncrementalHandler().set(
+        KEY,
+        await shell({ reads: { rate: ["1.10", [], life], ...TWO } })
+      );
+      vi.advanceTimersByTime((seconds - 1) * 1000);
+      expect((await resumed((await get())?.value)).texts).toHaveProperty(
+        "rate"
+      );
+      vi.advanceTimersByTime(1_000);
+      const answer = await get();
+      expect((await resumed(answer?.value)).texts).toEqual({
+        post: "The old text",
+        menu: "Home",
+      });
+      expect((await get())?.value).toBe(answer?.value);
+    }
+  );
 
   it("loses a read made of another one whose tag alone expired", async () => {
     // Next.js gives an outer read the tags of every read made inside it.
@@ -335,6 +373,27 @@ describe("an empty shell that can't be served so", () => {
     expect(logger.warn).toHaveBeenCalledWith(
       expect.objectContaining({ kind: "resume-data-not-rewritten" })
     );
+  });
+});
+
+describe("an empty shell past the time an expiry is kept for", () => {
+  it("is refused once its path was revalidated, as the ledger still says", async () => {
+    await new IncrementalHandler().set(KEY, await shell({ reads: TWO }));
+    vi.advanceTimersByTime(LEDGER_RETENTION_MS + 1);
+    expect(await get()).not.toBeNull();
+    await expireTags(["_N_T_/blog/[slug]/page"]);
+    expect(await get()).toBeNull();
+  });
+
+  it("is refused when the reads it holds can't be read", async () => {
+    const stored = await shell({ reads: TWO });
+    const unknown = { ...stored, postponed: stored.postponed.slice(0, -40) };
+    expect(() => withoutExpiredReads(unknown, () => false, T0)).toThrow();
+    await new IncrementalHandler().set(KEY, unknown);
+    // Judged by its own tags while an expiry of them would be known.
+    expect((await get())?.value).toEqual(unknown);
+    vi.advanceTimersByTime(LEDGER_RETENTION_MS + 1);
+    expect(await get()).toBeNull();
   });
 });
 

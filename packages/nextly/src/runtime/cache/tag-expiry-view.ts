@@ -878,6 +878,18 @@ export function entryState(
   begunAt: number
 ): StaleVerdict {
   if (outlivesExpiries(begunAt)) return "gone";
+  return recordedState(tags, begunAt);
+}
+
+/**
+ * The same by the expiries and marks still on record, whatever the age of the
+ * entry: for one old enough that others may have been dropped, whose holder
+ * knows what that leaves open.
+ */
+export function recordedState(
+  tags: Iterable<string>,
+  begunAt: number
+): StaleVerdict {
   const view = state();
   let found: StaleVerdict = "fresh";
   for (const tag of tags) {

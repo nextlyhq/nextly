@@ -73,6 +73,13 @@ async function word(): Promise<string> {
   return readFile(WORD_FILE, "utf8").catch(() => "unset");
 }
 
+/** When this was read: a read that names no tag, and is good for a second. */
+async function readAt(): Promise<string> {
+  "use cache";
+  cacheLife({ stale: 300, revalidate: 1, expire: 3600 });
+  return await Promise.resolve(String(Date.now()));
+}
+
 export const generateStaticParams = () => [{ slug: "first-post" }];
 
 export default async function NotePage({ params }: Props) {
@@ -85,6 +92,7 @@ export default async function NotePage({ params }: Props) {
       <p>{await contents()}</p>
       <p>Older: {await titlesTheOlderWay()}</p>
       <p>Word: {await word()}</p>
+      <p>Read at: {await readAt()}</p>
     </main>
   );
 }

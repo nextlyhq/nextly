@@ -39,6 +39,7 @@ import {
   entryState,
   localNow,
   outlivesExpiries,
+  recordedState,
   refreshTagExpiries,
   tagExpiryLedgerPublished,
   whenTagExpiryLedgerPublished,
@@ -52,6 +53,11 @@ interface StoredEntry {
   tags: readonly string[];
   /** The tags of the reads a page holds only for its resumption (`resume-data-tags`). */
   readTags: readonly string[];
+  /**
+   * For an empty shell whose reads can be read, when the first of them is past
+   * its own time. Absent for anything else, which is judged whole by its tags.
+   */
+  readsDueAt?: number;
   // The lifetime Next.js derives a route's revalidation from, handed back as
   // given: an entry without it would revalidate after a second.
   cacheControl?: unknown;
@@ -230,11 +236,17 @@ const isContentTag = (tag: string) => !tag.startsWith(NEXT_IMPLICIT_TAG_PREFIX);
  * resumed from. An empty shell is stored without the reads that name no tags
  * (`withoutExpiredReads`), since it outlives the writes that expire them.
  */
-function asStored(value: unknown): { value: unknown; readTags: string[] } {
+function asStored(
+  value: unknown
+): Pick<StoredEntry, "value" | "readTags" | "readsDueAt"> {
   if (isEmptyShell(value)) {
     try {
-      const { value: shell, tags } = withoutExpiredReads(value, () => false);
-      return { value: shell, readTags: tags };
+      const shell = withoutExpiredReads(value, () => false, Date.now());
+      return {
+        value: shell.value,
+        readTags: shell.tags,
+        readsDueAt: shell.dueAt,
+      };
     } catch {
       // In a form not known here: judged by its own tags, as below.
     }
@@ -254,8 +266,12 @@ function withoutReads(
   expired: (tags: readonly string[]) => boolean
 ): StoredEntry | undefined {
   try {
-    const { value, tags } = withoutExpiredReads(shell.value, expired);
-    return { ...shell, value, readTags: tags };
+    const { value, tags, dueAt } = withoutExpiredReads(
+      shell.value,
+      expired,
+      Date.now()
+    );
+    return { ...shell, value, readTags: tags, readsDueAt: dueAt };
   } catch (error) {
     if (!unwrittenReported) {
       unwrittenReported = true;
@@ -470,10 +486,7 @@ export default class NextlyIncrementalCacheHandler {
    * The entry stored for `key` while none of its tags expired after it began,
    * and whether one was marked stale since. A cached fetch with no revalidate
    * time cannot be served stale, so a mark refuses it, as an expiry would.
-   * An empty shell is gone by its own tags alone: a read it holds for its
-   * resumption is taken out once a tag of that read expired or went stale.
-   * Older than an expiry is kept for, it loses every read that names one, and
-   * stays while its own tags name no content: nothing else in it can be old.
+   * An empty shell is judged apart (`freshShell`).
    */
   private async freshEntry(
     key: string,
@@ -494,35 +507,10 @@ export default class NextlyIncrementalCacheHandler {
     // Only the tags this entry carries are asked about, so a hit costs at
     // most one ledger read, and none while their answers are fresh.
     await refreshTagExpiries(tags);
-    const state = entryState(tags, stored.begunAt);
-    if (state !== "fresh" && isEmptyShell(stored.value)) {
-      const undatable = outlivesExpiries(stored.begunAt);
-      const ownState = !undatable
-        ? entryState(own, stored.begunAt)
-        : own.some(isContentTag)
-          ? "gone"
-          : "fresh";
-      if (ownState !== "gone") {
-        const readsHold =
-          stored.readTags.length === 0 ||
-          entryState(stored.readTags, stored.begunAt) === "fresh";
-        const kept = readsHold
-          ? stored
-          : withoutReads(
-              stored,
-              named => entryState(named, stored.begunAt) !== "fresh"
-            );
-        if (kept === undefined) {
-          entries().deleteIf(key, stored);
-          return undefined;
-        }
-        // Kept for the next visit, unless the shell was made anew meanwhile.
-        if (kept !== stored) {
-          entries().replaceIf(key, stored, kept, sizeOf(kept.value));
-        }
-        return { stored: kept, stale: ownState === "stale" };
-      }
+    if (stored.readsDueAt !== undefined) {
+      return this.freshShell(key, stored, own);
     }
+    const state = entryState(tags, stored.begunAt);
     const refused =
       state === "gone" ||
       (state === "stale" &&
@@ -534,6 +522,50 @@ export default class NextlyIncrementalCacheHandler {
       return undefined;
     }
     return { stored, stale: state === "stale" };
+  }
+
+  /**
+   * An empty shell, gone by its `own` tags alone. A read it holds for its
+   * resumption is taken out once a tag of that read expired or went stale, or
+   * the read is past its own time.
+   *
+   * Older than an expiry is kept for, nothing says any more whether a read that
+   * names a tag expired, so all of those go. The shell itself stays while its
+   * own tags name no content, which could have changed unseen, and no expiry
+   * still on record is of one of them.
+   */
+  private freshShell(
+    key: string,
+    stored: StoredEntry,
+    own: readonly string[]
+  ): Servable | undefined {
+    const undatable = outlivesExpiries(stored.begunAt);
+    const state =
+      undatable && own.some(isContentTag)
+        ? "gone"
+        : recordedState(own, stored.begunAt);
+    const readsHold =
+      Date.now() < (stored.readsDueAt ?? 0) &&
+      (stored.readTags.length === 0 ||
+        entryState(stored.readTags, stored.begunAt) === "fresh");
+    const kept =
+      state === "gone"
+        ? undefined
+        : readsHold
+          ? stored
+          : withoutReads(
+              stored,
+              named => entryState(named, stored.begunAt) !== "fresh"
+            );
+    if (kept === undefined) {
+      entries().deleteIf(key, stored);
+      return undefined;
+    }
+    // Kept for the next visit, unless the shell was made anew meanwhile.
+    if (kept !== stored) {
+      entries().replaceIf(key, stored, kept, sizeOf(kept.value));
+    }
+    return { stored: kept, stale: state === "stale" };
   }
 
   /**
@@ -553,7 +585,8 @@ export default class NextlyIncrementalCacheHandler {
     if (!built) return undefined;
     // The reads the copy holds for its resumption, which its own header can
     // miss: a route's fallback shell is filled from another page of the route.
-    const { value, readTags } = asStored(built.value);
+    const held = asStored(built.value);
+    const { value, readTags } = held;
     // A build copy naming a content tag is served only once what expired
     // since the build can be asked: before the ledger is published, a write
     // another process recorded would go unseen, and the stale page could be
@@ -567,17 +600,16 @@ export default class NextlyIncrementalCacheHandler {
     );
     const unasked =
       (named || readTags.some(isContentTag)) && !(await expiriesCanBeAsked());
-    if (unasked && (named || !isEmptyShell(value))) return undefined;
+    if (unasked && (named || held.readsDueAt === undefined)) return undefined;
     // A page stored while the disk was read is newer than the build's copy
     // (a regeneration another request finished first), so it stands.
     const storedMeanwhile = entries().get(key);
     if (storedMeanwhile !== undefined) return storedMeanwhile;
     const whole: StoredEntry = {
-      value,
+      ...held,
       lastModified: built.lastModified,
       begunAt: built.lastModified,
       tags: [],
-      readTags,
       cacheControl: built.cacheControl ?? ctx?.cacheControl,
     };
     const entry = unasked
@@ -596,18 +628,17 @@ export default class NextlyIncrementalCacheHandler {
     } else {
       // Read once here rather than on every get: a page's postponed state is
       // compressed, and its reads' tags never change.
-      const { value, readTags } = asStored(data);
+      const held = asStored(data);
       entries().set(
         key,
         {
-          value,
+          ...held,
           lastModified: Date.now(),
           begunAt: fillBegan(key),
           tags: ctx?.tags ?? [],
-          readTags,
           cacheControl: ctx?.cacheControl,
         },
-        sizeOf(value)
+        sizeOf(held.value)
       );
     }
     return Promise.resolve();

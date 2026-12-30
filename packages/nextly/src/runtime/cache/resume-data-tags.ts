@@ -18,6 +18,9 @@
  * when the page is resumed, as any read a cache misses is. A read made of other
  * cached reads names their tags too, so it leaves with any of them.
  *
+ * Next.js doesn't look at the age of a read it resumes from either, so one past
+ * its own time leaves too, though no write expired it.
+ *
  * The postponed state is read as the installed Next.js writes it
  * (`serializePostponedState` and `stringifyResumeDataCache`):
  * `<length>:<postponed string><resume data>`, the resume data `null`, JSON, or
@@ -86,6 +89,27 @@ function readResumeData(value: unknown): ResumeData | undefined {
 const cacheReadTags = (read: unknown): string[] =>
   strings((read as { entry?: { tags?: unknown } } | null)?.entry?.tags);
 
+/**
+ * When a cached function's read may no longer be used without asking the cache
+ * for it, in milliseconds: at its revalidate or its expire time, whichever is
+ * first. Past the first, the cache still serves it, and makes it anew.
+ */
+function dueAt(read: unknown): number {
+  const entry = (
+    read as {
+      entry?: { timestamp?: unknown; revalidate?: unknown; expire?: unknown };
+    } | null
+  )?.entry;
+  // A time JSON could not write (Infinity) comes back as null: no bound.
+  const bounds = [entry?.revalidate, entry?.expire].filter(
+    (seconds): seconds is number => typeof seconds === "number"
+  );
+  if (typeof entry?.timestamp !== "number" || bounds.length === 0) {
+    return Infinity;
+  }
+  return entry.timestamp + Math.min(...bounds) * 1000;
+}
+
 /** The tags a cached fetch's read names: none as Next.js 16.5.1 keeps it. */
 const fetchReadTags = (read: unknown): string[] =>
   strings((read as { tags?: unknown } | null)?.tags);
@@ -122,32 +146,46 @@ export function resumeDataTags(value: unknown): string[] {
   }
 }
 
+/** A page, and what is known of the reads it holds to be resumed from. */
+export interface HeldReads<T> {
+  value: T;
+  /** Every tag they name. */
+  tags: string[];
+  /** When the first of them is due, in milliseconds; Infinity for none. */
+  dueAt: number;
+}
+
 /**
- * `value` without the reads `expired` says of by the tags they name, and the
- * tags of those left. A cached function's read that names no tag stays: no
- * write expires it. Every read of `unstable_cache` or a cached `fetch` goes:
- * Next.js tells their tags to the cache alone and keeps none here, so nothing
- * would say that one expired. Made again, it is asked of the cache, which
- * judges it. All else in the state is kept as it was, and `value` is itself
- * where nothing goes.
+ * `value` without the reads `expired` says of by the tags they name, and those
+ * past their own time at `now`, and what is known of those left. A cached
+ * function's read that names no tag stays until its time: no write expires it.
+ * Every read of `unstable_cache` or a cached `fetch` goes: Next.js tells their
+ * tags to the cache alone and keeps none here, so nothing would say that one
+ * expired. Made again, a read is asked of the cache, which judges it. All else
+ * in the state is kept as it was, and `value` is itself where nothing goes.
  *
  * Throws where the state can't be taken apart or written again, so a caller
  * never hands on a page that may hold an expired read.
  */
 export function withoutExpiredReads<T>(
   value: T,
-  expired: (tags: readonly string[]) => boolean
-): { value: T; tags: string[] } {
+  expired: (tags: readonly string[]) => boolean,
+  now: number
+): HeldReads<T> {
   const read = readResumeData(value);
-  if (read === undefined) return { value, tags: [] };
+  if (read === undefined) return { value, tags: [], dueAt: Infinity };
   const cached = Object.entries(objectOr(read.data.store?.cache));
   const left = cached.filter(([, one]) => {
     const tags = cacheReadTags(one);
-    return tags.length === 0 || !expired(tags);
+    return now < dueAt(one) && (tags.length === 0 || !expired(tags));
   });
+  const known = {
+    tags: [...new Set(left.flatMap(([, one]) => cacheReadTags(one)))],
+    dueAt: Math.min(...left.map(([, one]) => dueAt(one))),
+  };
   const fetched = Object.keys(objectOr(read.data.store?.fetch));
   if (left.length === cached.length && fetched.length === 0) {
-    return { value, tags: tagsOf(read.data.store) };
+    return { value, ...known };
   }
   const store = {
     ...read.data.store,
@@ -158,10 +196,7 @@ export function withoutExpiredReads<T>(
   const resumeData = read.compressed
     ? deflateSync(text).toString("base64")
     : text;
-  return {
-    value: { ...value, postponed: read.head + resumeData },
-    tags: tagsOf(store),
-  };
+  return { value: { ...value, postponed: read.head + resumeData }, ...known };
 }
 
 function objectOr(value: unknown): Record<string, unknown> {

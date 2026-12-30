@@ -73,6 +73,8 @@ const OWN_RULE = "Disallow: /seo-site-search";
 const run = Date.now().toString(36);
 
 let site: SeoSite | undefined;
+/** When the site first answered: what a page read before this, the build read. */
+let startedAt = 0;
 let admin: APIRequestContext | undefined;
 
 /** The site, once `beforeAll` has started it. */
@@ -185,6 +187,8 @@ test.beforeAll(async () => {
     robotsRules: { text: `User-agent: *\n${OWN_RULE}\n` },
   });
 
+  startedAt = Date.now();
+
   // The admin's routes, signed in as the account the setup made.
   admin = await playwrightRequest.newContext({ baseURL: site.url });
   const csrf = (await (await admin.get("/admin/api/auth/csrf")).json()) as {
@@ -290,6 +294,7 @@ test.describe("the SEO plugin on a production build of a site", () => {
     }) => {
       const title = await renamePost("first-post", `Moved to ${run}`);
       // What the browser asks for on a link's click: the page's data, not HTML.
+      // It is answered for the address itself, never from the route's shell.
       const response = await request.get(`${started().url}/notes/second-post`, {
         headers: { cookie: "", rsc: "1" },
       });
@@ -359,11 +364,16 @@ test.describe("the SEO plugin on a production build of a site", () => {
       expect(first.status).toBe(200);
       expect(textOf(first.body)).toContain(`Word: ${run}`);
       expect(textOf(first.body)).not.toContain("Word: unset");
+      // Nor is a read that no write expires shown past its own time.
+      const readAt = /Read at: (\d+)/.exec(textOf(first.body))?.[1];
+      expect(Number(readAt)).toBeGreaterThan(startedAt);
     });
 
     test("was never asked to be drawn as a shell", () => {
       // Next.js names the route when it refuses to draw its empty shell.
-      for (const log of [started().serverLog(), other?.log() ?? ""]) {
+      const logs = [started().serverLog()];
+      if (other !== undefined) logs.push(other.log());
+      for (const log of logs) {
         // Something was logged, so a log that could not be read is no pass.
         expect(log).toContain("Next.js");
         expect(log).not.toContain('Route "/notes/[slug]"');
