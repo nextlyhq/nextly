@@ -48,6 +48,7 @@ import type { SupportedDialect } from "@nextlyhq/adapter-drizzle/types";
 
 import { compareMigrationBaseNames } from "../../../cli/utils/migration-discovery";
 import { NextlyError } from "../../../errors/nextly-error";
+import type { SingleChange } from "../../../hooks/types";
 import {
   APP_OWNER,
   collectCustomPermissions,
@@ -373,11 +374,13 @@ interface RegistryRows {
 /**
  * Write each row of `rows.baseline` back where it differs from the stored
  * one, or is missing, through `view`. Returns each row written, as
- * `<kind> <slug>`.
+ * `<kind> <slug>`. A Single this brings back, or whose label it puts back, is
+ * told to plugins on `notice.tx`, as every other change to a Single's row is.
  */
 async function writeBaselineRows(
   view: DrizzleAdapter,
-  rows: RegistryRows
+  rows: RegistryRows,
+  notice: SingleNoticeScope
 ): Promise<string[]> {
   const written: string[] = [];
   for (const [slug, row] of Object.entries(rows.baseline)) {
@@ -391,9 +394,51 @@ async function writeBaselineRows(
       // transaction finds the baseline, not the row it read before.
       clearRegistryRowCache();
     }
+    const change = restoredSingleChange(rows.kind, slug, now, row);
+    if (change !== undefined) await tellRestoredSingle(change, notice);
     written.push(`${rows.kind} ${slug}`);
   }
   return written;
+}
+
+/**
+ * What writing `row` back over `now` does to a Single, as plugins are told of
+ * it: brings it back where it was missing, or renames it where its label
+ * differs. Anything else, and any other kind of row, is no Single change.
+ */
+function restoredSingleChange(
+  kind: RegistryRows["kind"],
+  slug: string,
+  now: BaselineRow | undefined,
+  row: BaselineRow
+): SingleChange | undefined {
+  if (kind !== "single") return undefined;
+  if (now === undefined) return { kind: "created", slug };
+  const from = now.label;
+  const to = row.label;
+  return typeof from === "string" && typeof to === "string" && from !== to
+    ? { kind: "renamed", slug: { from: slug, to: slug }, label: { from, to } }
+    : undefined;
+}
+
+/** The transaction a restore runs on, and the adapter that opened it. */
+interface SingleNoticeScope {
+  tx: RemovalScope["tx"];
+  adapter: DrizzleAdapter;
+}
+
+/**
+ * Tell plugins of a Single the restore changed. Loaded here, so this module
+ * takes on no static import of the hook registry.
+ */
+async function tellRestoredSingle(
+  change: SingleChange,
+  notice: SingleNoticeScope
+): Promise<void> {
+  const { tellSingleChange } = await import(
+    "../../singles/services/single-change-notices"
+  );
+  await tellSingleChange(change, notice.tx, notice.adapter);
 }
 
 /**
@@ -448,7 +493,12 @@ async function restoreRows(args: {
       baseline: args.baseline[key],
       current: current[key],
     };
-    restored.push(...(await writeBaselineRows(view, rows)));
+    restored.push(
+      ...(await writeBaselineRows(view, rows, {
+        tx: args.tx,
+        adapter: args.adapter,
+      }))
+    );
     removed.push(
       ...(await removeAddedRows(view, rows, args.added[key], {
         tx: args.tx,

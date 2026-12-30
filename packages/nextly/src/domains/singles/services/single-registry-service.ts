@@ -72,6 +72,7 @@ import { assertNoNewSiblingClashes } from "../../schema/sibling-fields";
 import {
   type DeletedEntity,
   deleteEntityRegistryRow,
+  type EntityDeleteNotice,
   entityTablesOn,
 } from "../../versions/entity-teardown";
 import { resolveVersionsConfig } from "../../versions/resolve-config";
@@ -83,6 +84,7 @@ import {
 import { isConfigOwnedSource } from "../../webhooks/recording-provenance";
 
 import { resolveSingleTableName } from "./resolve-single-table-name";
+import { tellSingleChange } from "./single-change-notices";
 
 // ============================================================
 // Types
@@ -668,14 +670,21 @@ export class SingleRegistryService extends BaseRegistryService<
     const record = this.buildInsertRecord(data, fieldsJson, schemaHash);
 
     try {
-      // With the stored schema version's count (`writeRegistry`).
-      const result = await this.writeRegistry(() =>
-        this.adapter.insert<DynamicSingleRecord>(
+      // With the stored schema version's count (`writeRegistry`), and the new
+      // Single told to plugins on the same transaction.
+      const result = await this.writeRegistry(async tx => {
+        const inserted = await this.adapter.insert<DynamicSingleRecord>(
           this.registryTableName,
           record,
           { returning: "*" }
-        )
-      );
+        );
+        await tellSingleChange(
+          { kind: "created", slug: data.slug },
+          tx,
+          this.adapter
+        );
+        return inserted;
+      });
       // The cached registry row is now out of date.
       clearRegistryRowCache();
 
@@ -732,6 +741,12 @@ export class SingleRegistryService extends BaseRegistryService<
     );
     // The stored schema version's count moves in the caller's transaction.
     await this.countWriteOn(tx);
+    // Told to plugins on the caller's transaction, as `insertSingle` tells.
+    await tellSingleChange(
+      { kind: "created", slug: data.slug },
+      tx,
+      this.adapter
+    );
     // The cached registry row is now out of date.
     clearRegistryRowCache();
 
@@ -947,16 +962,19 @@ export class SingleRegistryService extends BaseRegistryService<
       // `renameEntity`'s own).
       const results =
         targetSlug === slug
-          ? await this.writeRegistry(() =>
-              this.adapter.update<DynamicSingleRecord>(
-                this.registryTableName,
-                updateData,
-                this.whereEq("slug", slug),
-                { returning: "*" }
-              )
+          ? await this.writeRegistry(tx =>
+              this.updateRowTellingLabel(tx, slug, updateData, {
+                from: existing.label,
+                to: data.label,
+              })
             )
           : await this.renameSingleRow(
-              { id: existing.id, slug, tableName: existing.tableName },
+              {
+                id: existing.id,
+                slug,
+                tableName: existing.tableName,
+                label: existing.label,
+              },
               targetSlug,
               updateData
             );
@@ -1022,6 +1040,38 @@ export class SingleRegistryService extends BaseRegistryService<
   }
 
   /**
+   * Write `updateData` to `slug`'s row, and tell plugins of a new label on
+   * `tx`, the registry write's transaction: the same label written again, or
+   * none given, is no rename.
+   */
+  private async updateRowTellingLabel(
+    tx: TransactionContext,
+    slug: string,
+    updateData: Record<string, unknown>,
+    label: { from: string; to: string | undefined }
+  ): Promise<DynamicSingleRecord[]> {
+    const written = await this.adapter.update<DynamicSingleRecord>(
+      this.registryTableName,
+      updateData,
+      this.whereEq("slug", slug),
+      { returning: "*" }
+    );
+    const to = label.to;
+    if (written.length > 0 && to !== undefined && to !== label.from) {
+      await tellSingleChange(
+        {
+          kind: "renamed",
+          slug: { from: slug, to: slug },
+          label: { from: label.from, to },
+        },
+        tx,
+        this.adapter
+      );
+    }
+    return written;
+  }
+
+  /**
    * Write a Single's row under its new slug and move what is keyed by the old
    * one (history, markers, events, release members), in one transaction, so
    * the registry and those tables commit together or neither does. Its
@@ -1040,7 +1090,7 @@ export class SingleRegistryService extends BaseRegistryService<
    * set to anything else was chosen for the document, and stays.
    */
   private async renameSingleRow(
-    fetched: { id: string; slug: string; tableName: string },
+    fetched: { id: string; slug: string; tableName: string; label: string },
     to: string,
     updateData: Record<string, unknown>
   ): Promise<DynamicSingleRecord[]> {
@@ -1084,9 +1134,24 @@ export class SingleRegistryService extends BaseRegistryService<
             this.whereEq("slug", from)
           );
         }
-        return tx.selectOne<DynamicSingleRecord>(this.registryTableName, {
-          where: this.whereEq("slug", to),
-        });
+        const renamed = await tx.selectOne<DynamicSingleRecord>(
+          this.registryTableName,
+          { where: this.whereEq("slug", to) }
+        );
+        // The new slug, and the label as this write leaves it, told to
+        // plugins on the rename's transaction.
+        if (renamed) {
+          await tellSingleChange(
+            {
+              kind: "renamed",
+              slug: { from, to },
+              label: { from: fetched.label, to: renamed.label },
+            },
+            tx,
+            this.adapter
+          );
+        }
+        return renamed;
       },
       logger: this.logger,
     });
@@ -1261,17 +1326,26 @@ export class SingleRegistryService extends BaseRegistryService<
    */
   async unregisterSingleIn(
     tx: TransactionContext,
-    slug: string
+    slug: string,
+    notice: Partial<EntityDeleteNotice> = {}
   ): Promise<UnregisteredSingleRow> {
     // Whether the dashboard's and the media library's tables exist, asked on
     // `tx`'s own connection (`entityTablesOn`).
     const tables = await entityTablesOn(this.adapter, this.logger, tx);
+    // The delete tells plugins of the Single's removal on `tx`. A caller whose
+    // transaction another adapter opened names it in `notice.adapter`, so the
+    // event waits for that commit; one that retries a busy transaction counts
+    // handler runs by `notice.onHandlerCall`.
     const { deleted, expire } = await deleteEntityRegistryRow(
       tx,
       "single",
       slug,
       tables,
-      this.dialect
+      this.dialect,
+      {
+        adapter: notice.adapter ?? this.adapter,
+        onHandlerCall: notice.onHandlerCall,
+      }
     );
     return { removed: deleted, expire };
   }

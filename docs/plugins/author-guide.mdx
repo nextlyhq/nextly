@@ -268,6 +268,47 @@ init(ctx) {
   collection's creates runs after the row is written: on MySQL a delete reading that row
   meanwhile can deadlock with the hold, and the database then refuses one of the two.
 
+### Hearing a Single created, deleted or renamed
+
+A plugin that keeps something per Single can act when one comes, goes or is renamed.
+`ctx.hooks.onSingleCreate`, `onSingleDelete` and `onSingleRename` (`@experimental`) each
+take an optional `inTransaction` handler, and core emits `single.created`,
+`single.deleted` and `single.renamed` (`SingleEvents`) after the change commits:
+
+```ts
+init(ctx) {
+  ctx.hooks.onSingleRename({
+    // Run inside the transaction that writes the rename.
+    inTransaction: async ({ slug, label, transaction }) => {
+      // slug and label are each { from, to }; an unchanged one has from === to.
+    },
+  });
+  ctx.events.on(SingleEvents.Deleted, async ({ payload }) => {
+    // { slug }, once the removal has committed.
+  });
+}
+```
+
+- Each change is told once, whichever way it was made: the Schema Builder, the schema
+  API, code (`defineSingle`, synced in development or by `db:sync`), or a migration
+  applied where plugins are set up. A read tells nothing, and nor does a write that
+  changed nothing (the same label saved again, a delete that found no Single).
+- `inTransaction` runs inside the change's transaction. `transaction` is a token for the
+  `*InTransaction` methods of `ctx.services.collections`, refused once your handler
+  settles. Throwing rolls the change back.
+- The event is emitted after the commit and never for a change that rolled back. A
+  plugin cannot emit a `single.` event.
+- A rename hands `slug` and `label` each as `{ from, to }`: a label change, a slug change
+  or both are one notice.
+- **Only plugins set up in the process that makes the change are told.** `nextly migrate`
+  does not set plugins up, and a production boot applies its migrations before it does,
+  so a Single a migration creates, renames or deletes there tells no plugin. In
+  development, migrations applied at boot run after your plugin's `init`, though before
+  its `onReady`.
+- On MySQL a migration that adds a Single's row and then fails after a statement MySQL
+  commits implicitly can keep the row without the event, which was dropped with the
+  rollback.
+
 **Never hardcode your own slugs** in `init`. Use `ctx.self` so your plugin keeps working when an integrator renames an entity:
 
 ```ts

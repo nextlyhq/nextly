@@ -920,6 +920,10 @@ export class SingleMetadataService {
       import("../../collections/services/delete-transaction-tries"),
     ]);
     let unregistered: UnregisteredSingleRow | undefined;
+    // Plugin handlers told of the removal (`ctx.hooks.onSingleDelete`) run in
+    // the try's transaction; once one has, a busy-table retry would run it
+    // again, so the delete stops retrying, as a collection's does.
+    let handlerCalls = 0;
     try {
       // The row's removal counts the registry write on the same transaction (`unregisterSingleIn`).
       // In tries for a busy table: a try whose wait for a held table ended rolled back whole.
@@ -928,12 +932,18 @@ export class SingleMetadataService {
         `delete single "${slug}"`,
         line => this.logger.warn(line),
         async tx => {
+          handlerCalls = 0;
           const through = teardownAdapterIn(adapter, tx);
           if (tableName) {
             await this.dropJunctionTables(tableName, fields, through);
             await this.dropSingleStorage(slug, tableName, through);
           }
-          unregistered = await this.registry.unregisterSingleIn(tx, slug);
+          unregistered = await this.registry.unregisterSingleIn(tx, slug, {
+            adapter,
+            onHandlerCall: () => {
+              handlerCalls += 1;
+            },
+          });
           // A row the delete read, which its removal then did not remove (a row-level rule or a
           // trigger keeping it), would describe storage this transaction dropped: refused here, so
           // the drops roll back with it and the Single stays whole.
@@ -946,7 +956,9 @@ export class SingleMetadataService {
               logContext: { reason: "single-registry-row-not-removed", slug },
             });
           }
-        }
+        },
+        // A try in which plugin code ran is not run again.
+        { ranUnknownCode: () => handlerCalls > 0 }
       );
     } catch (error) {
       // Mapped as the registry's own delete maps a driver's failure, so every road reports one

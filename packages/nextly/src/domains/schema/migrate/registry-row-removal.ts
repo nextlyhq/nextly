@@ -12,6 +12,7 @@
  */
 import type { DrizzleAdapter } from "@nextlyhq/adapter-drizzle";
 
+import { pooledAdapterOf } from "../../../shared/lib/read-transaction-scope";
 import { clearRegistryRowCache } from "../../dynamic-collections/services/collection-row-cache";
 import { resolveRegistryTableName } from "../../field-groups/storage/resolve-storage-names";
 import {
@@ -42,11 +43,14 @@ export async function removeRegistryRow(
     clearRegistryRowCache();
     return;
   }
+  // `view` reads on `tx`; the adapter behind it is the one whose transaction
+  // `tx` is, and holds a Single's `single.deleted` until that commits.
   await deleteEntityRegistryRow(
     scope.tx,
     kind,
     slug,
     scope.tables,
-    scope.view.getCapabilities().dialect
+    scope.view.getCapabilities().dialect,
+    { adapter: pooledAdapterOf(scope.view) }
   );
 }

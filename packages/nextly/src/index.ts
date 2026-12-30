@@ -1551,12 +1551,17 @@ export {
   AuthEvents,
   MediaEvents,
   UserEvents,
+  SingleEvents,
   type DocumentEventName,
   type AuthEventName,
   type MediaEventName,
   type UserEventName,
   type UserCreatedPayload,
   type UserDeletedPayload,
+  type SingleEventName,
+  type SingleCreatedPayload,
+  type SingleDeletedPayload,
+  type SingleRenamedPayload,
 } from "./events";
 
 // Plugin filter/action registry (D63) — ctx.filters / ctx.actions surface + seam types.

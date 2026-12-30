@@ -46,6 +46,41 @@ export interface UserDeletedPayload {
 }
 
 /**
+ * @experimental A Single's lifecycle events, emitted by core after the change
+ * commits, whichever way the Single changed: the Schema Builder, code, or a
+ * migration applied where plugins are set up (not `nextly migrate`, nor a
+ * production boot, which applies migrations before plugins are set up).
+ * Plugins subscribe to these; the per-plugin bus
+ * refuses to let one emit them. The same changes reach `ctx.hooks.onSingleCreate`,
+ * `onSingleDelete` and `onSingleRename` inside the change's transaction.
+ */
+export const SingleEvents = {
+  Created: "single.created",
+  Deleted: "single.deleted",
+  Renamed: "single.renamed",
+} as const;
+
+/** @experimental The payload of `single.created`: the new Single's slug. */
+export interface SingleCreatedPayload {
+  slug: string;
+}
+
+/** @experimental The payload of `single.deleted`: the removed Single's slug. */
+export interface SingleDeletedPayload {
+  slug: string;
+}
+
+/**
+ * @experimental The payload of `single.renamed`: its slug and its label, each
+ * as it was and as it is. A change of only one carries the other unchanged
+ * (`from` equal to `to`), so a listener reads one shape for every rename.
+ */
+export interface SingleRenamedPayload {
+  slug: { from: string; to: string };
+  label: { from: string; to: string };
+}
+
+/**
  * Emitted by core after a plugin's stored settings change, with
  * `{ plugin, changedKeys }`. Not part of the SDK's constant objects: plugins
  * subscribe by this name, which the generated event types include.
@@ -57,3 +92,4 @@ export type DocumentEventName =
 export type AuthEventName = (typeof AuthEvents)[keyof typeof AuthEvents];
 export type MediaEventName = (typeof MediaEvents)[keyof typeof MediaEvents];
 export type UserEventName = (typeof UserEvents)[keyof typeof UserEvents];
+export type SingleEventName = (typeof SingleEvents)[keyof typeof SingleEvents];

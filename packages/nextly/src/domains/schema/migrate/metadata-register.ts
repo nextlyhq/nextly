@@ -448,7 +448,23 @@ export async function registerFromMigrations(
           typedAdapter,
           singles,
           "single",
-          entry => registerSingle(db, dialect, entry),
+          async entry => {
+            const inserted = await registerSingle(db, dialect, entry);
+            // A Single registered here is told to plugins on this transaction
+            // (`tellSingleChange`), loaded here so this module takes on no
+            // static import of the hook registry.
+            if (inserted) {
+              const { tellSingleChange } = await import(
+                "../../singles/services/single-change-notices"
+              );
+              await tellSingleChange(
+                { kind: "created", slug: entry.slug },
+                tx,
+                typedAdapter
+              );
+            }
+            return inserted;
+          },
           logger
         );
         return {

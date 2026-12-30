@@ -828,3 +828,35 @@ export interface CollectionDeleteRunner {
   impact?: (slug: string) => Promise<readonly CollectionDeleteImpactItem[]>;
   inTransaction?: (slug: string, tx: TransactionContext) => Promise<void>;
 }
+
+/**
+ * One change to a Single's registration, as plugins are told of it: created
+ * or deleted (its slug), or renamed (its slug and label, each as it was and
+ * as it is).
+ *
+ * @internal
+ */
+export type SingleChange =
+  | { readonly kind: "created"; readonly slug: string }
+  | { readonly kind: "deleted"; readonly slug: string }
+  | {
+      readonly kind: "renamed";
+      readonly slug: { readonly from: string; readonly to: string };
+      readonly label: { readonly from: string; readonly to: string };
+    };
+
+/**
+ * How the registry holds one plugin's handler for one kind of Single change,
+ * run inside the change's transaction. A plugin's handler is wrapped into one
+ * with a transaction token of its own (`ctx.hooks.onSingleCreate`,
+ * `onSingleDelete`, `onSingleRename`).
+ *
+ * @internal
+ */
+export interface SingleChangeRunner {
+  readonly kind: SingleChange["kind"];
+  inTransaction: (
+    change: SingleChange,
+    tx: TransactionContext
+  ) => Promise<void>;
+}

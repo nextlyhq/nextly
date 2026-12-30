@@ -251,6 +251,81 @@ export interface PluginHookRegistry {
    * ```
    */
   onCollectionDelete(handlers: CollectionDeleteHandlers): void;
+
+  /**
+   * @experimental Hear a Single being created: in the Schema Builder, by code
+   * (`defineSingle`, synced in development or by `db:sync`), or by a migration
+   * applied where plugins are set up. `inTransaction` runs once per Single created, inside the
+   * transaction that writes its registration, with `transaction` as a token for
+   * the `*InTransaction` methods of `ctx.services.collections`, refused once the
+   * handler settles; a handler that throws rolls the change back. Core also
+   * emits `single.created` after the commit.
+   *
+   * Told only in the process that makes the change, to the plugins set up
+   * there. `nextly migrate` does not set plugins up, and a production boot
+   * applies its migrations before it does, so a Single a migration creates
+   * there reaches no plugin's hook or event; in development, migrations applied
+   * at boot run after plugins' `setup` (though before their `onReady`).
+   *
+   * @example
+   * ```typescript
+   * ctx.hooks.onSingleCreate({
+   *   inTransaction: async ({ slug, transaction }) => {
+   *     await ctx.services.collections.createEntryInTransaction(
+   *       transaction, 'single-notes', { single: slug }, {}
+   *     );
+   *   },
+   * });
+   * ```
+   */
+  onSingleCreate(handlers: SingleCreateHandlers): void;
+
+  /**
+   * @experimental Hear a Single being deleted, whichever way it goes: the
+   * Schema Builder, the schema API, `db:sync` removing one no longer in code,
+   * or a migration applied where plugins are set up. `inTransaction` runs once per Single
+   * deleted, inside the transaction that removes its registration, as
+   * {@link onSingleCreate}'s does. Core also emits `single.deleted` after the
+   * commit. Not told by `nextly migrate`, as for {@link onSingleCreate}.
+   */
+  onSingleDelete(handlers: SingleDeleteHandlers): void;
+
+  /**
+   * @experimental Hear a Single being renamed: its label, its slug, or both,
+   * each handed as `{ from, to }` (an unchanged one with `from` equal to `to`).
+   * `inTransaction` runs once per rename, inside the transaction that writes
+   * it, as {@link onSingleCreate}'s does. Core also emits `single.renamed` after
+   * the commit. Not told by `nextly migrate`, as for {@link onSingleCreate}.
+   */
+  onSingleRename(handlers: SingleRenameHandlers): void;
+}
+
+/** @experimental What `ctx.hooks.onSingleCreate` takes. */
+interface SingleCreateHandlers {
+  /** Act on the new Single, in the transaction that registers it. */
+  inTransaction?: (context: {
+    slug: string;
+    transaction: PluginCollectionTransaction;
+  }) => Promise<void>;
+}
+
+/** @experimental What `ctx.hooks.onSingleDelete` takes. */
+interface SingleDeleteHandlers {
+  /** Act on the removed Single, in the transaction that removes it. */
+  inTransaction?: (context: {
+    slug: string;
+    transaction: PluginCollectionTransaction;
+  }) => Promise<void>;
+}
+
+/** @experimental What `ctx.hooks.onSingleRename` takes. */
+interface SingleRenameHandlers {
+  /** Act on the rename, in the transaction that writes it. */
+  inTransaction?: (context: {
+    slug: { from: string; to: string };
+    label: { from: string; to: string };
+    transaction: PluginCollectionTransaction;
+  }) => Promise<void>;
 }
 
 /**

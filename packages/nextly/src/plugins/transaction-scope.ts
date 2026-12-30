@@ -19,6 +19,9 @@ export type PluginTransactionMethod =
   | "ctx.services.collections.updateEntry"
   | "ctx.hooks.onInTransaction"
   | "ctx.hooks.onCollectionDelete"
+  | "ctx.hooks.onSingleCreate"
+  | "ctx.hooks.onSingleDelete"
+  | "ctx.hooks.onSingleRename"
   | "ctx.publicAddresses"
   | "ctx.services.email.onQueuedEmailChange";
 

@@ -20,6 +20,7 @@ import type { TransactionContext } from "@nextlyhq/adapter-drizzle/types";
 
 import type { RevalidationIntent } from "../../revalidation/types";
 import type { VersionScopeKind } from "../../schemas/versions/types";
+import type { AfterCommitAdapter } from "../../shared/lib/run-adapter-transaction";
 import type { SupportedDialect } from "../../types/database";
 import {
   dashboardPinsPresent,
@@ -122,13 +123,21 @@ export async function entityTablesOn(
  * entity gone. Sweeping first would take no lock a pin waits on, so a pin
  * holding the row could write after the sweep and outlive the entity, and a
  * pin moving a slot the sweep had locked would deadlock with it.
+ *
+ * A Single's row that went is told to plugins here, once, since every way a
+ * Single is removed passes this point exactly once: their
+ * `ctx.hooks.onSingleDelete` handlers run on this transaction, and
+ * `single.deleted` is emitted after its commit through `notice.adapter`, the
+ * adapter whose transaction `tx` is. `notice.onHandlerCall` lets a caller that
+ * retries a busy transaction see that plugin code ran.
  */
 export async function deleteEntityRegistryRow(
-  tx: VersionsDbApi & Pick<TransactionContext, "getDrizzle">,
+  tx: TransactionContext,
   scopeKind: VersionScopeKind,
   scopeSlug: string,
   tables: DashboardTables,
-  dialect: SupportedDialect
+  dialect: SupportedDialect,
+  notice: EntityDeleteNotice
 ): Promise<DeletedEntity> {
   const registry = REGISTRY_TABLES[scopeKind];
   if (registry === undefined) return { deleted: 0, expire: undefined };
@@ -147,6 +156,20 @@ export async function deleteEntityRegistryRow(
   // Cleared as the row goes, so a read later in the transaction does not
   // answer with the row it read before the delete.
   clearRegistryRowCache();
+  // Only a row that went: a settle or a second run finds none, and tells no one.
+  // Loaded here, as the media store below is, so the versions domain takes on
+  // no static import of the hook registry.
+  if (deleted > 0 && scopeKind === "single") {
+    const { tellSingleChange } = await import(
+      "../singles/services/single-change-notices"
+    );
+    await tellSingleChange(
+      { kind: "deleted", slug: scopeSlug },
+      tx,
+      notice.adapter,
+      notice.onHandlerCall
+    );
+  }
   await new VersionsRepository(tx).deleteAutosavesForEntity(
     scopeKind,
     scopeSlug
@@ -180,6 +203,16 @@ export async function deleteEntityRegistryRow(
       ? deletedEntityIntent(scopeKind, scopeSlug, row.revalidate)
       : undefined;
   return { deleted, expire };
+}
+
+/**
+ * What {@link deleteEntityRegistryRow} needs to tell plugins of a Single's
+ * removal: the adapter whose transaction the delete runs on, to hold the event
+ * until it commits, and, for a caller that retries, a count of handler runs.
+ */
+export interface EntityDeleteNotice {
+  adapter: AfterCommitAdapter;
+  onHandlerCall?: () => void;
 }
 
 /** What deleting an entity's registry row did. */

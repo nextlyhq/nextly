@@ -1093,7 +1093,8 @@ export class CollectionSyncService extends BaseService {
                 "collection",
                 slug,
                 tables,
-                this.adapter.getCapabilities().dialect
+                this.adapter.getCapabilities().dialect,
+                { adapter: this.adapter }
               )
             );
             // Expired above once the table was dropped; here only where its setting could not be

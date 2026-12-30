@@ -88,6 +88,8 @@ import type {
   HookHandler,
   HookOwner,
   InTransactionRunner,
+  SingleChange,
+  SingleChangeRunner,
 } from "../hooks/types";
 import { env } from "../lib/env";
 import type { CollectionService } from "../services/collections/collection-service";
@@ -200,11 +202,16 @@ import {
   ownCollectionReads,
   withWriteTransactionToken,
   wrapCollectionsForPlugin,
+  type PluginCollectionTransaction,
   type ServiceOpts,
 } from "./service-opts";
 import { buildPluginServicesNamespace } from "./services/plugin-services-registry";
 import { recordPluginSubscription } from "./subscription-tracker";
-import { type TransactionScope, transactionScope } from "./transaction-scope";
+import {
+  type PluginTransactionMethod,
+  type TransactionScope,
+  transactionScope,
+} from "./transaction-scope";
 
 export type {
   PluginHookRegistry,
@@ -1100,6 +1107,18 @@ export function createPluginContext(
       runner: CollectionDeleteRunner,
       owner?: HookOwner
     ) => void;
+    /**
+     * Optional likewise: a registry without them refuses
+     * `ctx.hooks.onSingleCreate`, `onSingleDelete` and `onSingleRename`.
+     */
+    registerSingleChange?: (
+      runner: SingleChangeRunner,
+      owner?: HookOwner
+    ) => void;
+    unregisterSingleChange?: (
+      runner: SingleChangeRunner,
+      owner?: HookOwner
+    ) => void;
   },
   /**
    * The plugin this context is built for — used to resolve `ctx.self`.
@@ -1282,6 +1301,50 @@ export function createPluginContext(
     hookRegistry.registerCollectionDelete?.bind(hookRegistry);
   const unregisterCollectionDelete =
     hookRegistry.unregisterCollectionDelete?.bind(hookRegistry);
+  const registerSingleChange =
+    hookRegistry.registerSingleChange?.bind(hookRegistry);
+  const unregisterSingleChange =
+    hookRegistry.unregisterSingleChange?.bind(hookRegistry);
+
+  // The one registration behind `onSingleCreate`, `onSingleDelete` and
+  // `onSingleRename`. The change's transaction reaches the plugin as a token of
+  // its own, open while the handler runs and refused once it settles, as a
+  // collection-delete handler's is, and the handler is let go with the plugin.
+  const onSingleChange = (
+    kind: SingleChange["kind"],
+    method: PluginTransactionMethod,
+    handle:
+      | ((
+          change: SingleChange,
+          transaction: PluginCollectionTransaction
+        ) => Promise<void>)
+      | undefined
+  ): void => {
+    if (!registerSingleChange || !unregisterSingleChange) {
+      throw NextlyError.internal({
+        logContext: {
+          reason: "hook-registry-without-single-change",
+          plugin: pluginName,
+        },
+      });
+    }
+    if (handle === undefined) return;
+    const runner: SingleChangeRunner = {
+      kind,
+      inTransaction: (change, tx) =>
+        withWriteTransactionToken(
+          tx,
+          transaction => handle(change, transaction),
+          method
+        ),
+    };
+    registerSingleChange(runner, hookOwner);
+    if (pluginName) {
+      recordPluginSubscription(pluginName, () =>
+        unregisterSingleChange(runner, hookOwner)
+      );
+    }
+  };
 
   // Create simplified hook registry for plugins
   const pluginHooks: PluginHookRegistry = {
@@ -1383,6 +1446,42 @@ export function createPluginContext(
         );
       }
     },
+    // Each hands the plugin its own view of the change. The registry runs a
+    // runner only for changes of its kind, so the other branch never runs.
+    onSingleCreate: ({ inTransaction }) =>
+      onSingleChange(
+        "created",
+        "ctx.hooks.onSingleCreate",
+        inTransaction &&
+          ((change, transaction) =>
+            change.kind === "created"
+              ? inTransaction({ slug: change.slug, transaction })
+              : Promise.resolve())
+      ),
+    onSingleDelete: ({ inTransaction }) =>
+      onSingleChange(
+        "deleted",
+        "ctx.hooks.onSingleDelete",
+        inTransaction &&
+          ((change, transaction) =>
+            change.kind === "deleted"
+              ? inTransaction({ slug: change.slug, transaction })
+              : Promise.resolve())
+      ),
+    onSingleRename: ({ inTransaction }) =>
+      onSingleChange(
+        "renamed",
+        "ctx.hooks.onSingleRename",
+        inTransaction &&
+          ((change, transaction) =>
+            change.kind === "renamed"
+              ? inTransaction({
+                  slug: { ...change.slug },
+                  label: { ...change.label },
+                  transaction,
+                })
+              : Promise.resolve())
+      ),
   };
 
   // Retrieve services from container

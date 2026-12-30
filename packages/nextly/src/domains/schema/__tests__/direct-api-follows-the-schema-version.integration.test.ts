@@ -578,7 +578,9 @@ describe.each(getConfiguredTestDialects())(
         // As the dev commands delete an orphan: on a transaction of their
         // own, with no registry write open around it.
         const { deleted } = await t.adapter.transaction(tx =>
-          deleteEntityRegistryRow(tx, kind, slug, NO_TABLES, dialect)
+          deleteEntityRegistryRow(tx, kind, slug, NO_TABLES, dialect, {
+            adapter: t.adapter,
+          })
         );
         expect(deleted, slug).toBe(1);
         expect(await seqOf(t), slug).toBe(before + 1);
@@ -586,7 +588,16 @@ describe.each(getConfiguredTestDialects())(
 
       const before = await seqOf(t);
       await t.adapter.transaction(tx =>
-        deleteEntityRegistryRow(tx, "single", "never-there", NO_TABLES, dialect)
+        deleteEntityRegistryRow(
+          tx,
+          "single",
+          "never-there",
+          NO_TABLES,
+          dialect,
+          {
+            adapter: t.adapter,
+          }
+        )
       );
       expect(await seqOf(t)).toBe(before);
     });

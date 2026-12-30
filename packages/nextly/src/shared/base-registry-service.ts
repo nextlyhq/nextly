@@ -524,7 +524,9 @@ export abstract class BaseRegistryService<
    * whether it changed a row; the count moves only then.
    */
   protected writeRegistry<T>(
-    write: () => Promise<T>,
+    // Handed the write's transaction (an open registry write's, where it
+    // joined one), for work that must run on it, such as telling plugins.
+    write: (tx: TransactionContext) => Promise<T>,
     wrote?: (result: T) => boolean
   ): Promise<T> {
     return writeRegistryRows(this.adapter, write, wrote ? { wrote } : {});
@@ -597,7 +599,10 @@ export abstract class BaseRegistryService<
     };
     // The registry write is counted by the delete itself.
     const deleted = await this.adapter.transaction(tx =>
-      deleteEntityRegistryRow(tx, kind, slug, tables, this.dialect)
+      // The adapter holds a Single's `single.deleted` until this commits.
+      deleteEntityRegistryRow(tx, kind, slug, tables, this.dialect, {
+        adapter: this.adapter,
+      })
     );
     // Once the transaction has committed, so no read in between keeps the
     // row it is deleting.

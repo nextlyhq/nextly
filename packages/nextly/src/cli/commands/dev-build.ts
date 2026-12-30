@@ -1125,7 +1125,10 @@ async function handleRemovedSingles(
         recentItemsPresent: await recentItemsPresent(adapter),
       };
       await adapter.transaction(tx =>
-        deleteEntityRegistryRow(tx, "single", slug, tables, dialect)
+        // Tells the plugins set up in this process, after the commit.
+        deleteEntityRegistryRow(tx, "single", slug, tables, dialect, {
+          adapter,
+        })
       );
       applied.push(
         `${change}: the registry entry of single ${JSON.stringify(slug)}`

@@ -1996,6 +1996,24 @@ export {
 } from "nextly";
 
 /**
+ * A Single's lifecycle events — `single.created`, `single.deleted` and
+ * `single.renamed`, which core emits after the change commits; the same changes
+ * reach `ctx.hooks.onSingleCreate`, `onSingleDelete` and `onSingleRename` inside
+ * the change's transaction. Told where plugins are set up: not by
+ * `nextly migrate`, nor by a production boot's migrations.
+ * @experimental `SingleEvents`, `SingleEventName`, `SingleCreatedPayload`,
+ *   `SingleDeletedPayload`, `SingleRenamedPayload` — held experimental until
+ *   the feature is complete (see STABILITY.md).
+ */
+export {
+  SingleEvents,
+  type SingleEventName,
+  type SingleCreatedPayload,
+  type SingleDeletedPayload,
+  type SingleRenamedPayload,
+} from "nextly";
+
+/**
  * Filter/action registry (D63) — `ctx.filters` / `ctx.actions` surface + seam types.
  * @experimental The form builder contributes one: an `email.templateReferences`
  *   handler reporting the notification rules that send a template (see

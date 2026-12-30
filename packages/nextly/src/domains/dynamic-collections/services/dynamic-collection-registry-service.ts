@@ -881,7 +881,8 @@ export class DynamicCollectionRegistryService extends BaseService {
       "collection",
       slug,
       tables,
-      this.dialect
+      this.dialect,
+      { adapter: this.adapter }
     );
     return { removed: deleted, expire };
   }

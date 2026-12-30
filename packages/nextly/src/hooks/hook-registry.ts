@@ -28,6 +28,7 @@ import type {
   HookOwner,
   HookType,
   InTransactionRunner,
+  SingleChangeRunner,
 } from "./types";
 
 export type { HookOwner };
@@ -251,6 +252,14 @@ export class HookRegistry {
    * since what it holds for one is its own to know.
    */
   private collectionDeleteHooks: RegisteredHook<CollectionDeleteRunner>[] = [];
+
+  /**
+   * Single-change handlers, in registration order, each for one kind of
+   * change (created, deleted, renamed). Not keyed by Single: a plugin's
+   * handler is told of every Single, and decides for itself which it keeps
+   * anything for.
+   */
+  private singleChangeHooks: RegisteredHook<SingleChangeRunner>[] = [];
 
   /**
    * Owners whose handlers stay registered but do not run.
@@ -651,6 +660,44 @@ export class HookRegistry {
   }
 
   /**
+   * @experimental Register a plugin's handler for one kind of Single change,
+   * run inside the change's transaction.
+   */
+  registerSingleChange(
+    runner: SingleChangeRunner,
+    owner: HookOwner = "app"
+  ): void {
+    this.singleChangeHooks.push({ handler: runner, owner });
+  }
+
+  /**
+   * @experimental Unregister a Single-change handler, the counterpart to
+   * {@link registerSingleChange}: only the caller's own registration.
+   */
+  unregisterSingleChange(
+    runner: SingleChangeRunner,
+    owner: HookOwner = "app"
+  ): void {
+    const index = this.singleChangeHooks.findIndex(
+      e => e.handler === runner && e.owner === owner
+    );
+    if (index > -1) this.singleChangeHooks.splice(index, 1);
+  }
+
+  /**
+   * @experimental The Single-change handlers to run, in registration order,
+   * without a suspended owner's.
+   *
+   * @internal
+   */
+  singleChangeEntries(): ReadonlyArray<{
+    handler: SingleChangeRunner;
+    owner: HookOwner;
+  }> {
+    return this.runnableEntries(this.singleChangeHooks);
+  }
+
+  /**
    * Remove only the handlers a given owner registered for a collection.
    *
    * A config reload has to replace the app's own handlers while leaving a
@@ -816,6 +863,8 @@ export class HookRegistry {
     // And one that registered only collection-delete handlers, for the same
     // reason: a deleted plugin's handler would otherwise go on running.
     for (const entry of this.collectionDeleteHooks) owners.add(entry.owner);
+    // And one that registered only Single-change handlers, likewise.
+    for (const entry of this.singleChangeHooks) owners.add(entry.owner);
     return [...owners];
   }
 
@@ -905,6 +954,7 @@ export class HookRegistry {
     this.beforeOperationHooks.clear();
     this.inTransactionHooks.clear();
     this.collectionDeleteHooks = [];
+    this.singleChangeHooks = [];
     // Suspension describes handlers, so it cannot outlive them. A registry
     // cleared at shutdown and registered into again would otherwise filter out
     // the fresh handlers of a plugin that is now enabled, leaving it inert
