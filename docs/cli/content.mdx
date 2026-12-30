@@ -151,7 +151,11 @@ Before a whole text is written over, the command looks whether what it says now 
 - in a draft somebody left waiting, whatever the new text is;
 - in any other entry, where the new text loses formatting.
 
-The message names the text. Add `--replace-for-good` to write over it all the same, or change parts of it with `edits`, which never needs that. A dry run names such texts in `forGood` and says that the run needs the flag. This happens where a collection keeps no versions, or so few that the save removes the last one with the text.
+The message names the text. Add `--replace-for-good` to write over it all the same, or change parts of it with `edits`, which never needs that. A dry run names such texts in `forGood` and says that the run needs the flag.
+
+A run with `--replace-for-good` counts as one that removes data for good, as a delete without a trash does. On this machine it runs, and on a database stamped as production it needs [`--production-database`](/docs/environments) too. On a saved site it needs a safety copy first, which Nextly can't take yet, so it is refused there: change parts of the text with `edits`, or make the change in the admin.
+
+This happens where a collection keeps no versions, or so few that the save removes the last one with the text.
 
 ## What is refused
 

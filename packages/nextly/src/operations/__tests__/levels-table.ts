@@ -307,10 +307,11 @@ export const CORE_LEVELS_TABLE: Readonly<Record<string, LevelsRow>> = {
     chatExposed: false,
     personOnly: false,
   },
+  // A change can write over a draft's text for good, where the run asks for it.
   "content.update": {
     level: "draft",
     raises: [],
-    effects: { ...PLAIN, idempotent: false, outside: true },
+    effects: { ...PLAIN, destroys: true, idempotent: false, outside: true },
     doors: ["local", "site"],
     chatExposed: false,
     personOnly: false,

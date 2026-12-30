@@ -8,6 +8,8 @@
  *   changed without;
  * - what is lost is told by its path, its kind and how often, and never of a text she can't read;
  * - a dry run answers what the run answers, asks for the same flag, and writes nothing;
+ * - a run asked to write over a text for good counts as one that removes data for good, to the
+ *   rules for this machine and for a site, and a change of parts doesn't;
  * - a block's number means the block the read showed: a save in between stops the change;
  * - whatever the collection, a save stays a draft or is refused.
  *
@@ -20,11 +22,18 @@ import { recordStatements } from "../../../../__tests__/helpers/record-statement
 import { perLanguageStorageSuite } from "../../../../__tests__/storage-layout";
 import { adapterOf } from "../../../../cli/__tests__/helpers/local-people";
 import { Nextly } from "../../../../direct-api/nextly";
+import { approvalAnswerOf } from "../../../../domains/agent-access/policy/approval-answer";
+import { decide } from "../../../../domains/agent-access/policy/policy";
 import { NextlyError } from "../../../../errors/nextly-error";
 import {
   getConfiguredTestDialects,
   type TestNextly,
 } from "../../../../plugins/test-nextly";
+import {
+  localAndDeployApprovals,
+  type ApprovalDecider,
+  type ApprovalQuestion,
+} from "../../../run/approval";
 import type { OperationRunOutcome } from "../../../run/request";
 import type { ContentItem, SavedOutput } from "../input";
 
@@ -139,14 +148,18 @@ describe.each(getConfiguredTestDialects())(
       collection: string,
       id: string,
       change: object,
-      more: { dryRun?: boolean; reader?: Reader } = {}
+      more: {
+        dryRun?: boolean;
+        reader?: Reader;
+        approval?: ApprovalDecider;
+      } = {}
     ) => {
       const { _rev: rev } = await read(collection, id);
       return site.run(
         more.reader ?? ed,
         "content.update",
         { collection, id, rev, ...change },
-        { dryRun: more.dryRun }
+        { dryRun: more.dryRun, approval: more.approval }
       );
     };
     const saved = ({ status, result, error }: OperationRunOutcome) => {
@@ -595,6 +608,90 @@ describe.each(getConfiguredTestDialects())(
       expect(asked.plan?.steps.join("\n")).not.toContain(
         "needs replaceForGood"
       );
+    });
+
+    it("counts a run that is asked to as one that removes data for good, and no other", async () => {
+      const id = await waitingWith(
+        { body: plain("Live.") },
+        { body: plain("Left waiting.") },
+        BRIEF
+      );
+      const before = (await read(BRIEF, id)).body;
+      const parts = {
+        richText: {
+          body: { edits: [{ find: "Left", replace: "Still left" }] },
+        },
+      };
+      const asked = { fields: { body: "New." }, replaceForGood: true };
+      const dry = async (change: Record<string, unknown>) =>
+        (await update(BRIEF, id, change, { dryRun: true })).plan;
+      expect(await dry(parts)).toMatchObject({
+        level: "draft",
+        removesForGood: false,
+      });
+      expect(await dry(asked)).toMatchObject({
+        level: "draft",
+        removesForGood: true,
+      });
+
+      // This machine's rules on a database stamped as production, with and without its leave.
+      const onProduction = (productionDatabase: boolean) => ({
+        approval: localAndDeployApprovals({
+          stamp: "production",
+          productionDatabase,
+        }),
+      });
+      // A saved site's, for an agent that may do everything a level allows.
+      const onSite = {
+        approval: {
+          decide: (question: ApprovalQuestion) =>
+            Promise.resolve(
+              approvalAnswerOf(
+                decide({
+                  operation: {
+                    id: question.operation.id,
+                    level: question.level,
+                    effects: question.effects,
+                  },
+                  plan: question.plan,
+                  caller: "agent-pass",
+                  door: "site",
+                  environment: "staging",
+                  aiAccess: "full",
+                  locked: false,
+                }),
+                {
+                  command: question.operation.command,
+                  level: question.level,
+                  setting: "full",
+                }
+              )
+            ),
+        },
+      };
+      for (const [rules, code] of [
+        [onProduction(false), "PRODUCTION_DATABASE_REFUSED"],
+        [onSite, "SAFETY_COPY_NOT_AVAILABLE"],
+      ] as const) {
+        const stopped = await update(BRIEF, id, asked, rules);
+        expect(stopped).toMatchObject({ status: "refused", exitCode: 2 });
+        expect((stopped.error as NextlyError).code).toBe(code);
+      }
+      expect((await read(BRIEF, id)).body).toEqual(before);
+
+      // A change of parts takes nothing for good, so neither rule stops it.
+      saved(await update(BRIEF, id, parts, onProduction(false)));
+      saved(
+        await update(
+          BRIEF,
+          id,
+          {
+            richText: { body: { edits: [{ find: "left", replace: "right" }] } },
+          },
+          onSite
+        )
+      );
+      saved(await update(BRIEF, id, asked, onProduction(true)));
     });
 
     it("takes out the block its number meant when it was read, or none", async () => {

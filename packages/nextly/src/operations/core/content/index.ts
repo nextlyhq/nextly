@@ -209,6 +209,13 @@ const SAVES_DRAFTS: OperationEffects = {
   spendsAi: false,
 };
 
+/**
+ * A change can write over a text that couldn't be had back, and only where the run asks for it
+ * (`replaceForGood`): the plan of each run says whether it does (`removesForGood`), as a delete's
+ * says whether the trash keeps what it removes.
+ */
+const CHANGES_DRAFTS: OperationEffects = { ...SAVES_DRAFTS, destroys: true };
+
 /** What both descriptions say is not held back. */
 const NOT_HELD =
   "A separate save that one of the site's own hooks makes, and a release that is already planned, are not held back by this.";
@@ -269,11 +276,11 @@ const contentUpdateOperation = defineOperation({
   positional: ["id"],
   aliases: [],
   summary: "Change an entry of a collection, or a Single, as a draft",
-  description: `Changes one entry of a collection by its id, or a Single by its name, as a draft: what is published stays as it is until a person publishes the change, which this never does. Read it with content.get and draft first, and give its _rev as rev. fields takes only what changes: a group as its changed parts, a list as all its rows, one it has as its id and the changed parts; removeRows names the rows to remove. Rich text is Markdown; richText changes one by its path in parts (edits, each found exactly once) or whole, and names blocks to take out in removeBlocks. What a change doesn't touch stays as it is stored, and formatting a rewritten text lost is told. Everything wrong is told at once, each with its path and what is needed there, and nothing is saved then. Refused where the entry changed since rev, where somebody has it open in the admin, and where the change would be live. As you: needs the update permission on the collection or Single. ${NOT_HELD}`,
+  description: `Changes one entry of a collection by its id, or a Single by its name, as a draft: what is published stays as it is until a person publishes the change, which this never does. Read it with content.get and draft first, and give its _rev as rev. fields takes only what changes: a group as its changed parts, a list as all its rows, one it has as its id and the changed parts; removeRows names the rows to remove. Rich text is Markdown; richText changes one by its path in parts (edits, each found exactly once) or whole, and names blocks to take out in removeBlocks. What a change doesn't touch stays as it is stored, and formatting a rewritten text lost is told. Everything wrong is told at once, each with its path and what is needed there, and nothing is saved then. A whole text is not written over one that couldn't be had back unless replaceForGood is given, which counts as removing data for good. Refused where the entry changed since rev, where somebody has it open in the admin, and where the change would be live. As you: needs the update permission on the collection or Single. ${NOT_HELD}`,
   input: UPDATE_INPUT,
   output: SAVED_OUTPUT,
   level: "draft",
-  effects: SAVES_DRAFTS,
+  effects: CHANGES_DRAFTS,
   doors: ["local", "site"],
   permission: {
     kind: "entity",

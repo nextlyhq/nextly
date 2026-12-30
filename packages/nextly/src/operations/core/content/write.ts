@@ -484,7 +484,9 @@ export async function planSave(
               ? { collection: slug, id: named.id ?? "", rev }
               : { single: named.single, rev },
         }),
-    removesForGood: false,
+    // What the run asks for decides, not only what is found: the text a run may write over for good
+    // is looked for again when it saves.
+    removesForGood: isAsked,
     summary: {
       action: before === undefined ? "Create" : "Change",
       count: 1,

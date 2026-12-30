@@ -35,6 +35,7 @@ const DELETES_NO_ROWS: readonly string[] = [
   "content.list",
   "content.get",
   // Create an entry, and change one or a Single: a list's rows that are named go from its column.
+  // The change declares destroys all the same: asked to, it writes over a draft's text for good.
   "content.create",
   "content.update",
 ];
