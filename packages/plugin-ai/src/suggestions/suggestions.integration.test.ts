@@ -51,6 +51,7 @@ import {
   suggestionsPass,
 } from "./cleanup";
 import { suggestionsOf, type SuggestionSite } from "./started";
+import { settleRun } from "./store";
 
 const SLOW = 180_000;
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -539,6 +540,8 @@ describe.each(getConfiguredTestDialects())(
             openKey: null,
           });
           expect(row?.reviewedAt).toBeInstanceOf(Date);
+          // The record says who and when. What was proposed is in the entry now.
+          expect(row?.proposedValue).toEqual({ value: null });
           expect(await results()).toEqual(["kept"]);
           expect(await listed(who["editor"] ?? null)).toEqual([]);
           const line = await lineOf("suggestion-accepted");
@@ -547,6 +550,23 @@ describe.each(getConfiguredTestDialects())(
           // Its field is free for another.
           await run();
           expect(await kept()).toHaveLength(2);
+        },
+        SLOW
+      );
+
+      it(
+        "leaves its run kept, where the run's own line is written after it too",
+        async () => {
+          const { id, accept } = await waiting();
+          const runId = (await kept())[0]?.runId ?? "";
+          expect((await accept(who["editor"] ?? null)).status).toBe(200);
+          // As it stands where the accept came first: written since, as waiting.
+          const table = db().table(usageTable);
+          await db()
+            .update(usageTable, { result: "waiting" })
+            .where(isNotNull(table.id));
+          await settleRun(db(), { id, runId });
+          expect(await results()).toEqual(["kept"]);
         },
         SLOW
       );

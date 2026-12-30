@@ -131,6 +131,9 @@ export function accept<T>(
         reviewedAt: now,
         updatedAt: now,
         openKey: null,
+        // The row stays as the record of who accepted it and when. The value
+        // is in the entry now, and goes where the entry goes.
+        proposedValue: { value: null },
       })
       .where(allOf(eq(table.id, row.id), eq(table.state, WAITING)));
     if (marked === 0) return null;
@@ -214,14 +217,19 @@ export async function forgetAccepted(
 }
 
 /**
- * Marks a run discarded whose suggestion was taken away before the run's
- * ledger row was written, and so had no row to mark.
+ * Settles a run whose suggestion was decided on before the run's ledger row
+ * was written, and so had no row to mark: kept where a person accepted it,
+ * discarded where it was taken away.
  */
 export async function settleRun(
   db: Db,
   suggestion: { readonly id: string; readonly runId: string }
 ): Promise<void> {
-  if ((await findSuggestion(db, suggestion.id)) === null) {
-    await updateRunResult(db, suggestion.runId, "discarded");
-  }
+  const row = await findSuggestion(db, suggestion.id);
+  if (row?.state === WAITING) return;
+  await updateRunResult(
+    db,
+    suggestion.runId,
+    row === null ? "discarded" : "kept"
+  );
 }
