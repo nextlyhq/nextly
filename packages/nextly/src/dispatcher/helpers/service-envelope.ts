@@ -89,6 +89,7 @@ export function paginatedResponseToMeta(p: {
   hasNextPage: boolean;
   hasPrevPage: boolean;
   totalCapped?: true;
+  totalSkipped?: true;
 }): PaginationMeta {
   return {
     total: p.totalDocs,
@@ -99,6 +100,8 @@ export function paginatedResponseToMeta(p: {
     hasPrev: p.hasPrevPage,
     // Carried only when set, so an exact total's meta is unchanged.
     ...(p.totalCapped ? { totalCapped: true as const } : {}),
+    // Likewise: a skipped total is a lower bound, and the meta says so.
+    ...(p.totalSkipped ? { totalSkipped: true as const } : {}),
   };
 }
 

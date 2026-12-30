@@ -3464,6 +3464,16 @@ export class CollectionQueryService extends BaseService {
      */
     countUpTo?: number;
     /**
+     * Skip the total: run no count of the matching entries at all, for a
+     * caller that pages forward and never shows how many there are. The page
+     * reads one row past its end instead, so whether a next page exists is
+     * observed, and the response's `totalSkipped` is true. Its `totalDocs` is
+     * then a lower bound, not a count: the rows before the page plus those
+     * read, that extra row included, or 0 when the page read none. Wins over
+     * `countUpTo`. Omitted, the list counts as `countUpTo` says.
+     */
+    skipTotal?: true;
+    /**
      * Page number (1-indexed).
      * @default 1
      */
@@ -4055,6 +4065,11 @@ export class CollectionQueryService extends BaseService {
       // after its filter, so its total is always exact.
       let totalCapped = false;
       let cappedAt: number | undefined;
+      // Whether the total was skipped (`skipTotal`): no count ran, and the
+      // total is a lower bound. A geo-filtered read counts in memory without a
+      // count query, so it keeps its exact total and is never marked.
+      let totalSkipped = false;
+      const skipTotal = params.skipTotal === true;
 
       if (hasGeoFilters) {
         // Geo filtering: fetch all matching entries (with reasonable limit)
@@ -4070,9 +4085,11 @@ export class CollectionQueryService extends BaseService {
         // a plugin's transaction the page's rows are read with a shared lock
         // (`lockedForRead`); the count beside it is an aggregate and takes
         // none, so the total is not held and may move before the transaction
-        // ends.
+        // ends. A list that skips its total reads one row past its page
+        // instead of counting: whether that row comes back is whether a next
+        // page exists. It is dropped below, before anything else sees the rows.
         query = lockedForRead(
-          query.limit(limit).offset(offset),
+          query.limit(skipTotal ? limit + 1 : limit).offset(offset),
           this.adapter,
           schema
         );
@@ -4162,30 +4179,46 @@ export class CollectionQueryService extends BaseService {
 
         // Execute data query and count query in parallel
         // We call countEntries separately to get total (it handles same filters)
+        // A list that skips its total sends no count at all.
         const [fetchedEntries, counted] = await Promise.all([
           query,
-          countUpTo === undefined
-            ? this.countEntries(countParams, settled).then(result => ({
-                // Extract total from count result (default to 0 if failed)
-                total:
-                  result.success && result.data ? result.data.totalDocs : 0,
-                capped: false,
-              }))
-            : this.countEntriesUpTo(
-                {
-                  ...countParams,
-                  // At least one row past the end of the page asked for, so a
-                  // next page beyond the cap is observed rather than assumed.
-                  cap: Math.max(countUpTo, offset + limit),
-                },
-                settled
-              ).then(result => cappedListTotal(result, countUpTo)),
+          skipTotal
+            ? null
+            : countUpTo === undefined
+              ? this.countEntries(countParams, settled).then(result => ({
+                  // Extract total from count result (default to 0 if failed)
+                  total:
+                    result.success && result.data ? result.data.totalDocs : 0,
+                  capped: false,
+                }))
+              : this.countEntriesUpTo(
+                  {
+                    ...countParams,
+                    // At least one row past the end of the page asked for, so a
+                    // next page beyond the cap is observed rather than assumed.
+                    cap: Math.max(countUpTo, offset + limit),
+                  },
+                  settled
+                ).then(result => cappedListTotal(result, countUpTo)),
         ]);
 
-        entries = fetchedEntries;
-        totalDocs = counted.total;
-        totalCapped = counted.capped;
-        cappedAt = countUpTo;
+        if (counted === null) {
+          // The row past the page goes before any hook, population or field
+          // filtering sees it. The total is a lower bound: at least the rows
+          // before the page and those read exist, the extra row included, so
+          // the paging built from it offers a next page exactly when that row
+          // came back. A page that read none says nothing about the rows
+          // before it, so its bound is 0.
+          entries = fetchedEntries.slice(0, limit);
+          totalDocs =
+            fetchedEntries.length > 0 ? offset + fetchedEntries.length : 0;
+          totalSkipped = true;
+        } else {
+          entries = fetchedEntries;
+          totalDocs = counted.total;
+          totalCapped = counted.capped;
+          cappedAt = countUpTo;
+        }
       }
 
       // The page's version counters come with its translated content when the chain holds every
@@ -4504,6 +4537,9 @@ export class CollectionQueryService extends BaseService {
         paginatedResponse.totalDocs = cappedAt;
         paginatedResponse.totalCapped = true;
       }
+      // No count ran, so the total above is a lower bound; said so, so a
+      // caller never reads it as a count.
+      if (totalSkipped) paginatedResponse.totalSkipped = true;
       // A `_waitingForMe` read that stopped before reading everything keeps
       // the documents it read: more may wait, so the total is a floor.
       if (await this.waitingCapped(workflowFilter)) {

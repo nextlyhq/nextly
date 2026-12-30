@@ -1963,8 +1963,9 @@ const COLLECTIONS_METHODS: Record<
         reviewState: isTruthyParam(p.reviewState),
         // `?translations=all` attaches every language's values (`_allLocales`).
         translations: parseTranslationsParam(p.translations),
-        // `?count=capped` counts the total no further than the list shows.
-        countUpTo: parseCountParam(p.count),
+        // `?count=capped` counts the total no further than the list shows;
+        // `?count=none` runs no count at all.
+        ...parseCountParam(p.count),
       });
 
       type PaginatedShape = {
@@ -1976,6 +1977,7 @@ const COLLECTIONS_METHODS: Record<
         hasNextPage: boolean;
         hasPrevPage: boolean;
         totalCapped?: true;
+        totalSkipped?: true;
       };
       const paginated = unwrapServiceResult<PaginatedShape>(result, {
         collectionName: p.collectionName,

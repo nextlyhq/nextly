@@ -839,6 +839,11 @@ export class CollectionsHandler {
      * and `totalCapped` is set. See the query service's `countUpTo`.
      */
     countUpTo?: number;
+    /**
+     * Run no count: the total is then a lower bound and `totalSkipped` is
+     * set. See the query service's `skipTotal`.
+     */
+    skipTotal?: true;
     /** Rows to skip before the first returned, instead of a page. */
     offset?: number;
     /** Refuse a sort key that names no sortable field instead of dropping it. */

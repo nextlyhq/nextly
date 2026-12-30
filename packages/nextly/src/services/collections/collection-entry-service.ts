@@ -392,6 +392,8 @@ export class CollectionEntryService extends BaseService {
       | "unknownSort"
       | "hiddenFields"
       | "countUpTo"
+      // A list that runs no count, as the query service takes it.
+      | "skipTotal"
       | "translationQueueFilter"
       | "preHookRows"
     >

@@ -89,6 +89,8 @@ export async function find<
     collectionName: args.collection,
     page: args.page,
     offset: args.offset,
+    // `count: "none"` runs no count; the list then marks its total skipped.
+    ...(args.count === "none" ? { skipTotal: true as const } : {}),
     unknownSort: args.unknownSort,
     // A filter or a sort on a field this read leaves out is refused past the
     // read gate, since the rows it keeps would reveal the value. Handed as a
@@ -149,6 +151,8 @@ export async function find<
       // may: a floor, said as REST says it. Carried only when set, so an exact total's meta is
       // unchanged.
       ...(legacy.totalCapped ? { totalCapped: true as const } : {}),
+      // A total no count was run for: a lower bound, said as REST says it.
+      ...(legacy.totalSkipped ? { totalSkipped: true as const } : {}),
     },
   };
 }

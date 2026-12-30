@@ -146,6 +146,19 @@ export interface FindArgs<TSlug extends CollectionSlug = CollectionSlug>
   offset?: number;
 
   /**
+   * Whether to count the total. `"exact"` (the default) counts every matching
+   * document. `"none"` runs no count at all, for a list that pages forward
+   * and never shows how many there are: `meta.totalSkipped` is then `true`,
+   * `hasNext` still says whether a next page exists (the page reads one
+   * document past its end to find out), and `meta.total` is NOT a count but
+   * a lower bound, the documents before the page plus those read, or 0 when
+   * the page read none.
+   *
+   * @default "exact"
+   */
+  count?: "exact" | "none";
+
+  /**
    * What a sort key naming no sortable field does: `"drop"` (the default)
    * warns and sorts by the others; `"refuse"` refuses the read, naming each.
    *

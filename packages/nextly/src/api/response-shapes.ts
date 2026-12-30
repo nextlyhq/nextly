@@ -46,6 +46,15 @@ export type PaginationMeta = {
    */
   totalCapped?: true;
   /**
+   * True when the list skipped its total and ran no count at all: `total` is
+   * then NOT a count but a lower bound, the entries before the page plus those
+   * read (the page reads one past its end, so `hasNext` is observed rather
+   * than assumed), or 0 for a page that read none. Sent only by a list asked
+   * to skip it (`count=none`, or the Direct API's `count: "none"`), and
+   * omitted whenever the total was counted.
+   */
+  totalSkipped?: true;
+  /**
    * Sources this read did not consult, named rather than dropped.
    *
    * Optional, and omitted by every read that consults everything — which is

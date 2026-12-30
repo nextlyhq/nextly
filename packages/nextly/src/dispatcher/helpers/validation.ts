@@ -276,27 +276,39 @@ export const parseRichTextStyles = (
 const LIST_TOTAL_CAP = 1000;
 
 /**
- * Parse a list's `?count=` param into the number its total is counted up to:
- * `capped` counts up to {@link LIST_TOTAL_CAP}; `exact` or no value counts
- * every entry, as a list always has. Anything else is refused rather than
- * read as either, so a misspelling cannot silently change what is counted.
+ * How a list counts its total, as the list service takes it: up to a cap
+ * (`countUpTo`), not at all (`skipTotal`), or, with neither, every entry.
  */
-export const parseCountParam = (countParam?: unknown): number | undefined => {
+export interface ListCountOptions {
+  countUpTo?: number;
+  skipTotal?: true;
+}
+
+/**
+ * Parse a list's `?count=` param into how its total is counted: `capped`
+ * counts up to {@link LIST_TOTAL_CAP}; `none` runs no count, and the total is
+ * then a lower bound the list's meta marks as skipped; `exact` or no value
+ * counts every entry, as a list always has. Anything else is refused rather
+ * than read as one of these, so a misspelling cannot silently change what is
+ * counted.
+ */
+export const parseCountParam = (countParam?: unknown): ListCountOptions => {
   if (
     countParam === undefined ||
     countParam === null ||
     countParam === "" ||
     countParam === "exact"
   ) {
-    return undefined;
+    return {};
   }
-  if (countParam === "capped") return LIST_TOTAL_CAP;
+  if (countParam === "capped") return { countUpTo: LIST_TOTAL_CAP };
+  if (countParam === "none") return { skipTotal: true };
   throw NextlyError.validation({
     errors: [
       {
         path: "count",
         code: "INVALID_VALUE",
-        message: 'Invalid count. Use "exact" or "capped".',
+        message: 'Invalid count. Use "exact", "capped" or "none".',
       },
     ],
     logContext: { param: "count", value: countParam },

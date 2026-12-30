@@ -70,6 +70,14 @@ export interface PaginatedResponse<T> {
   totalCapped?: true;
 
   /**
+   * True when the read skipped its total and ran no count: `totalDocs` is
+   * then a lower bound, the rows before the page plus those read (one past
+   * the page's end included), and `hasNextPage` says whether that extra row
+   * came back. Absent whenever the total was counted.
+   */
+  totalSkipped?: true;
+
+  /**
    * The rows the query returned, before the read's hooks had them. Set by the
    * reads that page from where their last row read stood (the translation
    * queue's), and absent on every other read.

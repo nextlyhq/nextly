@@ -1362,7 +1362,17 @@ On a very large collection, counting every matching entry is the slowest part of
 - **1,000 entries or fewer match:** `total` is exact, as without the parameter.
 - **More match:** `total` is `1000` and `meta.totalCapped` is `true`. Show it as "1000+".
 
-Paging works past the cap either way: `hasNext` and `hasPrev` say whether there is a page after and before this one. `totalPages` counts only the pages known so far, so don't offer a jump to the last page while `totalCapped` is set. Without `count`, or with `count=exact`, the total is always exact. Any other value is refused with a 400.
+Paging works past the cap either way: `hasNext` and `hasPrev` say whether there is a page after and before this one. `totalPages` counts only the pages known so far, so don't offer a jump to the last page while `totalCapped` is set.
+
+When a list never shows how many entries there are, such as an infinite scroll or a "Load more" button, skip the count altogether:
+
+```
+?count=none&limit=25&page=2
+```
+
+No count runs. The page reads one entry past its end, so `hasNext` still says whether there is a next page, and `meta.totalSkipped` is `true`. `total` is then **not a count**: it's a lower bound, the entries before this page plus those read, or `0` when the page is empty. Don't show it as a total, and don't offer a jump to the last page.
+
+Without `count`, or with `count=exact`, the total is always exact. Any other value is refused with a 400.
 
 ### depth
 

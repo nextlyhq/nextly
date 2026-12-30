@@ -161,6 +161,7 @@ result.meta.hasPrev; // boolean
 | `where`            | `WhereFilter`                                | —           | Filter conditions (see [Querying](#querying)).                                                                                                   |
 | `limit`            | `number`                                     | `10`        | Page size.                                                                                                                                       |
 | `page`             | `number`                                     | `1`         | Page number, 1-indexed.                                                                                                                          |
+| `count`            | `"exact" \| "none"`                          | `"exact"`   | `"none"` runs no count: `meta.totalSkipped` is `true` and `meta.total` is a lower bound, not a count (see below).                                |
 | `sort`             | `string`                                     | —           | `field` for ascending, `-field` for descending.                                                                                                  |
 | `depth`            | `number`                                     | `0`         | Relationship population depth.                                                                                                                   |
 | `select`           | `Record<string, boolean>`                    | —           | Whitelist or blacklist fields.                                                                                                                   |
@@ -174,6 +175,23 @@ result.meta.hasPrev; // boolean
 | `user`             | `{ id, role? }`                              | —           | Whose access is judged when `overrideAccess: false`. Without one, the call is judged as a signed-out visitor.                                    |
 | `context`          | `Record<string, unknown>`                    | —           | Custom data forwarded to hooks via `req.context`.                                                                                                |
 | `disableErrors`    | `boolean`                                    | `false`     | Return an empty result instead of throwing.                                                                                                      |
+
+Counting every matching row is the slowest part of a find on a large collection. A list that never shows how many there are, such as an infinite scroll, can skip it:
+
+```typescript
+const page = await nextly.find({
+  collection: "posts",
+  limit: 25,
+  page: 2,
+  count: "none",
+});
+
+page.meta.hasNext; // whether a next page exists: the page reads one row past its end
+page.meta.totalSkipped; // true: no count ran
+page.meta.total; // NOT a count: a lower bound, the rows before this page plus those read
+```
+
+Don't show `meta.total` as a total while `totalSkipped` is set, and don't offer a jump to the last page.
 
 ### findByID
 
