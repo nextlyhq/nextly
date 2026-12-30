@@ -95,6 +95,7 @@ These records keep the request's IP address and browser, which only owners see.
 | A background job retried or cancelled by a person | The job by its id and type, which was done (retried, cancelled, or asked to stop after the attempt running it), and how many attempts it had made. Never its input or its error |
 | A scheduled release's run | Which release, how it ended and what its passes changed, counted (see [System runs](#system-runs)) |
 | An operation's run | Which operation, its plan, how it ended and its level (see [Operation runs](#operation-runs)) |
+| A change an agent asked a site's MCP endpoint for | Which tool, the names of its inputs, the document and how it ended (see [Agents' tool calls](#agents-tool-calls)) |
 
 ## System runs
 
@@ -253,6 +254,33 @@ Each read an agent makes through the site's command door is recorded as well: wh
 and how it ended, never what it read. Those records are filed under the Type **Agents and AI
 access** and kept 30 days (see [Retention](/docs/audit-log#retention)).
 
+### Agents' tool calls
+
+Each call an agent makes to a tool at the site's [MCP endpoint](/docs/plugins/mcp) is one record,
+whether it reads or changes something, and whether it is done, refused or fails. It names the
+person the agent acts for, or the API key it uses, and the AI app where one is connected.
+
+| Fact | What it says |
+|---|---|
+| Tool | The tool's name. Left out when there is no such tool |
+| Inputs | The names of the inputs the call sent, never what they held. Only names the tool has: any other input is counted, not named |
+| Document | The collection or Single the call named, and the entry, where the site has them. What isn't there is left out |
+| Outcome | `done`, `refused` (nothing was done) or `failed` |
+| Reason | For a call that wasn't done, the code it was answered with, never a message |
+| Request ID | The ID the agent was given, in its answer's `x-request-id` header and in a refusal |
+| Took | How long the call took |
+| Address | For a connected AI app, the checked host name of who publishes it |
+
+A request refused as a whole, because its caller reached a limit, runs none of its calls: it is one
+record for each tool it called, saying how many calls it stands for. A request without a credential
+that is good here is not recorded, so nobody outside the site can fill the log; the server's own log
+says it was refused. Neither is a request refused before it is read, as one past the most a minute.
+
+What a call read is kept 30 days, and what it changed as long as any change. The records are shown
+to people holding **Read settings**, and one that names an entry only to those who may also read
+that entry. The Team activity card leaves them out. A record that can't be written never fails the
+call: the server's log says which tool it was about.
+
 ## Plugins
 
 A plugin records its own events through `ctx.audit`, as kinds it declares, each with a Type, a
@@ -294,8 +322,8 @@ The log leaves out:
 - **Runs that changed nothing**, such as a database upgrade with nothing to apply (see
   [System runs](#system-runs)).
 - **A plugin added to or removed from your configuration**, not recorded yet.
-- **What anyone reads.** Opening an entry, a list or a setting writes nothing, and neither does
-  reading the log.
+- **What a person reads.** Opening an entry, a list or a setting writes nothing, and neither does
+  reading the log. What an agent reads is recorded (see [Agents](#agents)).
 - **Values.** A record keeps the names of the fields a change touched, never what they held, and
   never content, a password, a token or a key. The exception is the short list in
   [Before and after](#before-and-after). An entry's or a Single's
