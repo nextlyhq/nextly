@@ -263,6 +263,41 @@ describeEachDialect("the plugin limiter on the database store", dialect => {
     expect(admitted).toBe(61);
   });
 
+  it("takes amounts whole over two instances, under two rules at once, and gives one back from the other instance", async () => {
+    const rules: Record<string, LimitRule> = {
+      reads: { type: "window", windows: [{ max: 100, perMs: HOUR }] },
+      changes: { type: "window", windows: [{ max: 20, perMs: HOUR }] },
+    };
+    const first = limiterOn(current.adapter, { rules });
+    const second = limiterOn(other, { rules });
+    const key = `several-${Date.now()}`;
+    const ask = (limits: PluginLimiter, reads: number, changes: number) =>
+      limits.reserve([
+        { rule: "reads", key, amount: reads },
+        { rule: "changes", key, amount: changes },
+      ]);
+
+    // Six of three changes fit in twenty; the reads alone would admit nine.
+    const answers = await Promise.all(
+      Array.from({ length: 12 }, (_, i) =>
+        ask(i % 2 === 0 ? first : second, 11, 3)
+      )
+    );
+    const admitted = answers.filter(answer => answer.status === "admitted");
+    expect(admitted).toHaveLength(6);
+
+    // What was refused took nothing: 34 reads and 2 changes are left.
+    expect((await ask(first, 34, 3)).status).toBe("refused");
+    expect((await ask(second, 34, 2)).status).toBe("admitted");
+    expect((await ask(first, 1, 1)).status).toBe("refused");
+
+    const [one] = admitted;
+    if (one?.status !== "admitted") throw new Error("not admitted");
+    expect(await second.release(one.reservation)).toEqual({ status: "done" });
+    expect((await ask(first, 11, 4)).status).toBe("refused");
+    expect((await ask(first, 11, 3)).status).toBe("admitted");
+  });
+
   it("gives back nothing more when a release whose answer was lost is retried from another instance after 60 other releases", async () => {
     const generation = randomUUID().slice(0, 8);
     const rules: Record<string, LimitRule> = {
