@@ -162,6 +162,8 @@ A release that is planned already and holds the entry publishes its draft at its
 | Checkbox                                           | `--<field>` for yes; `false` is given in `--data`                 |
 | Rich text                                          | `--<field>-file <path>`: a Markdown file, which is the whole text |
 
+The file is a `.md`, `.markdown`, `.mdx` or `.txt` in the project, in UTF-8 and up to 1 MB. Nothing outside the project is read, nor anything whose name or folder starts with a dot, whichever link leads there.
+
 `servedOn` is `--served-on`. `nextly posts create --help` lists them. Flags and `--data` go together, each field given once. In `--data` alone are:
 
 - lists, groups and links to several collections;
