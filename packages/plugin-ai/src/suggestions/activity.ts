@@ -42,8 +42,8 @@ const cut = (name: string): string =>
   name.length > NAME_MAX ? `${name.slice(0, NAME_MAX - 1)}…` : name;
 
 /**
- * What made a suggestion, in the log's words, beside the person it was made
- * for: `AI (alt-text, gpt-5-mini)`, or `Docs Agent, using the site's AI` where
+ * What made a suggestion or a draft, in the log's words, beside the person it
+ * was made for: `AI (alt-text, gpt-5-mini)`, or `Docs Agent, using the site's AI` where
  * an agent acted for them.
  */
 export function madeByWords(
