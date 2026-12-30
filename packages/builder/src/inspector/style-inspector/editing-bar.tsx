@@ -123,6 +123,38 @@ export function stateLookLine(state: StyleState): string {
   return `You are editing ${stateLabel(state)}. Normal stays as it is.`;
 }
 
+/**
+ * Keep the bar's height on the panel it is pinned in, as
+ * `--nx-editing-bar-size`, while it is drawn, so the panel's scroll offset
+ * keeps a setting scrolled to clear of it (`.nx-inspector`). Measured, since
+ * a shared style's line makes it taller; nothing where the bar is drawn
+ * outside the panel, or the browser cannot observe a size.
+ */
+function useRoomInPanel(): (bar: HTMLElement | null) => void {
+  const watching = React.useRef<{
+    observer: ResizeObserver;
+    panel: HTMLElement;
+  } | null>(null);
+  return React.useCallback((bar: HTMLElement | null) => {
+    if (watching.current !== null) {
+      watching.current.observer.disconnect();
+      watching.current.panel.style.removeProperty("--nx-editing-bar-size");
+      watching.current = null;
+    }
+    if (bar === null || typeof ResizeObserver === "undefined") return;
+    const panel = bar.closest<HTMLElement>(".nx-inspector");
+    if (panel === null) return;
+    const observer = new ResizeObserver(() => {
+      panel.style.setProperty(
+        "--nx-editing-bar-size",
+        `${String(bar.offsetHeight)}px`
+      );
+    });
+    observer.observe(bar);
+    watching.current = { observer, panel };
+  }, []);
+}
+
 export function EditingBar({
   target,
   chips = [],
@@ -137,11 +169,13 @@ export function EditingBar({
 }: EditingBarProps): React.JSX.Element {
   const announced = useSwitchAnnouncement(target);
   const onTargetChange = menu.onTargetChange;
+  const room = useRoomInPanel();
   return (
     // Its own provider, as each surface keeps one: the device chip says where
     // the device is chosen in the editor's tooltip, wherever the bar is drawn.
     <TooltipProvider delayDuration={300}>
       <section
+        ref={room}
         className="nx-editing-bar"
         aria-label="What you're editing"
         data-target={target.kind}

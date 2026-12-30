@@ -3,12 +3,13 @@
  *
  * The parser takes time that grows with the square of some things a text can
  * repeat: signs that open and close, the items of a list, the cells of a
- * table. Each of those has a bound, so the longest text allowed is read in
- * about a second whatever it holds. The size and the lines are checked before
- * the parser starts. Lists and quotes inside one another, signs in a paragraph
- * and cells in tables are counted by the parser as it meets them, and stop it
- * before the slow step: only the parser knows that a `>` or a `*` in a code
- * block is not one.
+ * table. Each of those has a bound, and so has the work of the parser itself,
+ * so the longest text allowed is read or refused in about a second whatever it
+ * holds. The size and the lines are checked before the parser starts. Lists
+ * and quotes inside one another, signs in a paragraph, cells in tables and
+ * steps are counted by the parser as it meets them, and stop it before the
+ * slow step: only the parser knows that a `>` or a `*` in a code block is not
+ * one.
  *
  * The parser is loaded on the first call and never before, so a process that
  * reads no Markdown does not carry it.
@@ -20,9 +21,11 @@ import type { Root } from "mdast";
 import type { Options } from "mdast-util-from-markdown";
 import type {
   Construct,
+  Effects,
   Extension,
   Resolver,
   State,
+  Token,
   TokenizeContext,
 } from "micromark-util-types";
 
@@ -68,23 +71,33 @@ export const MARKDOWN_LIMITS = {
   brackets: 400,
   /** Cells in all the tables of one call, those a short row is filled up with included. */
   cells: 5_000,
+  /**
+   * Steps of the parser in one call: a character it goes over, each time it does, and other work
+   * that takes about as long. Ordinary text takes ten to thirty for a character.
+   */
+  steps: 25_000_000,
 } as const;
 
 /** A number as a message writes it. */
 export const count = (value: number): string => value.toLocaleString("en-US");
 
-/** What is left of one call's characters and cells, shared by every text it reads. */
+/** What is left of one call's characters, cells and steps, shared by every text it reads. */
 export interface MarkdownBudget {
   characters: number;
   cells: number;
+  steps: number;
 }
 
 export function createMarkdownBudget(): MarkdownBudget {
   return {
     characters: MARKDOWN_LIMITS.callCharacters,
     cells: MARKDOWN_LIMITS.cells,
+    steps: MARKDOWN_LIMITS.steps,
   };
 }
+
+const TOO_MUCH_WORK =
+  "This text takes too much work to read. Close what is opened here and never closed, such as ` or (, put a backslash before a sign that is plain text, or split the paragraph.";
 
 export const TOO_MANY_CELLS = `The text's tables have more than ${count(MARKDOWN_LIMITS.cells)} cells.`;
 
@@ -148,6 +161,30 @@ function overLimit(
 /** Ends the parse with a problem. */
 type Stop = (line: number, code: MarkdownProblemCode, message: string) => never;
 
+/** Takes steps off the budget for what the parser does at `context`, and ends the parse without. */
+type Spend = (context: TokenizeContext, steps: number) => void;
+
+const spendingOf =
+  (budget: MarkdownBudget, stop: Stop): Spend =>
+  (context, steps) => {
+    budget.steps -= steps;
+    if (budget.steps < 0) stop(context.now().line, "limit", TOO_MUCH_WORK);
+  };
+
+// What other work of the parser weighs beside a step, by the time each takes.
+
+/** The steps it takes to make a token, or to look whether a construct stands somewhere. */
+const STEPS_FOR_A_TOKEN = 5;
+
+/** The tokens that are gone back over in a step. */
+const TOKENS_PASSED_IN_A_STEP = 16;
+
+/** The tokens among which a join takes a step. Among twice as many it takes four. */
+const TOKENS_JOINED_IN_A_STEP = 1_600;
+
+/** The items of its lists that are gone over in a step, where one is added. */
+const ITEMS_IN_A_STEP = 5;
+
 const CODES = { exclamation: 33, question: 63 } as const;
 
 /** The signs a quote or a list item can start with. */
@@ -159,9 +196,11 @@ const CONTAINER_SIGNS = ">*+-0123456789";
  * On each line the parser first goes on in the lists and quotes that are
  * open, then opens new ones, and it does neither inside a code block. So the
  * depth of a line is counted by handing it the parser's own constructs, each
- * saying when it goes on or opens.
+ * saying when it goes on or opens. Making each item of a list takes the parser
+ * longer the more there are, which is counted with the steps.
  */
-function boundedNesting(stop: Stop): Extension {
+function boundedNesting(spend: Spend, stop: Stop): Extension {
+  let items = 0;
   let line = 0;
   let depth = 0;
   let opened = -1;
@@ -181,14 +220,20 @@ function boundedNesting(stop: Stop): Extension {
     }
   };
   const counted = (container: Construct): Construct => {
-    const { continuation, tokenize } = container;
+    const { continuation, name, tokenize } = container;
     return {
       ...container,
       tokenize(effects, ok, nok) {
         const { offset } = this.now();
         const opens: State = code => {
           // The parser looks whether one opens here, and then opens it.
-          if (offset !== opened) deeper(this);
+          if (offset !== opened) {
+            deeper(this);
+            if (name === "list") {
+              items += 1;
+              spend(this, items / ITEMS_IN_A_STEP);
+            }
+          }
           opened = offset;
           return ok(code);
         };
@@ -293,6 +338,141 @@ function boundedSigns(stop: Stop): Extension {
   return { text };
 }
 
+/**
+ * Counts each character the parser goes over and each token it makes, and stops it past the bound.
+ *
+ * Many signs make the parser look for their partner to the end of the
+ * paragraph and come back: a run of backticks, a title in parentheses. A long
+ * paragraph with many of them is gone over once for each. No bound on one kind
+ * of sign holds that, so the steps themselves are counted, where every
+ * construct takes them, on `effects`.
+ *
+ * A line that goes on a quote or a list without its sign makes the parser go
+ * back over what the paragraph holds so far, which is counted with them.
+ */
+function boundedSteps(spend: Spend): Extension {
+  const counted = new WeakSet<Effects>();
+  const joined = new WeakMap<Effects, number>();
+  // The parser joins the pieces of plain text that stand beside each other, and moves every token
+  // after them each time: once for all pieces up to the next other token.
+  const spendOnJoins = (effects: Effects, context: TokenizeContext): void => {
+    const { events } = context;
+    let joins = 0;
+    const from = Math.min(joined.get(effects) ?? 0, events.length);
+    const isPlain = (at: number) => events[at]?.[1].type === "data";
+    for (let at = from; at < events.length; at += 1) {
+      // Each piece is there twice, where it starts and where it ends.
+      const isJoined = isPlain(at - 1) && isPlain(at - 3) && !isPlain(at);
+      if (isJoined) joins += 1;
+    }
+    joined.set(effects, events.length);
+    // Many tokens take longer to move than their number says: they no longer fit in the cache.
+    spend(context, joins * (events.length / TOKENS_JOINED_IN_A_STEP) ** 2);
+  };
+  const steps: Construct = {
+    name: "bounded-steps",
+    tokenize(effects, _ok, nok) {
+      // Never what stands here. It is asked after each construct that has looked in vain.
+      if (!counted.has(effects)) {
+        counted.add(effects);
+        const { consume, enter } = effects;
+        effects.consume = code => {
+          spend(this, 1);
+          consume(code);
+        };
+        effects.enter = (type, fields) => {
+          spend(this, STEPS_FOR_A_TOKEN);
+          return enter(type, fields);
+        };
+        for (const look of ["attempt", "check"] as const) {
+          const looks = effects[look];
+          effects[look] = (constructs, ok, notOk) => {
+            spend(this, STEPS_FOR_A_TOKEN);
+            return looks(constructs, ok, notOk);
+          };
+        }
+      }
+      spendOnJoins(effects, this);
+      return nok;
+    },
+  };
+  let line = 0;
+  const lines: Construct = {
+    name: "bounded-lines",
+    tokenize(effects, ok, nok) {
+      const now = this.now();
+      if (now.line !== line) {
+        line = now.line;
+        // The line before went on without a sign.
+        if (this.parser.lazy[line - 1]) {
+          const chunk = this.events.at(-1)?.[1];
+          spend(this, chunk?._tokenizer?.events.length ?? 0);
+        }
+      }
+      return steps.tokenize.call(this, effects, ok, nok);
+    },
+  };
+  return {
+    document: { null: lines },
+    flow: { null: steps },
+    text: { null: steps },
+    string: { null: steps },
+    // A definition is one without its title too, so its look for the title's end is never in vain.
+    contentInitial: { ["[".charCodeAt(0)]: steps },
+  };
+}
+
+/**
+ * The extension that links bare addresses, which links none inside the square
+ * brackets of a link. It goes back over the paragraph to see whether one is
+ * open, at each word; an open one is remembered here, so that it does so once.
+ *
+ * It reads two marks the extension and the parser leave on their tokens,
+ * neither of which they promise to keep. `rich-text-from-markdown-parser.test.ts`
+ * fails when a new version changes one of them.
+ */
+function boundedAddresses(addresses: Extension, spend: Spend): Extension {
+  const open = new WeakMap<TokenizeContext, { at: number; token: Token }>();
+  const isOpen = ({ type, _balanced }: Token): boolean =>
+    (type === "labelLink" || type === "labelImage") && _balanced !== true;
+  const isInBrackets = (context: TokenizeContext): boolean => {
+    const { events } = context;
+    const known = open.get(context);
+    if (known && events[known.at]?.[1] === known.token && isOpen(known.token)) {
+      return true;
+    }
+    const last = events.length - 1;
+    let at = last;
+    let found = false;
+    for (; at >= 0; at -= 1) {
+      const token = events[at]?.[1];
+      if (token === undefined || token._gfmAutolinkLiteralWalkedInto) break;
+      if (!isOpen(token)) continue;
+      open.set(context, { at, token });
+      found = true;
+      break;
+    }
+    spend(context, (last - at) / TOKENS_PASSED_IN_A_STEP);
+    return found;
+  };
+  const bounded = (construct: Construct): Construct => ({
+    ...construct,
+    tokenize(effects, ok, nok) {
+      return isInBrackets(this)
+        ? nok
+        : construct.tokenize.call(this, effects, ok, nok);
+    },
+  });
+  return {
+    text: Object.fromEntries(
+      Object.entries(addresses.text ?? {}).map(([sign, constructs]) => [
+        sign,
+        [constructs ?? []].flat().map(bounded),
+      ])
+    ),
+  };
+}
+
 /** The token between two cells, which the bound on cells counts. */
 export const CELL_TOKEN = "tableCellDivider";
 
@@ -331,7 +511,7 @@ function boundedCells(table: Extension, stop: Stop): Extension {
 // The parser
 // ============================================================
 
-type Parse = (markdown: string, stop: Stop) => Root;
+type Parse = (markdown: string, budget: MarkdownBudget, stop: Stop) => Root;
 
 /** The parser and GitHub's additions to it, from the file that holds them. */
 async function loadParser(): Promise<Parse> {
@@ -346,7 +526,8 @@ async function loadParser(): Promise<Parse> {
     gfmTaskListItem,
     gfmTaskListItemFromMarkdown,
   } = await import("./rich-text-from-markdown-parser");
-  return (markdown, stop) => {
+  return (markdown, budget, stop) => {
+    const spend = spendingOf(budget, stop);
     const autolinks = gfmAutolinkLiteralFromMarkdown();
     const mdastExtensions: Options["mdastExtensions"] = [
       gfmTableFromMarkdown(),
@@ -358,12 +539,13 @@ async function loadParser(): Promise<Parse> {
     ];
     return fromMarkdown(markdown, {
       extensions: [
+        boundedSteps(spend),
         boundedCells(gfmTable(), stop),
         // One `~` is a sign for "about" more often than half a format.
         gfmStrikethrough({ singleTilde: false }),
         gfmTaskListItem(),
-        gfmAutolinkLiteral(),
-        boundedNesting(stop),
+        boundedAddresses(gfmAutolinkLiteral(), spend),
+        boundedNesting(spend, stop),
         boundedSigns(stop),
       ],
       mdastExtensions,
@@ -402,7 +584,7 @@ export async function parseMarkdown(
     });
   };
   try {
-    return { tree: parse(markdown, stop) };
+    return { tree: parse(markdown, budget, stop) };
   } catch (error) {
     if (problem) return { problem };
     throw error;

@@ -233,6 +233,10 @@ export const CI_CHECKS = {
       "budget",
       "reads the admin's production build, which the pre-push does not make"
     ),
+    "Check what nextly ships of the packages it bundles": ci(
+      "budget",
+      "packs nextly after the admin's production build, which the pre-push does not make"
+    ),
     "Check what the packed admin gives a production application": ci(
       "budget",
       "packs the admin's production build and builds an application with it"

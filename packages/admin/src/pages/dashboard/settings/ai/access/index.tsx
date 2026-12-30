@@ -9,7 +9,7 @@
 import type React from "react";
 
 import { useActivityLogShortcut } from "@admin/components/features/activity-log/activity-log-shortcuts";
-import { AI_ACCESS_WORDS } from "@admin/components/features/ai-access/ai-access-words";
+import * as AI_ACCESS_WORDS from "@admin/components/features/ai-access/ai-access-words";
 import {
   AIAccessSection,
   AITurnedOff,
