@@ -538,8 +538,12 @@ export type UnwrittenChangesArgs = Pick<
   comparePermissions?: boolean;
 };
 
-/** What the declared schema is compiled from, as `migrate:create` compiles it. */
-function inputsOf(args: UnwrittenChangesArgs) {
+/**
+ * What the declared schema is compiled from, as `migrate:create` compiles it: the one reading of
+ * the configuration, the plugins, the Schema Builder's entities and the newest snapshot that the
+ * comparison and the record of hand-written migrations (`accounting-snapshot.ts`) both start from.
+ */
+export function declaredSchemaInputs(args: UnwrittenChangesArgs) {
   return appMigrationInputs({
     config: args.config,
     ...(args.deferredExtends === undefined
@@ -570,7 +574,7 @@ function inputsOf(args: UnwrittenChangesArgs) {
 export async function unwrittenChangesOf(
   args: UnwrittenChangesArgs
 ): Promise<UnwrittenChanges> {
-  const inputs = await inputsOf(args);
+  const inputs = await declaredSchemaInputs(args);
   // While a hand-written migration changes the schema with no snapshot accounting for it, what
   // the configuration holds beyond the newest snapshot may be what that migration makes, so
   // nothing is listed as pending: `migrate:check` and `migrate:create` name the migration, and
@@ -600,13 +604,13 @@ export async function unwrittenChangesOf(
 export async function differencesFromNewestSnapshot(
   args: UnwrittenChangesArgs
 ): Promise<UnwrittenChanges> {
-  return compareInputs(args, await inputsOf(args));
+  return compareInputs(args, await declaredSchemaInputs(args));
 }
 
 /** The one comparison both read: the declared schema, from `inputs`, with the newest snapshot. */
 async function compareInputs(
   args: UnwrittenChangesArgs,
-  inputs: Awaited<ReturnType<typeof inputsOf>>
+  inputs: Awaited<ReturnType<typeof declaredSchemaInputs>>
 ): Promise<UnwrittenChanges> {
   const entities: DeclaredEntities = {
     collections: inputs.collections,
