@@ -817,9 +817,42 @@
 }
 
 /*
+ * The line a state other than Normal adds, in the state's amber, pinned with
+ * the bar: "Editing Hover · Back to Normal".
+ */
+.nx-editing-bar__state-line {
+  margin: 0;
+  padding: 0.25rem 0.4375rem;
+  border-radius: 0.3125rem;
+  background: var(--nx-builder-target-state-ground);
+  color: var(--nx-builder-target-state);
+  font-size: var(--text-xs);
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
+/* A way back: words that act, underlined, in the ink of the line holding it. */
+.nx-editing-bar__back {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  font-weight: 600;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+
+.nx-editing-bar__back:focus-visible {
+  outline: 2px solid var(--nx-ring);
+  outline-offset: 1px;
+}
+
+/*
  * The Style tab's sections, edge to edge of the panel, on a tint of the
  * state's amber while a state other than Normal is edited. The same box in
- * every state, so only the line above the sections adds height.
+ * every state; the words saying so are the editing bar's state line.
  */
 .nx-style-tab__body {
   margin-inline: -0.75rem;
@@ -828,16 +861,6 @@
 
 .nx-style-tab__body:not([data-state="base"]) {
   background: var(--nx-builder-target-state-tint);
-}
-
-.nx-style-tab__state-line {
-  margin: 0 0 0.5rem;
-  padding: 0.375rem 0.5rem;
-  border-radius: 0.375rem;
-  background: var(--nx-builder-target-state-ground);
-  color: var(--nx-builder-target-state);
-  font-size: var(--text-xs);
-  line-height: 1.4;
 }
 
 /*

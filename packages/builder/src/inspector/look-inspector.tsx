@@ -59,7 +59,7 @@ import {
   useSampleReading,
   useStandInCascade,
 } from "./look-stand-in";
-import { stateLookLine } from "./style-inspector/editing-bar";
+import { StateLine } from "./style-inspector/editing-bar";
 import { lookReach, markLookReach } from "./style-inspector/look-reach";
 import { RenderedLengths } from "./style-inspector/rendered-lengths";
 import { StyleStateField } from "./style-inspector/state-switcher";
@@ -204,8 +204,8 @@ function lookChangeWords(look: BlockLookRow, title: string): string {
 }
 
 /**
- * The controls on the tint a block's Style tab draws them on, under the line
- * that names the state while one other than Normal is edited.
+ * The controls on the tint a block's Style tab draws them on while a state
+ * other than Normal is edited; the bar above them names the state.
  */
 function StateTint({
   state,
@@ -216,11 +216,6 @@ function StateTint({
 }): React.JSX.Element {
   return (
     <div className="nx-style-tab__body" data-state={state}>
-      {state === "base" ? null : (
-        <p className="nx-style-tab__state-line" data-editing-state-line="">
-          {stateLookLine(state)}
-        </p>
-      )}
       {children}
     </div>
   );
@@ -260,7 +255,8 @@ function useLookState(
 /**
  * Where the look's edit lands: the device the top bar edits, and the State
  * switch, its dots read from the look's own styles, so a state is marked
- * where the look sets something.
+ * where the look sets something; and, off Normal, the line naming the state
+ * with the way back to Normal.
  */
 function LookPlace({
   state,
@@ -279,21 +275,25 @@ function LookPlace({
   readonly breakpoint: BreakpointId | undefined;
 }): React.JSX.Element {
   return (
-    <p className="nx-look-bar__place">
-      <span className="nx-look-bar__device">
-        {editedDevice(breakpoints, breakpoint)}
-      </span>
-      <StyleStateField
-        state={state}
-        onSelect={onState}
-        node={
-          styles === undefined
-            ? { type: blockType }
-            : { styles, type: blockType }
-        }
-        breakpoints={breakpoints}
-      />
-    </p>
+    <>
+      <p className="nx-look-bar__place">
+        <span className="nx-look-bar__device">
+          {editedDevice(breakpoints, breakpoint)}
+        </span>
+        <StyleStateField
+          state={state}
+          onSelect={onState}
+          node={
+            styles === undefined
+              ? { type: blockType }
+              : { styles, type: blockType }
+          }
+          breakpoints={breakpoints}
+        />
+      </p>
+      {/* "Editing Hover · Back to Normal", as a block's editing bar says it. */}
+      <StateLine state={state} onBackToNormal={() => onState("base")} />
+    </>
   );
 }
 
@@ -582,6 +582,8 @@ function LookBar({
   return (
     <div
       className="nx-look-bar"
+      // Where the state line's "Back to Normal" finds the State chip.
+      data-edit-reach-home=""
       role="group"
       aria-label={`Editing ${look.name}`}
       onKeyDown={event => {

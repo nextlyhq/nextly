@@ -441,6 +441,14 @@ function editedLook(
  * than on every render: a mount, or a render that reasserts the same tab, is
  * no leaving, and a host that restored a state deliberately keeps it.
  *
+ * Selecting ANOTHER block goes back to Normal too, on Style as well (R-60):
+ * a state is edited on the block it was chosen on, and carrying Hover to the
+ * next block would edit its hover look while the author meant its normal
+ * one. Compared with the last block selected on its own, so a Shift-click
+ * that ADDS a block to the selection is no change of block (the canvas only
+ * shows Normal while several are selected), and clicking back to the one
+ * block keeps its state.
+ *
  * A block just added from Add opens on Content too, once per add, the way a
  * list's sort asked for from the canvas does: what a new block says is the
  * first thing an author sets, and the tab used on the last block (Advanced,
@@ -455,12 +463,14 @@ function editedLook(
  *   on the Content tab
  * @param added - the count of blocks added from Add, the newest selected
  * @param inspection - the selected block, whose tabs decide the one shown
+ * @param selection - what is selected, for the block selected on its own
  */
 function useInspectorTab(
   styleState: StyleStateBinding | undefined,
   asked: number | undefined,
   added: number | undefined,
-  inspection: BlockInspection | null
+  inspection: BlockInspection | null,
+  selection: EditorState["selection"]
 ): { readonly shown: string; readonly choose: (tab: string) => void } {
   // The tab the AUTHOR chose, kept whichever block is selected.
   const [tab, setTab] = React.useState<string>(() => openingTabFor(styleState));
@@ -493,7 +503,30 @@ function useInspectorTab(
     lastShown.current = shown;
     if (left) onStyleStateChange?.("base");
   }, [shown, onStyleStateChange]);
+  useNormalOnAnotherBlock(styleState, selection);
   return { shown, choose: setTab };
+}
+
+/**
+ * Back to Normal when a different block becomes the one selected on its own
+ * (see {@link useInspectorTab}). A selection of several, or of none, changes
+ * nothing and is not remembered, so only the next single block is compared
+ * with the last one; nothing is asked of the host while the state is Normal.
+ */
+function useNormalOnAnotherBlock(
+  styleState: StyleStateBinding | undefined,
+  selection: EditorState["selection"]
+): void {
+  const single = selection.ids.length === 1 ? selection.primary : null;
+  const lastSingle = React.useRef(single);
+  const editing = styleState?.state ?? "base";
+  const onStyleStateChange = styleState?.onChange;
+  React.useEffect(() => {
+    if (single === null) return;
+    const another = lastSingle.current !== null && lastSingle.current !== single;
+    lastSingle.current = single;
+    if (another && editing !== "base") onStyleStateChange?.("base");
+  }, [single, editing, onStyleStateChange]);
 }
 
 /**
@@ -772,7 +805,8 @@ function SelectionInspector({
     styleState,
     editor.sortFieldAsked?.seq,
     added,
-    inspection
+    inspection,
+    editor.selection
   );
   // "Find a setting" and "Set here", kept across selections above this.
   const filter = useFilterState();

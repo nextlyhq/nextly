@@ -4,8 +4,9 @@
  * The inspector's Style tab: the bar that says what an edit changes, on which
  * device and in which state, then the style controls themselves. While a
  * state other than Normal is edited, the controls sit on a tint of the
- * state's amber under a line that says so, so an author scrolled deep into
- * the tab still sees they are not editing the normal look.
+ * state's amber, and the bar, pinned over them, says so with the way back
+ * ("Editing Hover · Back to Normal"), so an author scrolled deep into the
+ * tab still sees they are not editing the normal look.
  *
  * @module inspector-style-tab
  */
@@ -30,7 +31,6 @@ import type {
   StyleStateBinding,
 } from "./inspector-panel-types";
 import { editedStyleState } from "./inspector-style-state";
-import { stateLookLine } from "./style-inspector/editing-bar";
 import { FocalFrame } from "./style-inspector/focal-frame";
 import {
   RenderedSample,
@@ -216,6 +216,7 @@ export function StyleTab({
         breakpoints={breakpoints}
         state={state}
         stateControl={stateControl}
+        onBackToNormal={backToNormalFor(styleState)}
       />
       {/* The "Applied style" row the bar holds is a row, not a section, so
         the first section under it opens first, as on a block with no row. */}
@@ -281,9 +282,19 @@ function SampledBar({
 }
 
 /**
- * The Style tab's sections, on a tint of the state's colour under a line
- * that names the state while one other than Normal is edited: the bar can
- * scroll far from a control, and the words stay beside it.
+ * The state line's "Back to Normal": the host's state set back to Normal, or
+ * nothing where the host can't carry a choice of state to its canvas.
+ */
+function backToNormalFor(
+  styleState: StyleStateBinding | undefined
+): (() => void) | undefined {
+  const onChange = styleState?.onChange;
+  return onChange === undefined ? undefined : () => onChange("base");
+}
+
+/**
+ * The Style tab's sections, on a tint of the state's colour while one other
+ * than Normal is edited; the bar pinned above them names the state.
  */
 function StateTinted({
   state,
@@ -294,11 +305,6 @@ function StateTinted({
 }): React.JSX.Element {
   return (
     <div className="nx-style-tab__body" data-state={state}>
-      {state === "base" ? null : (
-        <p className="nx-style-tab__state-line" data-editing-state-line="">
-          {stateLookLine(state)}
-        </p>
-      )}
       {children}
     </div>
   );

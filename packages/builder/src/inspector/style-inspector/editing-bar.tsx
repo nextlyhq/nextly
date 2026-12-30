@@ -10,9 +10,12 @@
  * own values, handed down and never a second copy kept here.
  *
  * The line keeps one height whatever the author does to the block: a value
- * changed, a block style or a shared style applied, a font picked. The one
- * thing that adds a line is choosing a shared style as the target, which says
- * how widely it is used and that an edit changes every block wearing it.
+ * changed, a block style or a shared style applied, a font picked. A state
+ * other than Normal adds a line saying so, with the way back (R-60):
+ * "Editing Hover · Back to Normal", in view however far the panel scrolls,
+ * since the bar is pinned. Choosing a shared style as the target adds a line
+ * too, which says how widely it is used and that an edit changes every block
+ * wearing it.
  *
  * Escape on a shared target returns to this block, and a switch of target is
  * announced.
@@ -25,6 +28,7 @@ import { TooltipProvider } from "@nextlyhq/ui";
 import { Monitor } from "lucide-react";
 import * as React from "react";
 
+import { EDIT_REACH_WORDS } from "../../glossary/editor-words";
 import { ChromeTooltip } from "../../shared/chrome-tooltip";
 
 import {
@@ -99,6 +103,11 @@ export interface EditingBarProps {
    * its canvas. Without it the bar names the state and offers no change.
    */
   readonly stateControl?: React.ReactNode;
+  /**
+   * Go back to Normal, from the state line's "Back to Normal". Absent, the
+   * line names the state and offers no way back (the host can't carry one).
+   */
+  readonly onBackToNormal?: (() => void) | undefined;
 }
 
 /** The sentence a switch of target is announced with. */
@@ -118,9 +127,9 @@ export function sharedUsageLine(reach: string): string {
     : `Shared style · ${said}. Changes here change all of them.`;
 }
 
-/** The words over the sections while a state other than Normal is edited. */
+/** The state line's words while a state other than Normal is edited. */
 export function stateLookLine(state: StyleState): string {
-  return `You are editing ${stateLabel(state)}. Normal stays as it is.`;
+  return EDIT_REACH_WORDS.editingState(stateLabel(state));
 }
 
 /**
@@ -164,6 +173,7 @@ export function EditingBar({
   deviceIcon,
   state,
   stateControl,
+  onBackToNormal,
   // What the target chip's menu offers, handed to it whole.
   ...menu
 }: EditingBarProps): React.JSX.Element {
@@ -178,6 +188,7 @@ export function EditingBar({
         ref={room}
         className="nx-editing-bar"
         aria-label="What you're editing"
+        data-edit-reach-home=""
         data-target={target.kind}
         data-state={state}
         onKeyDown={event => leaveOnEscape(event, target, onTargetChange)}
@@ -191,6 +202,7 @@ export function EditingBar({
           <DeviceChip device={device} reach={deviceReach} icon={deviceIcon} />
           <StateChip state={state} stateControl={stateControl} />
         </div>
+        <StateLine state={state} onBackToNormal={onBackToNormal} />
         {target.kind === "shared" ? (
           <UsageLine reach={target.reach} readOnly={sharedReadOnly} />
         ) : null}
@@ -234,6 +246,54 @@ function chipTarget(
     className: target.className,
     locked: worn?.locked === true,
   };
+}
+
+/**
+ * Focus the control `selector` names in the bar `from` sits in: the way
+ * back's button goes as the line holding it goes, so focus is handed to the
+ * chip the author would change the choice with next.
+ */
+function focusInBar(from: HTMLElement, selector: string): void {
+  from
+    .closest("[data-edit-reach-home]")
+    ?.querySelector<HTMLElement>(selector)
+    ?.focus();
+}
+
+/**
+ * The line a state other than Normal adds: "Editing Hover · Back to Normal".
+ * "Back to Normal" goes back and hands focus to the State chip, since the
+ * line, and the button with it, goes as the state does. Drawn by the look
+ * editor's bar too, where the bar holding it is marked as its home.
+ */
+export function StateLine({
+  state,
+  onBackToNormal,
+}: {
+  readonly state: StyleState;
+  readonly onBackToNormal: (() => void) | undefined;
+}): React.JSX.Element | null {
+  if (state === "base") return null;
+  return (
+    <p className="nx-editing-bar__state-line" data-editing-state-line="">
+      <span>{stateLookLine(state)}</span>
+      {onBackToNormal === undefined ? null : (
+        <>
+          <span aria-hidden="true"> · </span>
+          <button
+            type="button"
+            className="nx-editing-bar__back"
+            onClick={event => {
+              focusInBar(event.currentTarget, ".nx-state-menu");
+              onBackToNormal();
+            }}
+          >
+            {EDIT_REACH_WORDS.backToNormal}
+          </button>
+        </>
+      )}
+    </p>
+  );
 }
 
 /** A shared target's line under the chips, and why it is read-only, if so. */

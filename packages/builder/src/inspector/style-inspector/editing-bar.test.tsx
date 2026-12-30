@@ -156,24 +156,52 @@ describe("the editing bar's chips", () => {
       )
     ).toBeTruthy();
   });
+  it("pins a line while a state other than Normal is edited, with the way back", () => {
+    const onBackToNormal = vi.fn();
+    const stateControl = (
+      <button type="button" className="nx-state-menu">
+        State: Hover
+      </button>
+    );
+    const view = render(bar({ state: "base", stateControl, onBackToNormal }));
+    const line = () =>
+      view.container.querySelector<HTMLElement>("[data-editing-state-line]");
+    expect(line()).toBeNull();
+
+    view.rerender(bar({ state: "hover", stateControl, onBackToNormal }));
+    // In the bar, which is pinned, so it stays in view as the panel scrolls.
+    expect(line()?.closest(".nx-editing-bar")).not.toBeNull();
+    expect(line()?.textContent).toBe("Editing Hover · Back to Normal");
+
+    fireEvent.click(screen.getByRole("button", { name: "Back to Normal" }));
+    expect(onBackToNormal).toHaveBeenCalledOnce();
+    // The line goes with the state; focus waits on the State chip.
+    expect(document.activeElement).toBe(
+      screen.getByRole("button", { name: "State: Hover" })
+    );
+  });
+
+  it("names the state without a way back where the host can't carry one", () => {
+    const view = render(bar({ state: "focus" }));
+    expect(
+      view.container.querySelector("[data-editing-state-line]")?.textContent
+    ).toBe("Editing Focus");
+    expect(screen.queryByRole("button", { name: "Back to Normal" })).toBeNull();
+  });
 });
 
 describe("the bar's words", () => {
+  it("says which state other than Normal is edited", () => {
+    expect(stateLookLine("hover")).toBe("Editing Hover");
+    expect(stateLookLine("active")).toBe("Editing Pressed");
+  });
+
   it("says what a shared target reaches, before and after its count", () => {
     expect(sharedUsageLine("")).toBe(
       "Shared style. Changes here change all of them."
     );
     expect(sharedUsageLine("Not used anywhere")).toBe(
       "Shared style · not used anywhere. Changes here change all of them."
-    );
-  });
-
-  it("says which state other than Normal is edited", () => {
-    expect(stateLookLine("hover")).toBe(
-      "You are editing Hover. Normal stays as it is."
-    );
-    expect(stateLookLine("active")).toBe(
-      "You are editing Pressed. Normal stays as it is."
     );
   });
 });
