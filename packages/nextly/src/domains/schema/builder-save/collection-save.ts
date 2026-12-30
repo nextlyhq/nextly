@@ -3855,6 +3855,13 @@ function plannedMovesOf(
       ...(save.entity.admin === undefined ? {} : { admin: save.entity.admin }),
       // The hooks it stores, whose settings name top-level fields as the admin settings do.
       ...(save.entity.hooks === undefined ? {} : { hooks: save.entity.hooks }),
+      // The entity's translations, which a move of text kept for each language runs in: its
+      // default language takes a value a group's structure still holds on the way out.
+      translations: {
+        slug: save.slug,
+        defaultLocale: defaultLanguage(deps.config.localization?.defaultLocale),
+        status: save.entity.status === true,
+      },
       // A fill answer writes every entry's value before the copy, so it needs no stop.
       filledColumns: (save.resolutions ?? [])
         .filter(resolution => resolution.kind === "fill")

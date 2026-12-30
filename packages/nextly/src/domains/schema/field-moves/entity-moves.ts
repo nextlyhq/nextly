@@ -31,6 +31,7 @@ export type MovingEntity = Pick<
   | "hooks"
   | "filledColumns"
   | "fieldGroupUsers"
+  | "translations"
 > & { slug: string };
 
 /**
@@ -74,13 +75,23 @@ export function movesFileFacts(
   reasons: ReadonlyMap<string, string> = new Map()
 ): MovesFileFacts {
   return {
-    valueMoves: moves.movedColumns.map(moved => ({
-      table: moved.table,
-      column: moved.column,
-      reason:
-        reasons.get(moved.column) ??
-        `moved into the group ${moved.into}; its values are copied there first`,
-    })),
+    valueMoves: [
+      ...moves.movedColumns.map(moved => ({
+        table: moved.table,
+        column: moved.column,
+        reason:
+          reasons.get(moved.column) ??
+          `moved into the group ${moved.into}; its values are copied there first`,
+      })),
+      // Each translations column a move of text kept for each language leaves, dropped once every
+      // language's text has arrived where the field went.
+      ...moves.translationColumns.dropped.map(column => ({
+        table: `${table}_locales`,
+        column,
+        reason:
+          "moved with each language's text; every language's text is copied where it went first",
+      })),
+    ],
     refilledColumns: moves.refilledColumns,
     // A move's statements are its copies: a plan with none changes no rows.
     valuesMovedIn:
