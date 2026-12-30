@@ -29,4 +29,4 @@
 "@nextlyhq/module-specifiers": patch
 ---
 
-Core services called inside a plugin's `ctx.db.transaction` read on that transaction's own connection, as plain reads. They see what the transaction has written, and on a pool of one connection (the usual serverless setting) an update, a write check or a held save made inside a plugin's transaction completes. The reads that decide a locked write (whether a save is held, what a publish puts live, the drafts it promotes) read as committed under the row lock.
+The functions that tie sign-in tokens to their account, bring the core tables up to date at a start, and read a table's declared unique columns are made of smaller steps. What they do is the same.
