@@ -61,7 +61,6 @@ async function run(
   standing: PublishPartsEngines["standing"] = () => Promise.resolve(undefined)
 ) {
   const moves: { direction: string; parts: LifecycleParts | undefined }[] = [];
-  const saves: string[] = [];
   const result = await publishParts("entry-1", request, {
     reads: () =>
       Promise.resolve({
@@ -73,15 +72,6 @@ async function run(
     gate,
     collection: "posts",
     caller: { kind: "trusted" },
-    save: locale => {
-      saves.push(locale);
-      return Promise.resolve({
-        success: true,
-        statusCode: 200,
-        message: "Entry updated successfully",
-        data: { id: "entry-1", title: "The whole entry" },
-      } satisfies CollectionServiceResult);
-    },
     move: (direction, parts) => {
       moves.push({ direction, parts });
       return Promise.resolve({
@@ -100,7 +90,7 @@ async function run(
         };
       }
     ).publicData?.errors ?? [];
-  return { result, moves, saves, issues };
+  return { result, moves, issues };
 }
 
 const live = (values: Record<string, unknown> = {}) => ({ live: true, values });
@@ -155,107 +145,6 @@ describe("publishing chosen parts, rule by rule", () => {
         },
       ]);
     });
-  });
-
-  // Published by the save its own Publish makes: never moved as parts, nor with every language.
-  describe("a document without translations", () => {
-    const whole = () => ({ state: stateOf({ translated: false }) });
-    const publish = {
-      direction: "publish",
-      locales: [],
-      shared: true,
-    } as const;
-
-    it.each([
-      [undefined, "en"],
-      ["fr", "fr"],
-    ])(
-      "is saved live in the language its page is open in (%s)",
-      async (locale, savedIn) => {
-        const { result, moves, saves } = await run(
-          { ...publish, ...(locale && { locale }) },
-          whole()
-        );
-
-        expect(saves).toEqual([savedIn]);
-        expect(moves).toEqual([]);
-        // The answer of a publish of parts, never the document the save answers with.
-        expect(result).toMatchObject({
-          success: true,
-          message: "Published.",
-          data: {
-            id: "entry-1",
-            languages: [],
-            shared: { changes: false, added: false },
-          },
-        });
-        expect(result.data).not.toHaveProperty("title");
-      }
-    );
-
-    it("is described in that language, saving nothing, with what stays waiting", async () => {
-      const draft = (locale: string | null) => ({
-        id: `draft-${locale}`,
-        locale,
-        revision: 1,
-      });
-      const { result, moves, saves } = await run(
-        { ...publish, locale: "fr", describe: true },
-        whole(),
-        OPEN_GATE,
-        () =>
-          Promise.resolve({
-            main: 3,
-            languages: {},
-            // German is no longer a language of the site.
-            drafts: [draft(null), draft("en"), draft("fr"), draft("de")],
-          })
-      );
-
-      expect(saves).toEqual([]);
-      expect(moves).toEqual([
-        {
-          direction: "publish",
-          parts: { locales: new Set(["fr"]), shared: true },
-        },
-      ]);
-      expect(result.data).toMatchObject({
-        waiting: { goesLive: true, stays: ["en"] },
-      });
-    });
-
-    it("is refused a language the site doesn't have, and saves nothing", async () => {
-      const { issues, saves } = await run(
-        { ...publish, locale: "de" },
-        whole()
-      );
-
-      expect(issues.map(issue => issue.code)).toEqual(["UNKNOWN_LANGUAGE"]);
-      expect(saves).toEqual([]);
-    });
-
-    it("is taken offline, and published in every language, as before", async () => {
-      const down = await run({ ...publish, direction: "unpublish" }, whole());
-      const all = await run({ direction: "publish", locales: "all" }, whole());
-
-      expect(down.moves).toEqual([
-        { direction: "unpublish", parts: { locales: new Set(), shared: true } },
-      ]);
-      expect(all.moves).toEqual([{ direction: "publish", parts: undefined }]);
-      expect([...down.saves, ...all.saves]).toEqual([]);
-    });
-  });
-
-  it("publishes the shared part of a translated document alone, whatever page asks", async () => {
-    const { moves, saves } = await run(
-      { direction: "publish", locales: [], shared: true, locale: "fr" },
-      { state: stateOf() }
-    );
-
-    expect(saves).toEqual([]);
-    expect(moves).toEqual([
-      { direction: "publish", parts: { locales: new Set(), shared: true } },
-    ]);
   });
 
   it("refuses a request that chooses nothing, and moves nothing", async () => {
@@ -438,15 +327,6 @@ describe("publishing chosen parts, rule by rule", () => {
         gate: OPEN_GATE,
         collection: "posts",
         caller: { kind: "trusted" },
-        save: () => {
-          asked.push("save");
-          return Promise.resolve({
-            success: true,
-            statusCode: 200,
-            message: "",
-            data: null,
-          });
-        },
         move: () => {
           asked.push("describe");
           return Promise.resolve({

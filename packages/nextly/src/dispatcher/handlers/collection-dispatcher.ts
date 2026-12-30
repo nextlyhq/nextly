@@ -369,7 +369,6 @@ function partsLifecycle(
           locales: parts.locales,
           shared: parts.shared,
           describe: parts.describe,
-          locale: parts.locale,
         }
       );
       const entry = unwrapServiceResult(result, { collectionName, entryId });

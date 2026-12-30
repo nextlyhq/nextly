@@ -407,7 +407,6 @@ async function moveParts(
         locales: args.locales,
         shared: args.shared,
         describe: args.describe,
-        locale: config.locale,
       }
     )
   );

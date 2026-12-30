@@ -901,7 +901,8 @@ export class SinglePublishAllService extends BaseService {
 
   /**
    * The counters and drafts of the Single's document as they stand, for a description of its parts
-   * to say what it was made from, each language it keeps texts in among them.
+   * to say what it was made from. Its languages only where each moves on its own, as a move of
+   * them is judged.
    *
    * @experimental
    */
@@ -917,11 +918,11 @@ export class SinglePublishAllService extends BaseService {
       { intent: "write" }
     );
     if (!singleMeta) return undefined;
-    const { companion, companionReady } = await this.resolveLifecycle(
+    const { companion, companionPublishable } = await this.resolveLifecycle(
       slug,
       singleMeta
     );
-    const languagesTable = translationTableOf(companion, companionReady);
+    const languagesTable = translationTableOf(companion, companionPublishable);
     return readDocumentStanding(this.adapter, {
       dialect: this.adapter.dialect,
       ref: { scopeKind: "single", scopeSlug: slug, entryId: id },
@@ -978,16 +979,12 @@ export class SinglePublishAllService extends BaseService {
       );
       if (refusal) languageRefusals.set(locale, refusal.message ?? "Refused.");
     }
-    // A Single with one status for every language is published whole by its own save, which asks
-    // each language, as an entry's does: asked alike, a description refuses what it refuses.
-    const askShared = () =>
-      ask.action === "publish" && !state.translated
-        ? this.refusedInEachLanguage(plan, options, state.configured)
-        : withRuleLanguage(
-            writeLanguagesFor(this.localization, EVERY_LOCALE),
-            () => this.authorizePublish(plan, options, ask.action)
-          );
-    const sharedRefusal = ask.shared ? await askShared() : undefined;
+    const sharedRefusal = ask.shared
+      ? await withRuleLanguage(
+          writeLanguagesFor(this.localization, EVERY_LOCALE),
+          () => this.authorizePublish(plan, options, ask.action)
+        )
+      : undefined;
     return {
       state,
       languageRefusals,

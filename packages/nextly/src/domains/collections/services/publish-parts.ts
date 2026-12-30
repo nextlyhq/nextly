@@ -25,13 +25,11 @@ import type { RequestActor } from "../../../auth/request-actor";
 import { errorEnvelopeFields } from "../../../errors/from-service-envelope";
 import { NextlyError } from "../../../errors/nextly-error";
 import type { ValidationPublicData } from "../../../errors/public-data";
-import { configuredLocale } from "../../i18n/resolve-locale";
 import {
   describedFrom,
   type DescribedFrom,
   type DocumentStanding,
 } from "../../versions/described-from";
-import { languagesHoldingWorkingDrafts } from "../../versions/held-working-drafts";
 import type {
   LanguageOutcome,
   PublishAllBlocker,
@@ -58,11 +56,6 @@ export interface PublishPartsRequest {
   shared?: boolean;
   /** Say what the change would do, and change nothing. */
   describe?: boolean;
-  /**
-   * The language a document without translations is published in, the one its page is open in; the
-   * default one where absent. A translated document names its languages in `locales`.
-   */
-  locale?: string;
 }
 
 /**
@@ -91,15 +84,7 @@ export interface PublishPartsAnswer {
   _rev?: DescribedFrom["_rev"];
   /** In a description, a mark of each part, to compare with another description's. */
   marks?: DescribedFrom["marks"];
-  /**
-   * In a description of publishing a document without translations: whether a waiting change goes
-   * live, and the other languages whose change stays waiting.
-   */
-  waiting?: { goesLive: boolean; stays: string[] };
 }
-
-/** What a description was made from, and what it says of the changes waiting. */
-type Described = DescribedFrom & Pick<PublishPartsAnswer, "waiting">;
 
 /** A field as the checks below read it. */
 export interface PartsField {
@@ -221,8 +206,6 @@ export interface PublishPartsEngines {
     parts: LifecycleParts | undefined,
     describe: boolean
   ): Promise<CollectionServiceResult>;
-  /** The save the document's own Publish makes, in `locale`; empty on a site with no languages. */
-  save(locale: string): Promise<CollectionServiceResult>;
 }
 
 /** One refused part, as a validation error carries it. */
@@ -310,8 +293,6 @@ interface Judged {
   /** The request names every language, whose access the transition judges itself. */
   everyLanguage: boolean;
   reads: PartsReads;
-  /** The language a document without translations is saved live in. */
-  savedIn: string | undefined;
 }
 
 /**
@@ -626,136 +607,15 @@ function sharedPartOf(
 function describedFromOf(
   stood: PromiseSettledResult<DocumentStanding | undefined>,
   judged: Judged
-): Described | undefined {
+): DescribedFrom | undefined {
   if (stood.status === "rejected") throw stood.reason;
-  if (stood.value === undefined) return undefined;
-  const { savedIn } = judged;
-  const { state } = judged.reads;
-  // Languages that move with the document are not versions a move of it is judged by; the one a
-  // save writes is.
-  const moving = savedIn !== undefined || state.translated;
-  const from = describedFrom(
-    { ...stood.value, languages: moving ? stood.value.languages : {} },
-    {
-      languages: savedIn === undefined ? judged.chosen : [savedIn],
-      shared: judged.sharedPart,
-    }
-  );
-  if (savedIn === undefined) return from;
-  const draftLocales = stood.value.drafts.map(draft => draft.locale);
-  const stays = languagesHoldingWorkingDrafts({
-    draftLocales,
-    writeDraftLocale: savedIn,
-    configuredLocales: state.configured,
-  });
-  // The shared draft, kept under no language, goes live with the language saved.
-  const goesLive = draftLocales.some(slot => slot === null || slot === savedIn);
-  return { ...from, waiting: { goesLive, stays } };
-}
-
-/**
- * The languages whose own rule a request is asked about: each chosen one, in that language.
- * Unpublishing every language asks every one, as a list of them would; publishing every language
- * leaves it to the transition, which asks each language it puts live.
- */
-function askedForAccess(
-  request: PublishPartsRequest,
-  asked: readonly string[]
-): readonly string[] | "all" {
-  if (request.locales !== "all") return asked;
-  return request.direction === "unpublish" ? "all" : [];
-}
-
-/**
- * Whether a choice that includes the shared part, chosen or added by a first publish, moves every
- * language, as on a document whose languages share one status: it is then judged and moved as a
- * request for every language (`locales: "all"`), so every language is asked. A choice of languages
- * without it stays refused (`untranslatedIssues`), as does one naming a language the site does not
- * have.
- */
-function sharedMovesAll(asked: readonly string[], state: PartsState): boolean {
   return (
-    state.sharedMovesEveryLanguage &&
-    asked.every(locale => state.configured.includes(locale))
+    stood.value &&
+    describedFrom(stood.value, {
+      languages: judged.chosen,
+      shared: judged.sharedPart,
+    })
   );
-}
-
-/**
- * The language a document without translations is published whole in: the default one, or the one
- * the request names, by the code the site configures it under (`configuredLocale`), as its own
- * Publish takes it. A code that names none is given back as it came, to be refused by its name.
- * Undefined for any other request.
- */
-function savedLanguage(
-  request: PublishPartsRequest,
-  asked: readonly string[],
-  state: PartsState
-): string | undefined {
-  const whole =
-    request.locales !== "all" && !state.translated && asked.length === 0;
-  if (!whole || request.direction !== "publish") return undefined;
-  if (request.locale === undefined) return state.defaultLocale;
-  const locales = state.configured.map(code => ({ code }));
-  return configuredLocale({ locales }, request.locale) ?? request.locale;
-}
-
-/**
- * A document without translations published by the save its own Publish makes, in the language its
- * page is open in (`savedIn`), so the two put the same live and refuse the same. Undefined where
- * the request asks for something else: other parts, or a description, which this refuses alike for
- * a language the site does not have.
- */
-async function publishWhole(
-  judged: Judged,
-  added: boolean,
-  describe: boolean,
-  engines: PublishPartsEngines
-): Promise<CollectionServiceResult | undefined> {
-  const { id, savedIn } = judged;
-  const { state } = judged.reads;
-  if (savedIn === undefined) return undefined;
-  // A site with no languages has none to name.
-  if (savedIn && !state.configured.includes(savedIn)) {
-    return refused(languageIssues({ ...judged, chosen: [savedIn] }));
-  }
-  if (describe) return undefined;
-  const saved = await engines.save(savedIn);
-  if (!saved.success) return saved;
-  const shared = { changes: !state.sharedLive, added };
-  return {
-    ...saved,
-    message: "Published.",
-    data: { id, languages: [], shared },
-  };
-}
-
-/**
- * The request refused for `issues`. Refused for want of approval alone, the parts can still be
- * published past the review: that move is made from what was described (`stood`) too. Any other
- * refusal tells nothing more.
- */
-function refusedParts(
-  issues: Issue[],
-  stood: PromiseSettledResult<DocumentStanding | undefined> | undefined,
-  judged: Judged
-): CollectionServiceResult {
-  const pastReview =
-    stood !== undefined && issues.every(issue => issue.code === NOT_APPROVED);
-  return refused(
-    issues,
-    pastReview ? describedFromOf(stood, judged) : undefined
-  );
-}
-
-/** The parts the transition moves, or undefined for every language, which it moves by itself. */
-function partsMoved(judged: Judged): LifecycleParts | undefined {
-  const { savedIn } = judged;
-  return judged.everyLanguage
-    ? undefined
-    : {
-        locales: new Set(savedIn === undefined ? judged.chosen : [savedIn]),
-        shared: judged.sharedPart,
-      };
 }
 
 /** The chosen parts taken down, or what taking them down would do. */
@@ -842,6 +702,14 @@ export async function publishParts(
   }
   // The shared part's rule is asked whether or not the request ends up moving it: whether a first
   // publish adds it is known only once the entry is read.
+  // Each chosen language's rule is asked in that language. Unpublishing every language asks every
+  // one, as a list of them would; publishing every language leaves it to the transition, which asks
+  // each language it puts live.
+  const askedForAccess = everyLanguage
+    ? request.direction === "unpublish"
+      ? "all"
+      : []
+    : asked;
   const describe = request.describe === true;
   // Before anything a description says is read, so a change made meanwhile leaves the version
   // older than what is said, never newer. A failure to read it waits for the answers below, which
@@ -850,14 +718,24 @@ export async function publishParts(
     ? await Promise.allSettled([engines.standing()])
     : undefined;
   const reads = await engines.reads({
-    locales: askedForAccess(request, asked),
+    locales: askedForAccess,
     shared: !everyLanguage,
     everyLanguage,
   });
   if ("success" in reads) return reads;
   const { state } = reads;
   const { sharedPart, added } = sharedPartOf(request, asked, state);
-  if (!everyLanguage && sharedPart && sharedMovesAll(asked, state)) {
+  // On a document whose languages share one status, a choice that includes the shared part,
+  // chosen or added by a first publish, moves every language: it is judged and moved as a request
+  // for every language (`locales: "all"`), so every language is asked. A choice of languages
+  // without it stays refused (`untranslatedIssues`), as does one naming a language the site does
+  // not have.
+  if (
+    !everyLanguage &&
+    sharedPart &&
+    state.sharedMovesEveryLanguage &&
+    asked.every(locale => state.configured.includes(locale))
+  ) {
     return publishParts(id, { ...request, locales: "all" }, engines);
   }
   const judged: Judged = {
@@ -867,15 +745,23 @@ export async function publishParts(
     sharedPart,
     everyLanguage,
     reads,
-    savedIn: savedLanguage(request, asked, state),
   };
-  const whole = await publishWhole(judged, added, describe, engines);
-  if (whole !== undefined) return whole;
 
   const issues = await refusalsOf(judged, engines);
-  if (issues.length > 0) return refusedParts(issues, stood?.[0], judged);
+  if (issues.length > 0) {
+    // Refused for want of approval alone, the parts can still be published past the review: that
+    // move is made from what was described too. Any other refusal tells nothing more.
+    const pastReview =
+      stood !== undefined && issues.every(issue => issue.code === NOT_APPROVED);
+    return refused(
+      issues,
+      pastReview ? describedFromOf(stood[0], judged) : undefined
+    );
+  }
 
-  const parts = partsMoved(judged);
+  const parts: LifecycleParts | undefined = everyLanguage
+    ? undefined
+    : { locales: new Set(judged.chosen), shared: sharedPart };
   const from = stood && describedFromOf(stood[0], judged);
   const sharedLiveAfter = request.direction === "publish";
   const answer: PublishPartsAnswer = {

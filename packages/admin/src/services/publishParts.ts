@@ -66,18 +66,7 @@ export interface PublishPartsResult {
   _rev?: string;
   /** In a description, what says which part changed since. */
   marks?: PartMarks;
-  /**
-   * In a description of publishing a document that is not translated: whether saved changes go
-   * live, and the other languages whose saved text stays waiting.
-   */
-  waiting?: { goesLive: boolean; stays: string[] };
 }
-
-/** What a description was made from: what a move past the review is made from too. */
-export type PartsDescribedFrom = Pick<
-  PublishPartsResult,
-  "_rev" | "marks" | "waiting"
->;
 
 /** The parts chosen, and how the request is made. */
 export interface PublishPartsChoice {
@@ -85,8 +74,6 @@ export interface PublishPartsChoice {
   locales: readonly string[] | "all";
   /** Whether the shared fields are chosen. */
   shared?: boolean;
-  /** The language on screen, for a document that is not translated: the one it is published in. */
-  locale?: string;
   /** Say what the request would do, and change nothing. */
   describe?: boolean;
   /** The version the request is made from, or the overwrite choice. */
@@ -102,7 +89,6 @@ export function publishPartsBody(
   return {
     locales: choice.locales === "all" ? "all" : [...choice.locales],
     ...(choice.shared === undefined ? {} : { shared: choice.shared }),
-    ...(choice.locale === undefined ? {} : { locale: choice.locale }),
     ...(choice.describe === true ? { describe: true } : {}),
     ...(choice.withoutReview === undefined
       ? {}

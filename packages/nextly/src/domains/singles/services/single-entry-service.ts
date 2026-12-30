@@ -43,7 +43,6 @@ import {
   type PublishPartsEngines,
   type PublishPartsRequest,
 } from "../../collections/services/publish-parts";
-import { publishingSave } from "../../collections/services/save-door-gate";
 import type { SanitizedLocalizationConfig } from "../../i18n/config/types";
 import {
   type LocalizationSource,
@@ -259,21 +258,12 @@ export class SingleEntryService extends BaseService {
     data: Record<string, unknown>,
     options?: UpdateSingleOptions
   ): Promise<SingleResult> {
-    const result = await this.writeUpdate(slug, data, options);
-    await this.afterWrite(result, options?.disableRevalidate === true);
-    return result;
-  }
-
-  /** The write {@link update} makes, without the side effects a committed one owes. */
-  private writeUpdate(
-    slug: string,
-    data: Record<string, unknown>,
-    options?: UpdateSingleOptions
-  ): Promise<SingleResult> {
-    return withRuleLanguage(
+    const result = await withRuleLanguage(
       writeLanguagesFor(this.localization, options?.locale),
       () => this.mutationService.update(slug, data, options)
     );
+    await this.afterWrite(result, options?.disableRevalidate === true);
+    return result;
   }
 
   /**
@@ -517,15 +507,6 @@ export class SingleEntryService extends BaseService {
       // Who moves the parts and whether without review, for the gate beside the caller.
       ...(options.actor === undefined ? {} : { actor: options.actor }),
       ...(withoutReview === undefined ? {} : { withoutReview }),
-      // The side effects it owes are run once, with any other move's, below.
-      save: async locale =>
-        asServiceResult(
-          await this.writeUpdate(
-            slug,
-            publishingSave(options.data, withoutReview),
-            { ...options, ...(locale && { locale }) }
-          )
-        ),
       move: async (direction, parts, describe) => {
         // The parts it moves, and a publish without review told to the gate under the lock.
         const moveOptions: SinglePartsOptions = {

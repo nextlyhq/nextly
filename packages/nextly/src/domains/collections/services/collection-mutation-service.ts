@@ -15865,10 +15865,7 @@ export class CollectionMutationService extends BaseService {
         args.row
       ),
       patch: {},
-      // A document without translations keeps its texts under the language it is published in.
-      writeLocale: args.companionPublishable
-        ? undefined
-        : args.caller.parts?.locales.values().next().value,
+      writeLocale: undefined,
       writeLocaleValues: {},
       perLocaleStatus: false,
       everyLanguage: true,
@@ -16572,7 +16569,7 @@ export class CollectionMutationService extends BaseService {
 
   /**
    * The entry's counters and drafts as they stand, for a description of its parts to say what it
-   * was made from, each language it keeps texts in among them.
+   * was made from. Its languages only where each moves on its own, as a move of them is judged.
    *
    * @experimental
    */
@@ -16588,7 +16585,7 @@ export class CollectionMutationService extends BaseService {
     );
     const languagesTable = translationTableOf(
       companion,
-      !!companion &&
+      companion?.hasStatus === true &&
         (await isCompanionReady(this.adapter, companion.companionTableName))
     );
     return readDocumentStanding(this.adapter, {
@@ -16685,21 +16682,12 @@ export class CollectionMutationService extends BaseService {
         languageRefusals.set(locale, refused.message ?? "Refused.");
       }
     }
-    // An entry with one status for every language is published whole by its own save, which asks
-    // each language (`refusedInEachLanguage`): asked alike, a description refuses what it refuses.
-    const askShared = () =>
-      ask.action === "publish" && !state.translated
-        ? this.refusedInEachLanguage({
-            collectionName: params.collectionName,
-            entryId: params.entryId,
-            languages: configured,
-            ask: refusalNow,
-          })
-        : withRuleLanguage(
-            writeLanguagesFor(this.localization, EVERY_LOCALE),
-            refusalNow
-          );
-    const sharedRefused = ask.shared ? await askShared() : null;
+    const sharedRefused = ask.shared
+      ? await withRuleLanguage(
+          writeLanguagesFor(this.localization, EVERY_LOCALE),
+          refusalNow
+        )
+      : null;
     // A publish of every language moves only the languages the transition tells, so the publish
     // gate's early answer is asked of those, read as the transition's own early answer reads
     // them; the transition's verdict under the row lock judges the same set.

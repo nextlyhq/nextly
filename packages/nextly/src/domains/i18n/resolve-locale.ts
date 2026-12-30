@@ -22,7 +22,7 @@ export function getDefaultLocale(cfg: SanitizedLocalizationConfig): string {
  * an older spelling used as given would read nothing and write under a code no row is read by.
  */
 export function configuredLocale(
-  cfg: { locales: readonly { code: string }[] },
+  cfg: SanitizedLocalizationConfig,
   code: string
 ): string | undefined {
   if (cfg.locales.some(l => l.code === code)) return code;

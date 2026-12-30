@@ -793,7 +793,6 @@ function singlePartsLifecycle(
           locales: parts.locales,
           shared: parts.shared,
           describe: parts.describe,
-          locale: parts.locale,
         }
       );
       const answer = unwrapServiceResult(result, { slug });
