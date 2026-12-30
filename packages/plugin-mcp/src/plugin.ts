@@ -42,6 +42,7 @@ import {
 import { CONSENT_PAGE, type McpClientConfig } from "./admin/contract";
 import { BLOCKS_AUDIT, blockedAppsRoutes } from "./blocks/routes";
 import { connectedAppsSource } from "./connections/source";
+import { CALL_LIMIT_RULES } from "./limits/call-limits";
 import { APPS_AUDIT, appsByHandRoutes } from "./oauth/apps-by-hand";
 import { FORGET_SCHEDULE, forgetJob } from "./oauth/document-rows";
 import { CLIENT_DOCUMENT_LIMIT_RULES } from "./oauth/registry";
@@ -363,6 +364,9 @@ export function buildMcpPlugin(
               }),
               ...(aiApps?.routes ?? []),
             ],
+            // What the endpoint counts calls by, with or without sign-in,
+            // whose own rules come with its part.
+            limits: CALL_LIMIT_RULES,
             ...(aiApps === null ? {} : { admin: aiApps.admin }),
           },
           ...(aiApps === null
