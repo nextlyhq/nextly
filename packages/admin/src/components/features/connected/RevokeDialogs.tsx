@@ -75,6 +75,20 @@ const revoked = (
   },
 });
 
+/** Closes a question the page has moved on from, and says why. */
+const useClosesOnceOutdated = (
+  outdated: boolean,
+  onClose: () => void
+): void => {
+  const close = useRef(onClose);
+  close.current = onClose;
+  useEffect(() => {
+    if (!outdated) return;
+    toast.error(CONNECTED_WORDS.scopeChanged);
+    close.current();
+  }, [outdated]);
+};
+
 /**
  * Before everything, or everything of one's own, is revoked. The question's
  * words, its numbers and what is ended are all of the scope it was opened
@@ -96,25 +110,22 @@ export function RevokeAllDialog({
   const mayAnswer = useAnswersAfterAMoment();
   // While an end is on its way its own answer closes the question.
   const outdated = of !== scope && !end.isPending && !end.isSuccess;
-  const close = useRef(asked.onClose);
-  close.current = asked.onClose;
-  useEffect(() => {
-    if (!outdated) return;
-    toast.error(CONNECTED_WORDS.scopeChanged);
-    close.current();
-  }, [outdated]);
+  useClosesOnceOutdated(outdated, asked.onClose);
   if (outdated) return null;
 
   // Counted for this question: an answer kept from the one before is not it,
   // nor is one kept because counting again failed.
   const counted = ending.isFetching || ending.isError ? undefined : ending.data;
-  const all = of === "everybody";
+  const [title, confirm] =
+    of === "everybody"
+      ? [CONNECTED_WORDS.askAllTitle, CONNECTED_WORDS.revokeAll]
+      : [CONNECTED_WORDS.askMineTitle, CONNECTED_WORDS.revokeAllMine];
   return (
     <ConfirmQuestion
       {...asked}
-      title={all ? CONNECTED_WORDS.askAllTitle : CONNECTED_WORDS.askMineTitle}
+      title={title}
       bodyClassName="flex flex-col gap-2"
-      confirm={all ? CONNECTED_WORDS.revokeAll : CONNECTED_WORDS.revokeAllMine}
+      confirm={confirm}
       confirming={CONNECTED_WORDS.revoking}
       variant="destructive"
       // With no new numbers, why there are none is what there is to say.
