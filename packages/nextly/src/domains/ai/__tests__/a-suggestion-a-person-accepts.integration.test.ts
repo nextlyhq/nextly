@@ -164,6 +164,27 @@ describeEachDialect("a suggestion a person accepts", dialect => {
     }
   );
 
+  it("is one version of the entry, theirs, which putting back the one before it undoes", async () => {
+    const id = await make(KEEPS, "published");
+    const history = async () =>
+      (
+        await t.nextly.versions.list({ collection: KEEPS, id, ...trusted })
+      ).items.map(({ versionNo, createdBy }) => ({ versionNo, createdBy }));
+    const [before] = await history();
+    await (await toAccept(KEEPS, id))?.save();
+    const [accepted, ...earlier] = await history();
+    expect(accepted?.createdBy).toBe(EDITOR);
+    expect(earlier).toEqual([before]);
+    await t.nextly.versions.restore({
+      collection: KEEPS,
+      id,
+      versionNo: Number(before?.versionNo),
+      _overwrite: true,
+      ...trusted,
+    });
+    expect(await edited(KEEPS, id)).toMatchObject({ summary: "Before" });
+  });
+
   it("changes nothing where the entry went live after they were told it would stay a draft", async () => {
     const id = await make(IN_PLACE, "draft");
     const found = await toAccept(IN_PLACE, id);
