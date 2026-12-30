@@ -17,7 +17,7 @@ import { sharedAcrossCopies } from "../shared/lib/shared-across-copies";
 import { consoleLogger } from "../shared/types";
 
 import { onceForRequest, onceForRequestAbout } from "./access/request-memo";
-import type { RequestActorType } from "./request-actor";
+import type { RequestActor, RequestActorType } from "./request-actor";
 import {
   SESSION_CUTOFF_SECONDS,
   SESSION_STANDING_TTL_MS,
@@ -180,6 +180,46 @@ export function keyOfScope(
   scope: AuthenticatedScope | undefined
 ): ScopesKey | undefined {
   return scope === undefined ? undefined : SCOPE_KEYS.get(scope);
+}
+
+/**
+ * The person each scope stands for, for every scope made to hold a person to
+ * less than they may do ({@link personScope}): who acts, with the app and the
+ * pass behind them. Kept here for the reason the key's id above is.
+ */
+const SCOPE_PERSONS = sharedAcrossCopies(
+  "nextly.scopePersons",
+  () => new WeakMap<AuthenticatedScope, RequestActor>()
+);
+
+/**
+ * The person `scope` holds to less than they may do, as what they do under it
+ * is recorded, or `undefined` for any other scope. A narrowed copy still
+ * stands for them.
+ */
+export function personOfScope(
+  scope: AuthenticatedScope | undefined
+): RequestActor | undefined {
+  return scope === undefined ? undefined : SCOPE_PERSONS.get(scope);
+}
+
+/**
+ * A scope that holds a person to `grants`, some of their own, for a credential
+ * they let act for them: an AI app's pass.
+ *
+ * Judged as a key's scope is, so every gate that asks a key's grants asks
+ * these, and nothing reaches past them: not the person's other permissions,
+ * nor a super-admin's authority, which this never carries. What is done under
+ * it is recorded as `person`'s, never as a key's.
+ */
+export function personScope(
+  person: RequestActor,
+  grants: readonly GrantedPermission[],
+  roles: readonly string[]
+): AuthenticatedScope {
+  const scope = apiKeyScope(grants, roles);
+  SCOPE_PERSONS.set(scope, person);
+  return scope;
 }
 
 const SUPER_ADMIN_SCOPE_LIFETIME_MS =
@@ -430,6 +470,8 @@ export function narrowScope(
       });
   const key = keyOfScope(scope);
   if (key !== undefined) SCOPE_KEYS.set(narrowed, key);
+  const person = personOfScope(scope);
+  if (person !== undefined) SCOPE_PERSONS.set(narrowed, person);
   return narrowed;
 }
 

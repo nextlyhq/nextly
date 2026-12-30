@@ -305,11 +305,16 @@ export type WorkflowAsker = {
  * claims, name or email, and a read hook deciding on one would answer for someone else than the
  * call's own reads do. Given, it is the user every read check is asked as; the scope still comes
  * from `auth`, so a key is judged by its own grants either way.
+ *
+ * `behind` is whom the call's scope holds to less than they may do, where it is such a scope
+ * (`personOfScope`): judged by the scope as a key is, and recorded as that person, named by the
+ * credential that acts for them.
  */
 export async function workflowAskerOf(
   auth: AuthContext,
   apiKeyId: string | undefined,
-  person?: UserContext
+  person?: UserContext,
+  behind?: RequestActor
 ): Promise<NonNullable<WorkflowAsker>> {
   const read = await readCaller(auth);
   const user = person ?? read.user;
@@ -322,7 +327,8 @@ export async function workflowAskerOf(
       auth,
     };
   }
-  if (!apiKeyId) {
+  const keyId = behind?.attribution?.credentialId ?? apiKeyId;
+  if (!keyId) {
     throw NextlyError.validation({
       errors: [
         {
@@ -336,7 +342,13 @@ export async function workflowAskerOf(
   return {
     user,
     scope,
-    caller: { kind: "key", keyId: apiKeyId, userId: auth.userId, scope },
+    caller: {
+      kind: "key",
+      keyId,
+      userId: auth.userId,
+      scope,
+      ...(behind === undefined ? {} : { person: behind }),
+    },
     auth,
   };
 }

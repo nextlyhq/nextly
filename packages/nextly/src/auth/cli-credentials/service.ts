@@ -572,6 +572,22 @@ async function readAccessToken(
 }
 
 /**
+ * The id of the AI-app pass `accessToken` was signed for at `audience`, or null
+ * for any other token: read from the token alone, with no database. It says
+ * whose calls to count and admits nothing: whether the pass still stands is
+ * `verifyAiAppPass`'s to answer. The id stays the same for as long as the
+ * connection does, whatever token of it is presented.
+ */
+export async function aiAppPassIdOf(
+  accessToken: string,
+  audience: string,
+  secret: string
+): Promise<string | null> {
+  const claims = await readAccessToken(accessToken, "ai-app", secret);
+  return "ok" in claims || claims.aud !== audience ? null : claims.cid;
+}
+
+/**
  * Why an AI-app pass is refused to `plugin`, or null when it answers to it:
  * only to the plugin that issued it, by the name on its row, and only a pass
  * that records what its person allowed. A row naming no issuer answers to

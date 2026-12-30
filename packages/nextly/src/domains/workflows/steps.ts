@@ -62,6 +62,7 @@ import {
   actorForUser,
 } from "../../auth/access/resolve-actor";
 import type { AuthenticatedScope } from "../../auth/authenticated-scope";
+import type { RequestActor } from "../../auth/request-actor";
 import { isUniqueViolation } from "../../database/errors";
 import { NextlyError } from "../../errors";
 import type { WorkflowRefusalPublicData } from "../../errors/public-data";
@@ -71,7 +72,10 @@ import {
   type CallerGrants,
 } from "../../shared/lib/field-level-registry";
 import type { UserContext } from "../collections/services/collection-types";
-import type { ContentEventActor } from "../content-events/actor";
+import {
+  contentEventActor,
+  type ContentEventActor,
+} from "../content-events/actor";
 import {
   contentEventKind,
   registerContentEventKind,
@@ -150,7 +154,18 @@ import { readWorkflowSettings } from "./workflow-settings-repository";
  */
 export type WorkflowCaller =
   | { kind: "user"; userId: string }
-  | { kind: "key"; keyId: string; userId: string; scope: AuthenticatedScope }
+  | {
+      kind: "key";
+      keyId: string;
+      userId: string;
+      scope: AuthenticatedScope;
+      /**
+       * Set where the scope holds a person to less than they may do, as an AI
+       * app's pass does: who the move is recorded as. Judged as a key all the
+       * same, so a step only a person takes is refused.
+       */
+      person?: RequestActor;
+    }
   | { kind: "system" };
 
 /**
@@ -460,6 +475,7 @@ async function resolveCaller(
       }
       // The key's actor as a gate builds it from the scope, named with the key's id.
       const scoped = actorForScope(caller.scope, { id: caller.userId });
+      const { person } = caller;
       return {
         actor: actorForKey({
           keyId: caller.keyId,
@@ -469,8 +485,14 @@ async function resolveCaller(
           superAdmin: scoped.superAdmin,
         }),
         accountable: caller.userId,
-        event: { kind: "apiKey", id: caller.keyId, name: null },
-        ownerId: caller.userId,
+        event:
+          person === undefined
+            ? { kind: "apiKey", id: caller.keyId, name: null }
+            : contentEventActor(
+                person,
+                (await readPerson(adapter, caller.userId))?.name ?? null
+              ),
+        ownerId: person === undefined ? caller.userId : null,
       };
     }
     case "system":

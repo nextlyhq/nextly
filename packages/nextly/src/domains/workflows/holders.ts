@@ -28,6 +28,7 @@ import {
   RETIRED_MANAGE_PLAIN_ACTIONS,
   isRetiredManage,
 } from "../../auth/access/retired-manage-permissions";
+import type { RequestActor } from "../../auth/request-actor";
 import {
   comparesIdsWithoutCase,
   rowsByRequestedId,
@@ -334,13 +335,20 @@ export async function roleIdsOfSlugs(
  * hold now (inherited ones included). A key, full-access or scoped, as its roles alone, never as
  * its owner in person: work assigned to the owner by name is the owner's to see, as an approval is
  * a person's to give. Its roles are those its scope names, or, where it names none, its owner's,
- * as its permissions are judged. The waiting list and a list's "assigned to me" filter both ask it.
+ * as its permissions are judged. A key's scope that holds a person to less than they may do
+ * (`person`) stands for that person too: what is given to them by name is theirs. The waiting list
+ * and a list's "assigned to me" filter both ask it.
  */
 export async function holdersOf(
   adapter: DrizzleAdapter,
   caller:
     | { kind: "user"; userId: string }
-    | { kind: "key"; userId: string; scope: { roles?: readonly string[] } }
+    | {
+        kind: "key";
+        userId: string;
+        scope: { roles?: readonly string[] };
+        person?: RequestActor;
+      }
 ): Promise<ReviewAssignee[]> {
   if (caller.kind === "key") {
     // A scope names its roles by slug; work is assigned to a role by id.
@@ -348,7 +356,10 @@ export async function holdersOf(
       caller.scope.roles !== undefined
         ? await roleIdsOfSlugs(adapter, caller.scope.roles)
         : [...(await resolveUserRoles(caller.userId)).roleIds];
-    return ids.map(id => ({ kind: "role" as const, id }));
+    const roles = ids.map(id => ({ kind: "role" as const, id }));
+    return caller.person === undefined
+      ? roles
+      : [{ kind: "user", id: caller.userId }, ...roles];
   }
   const { roleIds } = await resolveUserRoles(caller.userId);
   return [
