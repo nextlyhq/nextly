@@ -369,9 +369,9 @@ jobs:
       # upgraded with this checkout's `nextly`, must plan exactly the
       # operations its allowlist holds. On the first shard only, after the
       # suite, on databases of their own: they need nothing but the packages
-      # the suite's build made, and take about a minute and ten seconds
-      # together (the gate about ten). They run after a red suite too, so one
-      # failing test never hides their answer; the shard stays red.
+      # the suite's build made, and take about three minutes together, most
+      # of it the first starts of a new project. They run after a red suite
+      # too, so one failing test never hides their answer; the shard stays red.
       - name: Fixture plugin and upgrade gate (postgres)
         if: (success() || failure()) && matrix.shard == 1
         run: |
@@ -605,9 +605,9 @@ jobs:
       # upgraded with this checkout's `nextly`, must plan exactly the
       # operations its allowlist holds. On the first shard only, after the
       # suite, on databases of their own: they need nothing but the packages
-      # the suite's build made, and take about a minute and ten seconds
-      # together (the gate about ten). They run after a red suite too, so one
-      # failing test never hides their answer; the shard stays red.
+      # the suite's build made, and take about three minutes together, most
+      # of it the first starts of a new project. They run after a red suite
+      # too, so one failing test never hides their answer; the shard stays red.
       - name: Fixture plugin and upgrade gate (mysql)
         if: (success() || failure()) && matrix.shard == 1
         run: |
@@ -770,9 +770,9 @@ jobs:
       # upgraded with this checkout's `nextly`, must plan exactly the
       # operations its allowlist holds. On the first shard only, after the
       # suite, on databases of their own: they need nothing but the packages
-      # the suite's build made, and take about a minute and ten seconds
-      # together (the gate about ten). They run after a red suite too, so one
-      # failing test never hides their answer; the shard stays red.
+      # the suite's build made, and take about three minutes together, most
+      # of it the first starts of a new project. They run after a red suite
+      # too, so one failing test never hides their answer; the shard stays red.
       - name: Fixture plugin and upgrade gate (sqlite)
         if: (success() || failure()) && matrix.shard == 1
         run: |
