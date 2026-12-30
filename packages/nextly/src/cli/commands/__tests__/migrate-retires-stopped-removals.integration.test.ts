@@ -453,6 +453,39 @@ describeEachDialect("a removal in code, however its run stops", dialect => {
     }
   }
 
+  // Read from another connection: the point comes straight after the capture's commit, before the
+  // file's first statement, so the one open transaction is the one opened again there.
+  it.skipIf(dialect !== "mysql")(
+    "runs a file's statements at the adapter's level once its documents were read before them",
+    async () => {
+      const gone = await removalWritten(dialect);
+      const other = await otherInstance(dialect);
+      const levels: unknown[] = [];
+
+      try {
+        const failed = await withStopPoints(
+          async point => {
+            if (point !== `${removal()}: before statement 1`) return;
+            const open = await other.executeQuery<{ level: string }>(
+              `SELECT t.ISOLATION_LEVEL AS level
+                 FROM performance_schema.events_transactions_current t
+                 JOIN performance_schema.threads c ON c.THREAD_ID = t.THREAD_ID
+                WHERE c.PROCESSLIST_DB = DATABASE()
+                  AND t.STATE = 'ACTIVE' AND t.AUTOCOMMIT = 'NO'`
+            );
+            levels.push(...open.map(row => row.level));
+          },
+          () => migrate(gone)
+        );
+        expect(failed).toBeUndefined();
+      } finally {
+        await other.disconnect();
+      }
+
+      expect(levels).toEqual(["READ COMMITTED"]);
+    }
+  );
+
   it.each(dialect === "mysql" ? STAYING : [])(
     "sends no drop where the lock was lost while its documents were read, %s",
     async how => {
@@ -809,7 +842,9 @@ describeEachDialect("a removal in code, however its run stops", dialect => {
       },
       false,
       // The hold a migration run makes for the unit, so this case reads what the run reads.
-      tableHold(project.adapter, dialect)
+      tableHold(project.adapter, dialect),
+      // And the level the run opens the unit's transactions at.
+      project.adapter.getCapabilities().transactionIsolation?.level
     );
     const db = project.adapter.getDrizzle();
 

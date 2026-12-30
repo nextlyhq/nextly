@@ -9,11 +9,14 @@
  * submits for review. No resource and no prompt is registered, and no tool
  * approves, requests changes, publishes or changes a workflow.
  *
- * Beside the endpoint is the start of AI apps signing in with OAuth: the
- * table of apps the site knows (`mcp__apps`), the rules a client ID and a
- * return address are held to, and apps a person who manages AI access adds by
- * hand (`oauth/`). A site is given all of it together with sign-in, which
- * isn't served yet, and nothing before: no table, no migration, no route.
+ * Beside the endpoint is AI apps signing in with OAuth (`oauth/`): the table
+ * of apps the site knows (`mcp__apps`), the rules a client ID and a return
+ * address are held to, apps a person who manages AI access adds by hand, the
+ * record of the connections people make with them (`connections/`), the apps
+ * the site blocks (`blocks/`), and the authorization server
+ * (`oauth/sign-in/`). A site is given all of it together, and only with every
+ * part sign-in needs (`oauth/sign-in/parts.ts`). This version doesn't bring
+ * them all, so a site has none of it yet: no table, no migration, no route.
  *
  * Installing the package still changes nothing. The endpoint exists only once
  * an operator passes `enabled: true`, and while it is off the plugin
@@ -29,11 +32,33 @@
 import {
   definePlugin,
   routePathIsLiteral,
+  type PluginContext,
   type PluginDefinition,
+  type PluginRoute,
 } from "@nextlyhq/plugin-sdk";
 
+import { CONSENT_PAGE, type McpClientConfig } from "./admin/contract";
+import { BLOCKS_AUDIT, blockedAppsRoutes } from "./blocks/routes";
+import { connectedAppsSource } from "./connections/source";
 import { APPS_AUDIT, appsByHandRoutes } from "./oauth/apps-by-hand";
+import { FORGET_SCHEDULE, forgetJob } from "./oauth/document-rows";
 import { CLIENT_DOCUMENT_LIMIT_RULES } from "./oauth/registry";
+import { signInAddress, type SignInAddress } from "./oauth/sign-in/address";
+import { SIGN_IN_AUDIT } from "./oauth/sign-in/audit";
+import { returnsToSite } from "./oauth/sign-in/client-check";
+import {
+  completeSignInParts,
+  SHIPPED_SIGN_IN_PARTS,
+  type SignInParts,
+} from "./oauth/sign-in/parts";
+import { signInRoutes } from "./oauth/sign-in/routes";
+import {
+  clientCheckDeps,
+  endConnections,
+  passesOf,
+  type SignInServing,
+} from "./oauth/sign-in/serving";
+import { TOKEN_LIMIT_RULES } from "./oauth/sign-in/token-limits";
 import { mcpSchema, mcpSchemaPlugin } from "./schema/definition";
 import { resolveAllowedHosts } from "./transport/allowed-hosts";
 import { mcpEndpointRoutes } from "./transport/endpoint";
@@ -47,6 +72,9 @@ const PLUGIN_VERSION: string = mcpSchemaPlugin.version;
 
 /** The endpoint's address within the host application's Nextly handler mount. */
 const DEFAULT_ENDPOINT_PATH = "/mcp";
+
+/** Where a scaffolded application mounts its Nextly handlers. */
+const DEFAULT_API_ROUTE = "/admin/api";
 
 export interface McpPluginOptions {
   /**
@@ -93,6 +121,18 @@ export interface McpPluginOptions {
    * serve; `/mcp` is the default because it is one.
    */
   path?: string;
+  /**
+   * Where the host application mounts its Nextly handlers. Defaults to
+   * `/admin/api`, as a scaffolded project does.
+   *
+   * Only AI apps signing in needs it: the tokens they are given name the
+   * endpoint by its whole address, which the plugin can't learn from its own
+   * routes. It must be inside `/admin`, where the browser sends the admin's
+   * session, since a person allows an app while signed in there.
+   *
+   * @experimental
+   */
+  apiRoute?: string;
 }
 
 /**
@@ -136,24 +176,113 @@ function endpointPathOrRefuse(path: string): string {
 }
 
 /**
- * What AI apps signing in need of a site: the table, its migrations and the
- * version they reach, the routes of apps added by hand, and what those record
- * and reserve. One group, so a site has all of it or none.
+ * Refuse a handler mount no signed-in person's session reaches, or one that
+ * isn't written as a request reaches it, while the config is evaluated.
+ */
+function apiRouteOrRefuse(apiRoute: string): string {
+  const problem = !apiRoute.startsWith("/admin/")
+    ? "must be inside `/admin`"
+    : !/^(?:\/[A-Za-z0-9_-]+)+$/.test(apiRoute)
+      ? "must be a plain path, with no trailing `/`"
+      : null;
+  if (problem === null) return apiRoute;
+  // A plain error, for the reason `endpointPathOrRefuse` gives.
+  throw new Error(
+    `@nextlyhq/plugin-mcp: \`apiRoute\` ${problem}. Received ${JSON.stringify(apiRoute)}.`
+  );
+}
+
+/** What AI apps signing in adds to the plugin's definition. */
+interface AiApps {
+  readonly definition: Pick<
+    PluginDefinition,
+    "schemaVersion" | "capabilities" | "init"
+  >;
+  readonly routes: PluginRoute[];
+  readonly contributes: Omit<
+    NonNullable<PluginDefinition["contributes"]>,
+    "routes"
+  >;
+}
+
+/**
+ * What AI apps signing in need of a site: the tables, their migrations and the
+ * version they reach, the routes of apps added by hand, blocked apps and
+ * sign-in, what those record and reserve, the page a person allows an app on,
+ * the connections core lists and revokes, the job that forgets apps nobody
+ * uses, and the passes asked of core. One group, so a site has all of it or
+ * none.
  *
  * A production start is refused while a plugin's migrations are behind the
  * version it declares. A site that serves the endpoint to API keys alone uses
  * no table, so it isn't given one, or the start condition that comes with it.
+ *
+ * The door's address is registered in `init`, the one time core takes it,
+ * and core's answer is the one string sign-in names it by from then on.
  */
-function aiAppsOf(path: string) {
+function aiAppsOf(
+  parts: SignInParts,
+  allowedHosts: readonly string[],
+  path: string,
+  doorPath: string
+): AiApps {
+  let address: SignInAddress | null = null;
+  let started: PluginContext | null = null;
+  const serving: SignInServing = {
+    parts,
+    allowedHosts,
+    address: () => address,
+  };
   return {
-    schemaVersion: mcpSchemaPlugin.schemaVersion,
-    // Apps added by hand, under the endpoint's own address.
-    routes: appsByHandRoutes(path),
+    definition: {
+      schemaVersion: mcpSchemaPlugin.schemaVersion,
+      // Asked only where sign-in is served: a site must list a plugin that
+      // asks (`auth.aiAppPassPlugins`) before it starts.
+      capabilities: { auth: { aiAppPasses: true } },
+      init: ctx => {
+        address = signInAddress(passesOf(ctx).registerAudience(doorPath));
+        started = ctx;
+      },
+    },
+    routes: [
+      // Apps added by hand, under the endpoint's own address.
+      ...appsByHandRoutes(path, {
+        endConnections: (ctx, clientId) =>
+          endConnections(ctx, serving, { clientId }),
+        // A site with no address of its own signs nobody in.
+        isOnSite: (ctx, uri) =>
+          address !== null && returnsToSite(uri, clientCheckDeps(ctx, serving)),
+      }),
+      ...signInRoutes(path, serving),
+      ...blockedAppsRoutes(path, serving),
+    ],
     contributes: {
       schema: mcpSchema,
-      // What a client metadata document fetch reserves on.
-      limits: CLIENT_DOCUMENT_LIMIT_RULES,
-      audit: APPS_AUDIT,
+      connections: [connectedAppsSource(serving)],
+      // The page a person allows an app on, reached from an app's request alone.
+      admin: {
+        pages: [
+          {
+            ...CONSENT_PAGE,
+            section: "none",
+            frame: "solo",
+            forbidsFraming: true,
+          },
+        ],
+        clientConfig: { endpoint: path } satisfies McpClientConfig,
+      },
+      // Only sign-in meets apps that publish their own details.
+      jobs: [forgetJob(() => started)],
+      schedules: [FORGET_SCHEDULE],
+      // What a client metadata document fetch, and a token request, reserve on.
+      limits: { ...CLIENT_DOCUMENT_LIMIT_RULES, ...TOKEN_LIMIT_RULES },
+      audit: {
+        kinds: [
+          ...APPS_AUDIT.kinds,
+          ...SIGN_IN_AUDIT.kinds,
+          ...BLOCKS_AUDIT.kinds,
+        ],
+      },
     },
   };
 }
@@ -165,21 +294,27 @@ function aiAppsOf(path: string) {
  * rather than a signature change for everyone who has already installed it.
  */
 export function mcpPlugin(options: McpPluginOptions = {}): PluginDefinition {
-  return buildMcpPlugin(options, false);
+  return buildMcpPlugin(options, SHIPPED_SIGN_IN_PARTS);
 }
 
 /**
- * The plugin, with what AI apps signing in need or without it. Not part of
- * the package's public surface: `index.ts` doesn't re-export it, and no option
- * says it, so only a test has it before sign-in is served.
+ * The plugin with the sign-in parts given. Not part of the package's public
+ * surface: `index.ts` doesn't re-export it, so a site's plugin always has the
+ * parts this version ships, and only a test names others.
  */
 export function buildMcpPlugin(
   options: McpPluginOptions,
-  servesSignIn: boolean
+  parts: Partial<SignInParts>
 ): PluginDefinition {
   const { enabled = false } = options;
   const path = endpointPathOrRefuse(options.path ?? DEFAULT_ENDPOINT_PATH);
-  const aiApps = servesSignIn ? aiAppsOf(path) : null;
+  const apiRoute = apiRouteOrRefuse(options.apiRoute ?? DEFAULT_API_ROUTE);
+  const allowedHosts = resolveAllowedHosts(options.allowedHosts);
+  const complete = enabled ? completeSignInParts(parts) : null;
+  const aiApps =
+    complete === null
+      ? null
+      : aiAppsOf(complete, allowedHosts, path, `${apiRoute}${path}`);
 
   return definePlugin({
     // Carried on the definition, not merely resolved. Core reads an OMITTED
@@ -220,11 +355,11 @@ export function buildMcpPlugin(
     // What AI apps signing in need comes only with sign-in (`aiAppsOf`).
     ...(enabled
       ? {
-          ...(aiApps === null ? {} : { schemaVersion: aiApps.schemaVersion }),
+          ...aiApps?.definition,
           contributes: {
             routes: [
               ...mcpEndpointRoutes({
-                allowedHosts: resolveAllowedHosts(options.allowedHosts),
+                allowedHosts,
                 path,
                 version: PLUGIN_VERSION,
               }),

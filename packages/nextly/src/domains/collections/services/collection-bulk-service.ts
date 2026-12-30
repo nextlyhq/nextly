@@ -29,6 +29,7 @@ import {
 import { NextlyError } from "../../../errors/nextly-error";
 import type { StaleVersionPublicData } from "../../../errors/public-data";
 import {
+  copyableBodyOf,
   isStatusOnlyWrite,
   writeGateFor,
 } from "../../../lib/immutable-system-fields";
@@ -741,7 +742,8 @@ type DuplicatedField = FieldDefinition;
 
 /**
  * What a duplicate creates from the caller's read of its source: every field
- * but the system ones and the slug, a title-like field marked as a copy, each
+ * but the system ones and the slug, without the keys a read hook added and
+ * the fields the overrides name (`copyableBodyOf`), a title-like field marked as a copy, each
  * value the collection keeps unique made free, and the caller's overrides on
  * top.
  *
@@ -761,7 +763,8 @@ async function duplicateDataOf(
 ): Promise<Record<string, unknown>> {
   const unique = uniqueFieldsByName(fields);
   const duplicateData: Record<string, unknown> = {};
-  for (const [key, value] of Object.entries(sourceEntry)) {
+  const copied = copyableBodyOf(sourceEntry, "collection", fields, overrides);
+  for (const [key, value] of Object.entries(copied)) {
     if (UNCOPIED_FIELDS.has(key)) continue;
     const rule = unique.get(key);
     duplicateData[key] =
@@ -2343,9 +2346,9 @@ export class CollectionBulkService extends BaseService {
    * Useful when bulk updates need to be part of a larger transaction.
    *
    * The caller's transaction decides what each entry is read as once it is
-   * locked. On MySQL, opened at its default REPEATABLE READ, a later entry's
-   * components and relationships are read as they stood at the
-   * transaction's first read, not as committed when its lock is taken; open
+   * locked. On MySQL at REPEATABLE READ, which a site or its server may keep,
+   * a later entry's components and relationships are read as they stood at
+   * the transaction's first read, not as committed when its lock is taken; open
    * it with `{ isolationLevel: "read committed" }`, as updateEntries does,
    * to judge each entry on what is stored.
    *

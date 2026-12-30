@@ -42,6 +42,8 @@ import { buildMcpPlugin } from "../../plugin";
 import { apps } from "../../schema/tables";
 import { ALLOWED } from "../helpers";
 
+import { EVERY_PART, LISTED } from "./every-part";
+
 const CLIENT_ID = "https://app.example.com/client.json";
 const HOUR = 60 * 60_000;
 
@@ -94,11 +96,12 @@ describe.each(getConfiguredTestDialects())(
     async function boot(): Promise<PluginContext> {
       const plugin = buildMcpPlugin(
         { enabled: true, allowedHosts: [ALLOWED] },
-        true
+        EVERY_PART
       );
       let captured: PluginContext | undefined;
       current = await createTestNextly({
         dialect,
+        pluginConsent: LISTED,
         plugins: [{ ...plugin, init: ctx => void (captured = ctx) }],
       });
       if (captured === undefined) throw new Error("the plugin did not start");
@@ -114,6 +117,8 @@ describe.each(getConfiguredTestDialects())(
       return {
         ctx,
         fetchDocument,
+        // No case but its own waits for a copy.
+        waitForCopyMs: 0,
         siteHosts: new Set([ALLOWED]),
         now,
       };
@@ -335,6 +340,54 @@ describe.each(getConfiguredTestDialects())(
         { userId: "person-2" }
       );
       expect(read).toMatchObject({ ok: true, from: "kept-past-expiry" });
+      expect(fetcher).toHaveBeenCalledTimes(1);
+    });
+
+    it("answers two people who connect the same new app at once from one fetch", async () => {
+      const ctx = await boot();
+      const fetcher = vi.fn<ClientDocumentFetcher>(async url => {
+        await new Promise(resolve => setTimeout(resolve, 300));
+        return documentFor(url);
+      });
+      const both = await Promise.all(
+        ["person-1", "person-2"].map(userId =>
+          resolveClient(
+            { ...deps(ctx, fetcher), waitForCopyMs: undefined },
+            CLIENT_ID,
+            { userId }
+          )
+        )
+      );
+      expect(both.map(read => read.ok && read.from).sort()).toEqual([
+        "fetched",
+        "kept",
+      ]);
+      expect(fetcher).toHaveBeenCalledTimes(1);
+      expect(await rows(ctx)).toHaveLength(1);
+    });
+
+    it("answers the second of the two with the refusal once no copy comes", async () => {
+      const ctx = await boot();
+      const fetcher = fetcherAnswering({
+        outcome: "answered",
+        status: 500,
+        contentType: "application/json",
+        cacheControl: null,
+        body: "",
+      });
+      const both = await Promise.all(
+        ["person-1", "person-2"].map(userId =>
+          resolveClient(
+            { ...deps(ctx, fetcher), waitForCopyMs: 400 },
+            CLIENT_ID,
+            { userId }
+          )
+        )
+      );
+      expect(both.map(read => read.ok)).toEqual([false, false]);
+      expect(both).toContainEqual(
+        expect.objectContaining({ temporary: true, reason: "limited" })
+      );
       expect(fetcher).toHaveBeenCalledTimes(1);
     });
 

@@ -17,6 +17,7 @@ import {
   setNonInteractive,
 } from "../domains/schema/migrate/can-prompt";
 import { CORE_OPERATIONS } from "../operations/core";
+import type { ContentView } from "../operations/core/content/views";
 import { provideUpgradeCommandLine } from "../operations/core/upgrade";
 import type { OperationDefinition } from "../operations/definition";
 import { getCoreVersion } from "../plugins/core-version";
@@ -126,6 +127,11 @@ export interface ProgramOptions {
    */
   operations?: readonly OperationDefinition[];
   /**
+   * The commands of the project's own collections and Singles (`nextly posts list`), made from
+   * its schema. Each runs the content operation it is a view of, from the same list; none without.
+   */
+  views?: readonly ContentView[];
+  /**
    * Runs once a command's action is about to run, after its first line and
    * the run's defaults, with the program and that command: the entry point
    * opens the run's usage data here, so it is decided with the environment
@@ -199,7 +205,8 @@ ${pc.bold("Documentation:")}
   // `nextly upgrade` is handed its package work here, which a running site's build, reading core's
   // list too, must never reach.
   provideUpgradeCommandLine(loadUpgradeCommandLine);
-  addOperationCommands(program, operations, () =>
+  const views = options.views ?? [];
+  addOperationCommands(program, [...operations, ...views], () =>
     import("../operations/run/cli").then(runner =>
       runner.operationCommandRunner(operations)
     )

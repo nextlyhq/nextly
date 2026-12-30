@@ -96,6 +96,7 @@ import type { MediaService } from "../services/media/media-service";
 import type { Logger } from "../services/shared";
 import type { UserService } from "../services/users/user-service";
 import { runInPluginTransaction } from "../shared/lib/plugin-transaction-scope";
+import { runReadsInTransaction } from "../shared/lib/read-transaction-scope";
 import {
   adapterAfterCommit,
   afterCommit as holdUntilCommit,
@@ -243,6 +244,9 @@ export type { PluginContext } from "./context/surface";
 
 export type {
   PluginDefinition,
+  PluginAllowedPart,
+  PluginAllowedPartContributions,
+  PluginAllowedParts,
   PluginCapabilities,
 } from "./context/definition";
 
@@ -527,12 +531,27 @@ function buildPluginDatabase(
     withTransactionBounds: (bounds, work) =>
       withTransactionBounds(bounds, work),
     transaction: (fn, options) => {
-      const run = (tx: AdapterTransactionHandles) => fn(handlesOf(tx));
+      // The core services the work calls read on the transaction too
+      // (`runReadsInTransaction`), as plain reads that take no row lock, as
+      // they take none made outside one. On PostgreSQL and MySQL a read from
+      // the pool runs on another connection: blind to what the transaction
+      // wrote, and on a pool of one connection waiting for the connection
+      // the transaction holds until the pool gives up. A check a write makes
+      // under its row lock reads on its transaction already, with the lock.
+      const run = (tx: AdapterTransactionHandles) => {
+        const context = asTransactionContext(tx);
+        const work = () => fn(handlesOf(tx));
+        return context === undefined
+          ? work()
+          : runReadsInTransaction(context, work, "none");
+      };
       const transactions = adapter();
-      // A snapshot: REPEATABLE READ and read-only on PostgreSQL and MySQL
-      // (MySQL's default level already, named so a server configured
-      // otherwise still gives one). SQLite's transactions are serial, so one
-      // is a snapshot already, and nothing is asked of its adapter.
+      // A snapshot: REPEATABLE READ and read-only on PostgreSQL and MySQL,
+      // named on the call, so it holds whatever level the adapter opens its
+      // other transactions at (READ COMMITTED on MySQL unless the site keeps
+      // REPEATABLE READ) and whatever the server is configured for. SQLite's
+      // transactions are serial, so one is a snapshot already, and nothing is
+      // asked of its adapter.
       const adapterOptions: TransactionOptions | undefined =
         options?.isolation === "snapshot" && dialect() !== "sqlite"
           ? { isolationLevel: "repeatable read", readOnly: true }

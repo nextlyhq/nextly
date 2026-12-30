@@ -73,6 +73,13 @@ export interface SlugDerivedColumns {
    */
   onlyWhereSet?: string;
   /**
+   * A derived column no two rows may share, where the value one row takes may
+   * be the one another moving row still holds; read with the sources. Such a
+   * row is written after the one that gives the value up. Not for a digest,
+   * which no two rows of one move can exchange.
+   */
+  uniqueColumn?: string;
+  /**
    * The derived columns of `row` moving from `from` to `slug`, by SQL column
    * name. A column left out of the answer keeps its stored value: a value
    * someone chose, rather than one made from the old slug.
@@ -465,13 +472,17 @@ export const SLUG_COLUMNS: readonly SlugColumn[] = [
     onRename: "follow",
   },
   {
-    // Readers' pins of the entity on their dashboards. A pin follows its
-    // target, so every reader keeps what they pinned under the new name.
+    // Readers' pins of the entity: an entry's and a Single's on their
+    // dashboards, and a whole collection's in the Content panel. A pin follows
+    // its target, so every reader keeps what they pinned under the new name.
     table: "nextly_dashboard_pins",
     slugColumn: "target_slug",
     kind: {
       column: "target_type",
-      values: { collection: ["collection"], single: ["single"] },
+      values: {
+        collection: ["collection", "collection-list"],
+        single: ["single"],
+      },
     },
     onRename: "follow",
   },
@@ -598,6 +609,9 @@ export const SLUG_COLUMNS: readonly SlugColumn[] = [
       rowId: "id",
       columns: ["slug", "name", "description"],
       sources: ["action", "slug", "name", "description"],
+      // From `notes` to `legal-notes`, `approve` takes the slug
+      // `approve-legal` had: `approve-legal-notes`.
+      uniqueColumn: "slug",
       // Each value still spelled as the framework spells it for the old slug
       // is spelled again for the new one, so checks keep finding it. A value
       // spelled any other way was chosen by someone, an application's own

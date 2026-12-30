@@ -53,12 +53,12 @@ export interface ReindexUsageDeps {
   /** Each collection's slug, and the rebuild of its entries. */
   collections: {
     slugs(): Promise<string[]>;
-    rebuild(slug: string): Promise<number>;
+    rebuild(slug: string, heldLanguages: readonly string[]): Promise<number>;
   };
   /** Each Single's slug, and the rebuild of it. */
   singles: {
     slugs(): Promise<string[]>;
-    rebuild(slug: string): Promise<boolean>;
+    rebuild(slug: string, heldLanguages: readonly string[]): Promise<boolean>;
   };
   /** Where the record's completeness is kept. */
   meta: {
@@ -72,6 +72,11 @@ export interface ReindexUsageDeps {
       executor?: unknown
     ): Promise<boolean>;
   };
+  /**
+   * The languages the site's field groups hold content in, whatever the
+   * configuration lists (`fieldGroupLanguages`): asked once, for every document.
+   */
+  heldLanguages: () => Promise<readonly string[]>;
   /** Told each collection's and Single's progress. */
   say?: (line: string) => void;
 }
@@ -167,16 +172,17 @@ export async function reindexMediaUsage(
   // long ago the Replace was.
   await indexKeptAddresses(adapter);
 
+  const heldLanguages = await deps.heldLanguages();
   let documents = 0;
   for (const slug of await deps.collections.slugs()) {
     await assertLast();
-    const read = await deps.collections.rebuild(slug);
+    const read = await deps.collections.rebuild(slug, heldLanguages);
     deps.say?.(`Collection ${slug}: ${read} entr${read === 1 ? "y" : "ies"}.`);
     documents += read;
   }
   for (const slug of await deps.singles.slugs()) {
     await assertLast();
-    if (await deps.singles.rebuild(slug)) {
+    if (await deps.singles.rebuild(slug, heldLanguages)) {
       deps.say?.(`Single ${slug}.`);
       documents += 1;
     }

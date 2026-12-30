@@ -70,11 +70,12 @@ interface PluginContributions {
   settings?: ZodObject; // gives ctx.settings
   settingsPermission?: PermissionSlug; // one of your own permissions; replaces update-settings for writes and the settings page
   audit?: PluginAuditDeclaration; // gives ctx.audit
+  connections?: PluginConnectionSource[]; // @experimental: { name, title, about?, kinds, list, standing, end } — see Connections below
   hookPoints?: PluginHookPointDeclaration[]; // your slug and a dot, never core's prefixes, or boot fails
   dashboard?: DashboardContribution; // @experimental: { widgets?, suggest?, alternatives?, attention? } — see Dashboard widgets below
   admin?: {
     menu?: PluginMenuItem[]; // { label, to, icon?, order?, requiredPermission? (one, or a list: any one is enough), children? }
-    pages?: PluginAdminPage[]; // { path, component, requiredPermission? (one, or a list: any one is enough), startupReads? }
+    pages?: PluginAdminPage[]; // { path, component, requiredPermission? (one, or a list: any one is enough), startupReads?, forbidsFraming? }
     settings?: { component: ComponentPath };
     settingsGroups?: PluginSettingsGroup[]; // @experimental: { id, label, after? }, groups of the Settings menu you host pages in
     settingsPages?: PluginSettingsPage[]; // @experimental: { group, path, label, component, icon?, order?, requiredPermission? }, at /admin/settings/<group>/<path>
@@ -139,7 +140,7 @@ interface PluginContext {
   };
   db: PluginDatabase & { raw: PluginRawDatabase }; // typed, owner-checked; .raw = Drizzle builder + transaction, the live instance only with capabilities.db.rawSql AND db.rawSqlPlugins
   dialect: SupportedDialect; // "postgresql" | "mysql" | "sqlite"; read when accessed; @experimental
-  auth: PluginAuthApi; // always present; completeLogin needs the boot's login grant: capabilities.auth.login or a determineUser hook, AND the auth.loginPlugins listing; aiAppPasses needs capabilities.auth.aiAppPasses AND the auth.aiAppPassPlugins listing
+  auth: PluginAuthApi; // always present; completeLogin needs the boot's login grant: capabilities.auth.login or a determineUser hook, AND the auth.loginPlugins listing; aiAppPasses and aiAccess need capabilities.auth.aiAppPasses AND the auth.aiAppPassPlugins listing
   settings?: PluginSettingsApi; // with contributes.settings
   fetch?: typeof fetch; // with a non-empty capabilities.net.outbound
   audit?: PluginAuditApi; // with contributes.audit
@@ -228,6 +229,10 @@ is still frozen and still typed readonly.
 ctx.db.transaction(work: (tx: PluginTransaction) => Promise<T>, options?: { isolation?: "snapshot" }): Promise<T>;
 // PluginTransaction = PluginDatabase without `transaction`; calling one rejects (INVALID_INPUT, nested-plugin-transaction)
 // insert / insertReturning take PluginInsert<T>: InferInsert<T> with the col.id() key optional; ctx.db fills a UUIDv7
+// no options: READ COMMITTED (PostgreSQL's default; on MySQL the level Nextly opens at), so each read sees what other
+// connections committed before it; REPEATABLE READ where a PostgreSQL database or role defaults to it, or a MySQL site
+// keeps it (db.mysql.transactionIsolation, a statement-based binary log, sessions starting with autocommit off);
+// SQLite runs transactions one at a time
 // options.isolation "snapshot": read-only, every read sees one moment (REPEATABLE READ on PostgreSQL and MySQL;
 // SQLite's transactions are serial already); a write through tx rejects (INVALID_INPUT, write-in-snapshot-transaction)
 
@@ -406,6 +411,8 @@ createTestNextly(opts: {
 }): Promise<{ nextly; getService; hooks; events; adapter; basePath; destroy }>;
 
 getConfiguredTestDialects(): TestDialect[];  // sqlite, plus any whose server URL is set
+untilSomeoneWaitsOnALock(t: TestNextly, opts?: { timeoutMs?: number }): Promise<void>;
+  // @experimental; PostgreSQL and MySQL: resolves once another session in the test's database waits on a lock
 ```
 
 `nextly` is the test's own trusted handle, while the code under test is checked: `getNextly()`, `requireNextly()`, a hook's `req.nextly` and `ctx.services` without `as: "system"`; for the checked view in a test, call `t.nextly` with `overrideAccess: false`, or use `requireNextly()`.
@@ -953,6 +960,9 @@ const consent = await passes.beginConsent(request, {
   redirectUri,
   codeChallenge, // S256 only
   scope: "content:read", // optional, kept and read back as given
+  // What the person allowed: "read" or "draft", and the only collections the
+  // app may work in. Leave `collections` out when they named none.
+  ceiling: { level: "draft", collections: ["posts", "pages"] },
 });
 // consent.grantCode is a one-use code, good for 10 minutes. At the token
 // endpoint, the app's code is exchanged:
@@ -963,6 +973,7 @@ const tokens = await passes.issue(code, {
 });
 // On every call at the door:
 const checked = await passes.check(accessToken, { audience });
+if (checked.ok) checked.pass.ceiling; // what this pass's person allowed
 // When the app renews, at the revocation endpoint, and when the connection is
 // revoked:
 await passes.rotate(refreshToken, { clientId });
@@ -972,11 +983,46 @@ await passes.end({ connectionId });
 
 `beginConsent` refuses anything but a POST that passes the admin's cross-site check, and an audience the plugin did not register. An audience is made by core from the door's canonical path (a leading slash; no trailing slash, query, fragment, percent-encoding, empty, `.` or `..` segment) joined to `NEXT_PUBLIC_APP_URL`, at most 512 UTF-8 bytes; `registerAudience` throws for a path that is not canonical, for an audience another plugin registered, and once every plugin's `init` has run. It reads the person from the admin session on the request, with the checks `currentUser` makes, and refuses a session signed before the person's sessions were last ended, even in the few seconds another instance's change takes to reach this one. It refuses a connection id that already has a pass, a second consent racing the first included. A plugin exchanges, checks, renews, ends and revokes only passes for audiences it registered: another plugin's code or token is refused by `issue`, `check` and `rotate` as an unknown one, ending nothing, and changes nothing at `end` or `revoke`. `audience` is the resource the pass is for, as the app named it in its `resource` parameter, at most 512 characters; every access token is signed for it as its `aud` claim, and `check` accepts a token only for the audience the door serves.
 
+`ceiling` is required, and records what the person allowed: a `level`, `read` or `draft`, and, when they named any, `collections`, 1 to 500 different collection slugs. `check` answers it as `pass.ceiling`, with the collections in alphabetical order, and your door holds the app to it. `beginConsent` refuses anything else as `invalid`, a key it does not know included, so a limit core cannot record is never dropped in silence.
+
+A pass belongs to the plugin that began it, by the plugin's name. No other plugin can exchange, check, renew, end or revoke it, even one that registers the same audience later. A plugin whose name is longer than 255 UTF-8 bytes can't begin a pass: `beginConsent` answers `invalid`, and the server log says why. A pass whose record names no plugin or no ceiling is refused, and its person connects the app again; its connection can still be ended.
+
+An existing database needs `nextly migrate` to hold both. Until then the command line keeps working, every AI-app pass is refused, `beginConsent` throws an error that names `nextly migrate`, and `end` and `revoke` still end a connection.
+
 The code is bound to the app that asked for it. `issue` exchanges it only for the same `clientId` and `redirectUri`, with the PKCE verifier whose SHA-256 is the `codeChallenge`. `rotate` renews only for that `clientId`. Any other client, address or verifier ends the connection, as a code or refresh token used twice does, so a wrong redeemer cannot try again. `check`, `issue` and `rotate` answer the pass's `clientId` and `scope`.
 
-The access token lasts 15 minutes, and `check` answers its expiry as `pass.expiresAt`. The refresh token is replaced on every use and ends 30 days after its last use, and the pass ends 90 days after consent. `check` refuses the next call once the connection is ended, the person is deactivated or an administrator sets their password, or the person no longer holds a role they held at consent.
+The access token lasts 15 minutes, and `check` answers its expiry as `pass.expiresAt`. The refresh token is replaced on every use and ends 30 days after its last use, and the pass ends 90 days after consent. `issue` and `rotate` answer both ends, as `unusedEndsAt` and `passEndsAt`. `check` refuses the next call once the connection is ended, the person is deactivated or an administrator sets their password, or the person no longer holds a role they held at consent.
 
-`revoke` takes an access token, a refresh token or a one-use code and ends that pass's connection. Anything else changes nothing and answers the same, so a revocation endpoint answers 200 whatever it is given. Each other answer is `{ ok: true, ... }` or `{ ok: false, reason }`; answer every refusal alike, as an invalid or expired token. An AI-app pass is refused at the command line's door, by the admin and by the REST API.
+`revoke` takes an access token, a refresh token or a one-use code and ends that pass's connection. Anything else changes nothing and answers the same, so a revocation endpoint answers 200 whatever it is given. Each other answer is `{ ok: true, ... }` or `{ ok: false, reason }`; answer every refusal alike, as an invalid or expired token, except `ai-access-off` and `person-not-allowed`, described next. An AI-app pass is refused at the command line's door, by the admin and by the REST API.
+
+For a plugin that keeps a record of its connections, a refusal of `issue` or `rotate` carries `over: { connectionId, userId, clientId, endedNow }` where the code or token was one this site issued and its connection is over: which connection, the person it acted for, the client its pass was issued to (whichever client presented it), and whether presenting it is what ended the connection. A code or token the site doesn't know, or another plugin's, carries nothing.
+
+The site's AI access setting holds for these passes too. While it is Off, `beginConsent`, `issue`, `check` and `rotate` refuse with the reason `ai-access-off`, and so they do when the setting can't be read. That refusal spends and ends nothing: the connection stands, and the same code or token works once AI access is back on. So answer it as "try again later", with a 503, and never as `invalid_grant` or an invalid token, or the app throws away a refresh token that is still good. It is given only for a code or token that is good; any other is refused as at any level. `end` and `revoke` work at every level.
+
+A site also decides who may connect AI apps. Until it chooses, that is people with a built-in role, a plugin's role based on a built-in one included, and super admins; a role the site made itself doesn't count, since customers may hold one. A person who may not is refused the same way, with the reason `person-not-allowed`: nothing is spent or ended, and what they connected works again once they may. When AI access is off as well, the reason is `ai-access-off`. Losing a role held at consent is different, and still ends the connection.
+
+`mayConnect` answers it for the person signed in to the admin on a request, so your consent page can say so before it fetches anything:
+
+```ts
+async function mayShowConsent(request: Request): Promise<boolean> {
+  // false: say that this account can't connect AI apps on this site.
+  return passes.mayConnect(request);
+}
+```
+
+It answers only who, not whether AI access is off. It is false with nobody signed in, and throws `SERVICE_UNAVAILABLE` when it can't be read: say then to try again, not that they may not. `beginConsent` decides again by itself.
+
+`ctx.auth.aiAccess()` answers how the AI access setting stands now, for the same plugins that have `aiAppPasses`:
+
+```ts
+const { level, paused } = await ctx.auth.aiAccess!();
+// level: "off" | "read-only" | "drafts" | "full", what is in force now
+// paused: always false in this version
+```
+
+Still tell `paused` from `off` in what your door says: a later version sets it while an owner has paused every agent, with `level` then `off`.
+
+Use it to show how things stand and to close your door early. It is not the guard, since core refuses by itself. It is read on every call, so don't keep the answer. It rejects when the setting can't be read: treat that, and a level you don't know, as `off`.
 
 ### `ctx.filters.decide`
 
@@ -1598,6 +1644,86 @@ reviewed channel, not an enforced boundary: plugins run as trusted code, and
 nothing stops one reading `ctx.config.plugins` itself. `collectDeclarations` is
 the one helper that pairs each declaration with its author, so a reviewer sees
 who declared what rather than holding a value whose author it cannot name.
+
+### Connections (`@experimental`)
+
+A plugin that keeps connections on people's behalf, such as apps they approved,
+declares them in `contributes.connections`. Nextly lists them with the site's
+own command-line sign-ins and agents' API keys, at
+`/api/ai-access/connected`, and revokes them there, one at a time or all at
+once.
+
+```ts
+import type { PluginConnectionSource } from "@nextlyhq/plugin-sdk";
+
+declare const apps: {
+  // Your own storage: newest first, one person's or everybody's.
+  find(ask: {
+    person: string | null;
+    ids?: readonly string[];
+    limit: number;
+    offset: number;
+  }): Promise<{
+    found: { id: string; userId: string; name: string; made: Date }[];
+    total: number;
+  }>;
+  endThese(ids: readonly string[], endedBy: string): Promise<string[]>;
+};
+
+export const connectedApps: PluginConnectionSource = {
+  name: "apps",
+  title: "Connected apps",
+  about: "Apps people approved on your site.",
+  kinds: { app: { one: "app", many: "apps" } },
+  async list(ctx, { person, page, limit }) {
+    const { found, total } = await apps.find({
+      person,
+      limit,
+      offset: (page - 1) * limit,
+    });
+    return {
+      total,
+      rows: found.map(app => ({
+        id: app.id,
+        kind: "app",
+        person: app.userId,
+        name: app.name,
+        address: null,
+        may: { level: "read", collections: null },
+        madeAt: app.made.toISOString(),
+        lastUsedAt: null,
+        endsAt: null,
+      })),
+    };
+  },
+  async standing(ctx, { person, ids, limit }) {
+    const { found, total } = await apps.find({ person, ids, limit, offset: 0 });
+    return {
+      total,
+      rows: found.map(app => ({ id: app.id, person: app.userId, kind: "app" })),
+    };
+  },
+  async end(ctx, { ids, by }) {
+    return { ended: await apps.endThese(ids, by.userId) };
+  },
+};
+```
+
+- **Nextly decides who may see and end what**, before it asks: people who hold
+  **Manage AI access** everybody's, everyone else their own. `person` says whose
+  to answer, and `null` means everybody's.
+- **Say what they are in one line.** `about` is optional, stands under the
+  title, and is at most 200 characters.
+- **Answer only what was asked for.** A row of another person, another shape,
+  an error, or no answer in time shows your part of the list as not loaded; the
+  rest of the list, and of "revoke all", goes on without it.
+- **There is a time limit**: 5 seconds to read, 15 to end. `signal` is aborted
+  when it is over, so your work can stop too.
+- **`end` gets exact ids**, up to 50 in one call. Answer the ones it ended, and
+  leave out one that no longer stands. Nextly records who ended them.
+- **An id** is letters, digits and `. _ : ~ -`, at most 191 characters, and never
+  a secret. Names are cleaned of characters that change how the text around them
+  reads, and cut at 120 characters.
 
 ### Lifecycle
 

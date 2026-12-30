@@ -260,39 +260,76 @@ export function Checklist({
   );
 }
 
+/** What one line of a {@link ChecklistOutline} holds room for, where it is known beforehand. */
+export interface ChecklistOutlineStep {
+  /**
+   * The words of the step's hint, laid out unseen under the still bar, so a
+   * hint long enough to wrap takes its lines from the first draw. Without
+   * them the hint is one line.
+   */
+  hint?: string;
+  /** The step's buttons, laid out unseen, so the hint wraps beside them as it will. */
+  actions?: ReactNode;
+}
+
 /**
- * A checklist while its steps are on their way: the bar, then `steps` lines
- * drawn by `ChecklistItem` itself, each with a still bar for its name and
- * one for its hint, so the checklist that replaces it stands as tall as this,
- * line for line. Hidden from assistive technology: whatever draws it says
- * that it is loading.
+ * A checklist while its steps are on their way: the bar, then one line per
+ * entry of `steps` drawn by `ChecklistItem` itself, each with a still bar for
+ * its name and one for its hint, so the checklist that replaces it stands as
+ * tall as this, line for line. Hidden from assistive technology: whatever
+ * draws it says that it is loading.
  */
-export function ChecklistOutline({ steps }: { steps: number }): JSX.Element {
+export function ChecklistOutline({
+  steps,
+}: {
+  steps: readonly ChecklistOutlineStep[];
+}): JSX.Element {
   return (
     <div aria-hidden="true">
-      <Checklist label="" done={0} total={steps}>
-        {Array.from({ length: steps }, (_, step) => (
+      <Checklist label="" done={0} total={steps.length}>
+        {steps.map((step, index) => (
           <ChecklistItem
-            key={step}
+            key={index}
             status="open"
             label={
               <Skeleton
                 still
                 className={cn(
                   "inline-block h-3 align-middle",
-                  OUTLINE_NAME_WIDTHS[step % OUTLINE_NAME_WIDTHS.length]
+                  OUTLINE_NAME_WIDTHS[index % OUTLINE_NAME_WIDTHS.length]
                 )}
               />
             }
-            hint={
-              <Skeleton
-                still
-                className="inline-block h-2.5 w-3/5 bg-muted align-middle"
-              />
+            hint={<HintOutline words={step.hint} />}
+            // `invisible` keeps their room and takes them out of the tab order.
+            actions={
+              step.actions === undefined ? undefined : (
+                <div className="invisible flex items-center gap-1.5">
+                  {step.actions}
+                </div>
+              )
             }
           />
         ))}
       </Checklist>
+    </div>
+  );
+}
+
+/** A hint's still bar, on the first of the lines its words will take where they are known. */
+function HintOutline({ words }: { words: string | undefined }): JSX.Element {
+  if (words === undefined) {
+    return (
+      <Skeleton
+        still
+        className="inline-block h-2.5 w-3/5 bg-muted align-middle"
+      />
+    );
+  }
+  return (
+    <div className="relative">
+      <span className="invisible">{words}</span>
+      <Skeleton still className="absolute top-1 left-0 h-2.5 w-3/5 bg-muted" />
     </div>
   );
 }

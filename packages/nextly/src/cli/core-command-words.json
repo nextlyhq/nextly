@@ -11,6 +11,7 @@
   "codemods",
   "commands",
   "completion",
+  "content",
   "db:sync",
   "events",
   "generate:manifest",
@@ -55,6 +56,8 @@
   "users:create-admin",
   "webhooks:prune",
   "whoami",
+  "workflow",
   "workflow:move-stranded",
-  "workflow:stranded"
+  "workflow:stranded",
+  "workflows"
 ]

@@ -24,9 +24,15 @@
  *   keeping the document's status asks nothing more, as the update does;
  * - for each field named, the field's own update rule, which an update
  *   applies by leaving out a field the person may not set: a field it would
- *   leave out answers no. The rules are run over the body the write would
- *   send, as the update runs them over its own: the values `data` gives, the
- *   status the check names, and `null` for a field named only in `fields`,
+ *   leave out answers no, and so does a group or a list in which the body
+ *   sends one, at any depth, otherwise than the person is shown it. Such a
+ *   field sent as they are shown it, or left out of its group, changes
+ *   nothing and answers yes; a hidden field and a password are shown to
+ *   nobody, so a body leaves them out. A field group's own fields are not
+ *   judged here (`fieldPartsHaveEditRules` says whether they have rules). The
+ *   rules are run over the body the write would send, as the update runs them
+ *   over its own: the values `data` gives, the status the check names, and
+ *   `null` for a field named only in `fields`,
  *   laid over the document as it is stored in the write's language, as the
  *   update lays its body over it. A rule reading `data` therefore judges what
  *   it will judge on the write when the check gives the write's values, a
@@ -48,6 +54,7 @@ import {
 } from "../auth/access/rule-language";
 import { getService } from "../di";
 import {
+  readDocumentIn,
   storedForWriteRules,
   type TranslatedDocument,
 } from "../domains/i18n/pipeline/document-access";
@@ -56,8 +63,12 @@ import {
   singleDocumentStatusMoveAllowed,
 } from "../domains/singles/services/single-document-access";
 import { NextlyError } from "../errors";
+import {
+  hiddenFieldPaths,
+  withoutHidden,
+} from "../runtime/routing/declared-fields";
 import type { CollectionsHandler } from "../services/collections-handler";
-import { applyFieldWriteAccess } from "../shared/lib/field-level-registry";
+import { fieldWritesRefused } from "../shared/lib/field-level-registry";
 
 import type { PluginRouteIdentity } from "./routes/route-types";
 
@@ -211,10 +222,34 @@ function checkedDocument(asked: {
 }
 
 /**
- * Whether every field named survives the field update rules an update
- * applies: the same pass the write runs, as the person, over the body the
- * write would send (see the module docblock). The body is copied first, since
- * the pass removes what it refuses from the object it is handed.
+ * The document as this person is shown it: as their own read gives it, no read
+ * hook run, its pending change in place where they are shown one, and without
+ * its hidden fields and passwords, which no form shows.
+ */
+async function shownTo(
+  identity: PluginRouteIdentity,
+  document: TranslatedDocument,
+  locale: string | undefined
+): Promise<Record<string, unknown> | null> {
+  const read = await readDocumentIn(
+    document,
+    {
+      user: identity.user,
+      authenticatedScope: identity.authenticatedScope,
+    },
+    locale,
+    { hooksWaived: true, draft: true }
+  );
+  if (read === null) return null;
+  const { kind, slug } = document;
+  return withoutHidden(read, await hiddenFieldPaths({ kind, slug }));
+}
+
+/**
+ * Whether the field update rules an update applies refuse nothing of what is
+ * named, at any depth: the same pass the write runs, as the person, over the
+ * body the write would send (see the module docblock). The body is copied
+ * first, since the pass removes what it refuses from the object it is handed.
  */
 async function fieldsKept(
   identity: PluginRouteIdentity,
@@ -233,6 +268,7 @@ async function fieldsKept(
   const sent = write.data ?? {};
   const fields = [...new Set([...write.fields, ...Object.keys(sent)])];
   if (fields.length === 0) return true;
+  const named = new Set(fields);
   const data: Record<string, unknown> = {
     ...Object.fromEntries(fields.map(field => [field, null])),
     ...structuredClone(sent),
@@ -242,19 +278,22 @@ async function fieldsKept(
   // The document as stored in the write's language, which the update reads
   // its body over, so the rules here read the same document it will.
   const entry = await storedForWriteRules(document, asked.locale);
-  await applyFieldWriteAccess({
-    kind: document.kind,
-    slug: document.slug,
-    data,
-    operation: "update",
-    user: identity.user,
-    ...(identity.authenticatedScope === undefined
-      ? {}
-      : { authenticatedScope: identity.authenticatedScope }),
-    ...(asked.id === undefined ? {} : { id: asked.id }),
-    ...(entry === null ? {} : { entry }),
-  });
-  return fields.every(field => Object.hasOwn(data, field));
+  const refused = await fieldWritesRefused(
+    {
+      kind: document.kind,
+      slug: document.slug,
+      data,
+      operation: "update",
+      user: identity.user,
+      ...(identity.authenticatedScope === undefined
+        ? {}
+        : { authenticatedScope: identity.authenticatedScope }),
+      ...(asked.id === undefined ? {} : { id: asked.id }),
+      ...(entry === null ? {} : { entry }),
+    },
+    () => shownTo(identity, document, asked.locale)
+  );
+  return ![...refused].some(path => named.has(path.split(".")[0] ?? path));
 }
 
 const IDENTITY_REFUSAL =

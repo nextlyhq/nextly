@@ -54,6 +54,14 @@ export interface KnownApp {
   /** Who published its details: the client ID's hostname, or null when added by hand. */
   readonly host: string | null;
   readonly redirectUris: readonly string[];
+  /**
+   * The SHA-256 of what consent shows from the app's document (its name and
+   * return addresses), or null for an app added by hand, whose details never
+   * change. A person's answer names the one they were shown, and the
+   * connection records it, so details that changed are never agreed to
+   * unseen.
+   */
+  readonly detailsHash: string | null;
 }
 
 /** A condition a read or write is narrowed by. */
@@ -93,6 +101,7 @@ function knownAppOf(row: {
   name: string;
   host: string | null;
   redirectUris: string;
+  metadataHash: string | null;
 }): KnownApp {
   return {
     id: row.id,
@@ -101,6 +110,7 @@ function knownAppOf(row: {
     name: row.name,
     host: row.host,
     redirectUris: storedRedirectUris(row.redirectUris),
+    detailsHash: row.metadataHash,
   };
 }
 
@@ -135,6 +145,23 @@ export async function knownClient(
 ): Promise<KnownApp | null> {
   const row = await liveRow(db, clientId);
   return row === null ? null : knownAppOf(row);
+}
+
+/**
+ * Write on the live row of `clientId` that a person connects the app now. Ask
+ * {@link knownClient} after it, rather than read from this whether the row was
+ * there: MySQL may count a row that already held the value as not changed.
+ */
+export async function noteConnected(
+  db: PluginContext["db"],
+  clientId: string
+): Promise<void> {
+  const table = db.table(apps);
+  await db
+    .update(apps, { lastConnectedAt: new Date() })
+    .where(
+      allOf(eq(table.clientKey, clientKeyOf(clientId)), isNull(table.removedAt))
+    );
 }
 
 const MINUTE = 60_000;
@@ -188,6 +215,8 @@ export interface ClientResolverDeps {
   /** This site's own hostnames (`site-hosts.ts`). */
   readonly siteHosts: ReadonlySet<string>;
   readonly now?: () => Date;
+  /** How long to wait for a copy another request is fetching; 3 seconds when left out. */
+  readonly waitForCopyMs?: number;
 }
 
 /** Why a client was not resolved. */
@@ -311,7 +340,11 @@ async function refreshDocument(
     clientKey,
     person.userId
   );
-  if (admitted !== true) return standIn(kept, now, admitted);
+  if (admitted !== true) {
+    const standing = standIn(kept, now, admitted);
+    if (standing.ok) return standing;
+    return (await copyKeptMeanwhile(deps, clientId, admitted)) ?? standing;
+  }
 
   const fetched = await fetchClientDocument(deps.fetchDocument, clientId);
   if (!fetched.ok) {
@@ -349,11 +382,49 @@ async function refreshDocument(
       name: values.name,
       host: values.host,
       redirectUris: fetched.document.redirectUris,
+      detailsHash: fetched.document.hash,
     },
     from: "fetched",
     detailsChanged:
       kept !== null && kept.metadataHash !== fetched.document.hash,
   };
+}
+
+/** How long a person waits for a copy that another request is fetching. */
+const COPY_WAIT_MS = 3_000;
+/** How long between two looks for it. */
+const COPY_LOOK_MS = 200;
+
+/**
+ * The copy of `clientId` another request keeps while this one waits, or
+ * undefined when none comes in time. Two people who connect the same new app
+ * at once ask for one document, and the limit admits one of them: the other
+ * is answered with what the first fetch kept. A limit store that did not
+ * answer admitted nobody, so nothing is waited for.
+ */
+async function copyKeptMeanwhile(
+  deps: ClientResolverDeps,
+  clientId: string,
+  refusal: ClientRefusal
+): Promise<ResolvedClient | undefined> {
+  if (!("retryAfterMs" in refusal)) return undefined;
+  // Counted in looks, not on a clock, so it ends whatever the clock does.
+  const looks = Math.ceil((deps.waitForCopyMs ?? COPY_WAIT_MS) / COPY_LOOK_MS);
+  for (let look = 0; look <= looks; look += 1) {
+    if (look > 0) {
+      await new Promise(resolve => setTimeout(resolve, COPY_LOOK_MS));
+    }
+    const row = await liveRow(deps.ctx.db, clientId);
+    const now = (deps.now ?? (() => new Date()))();
+    if (
+      row !== null &&
+      row.kind === "metadata-document" &&
+      isAfter(row.metadataExpiresAt, now)
+    ) {
+      return resolved(row, "kept");
+    }
+  }
+  return undefined;
 }
 
 /**
@@ -432,7 +503,9 @@ async function keepDocument(
     const changed = await db
       .update(apps, row.values)
       .where(allOf(eq(table.id, keptId), isNull(table.removedAt)));
-    return changed > 0 ? keptId : null;
+    if (changed > 0) return keptId;
+    // Removed meanwhile, whose key is held and is refused below; or forgotten
+    // as unused (`document-rows.ts`), and then met again now.
   }
   try {
     const inserted = await db.insertReturning(apps, {

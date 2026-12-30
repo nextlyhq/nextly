@@ -803,10 +803,11 @@ const LEDGER: Record<string, Entry> = {
       });
     },
   },
-  // The site's AI access level, changed by a person through its own route.
+  // The site's AI access level and who may connect AI apps, each changed by a
+  // person through its own route.
   "aiAccess.*": exempt(
     "own-suite",
-    "A change of the AI access level writes its `ai-access` activity row through `recordAIAccessChange`.",
+    "A change of the AI access level, or of who may connect AI apps, writes its `ai-access` activity row in its own transaction.",
     "src/api/__tests__/ai-access.integration.test.ts"
   ),
   // An owner turning a plugin's email to the owners off or on.
@@ -838,6 +839,17 @@ const LEDGER: Record<string, Entry> = {
     "own-suite",
     "The key it makes writes its `api-key-created` security row, naming the person, the agent that asked and the request; the run itself writes its `operation-runs` row naming the approval.",
     "src/api/__tests__/api-key-requests.integration.test.ts"
+  ),
+  // The media library written from the command line.
+  "media.upload": exempt(
+    "own-suite",
+    "The run writes its `operation-runs` row, naming the person and the door, in the site's Activity log.",
+    "src/operations/core/media/__tests__/media-operations.integration.test.ts"
+  ),
+  "media.delete": exempt(
+    "own-suite",
+    "As `media.upload`.",
+    "src/operations/core/media/__tests__/media-operations.integration.test.ts"
   ),
   // The sites a project knows, kept in its own file.
   "sites.add": exempt(

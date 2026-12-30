@@ -30,7 +30,6 @@ import { createHash } from "node:crypto";
 
 import {
   NextlyError,
-  respondList,
   respondMutation,
   type PluginAuditDeclaration,
   type PluginContext,
@@ -49,9 +48,16 @@ import { cleanDisplayName, comparableName } from "./display-name";
 import { MAX_BY_HAND_NAME_LENGTH, MAX_REDIRECT_URIS } from "./limits";
 import { readRedirectUri, REDIRECT_URI_REFUSALS } from "./redirect-uri";
 import { allOf, clientKeyOf, storedRedirectUris } from "./registry";
-
-/** The permission every route here asks, as core stores it. */
-const MANAGE_AI_ACCESS = "manage-ai-access";
+import {
+  auditOf,
+  jsonBody,
+  MANAGE_AI_ACCESS,
+  MANAGING,
+  pageAsked,
+  personAsking,
+  respondPage,
+  type Page,
+} from "./route-help";
 
 /** The audit kinds the routes write. */
 const AUDIT_KINDS = {
@@ -271,7 +277,7 @@ export async function addAppByHand(
  */
 async function listAppsByHand(
   db: PluginContext["db"],
-  page: { page: number; limit: number }
+  page: Page
 ): Promise<{ items: ByHandApp[]; total: number }> {
   const table = db.table(apps);
   const live = allOf(eq(table.kind, "by-hand"), isNull(table.removedAt));
@@ -313,11 +319,18 @@ export async function removeAppByHand(
   return changed > 0 ? byHandAppOf(row) : null;
 }
 
-/** The list's query, as the admin sends it. */
-const LIST_QUERY = z.strictObject({
-  page: z.coerce.number().int().min(1).max(10_000).default(1),
-  limit: z.coerce.number().int().min(1).max(100).default(50),
-});
+/** The client ID of the app added by hand with `id`, removed; null for any other. */
+async function removedClientId(
+  db: PluginContext["db"],
+  id: string
+): Promise<string | null> {
+  const table = db.table(apps);
+  const row = await db
+    .select(apps)
+    .where(allOf(eq(table.id, id), eq(table.kind, "by-hand")))
+    .first();
+  return row !== null && row.removedAt !== null ? row.clientId : null;
+}
 
 /**
  * The body adding an app takes. Bounded generously here, so a huge body is
@@ -331,49 +344,49 @@ const ADD_BODY = z.strictObject({
 /** An app's id as the path names it; anything else is no app. */
 const APP_ID = z.string().min(1).max(36);
 
-/**
- * The signed-in person asking, or a refusal for any other caller. Asked
- * before the request is read.
- */
-function personAsking(ctx: PluginRouteContext): string {
-  if (ctx.caller?.authMethod !== "session" || ctx.user === null) {
-    throw NextlyError.personOnly({
-      doing: "manage AI apps",
-      logContext: { reason: "mcp-apps-not-a-person" },
-    });
-  }
-  return String(ctx.user.id);
+/** What the routes ask of sign-in. */
+export interface SignInOfApps {
+  /** Ends every connection of the app with this client ID. */
+  readonly endConnections: (
+    ctx: PluginRouteContext,
+    clientId: string
+  ) => Promise<void>;
+  /** Whether an address sign-in accepts is a page of this site. */
+  readonly isOnSite: (ctx: PluginRouteContext, redirectUri: string) => boolean;
 }
 
 /**
- * The audit writer, found before anything changes, so a core that lends none
- * refuses the change rather than make it unrecorded. Writing never throws:
- * core logs a row it could not store, and the change it records stands.
+ * Refuse a return address on this site: sign-in sends nobody back to one,
+ * whatever an app lists, so an app added with it could never be connected.
  */
-function auditOf(ctx: PluginRouteContext): NonNullable<PluginContext["audit"]> {
-  if (ctx.audit === undefined) {
-    throw NextlyError.internal({
-      logContext: { reason: "mcp-apps-audit-missing" },
-    });
-  }
-  return ctx.audit;
+function refuseOnSite(
+  ctx: PluginRouteContext,
+  redirectUris: readonly string[],
+  { isOnSite }: SignInOfApps
+): void {
+  const errors = redirectUris.flatMap((uri, index) =>
+    readRedirectUri(uri).ok && isOnSite(ctx, uri)
+      ? [
+          {
+            path: `redirectUris[${index}]`,
+            code: "ON_THIS_SITE",
+            message:
+              "The return address is on this site. An app can't return to one of the site's own pages.",
+          },
+        ]
+      : []
+  );
+  if (errors.length > 0) throw NextlyError.validation({ errors });
 }
 
-/** The request's JSON body, or a refusal naming it. */
-async function jsonBody(request: Request): Promise<unknown> {
-  try {
-    return await request.json();
-  } catch {
-    throw NextlyError.validation({
-      errors: [
-        { path: "", code: "INVALID_JSON", message: "The body must be JSON." },
-      ],
-    });
-  }
-}
-
-/** The routes, under the MCP endpoint's `path`. */
-export function appsByHandRoutes(path: string): PluginRoute[] {
+/**
+ * The routes, under the MCP endpoint's `path`. An app that is removed stops
+ * at once, by `signIn.endConnections`.
+ */
+export function appsByHandRoutes(
+  path: string,
+  signIn: SignInOfApps
+): PluginRoute[] {
   const base = `${path}/apps`;
   const shared = {
     mount: "root" as const,
@@ -386,29 +399,9 @@ export function appsByHandRoutes(path: string): PluginRoute[] {
       method: "GET",
       path: base,
       handler: async (request, ctx) => {
-        personAsking(ctx);
-        const query = LIST_QUERY.safeParse(
-          Object.fromEntries(new URL(request.url).searchParams)
-        );
-        if (!query.success) {
-          throw NextlyError.validation({
-            errors: query.error.issues.map(issue => ({
-              path: issue.path.join("."),
-              code: "INVALID_QUERY",
-              message: "The page and limit must be whole numbers in range.",
-            })),
-          });
-        }
-        const { items, total } = await listAppsByHand(ctx.db, query.data);
-        const totalPages = Math.ceil(total / query.data.limit);
-        return respondList(items, {
-          total,
-          page: query.data.page,
-          limit: query.data.limit,
-          totalPages,
-          hasNext: query.data.page < totalPages,
-          hasPrev: query.data.page > 1,
-        });
+        personAsking(ctx, MANAGING);
+        const page = pageAsked(request);
+        return respondPage(await listAppsByHand(ctx.db, page), page);
       },
     },
     {
@@ -417,7 +410,7 @@ export function appsByHandRoutes(path: string): PluginRoute[] {
       path: base,
       csrf: true,
       handler: async (request, ctx) => {
-        const userId = personAsking(ctx);
+        const userId = personAsking(ctx, MANAGING);
         const audit = auditOf(ctx);
         const body = ADD_BODY.safeParse(await jsonBody(request));
         if (!body.success) {
@@ -430,6 +423,7 @@ export function appsByHandRoutes(path: string): PluginRoute[] {
             })),
           });
         }
+        refuseOnSite(ctx, body.data.redirectUris, signIn);
         const { app, created } = await addAppByHand(ctx, {
           ...body.data,
           createdBy: userId,
@@ -461,19 +455,31 @@ export function appsByHandRoutes(path: string): PluginRoute[] {
       path: `${base}/:id`,
       csrf: true,
       handler: async (request, ctx) => {
-        const userId = personAsking(ctx);
+        const userId = personAsking(ctx, MANAGING);
         const audit = auditOf(ctx);
         const id = APP_ID.safeParse(ctx.params.id);
         const removed = id.success
           ? await removeAppByHand(ctx.db, id.data)
           : null;
+        // Recorded as soon as it is so: should ending its connections fail,
+        // asking again finds the app removed already and records nothing.
+        if (removed !== null) {
+          await audit.write({
+            kind: AUDIT_KINDS.removed,
+            actorUserId: userId,
+            request,
+            metadata: appAuditFacts(removed),
+          });
+        }
+        // After the removal, so none is made behind it; and for an app
+        // removed before too, so a removal that failed part way through is
+        // finished by asking again.
+        if (id.success) {
+          const clientId =
+            removed?.clientId ?? (await removedClientId(ctx.db, id.data));
+          if (clientId !== null) await signIn.endConnections(ctx, clientId);
+        }
         if (removed === null) throw NextlyError.notFound();
-        await audit.write({
-          kind: AUDIT_KINDS.removed,
-          actorUserId: userId,
-          request,
-          metadata: appAuditFacts(removed),
-        });
         return respondMutation("The app is removed.", { id: removed.id });
       },
     },

@@ -45,8 +45,10 @@ import { createHash, randomBytes, randomUUID } from "crypto";
 import type { DrizzleAdapter } from "@nextlyhq/adapter-drizzle";
 import {
   and,
+  count,
   desc,
   eq,
+  gt,
   inArray,
   isNull,
   lt,
@@ -1082,6 +1084,48 @@ export class ApiKeyService extends BaseService {
     return rows.map(row => this.toMeta(row));
   }
 
+  /**
+   * One page of the keys marked for an agent that still work, newest first,
+   * with how many there are: neither revoked nor past their expiry. One
+   * person's, or everybody's with a null `person`, and only those with one of
+   * `ids` when given. None on a database `nextly migrate` has not yet given
+   * the agent mark, which holds no marked key.
+   *
+   * Who may see whose is the caller's to decide first.
+   *
+   * @experimental
+   */
+  async standingAgentKeys(
+    { person, ids }: { person: string | null; ids?: readonly string[] },
+    { limit, offset }: { limit: number; offset: number }
+  ): Promise<{ items: ApiKeyMeta[]; total: number }> {
+    // An empty IN list is not valid SQL on every dialect.
+    if (ids?.length === 0 || !(await this.agentMarkStored())) {
+      return { items: [], total: 0 };
+    }
+    const keys = this.apiKeysTable;
+    const standing = and(
+      eq(keys.isActive, true),
+      eq(keys.forAgent, true),
+      or(isNull(keys.expiresAt), gt(keys.expiresAt, new Date())),
+      person === null ? undefined : eq(keys.userId, person),
+      ids === undefined ? undefined : inArray(keys.id, [...ids])
+    );
+    const rows = (await this.selectMeta(keys.forAgent)
+      .where(standing)
+      .orderBy(desc(keys.createdAt), desc(keys.id))
+      .limit(limit)
+      .offset(offset)) as ApiKeyRow[];
+    const [counted] = await this.db
+      .select({ value: count() })
+      .from(keys)
+      .where(standing);
+    return {
+      items: rows.map(row => this.toMeta(row)),
+      total: Number(counted?.value ?? 0),
+    };
+  }
+
   /** Lock the account of who is making a key change (see {@link lockSecurityActor}). */
   private lockActor(tx: unknown, by: SecurityActor | undefined): Promise<void> {
     return lockSecurityActor(
@@ -1303,6 +1347,7 @@ export class ApiKeyService extends BaseService {
    * @param opts.allUsers - When true, skips the ownership check
    * @param opts.by - Who is making the change, for its security row: omitted,
    *   `userId` is the person acting; `null`, trusted server code.
+   * @returns Whether this call turned the key off: false when it was off.
    *
    * @throws NextlyError(NOT_FOUND) if key doesn't exist or is not owned by userId
    */
@@ -1310,7 +1355,7 @@ export class ApiKeyService extends BaseService {
     id: string,
     userId: string,
     opts?: { allUsers?: boolean; by?: SecurityActor | null }
-  ): Promise<void> {
+  ): Promise<boolean> {
     const read = await this.keyWithMarkById(id, userId, opts);
     if (!read) {
       // Identifier moves to logContext — generic "Not found." in publicMessage.
@@ -1319,6 +1364,7 @@ export class ApiKeyService extends BaseService {
     const existing = read.meta;
 
     const now = new Date();
+    let endedHere = false;
     try {
       // In a transaction of its own, which on SQLite goes through the
       // adapter: a plain update made while another request's transaction is
@@ -1329,7 +1375,7 @@ export class ApiKeyService extends BaseService {
       // the key as active above, and the second's update then finds it
       // already off and changes nothing.
       const by = keyChangeActor(userId, opts?.by);
-      await this.withTransaction(async tx => {
+      endedHere = await this.withTransaction(async tx => {
         await this.lockActor(tx, by);
         const revoked = affectedRowCount(
           await (tx as typeof this.db)
@@ -1343,7 +1389,7 @@ export class ApiKeyService extends BaseService {
             ),
           this.dialect
         );
-        if (revoked === 0) return;
+        if (revoked === 0) return false;
         const left = await this.keyAsLeftIn(tx, id, read.mark);
         await recordApiKeyChange(tx, "api-key-revoked", by, {
           id: existing.id,
@@ -1353,6 +1399,7 @@ export class ApiKeyService extends BaseService {
           expiresAt: existing.expiresAt,
           forAgent: left ? Boolean(left.forAgent) : existing.forAgent === true,
         });
+        return true;
       });
     } catch (error) {
       // Normalise raw driver errors before mapping so the right NextlyError
@@ -1362,6 +1409,7 @@ export class ApiKeyService extends BaseService {
     // A revoked key is no longer about to expire: close its expiry alert for
     // everyone who received it. After the revoke, and never failing it.
     await closeApiKeyExpiryAlert({ id, name: existing.name }, this.logger);
+    return endedHere;
   }
 
   /**

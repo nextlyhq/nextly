@@ -6,8 +6,10 @@
  * secrets (`ctx.security.secrets.mintToken`), whose `data` is stored in clear
  * and refused above 1 KB of JSON. So the client ID and the redirect address
  * this plugin accepts, together with what an authorize request adds beside
- * them, must fit in that 1 KB, whatever the app sends: at their longest they
- * come to 1,021 bytes of the 1,024 (`limits.test.ts`). A cap chosen for each
+ * them, must fit in that 1 KB, whatever the app sends: at their longest, with
+ * a `state` of 255 characters, they come to 1,021 bytes of the 1,024
+ * (`limits.test.ts`). A longer `state` is carried where the others leave room
+ * for it (`sign-in/kept-request.ts`). A cap chosen for each
  * value on its own adds up to more than the whole, and the request would then
  * be refused at the mint, after the person had signed in, instead of at the
  * first check.
@@ -29,15 +31,14 @@ export const SECRET_DATA_MAX_BYTES = 1024;
 /**
  * The longest value each part of a sign-in request may have, in characters.
  * Every value here must be printable ASCII by the time it is carried, so a
- * character is a byte, and none needs escaping in JSON: a quote and a
- * backslash are refused too. The client ID and return address validators here
- * refuse anything else; `state`, `scope` and the rest have no validator in
- * this plugin yet, and the step that carries them must check them the same
- * way against these caps.
+ * character is a byte. The client ID and return address validators refuse a
+ * quote and a backslash too, so neither needs escaping in JSON. Of the scopes
+ * only the level they ask for is carried, which is shorter.
  *
  * - `clientId`: an app's client ID, a document address or an ID added by hand.
  * - `redirectUri`: the address the app asked to return to.
- * - `state`: the app's own value, given back to it unchanged.
+ * - `state`: the app's own value, given back to it unchanged. The one length
+ *   here that isn't a limit: it is what fits beside the longest of the others.
  * - `codeChallenge`: a PKCE S256 challenge, which is always 43 characters.
  * - `scope`: the scopes the app asked for, as one space-separated string.
  * - `userId`: the person who started the request, as core names them.

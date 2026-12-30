@@ -177,3 +177,47 @@ describe("a page a plugin hosts in Settings, in the Settings panel", () => {
     expect(headings()).toEqual(["Site", "People", "Developers"]);
   });
 });
+
+describe("the AI group, by whether AI is on", () => {
+  const LINE = "AI is turned off where this site is deployed.";
+
+  it("lists core's Access first, then the plugin's pages, under one heading", () => {
+    branding = { plugins: [aiPlugin], aiTurnedOff: false } as AdminBranding;
+    renderPanel({});
+
+    expect(headings()).toEqual(["Site", "People", "AI", "Developers"]);
+    const links = within(group("AI")).getAllByRole("link");
+    expect(links.map(link => link.textContent)).toEqual([
+      "Access",
+      "Models",
+      "Usage",
+    ]);
+    expect(screen.queryByText(LINE)).toBeNull();
+  });
+
+  it("is there with no AI plugin installed, for a reader who holds nothing", () => {
+    branding = { plugins: [], aiTurnedOff: false } as AdminBranding;
+    renderPanel({ hasPermission: () => false });
+
+    const access = within(group("AI")).getByRole("link", { name: "Access" });
+    expect(access.getAttribute("href")).toBe("/admin/settings/ai/access");
+  });
+
+  it("is one line after People, with no heading and no link, while AI is turned off", () => {
+    branding = { plugins: [aiPlugin], aiTurnedOff: true } as AdminBranding;
+    renderPanel({});
+
+    expect(headings()).toEqual(["Site", "People", "Developers"]);
+    const line = screen.getByText(LINE);
+    expect(within(line).queryByRole("link")).toBeNull();
+    for (const name of ["Access", "Models", "Usage"]) {
+      expect(screen.queryByRole("link", { name })).toBeNull();
+    }
+    const follows = (first: Element, then: Element) =>
+      Boolean(
+        first.compareDocumentPosition(then) & Node.DOCUMENT_POSITION_FOLLOWING
+      );
+    expect(follows(group("People"), line)).toBe(true);
+    expect(follows(line, group("Developers"))).toBe(true);
+  });
+});

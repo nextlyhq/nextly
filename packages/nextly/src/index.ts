@@ -119,6 +119,16 @@ export {
   type PluginNoticeKindDeclaration,
 } from "./domains/notices/notice-kinds";
 
+// The kinds of connection a plugin keeps on people's behalf, listed in its
+// `contributes.connections`. Re-exported by the plugin SDK.
+// @experimental
+export type { PluginConnectionSource } from "./domains/connected/plugin-sources";
+export type {
+  ConnectionMay,
+  SourceRow as ConnectionRow,
+  StandingRow as StandingConnection,
+} from "./domains/connected/source";
+
 // A plugin's emails to the site's owners: declared once with
 // `defineSuperAdminEmail`, listed in `contributes.superAdminEmails`, and sent
 // through `ctx.notify.superAdmins`. Re-exported by the plugin SDK.
@@ -653,6 +663,9 @@ export {
   isSecret,
   type TxOption,
   type PluginAuthApi,
+  type PluginAllowedPart,
+  type PluginAllowedPartContributions,
+  type PluginAllowedParts,
   type PluginCapabilities,
   type CompleteLoginOptions,
   // `ctx.config` and what it lists, so a plugin can type a helper that reads
@@ -811,8 +824,13 @@ export type {
 } from "./auth/cli-credentials/ai-app-passes";
 export type {
   AiAppConsent,
+  AiAppPassHold,
   AiAppPassTokens,
 } from "./auth/cli-credentials/service";
+export type { AiAppCeiling } from "./auth/cli-credentials/ai-app-ceiling";
+// The site's AI access as `ctx.auth.aiAccess` answers it. @experimental too.
+export type { PluginAiAccess } from "./auth/plugin-ai-access";
+export type { AIAccessLevel } from "./domains/ai/ai-contract";
 // The AI settings summary's schema, the one shape core reads a provider's
 // summary with and the AI plugin's settings operation publishes as its
 // output. @experimental while the AI contract settles.
@@ -1225,8 +1243,13 @@ export type {
 export { mayDeleteEntry } from "./plugins/entry-delete-access";
 export type { PluginDeleteCheck } from "./plugins/entry-delete-access";
 // The same question for a write: the update gate, the publish gate where it
-// puts the document live, and each named field's update rule.
+// puts the document live, and each named field's update rule, those inside its
+// groups and lists too.
 export { mayWriteEntry } from "./plugins/entry-write-access";
+// Whether a field holds a field group whose own fields have edit rules, which
+// that check does not judge. Here for `@nextlyhq/plugin-sdk` to publish.
+export { fieldPartsHaveEditRules } from "./plugins/field-parts-rules";
+export type { FieldPartsCheck } from "./plugins/field-parts-rules";
 // The person a plugin's notice kind reads as, asked about by id: core's own
 // notices' reader, so a plugin's notice and core's are read as one person.
 // Here for `@nextlyhq/plugin-sdk` to publish.

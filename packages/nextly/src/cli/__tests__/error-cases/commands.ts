@@ -70,7 +70,11 @@ export const COMMAND_CASES = {
       pendingMigrations: ["20261029_100000_add_posts"],
       failedMigrations: [],
     }),
-  CORE_TABLES_NOT_RECONCILED: () => coreTablesNotReconciled(),
+  CORE_TABLES_NOT_RECONCILED: () =>
+    coreTablesNotReconciled(
+      ["nextly_recent_items", "api_keys.for_agent"],
+      new Error("must be owner of table api_keys")
+    ),
   DATABASE_CATALOG_UNREADABLE: () => databaseCatalogUnreadable(),
   CORE_TABLES_NOT_CREATED: () =>
     coreTablesNotCreated(new Error('permission denied for schema "public"')),
@@ -101,7 +105,7 @@ export const COMMAND_CASES = {
       "collection `posts`: only in the code: `subtitle`; only in the database: `hero`",
     ]),
   MEDIA_REINDEX_UNDECLARED_CONTENT: () =>
-    mediaReindexUndeclaredContent(["collection `pages`: `layout`"], ["fr"]),
+    mediaReindexUndeclaredContent(["collection `pages`: `layout`"]),
   MEDIA_REINDEX_OVERTAKEN: () =>
     // As `domains/media/usage/reindex-usage.ts` throws it.
     NextlyError.conflict({

@@ -67,12 +67,12 @@ describe.each(getConfiguredTestDialects())(
       collections: {
         slugs: async () => ["rxposts"],
         rebuild: (slug: string) =>
-          t.getService("collectionService").rebuildMediaUsage(slug),
+          t.getService("collectionService").rebuildMediaUsage(slug, []),
       },
       singles: {
         slugs: async () => ["rxsite"],
         rebuild: (slug: string) =>
-          t.getService("singleEntryService").rebuildMediaUsage(slug),
+          t.getService("singleEntryService").rebuildMediaUsage(slug, []),
       },
     };
 
@@ -117,6 +117,7 @@ describe.each(getConfiguredTestDialects())(
       // The real rebuild reads what the plan named, and keeps the use.
       const result = await reindexMediaUsage({
         adapter: t.adapter,
+        heldLanguages: async () => [],
         ...sources,
         meta: t.getService("metaService"),
       });

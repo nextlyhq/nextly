@@ -11,8 +11,13 @@ An experimental MCP plugin, off by default: an agent with an API key can read wh
 read and where documents stand in review, and can submit a document for review. No tool
 approves, publishes or changes content. A person reviews what an agent submits.
 
-It serves five tools: `get_initial_context`, `get_workflow`, `get_review_state`,
+The endpoint serves five tools: `get_initial_context`, `get_workflow`, `get_review_state`,
 `list_waiting_for_review` and `submit_for_review`. It offers no resources and no prompts.
+
+A coding tool on your own machine gets six tools through `nextly mcp`, which only read, as you:
+`find_entries`, `get_entry` and `describe_collection` for content, and `get_workflow`,
+`get_review_state` and `list_waiting_for_review` for review. See
+[`nextly mcp`](https://nextlyhq.com/docs/cli/mcp).
 
 ## Install
 
@@ -85,10 +90,11 @@ The answer names the server and says it offers tools.
 - **Limits.** A request body may be up to 4 MiB; a larger one gets `413`. One tool call's
   arguments may hold up to 10,000 array elements and object members, counted together at every
   depth.
-- **AI apps signing in: not served yet.** The package holds the first parts of the OAuth
-  sign-in to come: how an app is identified, and apps added by hand. A site gets none of it before
-  sign-in is served, so the plugin adds no table and no migration to your database, and no address
-  beside the endpoint. The MCP docs say how it will work.
+- **AI apps signing in: not served yet.** The package holds parts of the OAuth sign-in to come: how
+  an app is identified, apps added by hand, the record of connections, blocking an app, and the
+  authorization server. A site gets none of it before sign-in is served, so the plugin adds no
+  table and no migration to your database, and no address beside the endpoint. The MCP docs say how
+  it will work, with the two route files (`@nextlyhq/plugin-mcp/next`) sign-in will need.
 
 ## Documentation
 

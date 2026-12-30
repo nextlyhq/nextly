@@ -26,6 +26,7 @@
 import type { FieldConfig } from "../../../collections/fields/types";
 import type { FieldDefinition } from "../../../schemas/dynamic-collections";
 import { extractFieldGroupReferences } from "../../field-groups/storage/field-group-field-type";
+import { fieldGroupPlacements } from "../../field-groups/storage/field-group-placements";
 import {
   classifyFieldKind,
   fieldsStoredOnRow,
@@ -211,6 +212,38 @@ export function compareDefinitions(
         jsonFields: jsonFieldsOf(type),
       })),
   };
+}
+
+/**
+ * The field groups the collections `slugs` hold, those inside a field group they hold included,
+ * by the code's description and by the database's. Of a type handed over to the Schema Builder
+ * only the stored description counts, the one in force. Each field group is followed once, so one
+ * that holds itself ends the walk.
+ */
+export function fieldGroupsOfCollections(
+  slugs: ReadonlySet<string>,
+  declared: readonly DeclaredDefinition[],
+  stored: readonly StoredDefinition[]
+): Set<string> {
+  const heldBy = (kind: DefinitionKind, slug: string): string[] => {
+    const is = (type: DeclaredDefinition) =>
+      type.kind === kind && type.slug === slug;
+    const rows = stored.filter(is);
+    const inForce = rows.some(row => row.builder)
+      ? rows
+      : [...rows, ...declared.filter(is)];
+    return inForce.flatMap(({ fields }) =>
+      fieldGroupPlacements(fields).flatMap(placement => placement.slugs)
+    );
+  };
+  // A set visits what is added to it on the way, and holds each once.
+  const reached = new Set(
+    [...slugs].flatMap(slug => heldBy("collection", slug))
+  );
+  for (const group of reached) {
+    for (const inner of heldBy("field group", group)) reached.add(inner);
+  }
+  return reached;
 }
 
 /** One difference in words: the type, then the fields that differ. */

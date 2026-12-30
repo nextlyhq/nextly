@@ -750,6 +750,8 @@ its file returns it is never run again and is checked against its recorded check
 `nextly migrate:status` lists it as `applied (file removed)`, as information, where an applied
 migration whose file is gone with no removal recorded shows as `applied (file missing)`. The
 `--json` output carries the same value in `status`.
+A plugin's migration (`--plugin <name>`) that belongs to a part of the plugin your configuration
+leaves off shows as `applied (part off)`: its tables are kept, and nothing is missing.
 
 With [`db.runMigrationsOnBoot`](#pattern-4-run-migrations-on-boot-opt-in), an older build's start
 stops its migrations the same way, before writing anything, but goes on starting: it logs a
@@ -782,6 +784,10 @@ hold, so a run that stopped part-way is finished by the next one:
 
 Once the record exists, the registry rows only ever come from the migrations, never again from
 the configuration: change a declaration, then run `nextly migrate:create` and `nextly migrate`.
+Where something other than a migration has changed or deleted a row, such as a command run from
+other code than the site's, `nextly migrate` brings it in line with the newest applied migration,
+and names it with what differed. In development (`NODE_ENV=development`), where a start keeps the
+rows in step with your code, it only adds rows that are missing.
 A pending migration written by an earlier release's `migrate:create` is refused, naming the file,
 when it comes after one that carries the metadata or after the record, since nothing would
 record the registry after it. Replace it with one written by this release's
@@ -2101,9 +2107,10 @@ Each run also records which tables the plugin owns and which columns,
 indexes, keys and checks its modules added to other owners' tables, so an
 install run again after one that stopped part way records whatever that run
 did not.
-`nextly plugins install --all` runs it for every enabled plugin in your config,
-in dependency order, and stops at the first that fails; a disabled plugin is
-skipped and named.
+`nextly plugins install --all` runs it for every plugin in your config, in
+dependency order, and stops at the first that fails. For a disabled plugin,
+`--all` and an install by name apply its migration modules only, so the
+production boot finds its tables.
 
 That makes the build the place to run it, against the database the build
 targets. A project from `create-nextly-app` does so already: its `build`

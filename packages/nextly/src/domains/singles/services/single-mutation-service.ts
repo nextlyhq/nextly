@@ -216,6 +216,7 @@ import {
   answerWithFieldGroups,
   type AnsweredFieldGroups,
 } from "../../field-groups/answered-field-groups";
+import { withDeclaredNamesInside } from "../../field-groups/declared-names-inside";
 import {
   directComponentFields,
   type DirectField,
@@ -1972,7 +1973,11 @@ export class SingleMutationService extends BaseService {
       const refused = await this.staleRefusalAfterRollback(params, stale);
       if (refused) {
         return {
-          ...buildSingleErrorResult(refused, "Failed to take the live values"),
+          ...buildSingleErrorResult(
+            refused,
+            "Failed to take the live values",
+            this.adapter.dialect
+          ),
           data: undefined,
         };
       }
@@ -1985,7 +1990,8 @@ export class SingleMutationService extends BaseService {
               trusted: fieldTrustOf(params),
             })
           ),
-          "Failed to take the live values"
+          "Failed to take the live values",
+          this.adapter.dialect
         ),
         data: undefined,
       };
@@ -2336,7 +2342,8 @@ export class SingleMutationService extends BaseService {
         return {
           ...buildSingleErrorResult(
             refused,
-            "Failed to discard the shared changes"
+            "Failed to discard the shared changes",
+            this.adapter.dialect
           ),
           data: undefined,
         };
@@ -2350,7 +2357,8 @@ export class SingleMutationService extends BaseService {
               trusted: fieldTrustOf(params),
             })
           ),
-          "Failed to discard the shared changes"
+          "Failed to discard the shared changes",
+          this.adapter.dialect
         ),
         data: undefined,
       };
@@ -3321,7 +3329,10 @@ export class SingleMutationService extends BaseService {
    * tables hold, for `nextly media reindex-usage`. Returns whether the Single
    * has a document to read: one that has never been saved has none.
    */
-  async rebuildMediaUsage(slug: string): Promise<boolean> {
+  async rebuildMediaUsage(
+    slug: string,
+    heldLanguages: readonly string[]
+  ): Promise<boolean> {
     const singleMeta = await resolveSingleForRequest(
       this.adapter,
       this.singleRegistryService,
@@ -3359,6 +3370,7 @@ export class SingleMutationService extends BaseService {
         tableName: singleMeta.tableName,
         fields: singleMeta.fields ?? [],
         companion,
+        heldLanguages,
       });
     });
     return true;
@@ -3735,7 +3747,11 @@ export class SingleMutationService extends BaseService {
             : (rawOptions.locale ?? this.localization?.defaultLocale ?? null),
       });
     } catch (error) {
-      return buildSingleErrorResult(error, "Failed to update Single document");
+      return buildSingleErrorResult(
+        error,
+        "Failed to update Single document",
+        this.adapter.dialect
+      );
     }
     // An accepted suggestion's claims are server code's own, over the body's.
     const provenanceClaims = rawOptions.acceptance
@@ -3991,6 +4007,14 @@ export class SingleMutationService extends BaseService {
         singleMeta.fields,
         singleMeta.tableName
       );
+      // A field group's value may name its field by its column: moved to the declared name before a
+      // rule, a validator or a hook reads it.
+      data = await withDeclaredNamesInside({
+        data,
+        fields: singleMeta.fields,
+        source: this.fieldGroupDataService,
+        from: "caller",
+      });
       // The values the save writes beside its status, as the request names them, before any hook
       // (a value a hook adds is the site's own code, not the caller's, and is not judged): told to
       // the publish gate early and under the lock alike, so a save that publishes new values is
@@ -4144,7 +4168,8 @@ export class SingleMutationService extends BaseService {
               },
             },
           }),
-          "Failed to update Single document"
+          "Failed to update Single document",
+          this.adapter.dialect
         );
       }
 
@@ -4628,6 +4653,14 @@ export class SingleMutationService extends BaseService {
         data: currentData,
         operation: "update",
         user: options.user,
+      });
+      // What a hook wrote in a field group under a column's name is put under the field's, since
+      // the save finds a value by that name alone.
+      currentData = await withDeclaredNamesInside({
+        data: currentData,
+        fields: singleMeta.fields,
+        source: this.fieldGroupDataService,
+        from: "hooks",
       });
       // Every hook has run: a conditional write made whole is judged here, on
       // what is about to be persisted, before it is normalized and written.
@@ -5397,7 +5430,7 @@ export class SingleMutationService extends BaseService {
           // pre-transaction guard above has already proven is actually possible.
           let { main: mainPayload, companion: companionData } =
             companion && companionPhysicallyExists
-              ? splitLocalizedWrite(updatePayload, shapedRefs)
+              ? splitLocalizedWrite(updatePayload, shapedRefs, "column")
               : {
                   main: updatePayload,
                   companion: {} as Record<string, unknown>,
@@ -5442,9 +5475,14 @@ export class SingleMutationService extends BaseService {
           lockedDocumentId = existingDoc.id;
           // The main row's version, read under the lock as it is now: a save
           // committed since the caller read leaves it out of date. Kept for an
-          // overwrite, whose history names whom it replaced from this read.
+          // overwrite, whose history names whom it replaced from this read. Its
+          // languages, and the version an overwrite is compared with below, are
+          // read as committed now too (`lockingReads`): at REPEATABLE READ a
+          // plain read answers from the transaction's first snapshot, where a
+          // save committed since is not yet made.
+          const current = lockingReads(tx, this.adapter.dialect);
           const mainBefore = await refuseIfMainMoved(
-            tx,
+            current,
             this.adapter.dialect,
             versionCheck,
             {
@@ -5471,7 +5509,7 @@ export class SingleMutationService extends BaseService {
               // here where `_rev` named none for the read above.
               overwriteLanguages === judgedLanguages
                 ? mainBefore
-                : await readDocumentRevision(tx, {
+                : await readDocumentRevision(current, {
                     dialect: this.adapter.dialect,
                     table: singleMeta.tableName,
                     id: existingDoc.id,
@@ -9195,7 +9233,8 @@ export class SingleMutationService extends BaseService {
               },
             },
           }),
-          "Failed to update Single document"
+          "Failed to update Single document",
+          this.adapter.dialect
         );
       }
       // A translation table dropped after its `ready` verdict was remembered,
@@ -9208,7 +9247,8 @@ export class SingleMutationService extends BaseService {
       if (translationsGone) {
         return buildSingleErrorResult(
           translationsGone,
-          "Failed to update Single document"
+          "Failed to update Single document",
+          this.adapter.dialect
         );
       }
       this.logger.error("Failed to update Single document", { slug, error });
@@ -9225,7 +9265,9 @@ export class SingleMutationService extends BaseService {
             }),
             { written: committedWrite }
           ),
-          "Failed to update Single document"
+          "Failed to update Single document",
+          this.adapter.dialect,
+          { written: committedWrite }
         ),
         eventRecorded,
         revalidationIntent,
@@ -10222,7 +10264,7 @@ export class SingleMutationService extends BaseService {
         singleMeta
       );
       const split = companion
-        ? splitLocalizedWrite(shaped.row, shapedRefs)
+        ? splitLocalizedWrite(shaped.row, shapedRefs, "column")
         : { main: shaped.row, companion: {} };
       if (index === 0) {
         await this.putRestoredSingleRow(tx, args, split.main, shaped.links);
@@ -10928,7 +10970,8 @@ export class SingleMutationService extends BaseService {
               authenticatedScope: call.authenticatedScope,
             },
           }),
-          "Failed to rewrite the field"
+          "Failed to rewrite the field",
+          this.adapter.dialect
         );
         return { ...refused, data: undefined };
       }
@@ -10945,7 +10988,9 @@ export class SingleMutationService extends BaseService {
             }),
             { written: committed }
           ),
-          "Failed to rewrite the field"
+          "Failed to rewrite the field",
+          this.adapter.dialect,
+          { written: committed }
         ),
         data: undefined,
         committed,
@@ -11687,7 +11732,8 @@ export class SingleMutationService extends BaseService {
           // language's overlay. A rewrite refuses a field holding a field group
           // before this, so today nothing here places one, and the read costs
           // nothing then (`withComponentShapes` returns the refs as they are).
-          await withComponentShapes(companion.localizedFields, tx.getDrizzle())
+          await withComponentShapes(companion.localizedFields, tx.getDrizzle()),
+          "column"
         )
       : {
           main: columns,
