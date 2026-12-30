@@ -7,8 +7,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { recordSettingsActivity } from "../../domains/audit/record-settings-activity";
-import { existingDocumentIds } from "../../services/lib/readable-documents";
-import { registeredContentKinds } from "../../services/lib/registered-content-slugs";
 import {
   LONGEST_WAIT_MS,
   recordToolCall,
@@ -19,12 +17,46 @@ import {
 vi.mock("../../domains/audit/record-settings-activity", () => ({
   recordSettingsActivity: vi.fn(() => Promise.resolve()),
 }));
-vi.mock("../../services/lib/readable-documents", () => ({
-  existingDocumentIds: vi.fn(),
+
+/** The site: one collection, one Single, one post, found as MySQL finds them. */
+const site = vi.hoisted(() => ({
+  dialect: "postgresql",
+  away: false,
+  transactions: 0,
+  selected: [] as { table: string; columns?: string[] }[],
 }));
-vi.mock("../../services/lib/registered-content-slugs", () => ({
-  registeredContentKinds: vi.fn(),
-}));
+vi.mock("../../di/container", () => {
+  const named = (slug: string) => async (asked: string) => {
+    if (site.away) throw new Error("away");
+    return asked.toLowerCase() === slug ? { slug, tableName: `t_${slug}` } : null;
+  };
+  const services: Record<string, unknown> = {
+    collectionRegistryService: { getCollectionBySlug: named("posts") },
+    singleRegistryService: { getSingleBySlug: named("homepage") },
+    adapter: {
+      getCapabilities: () => ({ dialect: site.dialect }),
+      transaction: async (work: () => Promise<unknown>) => {
+        site.transactions += 1;
+        return work();
+      },
+      select: async (
+        table: string,
+        options: { columns: string[]; where: { and: { value: string }[] } }
+      ) => {
+        site.selected.push({ table, columns: options.columns });
+        return options.where.and[0]?.value.toLowerCase() === "post-1"
+          ? [{ id: "post-1" }]
+          : [];
+      },
+    },
+  };
+  return {
+    container: {
+      has: (name: string) => name in services,
+      get: (name: string) => services[name],
+    },
+  };
+});
 
 const CREDENTIAL = "ncc_0123456789abcdef0123456789abcdef";
 const REQUEST = "5b1c7f0e-9f0a-4b7e-8a52-0f6d3c1e2a4b";
@@ -53,19 +85,12 @@ function written() {
 
 beforeEach(() => {
   vi.mocked(recordSettingsActivity).mockReset().mockResolvedValue();
-  vi.mocked(registeredContentKinds)
-    .mockReset()
-    .mockResolvedValue(
-      new Map([
-        ["posts", "collection"],
-        ["homepage", "single"],
-      ])
-    );
-  vi.mocked(existingDocumentIds)
-    .mockReset()
-    .mockImplementation(async (_slug, ids) =>
-      new Set(ids.some(id => id.toLowerCase() === "post-1") ? ["post-1"] : [])
-    );
+  Object.assign(site, {
+    dialect: "postgresql",
+    away: false,
+    transactions: 0,
+    selected: [],
+  });
 });
 
 afterEach(() => {
@@ -125,10 +150,12 @@ describe("a tool call's row", () => {
       return written().metadata?.member;
     };
     const posts = { scopeKind: "collection", scopeSlug: "posts" };
-    expect(await memberOf({ collection: "posts", id: "POST-1" })).toEqual({
+    expect(await memberOf({ collection: "POSTS", id: "POST-1" })).toEqual({
       ...posts,
       entryId: "post-1",
     });
+    // Read from its own table by its ID alone, past the site's read hooks.
+    expect(site.selected).toEqual([{ table: "t_posts", columns: ["id"] }]);
     expect(await memberOf({ collection: "posts", id: "my secret" })).toEqual(
       posts
     );
@@ -166,7 +193,7 @@ describe("a tool call's row", () => {
   });
 
   it("is written without what can't be read", async () => {
-    vi.mocked(registeredContentKinds).mockRejectedValue(new Error("away"));
+    site.away = true;
     await recordToolCall(
       APP,
       callOf({
@@ -176,6 +203,19 @@ describe("a tool call's row", () => {
     );
     expect(written().metadata).not.toHaveProperty("member");
     expect(written().metadata).not.toHaveProperty("address");
+  });
+});
+
+describe("a row's own write", () => {
+  it.each([
+    ["sqlite", 1],
+    ["postgresql", 0],
+    ["mysql", 0],
+  ])("waits its turn on %s where requests share a connection", async (dialect, turns) => {
+    site.dialect = dialect;
+    await recordToolCall(APP, callOf());
+    expect(written().entityTitle).toBe("get_review_state");
+    expect(site.transactions).toBe(turns);
   });
 });
 

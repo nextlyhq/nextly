@@ -1,7 +1,7 @@
 /**
  * The Activity log's rows for tool calls, in the database on every configured
  * dialect: how long each is kept, that the dashboard's feed leaves them out, and
- * that writing one ends no transaction a caller holds.
+ * that a row and another request's open transaction leave each other be.
  *
  * The rows a real endpoint writes are proved in `@nextlyhq/plugin-mcp`.
  */
@@ -109,8 +109,12 @@ describe.each(getConfiguredTestDialects())(
       expect(activities.map(({ id }) => id)).toEqual(["a-change"]);
     });
 
-    it("end no transaction that is open as they are written", async () => {
+    it("neither end another request's open transaction nor go with it", async () => {
       const site = await boot();
+      let opened: () => void = () => undefined;
+      let goOn: () => void = () => undefined;
+      const isOpen = new Promise<void>(resolve => (opened = resolve));
+      const mayEnd = new Promise<void>(resolve => (goOn = resolve));
       const undone = site.adapter.transaction(async tx => {
         await tx.insert("activity_log", {
           id: "undone",
@@ -119,13 +123,21 @@ describe.each(getConfiguredTestDialects())(
           collection: "posts",
           createdAt: new Date(),
         });
-        await recordToolCall(
-          { actor: { type: "apiKey", id: "k-1" }, agentName: null },
-          callOf("get_workflow", false)
-        );
+        opened();
+        await mayEnd;
         throw new Error("undo it");
       });
+      await isOpen;
+      // From a request of its own, while the other one's is still open.
+      const recorded = recordToolCall(
+        { actor: { type: "apiKey", id: "k-1" }, agentName: null },
+        callOf("list_waiting_for_review", false)
+      );
+      await new Promise(resolve => setTimeout(resolve, 50));
+      goOn();
       await expect(undone).rejects.toThrow();
+      await recorded;
+      expect(await toolsKept(site)).toContain("list_waiting_for_review");
       expect(
         await site.adapter.select("activity_log", {
           where: { and: [{ column: "id", op: "=", value: "undone" }] },

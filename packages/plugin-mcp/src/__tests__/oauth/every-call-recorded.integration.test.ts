@@ -10,6 +10,8 @@
  * anybody without a credential can fill.
  */
 import { getConfiguredTestDialects } from "@nextlyhq/plugin-sdk/testing";
+import { trace } from "@opentelemetry/api";
+import { defineSingle, text } from "nextly/config";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { CHANGING_TOOLS } from "../../tools/changing";
@@ -31,6 +33,7 @@ import {
 
 import {
   anotherPerson,
+  APP_DOCUMENT,
   bootSignIn,
   connected,
   endInstall,
@@ -48,6 +51,8 @@ const BOTH = ["read-posts", "update-posts", "read-letters", "update-letters"];
 /** In every value these tests send that names nothing, so none can hide. */
 const PLANT = "planted";
 const PLANTED_NUMBER = 918_273_645;
+/** A request's ID as its caller would have it. */
+const CHOSEN_ID = "chosen-by-the-caller";
 /** The log's parameter for each of the plugin's filters. */
 const BY_APP = "nextlyhq-plugin-mcp.app";
 const BY_CONNECTION = "nextlyhq-plugin-mcp.connection";
@@ -63,7 +68,7 @@ interface Row {
   readonly facts: Json;
 }
 
-const callOf = (id: number, name: unknown, args: unknown = {}) => ({
+const callOf = (id: number | string, name: unknown, args: unknown = {}) => ({
   jsonrpc: "2.0",
   id,
   method: "tools/call",
@@ -83,8 +88,12 @@ async function send(
   return { response, text: await response.text() };
 }
 
-/** Every value of `schema`'s kind that names nothing here, one for each input. */
-function planted(schema: Json, root: Json = schema): unknown {
+/**
+ * Values of `schema`'s kind that name nothing here: at least one for each branch
+ * of a union, and for an object one with every input, and one with each optional
+ * input alone, since a tool may take either of two and not both.
+ */
+function planted(schema: Json, root: Json = schema): unknown[] {
   if (typeof schema.$ref === "string") {
     const name = schema.$ref.split("/").at(-1) ?? "";
     const known = (root.$defs ?? root.definitions) as Json;
@@ -92,27 +101,54 @@ function planted(schema: Json, root: Json = schema): unknown {
   }
   const several = (schema.anyOf ?? schema.oneOf) as Json[] | undefined;
   if (several !== undefined) {
-    return planted(several[0] ?? {}, root);
+    return several.flatMap(each => planted(each, root));
   }
   const type = Array.isArray(schema.type) ? schema.type[0] : schema.type;
   switch (type) {
     case "object":
-      return Object.fromEntries(
-        Object.entries((schema.properties ?? {}) as Json).map(([key, each]) => [
-          key,
-          planted(each as Json, root),
-        ])
-      );
+      return plantedObjects(schema, root);
     case "array":
-      return [planted((schema.items ?? {}) as Json, root)];
+      return planted((schema.items ?? {}) as Json, root).map(item => [item]);
     case "integer":
-    case "number":
-      return PLANTED_NUMBER;
+    case "number": {
+      const most = Number(schema.maximum ?? Number.POSITIVE_INFINITY);
+      return [Math.min(PLANTED_NUMBER, most)];
+    }
     case "boolean":
-      return true;
+      return [true];
+    case "null":
+      return [null];
     default:
-      return `${PLANT}-text`;
+      return [`${PLANT}-text`];
   }
+}
+
+function plantedObjects(schema: Json, root: Json): Json[] {
+  const inputs = Object.entries((schema.properties ?? {}) as Json).map(
+    ([name, each]) => ({ name, values: planted(each as Json, root) })
+  );
+  const needed = new Set((schema.required ?? []) as string[]);
+  /** One of each input `takes` keeps, then each other value it can have. */
+  const objects = (takes: (name: string) => boolean): Json[] => {
+    const kept = inputs.filter(({ name }) => takes(name));
+    const first = Object.fromEntries(
+      kept.map(({ name, values }) => [name, values[0]])
+    );
+    return [
+      first,
+      ...kept.flatMap(({ name, values }) =>
+        values.slice(1).map(value => ({ ...first, [name]: value }))
+      ),
+    ];
+  };
+  return [
+    ...objects(() => true),
+    ...inputs
+      .filter(({ name }) => !needed.has(name))
+      .flatMap(optional =>
+        objects(name => needed.has(name) || name === optional.name)
+      ),
+  ];
 }
 
 describe.each(getConfiguredTestDialects())(
@@ -120,14 +156,23 @@ describe.each(getConfiguredTestDialects())(
   dialect => {
     afterEach(async () => {
       vi.restoreAllMocks();
+      trace.disable();
       await endInstall();
     });
 
-    async function boot(): Promise<SignInInstall & { post: DocRef }> {
-      const install = await bootSignIn(dialect, {}, ISSUER, {
+    async function boot(
+      parts: Parameters<typeof bootSignIn>[1] = {}
+    ): Promise<SignInInstall & { post: DocRef }> {
+      const install = await bootSignIn(dialect, parts, ISSUER, {
         content: {
           localization: { locales: ["en", "es"], defaultLocale: "en" },
           collections: reviewCollections,
+          singles: [
+            defineSingle({
+              slug: "homepage",
+              fields: [text({ name: "title" })],
+            }),
+          ],
         },
       });
       return { ...install, post: await draft(install.handle, "posts") };
@@ -185,12 +230,76 @@ describe.each(getConfiguredTestDialects())(
       return said;
     }
 
+    /** Everything the site's own tracer is told from now on. */
+    function listenToTraces(): string[] {
+      const said: string[] = [];
+      trace.setGlobalTracerProvider({
+        getTracer: () => ({
+          startSpan: (name, options) => {
+            said.push(JSON.stringify([name, options]));
+            const span = trace.wrapSpanContext({
+              traceId: "1".repeat(32),
+              spanId: "1".repeat(16),
+              traceFlags: 1,
+            });
+            return Object.assign(span, {
+              setAttribute: (...told: unknown[]) => {
+                said.push(JSON.stringify(told));
+                return span;
+              },
+              setStatus: (told: unknown) => {
+                said.push(JSON.stringify(told));
+                return span;
+              },
+            });
+          },
+          startActiveSpan: () => {
+            throw new Error("not used here");
+          },
+        }),
+      });
+      return said;
+    }
+
     const submitOf = async (install: SignInInstall, document: DocRef) => ({
       document,
       parts: ["en"],
       seen: await trustedSeen(install.handle, document, ["en"]),
       comment: `${PLANT}-comment`,
     });
+
+    /** One read of the log, as `credential` in the admin makes it. */
+    async function log(
+      install: SignInInstall,
+      credential: Credential,
+      path: readonly string[],
+      search: Record<string, string> = {}
+    ): Promise<Json> {
+      const parts = ["activity-log", ...path];
+      const query = new URLSearchParams(search).toString();
+      const answer = await install.handlers.GET(
+        new Request(`${ISSUER}/admin/api/${parts.join("/")}?${query}`, {
+          headers: { host: HOST, ...credential },
+        }),
+        params(...parts)
+      );
+      const text = await answer.text();
+      expect(answer.status, text).toBe(200);
+      return JSON.parse(text) as Json;
+    }
+
+    /** What each of the plugin's filters offers `credential`. */
+    async function choicesOf(install: SignInInstall, credential: Credential) {
+      const { plugins } = await log(install, credential, ["filters"]);
+      return Object.fromEntries(
+        (
+          plugins as {
+            parameter: string;
+            choices: { value: string; label: string }[];
+          }[]
+        ).map(({ parameter, choices }) => [parameter, choices])
+      );
+    }
 
     it("leaves one row that says who, through what, which tool, the inputs' names, the document and how it ended", async () => {
       const install = await boot();
@@ -259,7 +368,7 @@ describe.each(getConfiguredTestDialects())(
       });
     });
 
-    it("keeps no value of any input of any tool, in a row or in the server's log", async () => {
+    it("keeps nothing a caller wrote, in a row, the server's log or a trace", async () => {
       const install = await boot();
       const person = await anotherPerson(install, "editor", BOTH);
       const { accessToken } = await connected(
@@ -271,55 +380,142 @@ describe.each(getConfiguredTestDialects())(
       const served = await listTools(install.handlers, bearer(accessToken));
       expect(served.length).toBeGreaterThan(0);
       const logged = listenToTheLog();
+      const traces = listenToTraces();
 
-      /** Every input with a value that names nothing; the same with one made up. */
+      /** Everything else a caller writes: headers, the message's ID, `_meta`. */
+      const headers = {
+        "user-agent": `${PLANT}-agent`,
+        // Core's own log may name a request by it; a row and a trace never do.
+        "x-request-id": CHOSEN_ID,
+        traceparent: `${PLANT}-parent`,
+        tracestate: `${PLANT}=1`,
+        baggage: `${PLANT}=1`,
+      };
+      const calls = (name: string, inputs: unknown) => ({
+        ...callOf(`${PLANT}-id`, name, inputs),
+        params: {
+          name,
+          arguments: inputs,
+          _meta: {
+            traceparent: `${PLANT}-parent`,
+            tracestate: `${PLANT}=1`,
+            baggage: `${PLANT}=1`,
+            [`${PLANT}.example/note`]: PLANT,
+          },
+        },
+      });
       const callsOf = ({ inputSchema }: ListedTool) => {
-        const inputs = planted((inputSchema ?? {}) as Json) as Json;
-        return [inputs, { ...inputs, [`${PLANT}_name`]: `${PLANT}-value` }];
+        const inputs = planted((inputSchema ?? {}) as Json) as Json[];
+        return [
+          ...inputs,
+          { ...inputs[0], [`${PLANT}_name`]: `${PLANT}-value` },
+        ];
       };
       let sent = 0;
       for (const credential of [bearer(accessToken), bearer(key)]) {
-        for (const tool of served) {
-          for (const args of callsOf(tool)) {
-            await send(install, credential, callOf(1, tool.name, args));
-            sent += 1;
-          }
-        }
-        // And one that is taken, with a comment nobody else may read.
-        const document = await draft(install.handle, "posts");
-        dataOf(
-          await callTool(
-            install.handlers,
-            credential,
-            "submit_for_review",
-            await submitOf(install, document)
+        const ask = async (name: string, inputs: unknown) => {
+          await send(install, { ...headers, ...credential }, calls(name, inputs));
+          sent += 1;
+        };
+        await install.handlers
+          .POST(
+            post(
+              {
+                jsonrpc: "2.0",
+                id: `${PLANT}-open`,
+                method: "initialize",
+                params: {
+                  protocolVersion: "2025-11-25",
+                  capabilities: {},
+                  clientInfo: { name: `${PLANT}-app`, version: PLANT },
+                },
+              },
+              { ...headers, ...credential }
+            ),
+            params("mcp")
           )
-        );
-        sent += 1;
+          .then(response => response.text());
+        for (const tool of served) {
+          for (const inputs of callsOf(tool)) await ask(tool.name, inputs);
+        }
+        await ask(`${PLANT}_tool`, { [PLANT]: PLANT });
+        // A collection that is there, and an entry that isn't.
+        await ask("get_review_state", {
+          document: { collection: "posts", id: `${PLANT}-entry` },
+        });
+        // One that is taken, with a comment only its reviewer reads.
+        const document = await draft(install.handle, "posts");
+        await ask("submit_for_review", await submitOf(install, document));
       }
 
       const rows = await rowsOf(install);
       expect(rows).toHaveLength(sent);
-      const kept = await everythingKept(install, logged);
+      const kept = await everythingKept(install, [...logged, ...traces]);
       expect(kept).not.toContain(PLANT);
       expect(kept).not.toContain(String(PLANTED_NUMBER));
+      expect(JSON.stringify([rows, traces])).not.toContain(CHOSEN_ID);
       for (const secret of [accessToken, key]) {
         expect(kept).not.toContain(secret);
       }
-      // The control: the declared names are there, and the made-up one counted.
+
+      // The controls: the tools were traced, each was reached with what was
+      // planted (the library didn't refuse it all), what is there is named, and
+      // what isn't a tool's input is counted.
+      expect(traces.join("\n")).toContain("submit_for_review");
+      const of = (name: string) =>
+        rows.filter(row => row.facts.tool === name).map(({ facts }) => facts);
       for (const { name, inputSchema } of served) {
+        expect(
+          of(name).some(
+            ({ reason, inputs, outcome }) =>
+              reason !== "VALIDATION_ERROR" &&
+              (outcome === "done" || inputs !== undefined)
+          ),
+          `${name} was never reached`
+        ).toBe(true);
         const declared = Object.keys(
           ((inputSchema ?? {}) as Json).properties ?? {}
-        );
-        const own = rows.filter(row => row.facts.tool === name);
-        const made = own.filter(row => row.facts.otherInputs === 1);
+        ).sort();
+        const made = of(name).filter(({ otherInputs }) => otherInputs === 1);
         expect(made, name).toHaveLength(2);
-        for (const { facts } of made) {
-          expect([...((facts.inputs ?? []) as string[])].sort(), name).toEqual(
-            declared.sort()
-          );
+        for (const { inputs = [] } of made) {
+          expect([...(inputs as string[])].sort(), name).toEqual(declared);
         }
       }
+      expect(of("get_review_state")).toContainEqual(
+        expect.objectContaining({
+          reason: "NOT_FOUND",
+          member: { scopeKind: "collection", scopeSlug: "posts" },
+        })
+      );
+      expect(
+        of("submit_for_review").filter(({ outcome }) => outcome === "done")
+      ).toHaveLength(2);
+    });
+
+    it("names an app no row can name as an agent, and offers no such name", async () => {
+      const secret = `Helper nx_live_${"0a1b2c3d".repeat(3)}_${"x".repeat(43)}`;
+      const install = await boot({
+        fetchDocument: async () => ({
+          outcome: "answered",
+          status: 200,
+          contentType: "application/json",
+          cacheControl: null,
+          body: JSON.stringify({ ...APP_DOCUMENT, client_name: secret }),
+        }),
+      });
+      const { accessToken } = await connected(install, DRAFT_POSTS);
+      await send(
+        install,
+        bearer(accessToken),
+        callOf(1, "get_initial_context")
+      );
+      const rows = await rowsOf(install);
+      expect(rows).toMatchObject([{ agentName: "an agent" }]);
+      expect(JSON.stringify(rows)).not.toContain("nx_live_");
+      const offered = await choicesOf(install, install.owner);
+      expect(offered[BY_APP]).toEqual([]);
+      expect(offered[BY_CONNECTION]).toHaveLength(1);
     });
 
     it("records a refused call with its code and the request ID its caller was given", async () => {
@@ -422,23 +618,37 @@ describe.each(getConfiguredTestDialects())(
       );
     });
 
-    it("tells a request the limits refuse whole by tool, with how many calls, and runs none", async () => {
+    it("tells a request the limits refuse whole by tool, once a minute for each, with how many calls", async () => {
       const install = await boot();
       const { key } = await keyGranting(install.handle, "many", BOTH);
       const { limits } = install.ctx;
       if (limits === undefined) throw new Error("the plugin has no limits");
-      vi.spyOn(limits, "reserve").mockResolvedValue({
-        status: "refused",
-        refusedBy: ["endpoint-reads"],
-        retryAfterMs: 1_000,
-        entries: [],
+      // No room for any call; the refusals' own records are counted for real.
+      const real = limits.reserve.bind(limits);
+      let away = false;
+      vi.spyOn(limits, "reserve").mockImplementation(async entries => {
+        if (entries.every(({ rule }) => rule !== "endpoint-reads")) {
+          return away ? { status: "unavailable" } : real(entries);
+        }
+        return {
+          status: "refused",
+          refusedBy: ["endpoint-reads"],
+          retryAfterMs: 1_000,
+          entries: [],
+        };
       });
-      const { response, text } = await send(install, bearer(key), [
-        callOf(1, "get_workflow", { collection: "posts" }),
-        callOf(2, "get_workflow", { single: "homepage" }),
-        callOf(3, "get_review_state", { document: install.post }),
-      ]);
+      const ask = () =>
+        send(install, bearer(key), [
+          callOf(1, "get_workflow", { collection: "posts" }),
+          callOf(2, "get_workflow", { single: "homepage" }),
+          callOf(3, "get_review_state", { document: install.post }),
+        ]);
+      const { response, text } = await ask();
       expect(text).toContain("RATE_LIMITED");
+      // However often it asks again in that minute, there is nothing more.
+      for (let i = 0; i < 10; i += 1) await ask();
+      away = true;
+      await ask();
 
       const rows = (await rowsOf(install)).map(({ facts }) => facts);
       const limited = {
@@ -520,26 +730,6 @@ describe.each(getConfiguredTestDialects())(
     });
 
     describe("in the Activity log", () => {
-      /** One read of the log, as `credential` in the admin makes it. */
-      async function log(
-        install: SignInInstall,
-        credential: Credential,
-        path: readonly string[],
-        search: Record<string, string> = {}
-      ): Promise<Json> {
-        const parts = ["activity-log", ...path];
-        const query = new URLSearchParams(search).toString();
-        const answer = await install.handlers.GET(
-          new Request(`${ISSUER}/admin/api/${parts.join("/")}?${query}`, {
-            headers: { host: HOST, ...credential },
-          }),
-          params(...parts)
-        );
-        const text = await answer.text();
-        expect(answer.status, text).toBe(200);
-        return JSON.parse(text) as Json;
-      }
-
       /** The tools the log shows `credential` calls of. */
       const toolsShown = async (
         install: SignInInstall,
@@ -579,23 +769,12 @@ describe.each(getConfiguredTestDialects())(
         const { key } = await keyGranting(install.handle, "other", BOTH);
         await send(install, bearer(key), callOf(1, "get_initial_context"));
 
-        const offeredTo = async (credential: Credential) => {
-          const { plugins } = await log(install, credential, ["filters"]);
-          return Object.fromEntries(
-            (
-              plugins as {
-                parameter: string;
-                choices: { value: string; label: string }[];
-              }[]
-            ).map(({ parameter, choices }) => [parameter, choices])
-          );
-        };
-        const all = await offeredTo(install.owner);
+        const all = await choicesOf(install, install.owner);
         expect(all[BY_APP]).toEqual([
           { value: "Chat Helper", label: "Chat Helper" },
         ]);
         expect(all[BY_CONNECTION]).toHaveLength(2);
-        const own = await offeredTo(one.credential);
+        const own = await choicesOf(install, one.credential);
         expect(own[BY_CONNECTION]).toHaveLength(1);
         const [theirs] = own[BY_CONNECTION] ?? [];
         expect(theirs?.label).toContain("Chat Helper (chat.example.net), ");
@@ -610,34 +789,62 @@ describe.each(getConfiguredTestDialects())(
         ).toEqual(["get_workflow"]);
       });
 
-      it("shows a call about an entry only to who may read the entry too", async () => {
+      it("names a call's document as far as its reader may read it, and never leaves the call out", async () => {
         const install = await boot();
         const letter = await draft(install.handle, "letters");
-        const { key } = await keyGranting(install.handle, "letters", BOTH);
-        for (const document of [install.post, letter]) {
-          await send(
-            install,
-            bearer(key),
-            callOf(1, "get_review_state", { document })
-          );
-        }
+        const { key } = await keyGranting(install.handle, "about", BOTH);
+        const about = async (name: string, inputs: Json) => {
+          await send(install, bearer(key), callOf(1, name, inputs));
+        };
+        const nothing = "00000000-0000-7000-8000-000000000000";
+        await about("get_review_state", { document: install.post });
+        await about("get_review_state", { document: letter });
+        await about("get_review_state", {
+          document: { collection: "letters", id: nothing },
+        });
+        await about("get_review_state", {
+          document: { collection: "nowhere", id: nothing },
+        });
+        await about("get_workflow", { collection: "letters" });
+        await about("get_workflow", { single: "homepage" });
         const reader = await anotherPerson(install, "reader", [
           "read-posts",
           "read-activity-log",
           "read-settings",
         ]);
-        const slugs = async (credential: Credential) =>
-          ((await log(install, credential, [])).items as Json[]).flatMap(
-            ({ facts }) => {
-              const { member } = (facts ?? {}) as { member?: Json };
-              return member === undefined ? [] : [member.scopeSlug];
-            }
-          );
-        expect((await slugs(install.owner)).sort()).toEqual([
-          "letters",
-          "posts",
-        ]);
-        expect(await slugs(reader.credential)).toEqual(["posts"]);
+        const NO_DOCUMENT = "no document";
+        const said = (kind?: string, slug?: string, entryId = "no entry") =>
+          `${kind} ${slug} ${entryId}`;
+        const membersShown = async (credential: Credential) =>
+          ((await log(install, credential, [])).items as Json[])
+            .flatMap(({ facts }) => {
+              const { tool, member } = (facts ?? {}) as {
+                tool?: string;
+                member?: Record<string, string>;
+              };
+              if (tool === undefined) return [];
+              return member === undefined
+                ? [NO_DOCUMENT]
+                : [said(member.scopeKind, member.scopeSlug, member.entryId)];
+            })
+            .sort();
+        const posts = said("collection", "posts", install.post.id);
+
+        expect(await membersShown(install.owner)).toEqual(
+          [
+            posts,
+            said("collection", "letters", letter.id),
+            said("collection", "letters"),
+            NO_DOCUMENT,
+            said("collection", "letters"),
+            said("single", "homepage"),
+          ].sort()
+        );
+        // One that is there, one that isn't, a collection the site hasn't got,
+        // and a collection and a Single alone: all the same to this reader.
+        expect(await membersShown(reader.credential)).toEqual(
+          [posts, ...Array.from({ length: 5 }, () => NO_DOCUMENT)].sort()
+        );
       });
     });
 
