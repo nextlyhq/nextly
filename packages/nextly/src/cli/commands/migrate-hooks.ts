@@ -31,9 +31,24 @@ export interface MigrateHooksOutcome {
   /** Declared but not installed on this database: nothing to run against. */
   readonly notInstalled: readonly string[];
   readonly failed: readonly { plugin: string; reason: string }[];
-  /** Whether the event handlers the hooks set off finished in time. */
-  readonly handlersFinished: boolean;
+  /**
+   * The plugins whose hook set off event handlers still running at the time
+   * limit, which were stopped: their after-migrate work is unfinished. Empty
+   * when every handler finished in time.
+   */
+  readonly unfinished: readonly string[];
 }
+
+/**
+ * How the hooks' step ends `nextly migrate`: as any run (`done`), with a
+ * hook's failure (`failed`, exit 1), or with plugins' after-migrate work cut
+ * short (`unfinished`, its own exit code). A failure wins where a run has
+ * both: it is the stronger answer, and both are said.
+ */
+export type OnMigrateEnding =
+  | { readonly kind: "done" }
+  | { readonly kind: "failed"; readonly error: NextlyError }
+  | { readonly kind: "unfinished"; readonly plugins: readonly string[] };
 
 /** The enabled plugins declaring `onMigrate`, in config order. */
 function pluginsWithOnMigrate(
@@ -71,11 +86,11 @@ export async function runOnMigrateHooks(args: {
   const ran: string[] = [];
   const notInstalled: string[] = [];
   const failed: { plugin: string; reason: string }[] = [];
-  let handlersFinished = true;
+  const unfinished: string[] = [];
   const declaring = pluginsWithOnMigrate(args.plugins);
   // Nothing declares the hook: nothing is read and nothing boots.
   if (declaring.length === 0) {
-    return { ran, notInstalled, failed, handlersFinished };
+    return { ran, notInstalled, failed, unfinished };
   }
   const states = await args.lifecycle();
   const { getEventBus } = await import("../../events/event-bus");
@@ -110,7 +125,9 @@ export async function runOnMigrateHooks(args: {
         }
       );
       if (booted.value) ran.push(plugin.name);
-      handlersFinished &&= booted.handlersFinished;
+      // Each boot runs one plugin's hook, so the handlers it stopped are
+      // that plugin's work.
+      if (!booted.handlersFinished) unfinished.push(plugin.name);
     } catch (error) {
       // The operator's words, not `message`: a NextlyError's message is its
       // public one, which for a configuration error (a boot refused over a
@@ -119,14 +136,14 @@ export async function runOnMigrateHooks(args: {
       failed.push({ plugin: plugin.name, reason: operatorMessage(error) });
     }
   }
-  return { ran, notInstalled, failed, handlersFinished };
+  return { ran, notInstalled, failed, unfinished };
 }
 
 /**
- * `nextly migrate`'s step: run the hooks, say how each went, and answer the
- * failure the command ends with, or null. A failure is answered rather than
- * thrown, so the read-only notices after it still run, and the command ends
- * non-zero once they have.
+ * `nextly migrate`'s step: run the hooks, say how each went, and answer how
+ * the command ends (`OnMigrateEnding`). The ending is answered rather than
+ * thrown or exited with, so the read-only notices after it still run, and
+ * the command ends with it once they have.
  */
 export async function runPluginsOnMigrate(args: {
   plugins: readonly PluginDefinition[];
@@ -135,7 +152,7 @@ export async function runPluginsOnMigrate(args: {
   lifecycle: () => Promise<ReadonlyMap<string, PluginLifecycleRecord>>;
   logger: CommandContext["logger"];
   withBoot?: typeof withBootedPlugins;
-}): Promise<NextlyError | null> {
+}): Promise<OnMigrateEnding> {
   const outcome = await runOnMigrateHooks(args);
   for (const plugin of outcome.ran) {
     args.logger.success(`${plugin}: onMigrate done.`);
@@ -148,24 +165,34 @@ export async function runPluginsOnMigrate(args: {
   for (const { plugin, reason } of outcome.failed) {
     args.logger.error(`${plugin}: onMigrate failed: ${reason}`);
   }
-  if (outcome.failed.length > 0) {
-    const names = outcome.failed.map(failure => failure.plugin).join(", ");
-    return new NextlyError({
-      code: "INTERNAL_ERROR",
-      publicMessage: `The schema was applied, but the after-migrate step of ${names} failed. Run nextly migrate again to finish it.`,
-      logContext: {
-        reason: "plugin-on-migrate-failed",
-        plugins: outcome.failed.map(failure => failure.plugin),
-      },
-    });
-  }
-  if (!outcome.handlersFinished) {
-    // Said, not failed: the hooks ran to their end and are written to run
-    // again, so the next migrate picks up what a handler stopped part way
-    // through had not finished.
+  // Said whether or not a hook failed too: the hooks ran to their end and are
+  // written to run again, so the next migrate picks up what a handler stopped
+  // part way through had not finished.
+  for (const plugin of outcome.unfinished) {
     args.logger.warn(
-      `Event handlers the plugins' onMigrate set off were still running after ${PLUGIN_HOOK_HANDLER_WAIT_MS / 1000}s and were stopped; the next nextly migrate runs the hooks again.`
+      `${plugin}: event handlers its onMigrate set off were still running after ${PLUGIN_HOOK_HANDLER_WAIT_MS / 1000}s and were stopped.`
     );
   }
-  return null;
+  if (outcome.unfinished.length > 0) {
+    args.logger.warn(
+      "The schema is applied, but this after-migrate work is unfinished: run nextly migrate again to finish it."
+    );
+  }
+  if (outcome.failed.length > 0) {
+    const names = outcome.failed.map(failure => failure.plugin).join(", ");
+    return {
+      kind: "failed",
+      error: new NextlyError({
+        code: "INTERNAL_ERROR",
+        publicMessage: `The schema was applied, but the after-migrate step of ${names} failed. Run nextly migrate again to finish it.`,
+        logContext: {
+          reason: "plugin-on-migrate-failed",
+          plugins: outcome.failed.map(failure => failure.plugin),
+        },
+      }),
+    };
+  }
+  return outcome.unfinished.length > 0
+    ? { kind: "unfinished", plugins: outcome.unfinished }
+    : { kind: "done" };
 }

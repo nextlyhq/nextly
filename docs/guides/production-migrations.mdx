@@ -679,6 +679,17 @@ Specific examples:
 | 2         | `MIGRATION_TAMPERED`. Abort before running any.                          |
 | 2         | `MIGRATION_NOT_PROVEN`. Stop before running or recording that file.      |
 | 3         | `MIGRATION_MISSING`. Abort; file referenced in DB but missing from disk. |
+| 5         | Schema applied, but a plugin's after-migrate work was cut short.         |
+
+A plugin's [`onMigrate`](/docs/plugins/lifecycle#after-a-migrate) runs once a run leaves
+nothing pending, and can set off event handlers that do its work. `nextly migrate` waits
+for them for at most 30 seconds. Where some are still running then, it stops them, names
+each plugin whose work was cut short, and exits 5: nothing failed and the schema is applied,
+but that work is unfinished. Earlier releases said so without naming the plugins, and
+exited 0. A deploy script that treats any non-zero exit as a failure now stops there.
+Running `nextly migrate` again finishes the work: each hook is written to run again, and
+the next run's handlers pick up what the stopped ones left. A hook that throws still exits 1,
+also when another plugin's work was cut short in the same run.
 
 ### One-to-one relationships made unique
 

@@ -3,7 +3,9 @@
  * nothing pending: only an enabled, installed plugin that declares it, each
  * in a boot of its own scoped to it; nothing booted where none declares it;
  * and a hook that throws reported, the next one still run, and the command's
- * failure named.
+ * failure named. A plugin whose hook set off handlers the boot stopped at the
+ * limit is named, and the command told its work is unfinished; a failure in
+ * the same run still wins.
  *
  * The boot is a double here: what booting does, and its teardown, is the
  * lifecycle runner's suite's subject, through the same helper.
@@ -38,9 +40,10 @@ function plugin(
 
 /**
  * A boot that records which plugin each was scoped to, and whether the
- * install-state gate's command scope was in force while it booted.
+ * install-state gate's command scope was in force while it booted. The
+ * handlers of a plugin in `stopped` were still running at the limit.
  */
-function bootDouble() {
+function bootDouble(stopped: readonly string[] = []) {
   const boots: { running: string; scoped: boolean }[] = [];
   // A generic function, as the helper is: what it answers is what `work`
   // answers, whatever that is.
@@ -54,7 +57,11 @@ function bootDouble() {
     const value = await work(
       name => ({ pluginName: name }) as unknown as PluginContext
     );
-    return { value, handlersFinished: true };
+    const plugin = inputs.running.logContext.plugin;
+    return {
+      value,
+      handlersFinished: !stopped.some(name => name === plugin),
+    };
   };
   return { boots, withBoot };
 }
@@ -146,7 +153,7 @@ describe("running the plugins' onMigrate", () => {
       info: (line: string) => logged.push(`info ${line}`),
       error: (line: string) => logged.push(`error ${line}`),
     } as unknown as Parameters<typeof runPluginsOnMigrate>[0]["logger"];
-    const failure = await runPluginsOnMigrate({
+    const ending = await runPluginsOnMigrate({
       plugins: [
         plugin("@acme/broken", () => {
           throw new Error("the index is unreachable");
@@ -168,7 +175,8 @@ describe("running the plugins' onMigrate", () => {
       "error @acme/broken: onMigrate failed: the index is unreachable"
     );
     expect(logged).toContain("ok @acme/next: onMigrate done.");
-    expect(failure?.publicMessage).toBe(
+    expect(ending.kind).toBe("failed");
+    expect(ending.kind === "failed" && ending.error.publicMessage).toBe(
       "The schema was applied, but the after-migrate step of @acme/broken failed. Run nextly migrate again to finish it."
     );
   });
@@ -222,6 +230,75 @@ describe("running the plugins' onMigrate", () => {
         logger,
         withBoot,
       })
-    ).toBeNull();
+    ).toEqual({ kind: "done" });
+  });
+
+  /** A logger that keeps each line with its level. */
+  function loggedLines(): {
+    logged: string[];
+    logger: Parameters<typeof runPluginsOnMigrate>[0]["logger"];
+  } {
+    const logged: string[] = [];
+    const logger = {
+      success: (line: string) => logged.push(`ok ${line}`),
+      info: (line: string) => logged.push(`info ${line}`),
+      warn: (line: string) => logged.push(`warn ${line}`),
+      error: (line: string) => logged.push(`error ${line}`),
+    } as unknown as Parameters<typeof runPluginsOnMigrate>[0]["logger"];
+    return { logged, logger };
+  }
+
+  it("names each plugin whose handlers were stopped at the limit, and answers its work unfinished", async () => {
+    const { withBoot } = bootDouble(["@acme/slow"]);
+    const { logged, logger } = loggedLines();
+    const ending = await runPluginsOnMigrate({
+      plugins: [plugin("@acme/slow", vi.fn()), plugin("@acme/quick", vi.fn())],
+      applied: 1,
+      boot: BOOT,
+      lifecycle: async () =>
+        new Map([
+          ["@acme/slow", INSTALLED],
+          ["@acme/quick", INSTALLED],
+        ]),
+      logger,
+      withBoot,
+    });
+    expect(ending).toEqual({ kind: "unfinished", plugins: ["@acme/slow"] });
+    // Each hook ran to its end; only the slow one's handlers were stopped.
+    expect(logged).toEqual([
+      "ok @acme/slow: onMigrate done.",
+      "ok @acme/quick: onMigrate done.",
+      "warn @acme/slow: event handlers its onMigrate set off were still running after 30s and were stopped.",
+      "warn The schema is applied, but this after-migrate work is unfinished: run nextly migrate again to finish it.",
+    ]);
+  });
+
+  it("answers a hook's failure over another's unfinished work, and says both", async () => {
+    const { withBoot } = bootDouble(["@acme/slow"]);
+    const { logged, logger } = loggedLines();
+    const ending = await runPluginsOnMigrate({
+      plugins: [
+        plugin("@acme/slow", vi.fn()),
+        plugin("@acme/broken", () => {
+          throw new Error("the index is unreachable");
+        }),
+      ],
+      applied: 1,
+      boot: BOOT,
+      lifecycle: async () =>
+        new Map([
+          ["@acme/slow", INSTALLED],
+          ["@acme/broken", INSTALLED],
+        ]),
+      logger,
+      withBoot,
+    });
+    expect(ending.kind).toBe("failed");
+    expect(logged).toContain(
+      "error @acme/broken: onMigrate failed: the index is unreachable"
+    );
+    expect(logged).toContain(
+      "warn @acme/slow: event handlers its onMigrate set off were still running after 30s and were stopped."
+    );
   });
 });

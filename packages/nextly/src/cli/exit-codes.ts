@@ -10,6 +10,7 @@ import type { Command } from "commander";
 
 import { REPAIR_COLUMNS_EXIT_HELP } from "../domains/schema/repair-columns/exit-code";
 
+import { MIGRATE_UNFINISHED_EXIT } from "./commands/migrate/unfinished-exit";
 import { declaredFirstLine } from "./first-line";
 import { COMMAND_KINDS } from "./local-owner/setup-only";
 import {
@@ -37,9 +38,14 @@ const OWN_EXIT_CODES: Readonly<Record<string, readonly string[]>> = {
     "2 Test my key found a failure, or refused until something named is fixed: a key given as an argument, an answer with no flag, an env file git keeps, a provider the config must name",
     "5 with --site: a change waits for a person's approval on the site",
   ],
-  // `migrateExitCode`: an edited applied file is told apart from any other
-  // failure.
-  migrate: ["2 an applied migration file was edited since it ran"],
+  // `migrateExitCode`: an edited applied file, and an applied one the folder
+  // lacks, are told apart from any other failure. `MIGRATE_UNFINISHED_EXIT`:
+  // nothing failed, but plugins' after-migrate work was cut short.
+  migrate: [
+    "2 an applied migration file was edited since it ran",
+    "3 a migration the database records applied is missing from the migrations folder",
+    `${MIGRATE_UNFINISHED_EXIT} the schema is applied, but plugins' after-migrate work was cut short: run nextly migrate again`,
+  ],
   // `REPAIR_COLUMNS_EXIT`: when more than one holds, could not run (1), then
   // failed or interrupted (3), then differences remain (2).
   "repair-columns": REPAIR_COLUMNS_EXIT_HELP,

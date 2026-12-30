@@ -69,13 +69,20 @@ export interface PluginHookBootInputs {
    * log context it carries.
    */
   running: { name: string; logContext: Record<string, unknown> };
+  /**
+   * How long the handlers the work set off may run once it returns:
+   * {@link PLUGIN_HOOK_HANDLER_WAIT_MS} unless set. No command sets it; a test
+   * does, to outlast it in a fraction of a second rather than 30.
+   */
+  handlerWaitMs?: number;
 }
 
 /**
  * Boot the app, run `work` with a way to read each initialized plugin's
  * context, then wait for the event handlers set off under `cause` and tear
- * the boot down. Answers whether those handlers finished within
- * {@link PLUGIN_HOOK_HANDLER_WAIT_MS}, and what `work` answered.
+ * the boot down. Answers whether those handlers finished within the inputs'
+ * `handlerWaitMs` ({@link PLUGIN_HOOK_HANDLER_WAIT_MS} unless set), and what
+ * `work` answered.
  *
  * Refuses when this process already has a registration: one this command did
  * not make is not its to tear down.
@@ -121,7 +128,10 @@ export async function withBootedPlugins<T>(
   let settled = false;
   const settle = (): Promise<boolean> => {
     settled = true;
-    return getEventBus().settleCaused(cause, PLUGIN_HOOK_HANDLER_WAIT_MS);
+    return getEventBus().settleCaused(
+      cause,
+      inputs.handlerWaitMs ?? PLUGIN_HOOK_HANDLER_WAIT_MS
+    );
   };
   try {
     // Inside the `try`, so the cleanup covers a registration that fails part

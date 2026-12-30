@@ -68,7 +68,7 @@ import {
   plainTextPasswordCleanup,
   plainTextPasswordNotice,
 } from "../clear-plaintext-passwords";
-import { runPluginsOnMigrate } from "../migrate-hooks";
+import { type OnMigrateEnding, runPluginsOnMigrate } from "../migrate-hooks";
 import {
   appliedBeforeDataSteps,
   EARLIER_RECORDS_MOVED,
@@ -87,6 +87,7 @@ import {
 } from "./pending-files";
 import { maybeForceUnlock, previewMigrate } from "./preview";
 import { reportMetadataOutcome } from "./streams";
+import { MIGRATE_UNFINISHED_EXIT } from "./unfinished-exit";
 
 /** The busy-table bounds a run's options and the environment give (`busyTableBounds`). */
 function busyTableBoundsOf(
@@ -104,7 +105,8 @@ function busyTableBoundsOf(
 /**
  * The plugins' `onMigrate` (`migrate-hooks`), handed what this run loaded and
  * opened: the config as written for their boot, and the database's record
- * of which plugins are installed. Answers the failure the run ends with.
+ * of which plugins are installed. Answers how the run ends: as any run, with
+ * a hook's failure, or with plugins' work cut short.
  */
 async function pluginsOnMigrateStep(args: {
   configResult: Awaited<ReturnType<typeof loadConfig>>;
@@ -113,7 +115,7 @@ async function pluginsOnMigrateStep(args: {
   dialect: SupportedDialect;
   logger: CommandContext["logger"];
   applied: number;
-}): Promise<NextlyError | null> {
+}): Promise<OnMigrateEnding> {
   const { configResult, db, dialect } = args;
   return runPluginsOnMigrate({
     plugins: configResult.config.plugins ?? [],
@@ -589,9 +591,10 @@ export async function runMigrate(
     // extraneous table) and BEFORE the event is recorded; idempotent. A thrown
     // error here maps to a non-zero CLI exit (the core itself never exits).
     // What this run applied, handed to the plugins' `onMigrate` once it is
-    // done, and the failure a hook of theirs ends the command with.
+    // done, and how their hooks end the command: as any run, with a failure,
+    // or with their work cut short.
     let appliedThisRun = 0;
-    let hooksFailed: NextlyError | null = null;
+    let hooksEnding: OnMigrateEnding = { kind: "done" };
     // The upgrade's one activity row, written as it ends: with the files it
     // applied, or the code it failed with. It starts before the first file, so
     // a run refused before it changed anything, or with nothing to do, leaves
@@ -834,7 +837,7 @@ export async function runMigrate(
         // The plugins' own deploy work, last, once every step above has
         // left the schema in step (`migrate-hooks`). Not where migrations
         // are still pending, as none of the steps above are.
-        hooksFailed = await upgrade.within(() =>
+        hooksEnding = await upgrade.within(() =>
           pluginsOnMigrateStep({
             configResult,
             adapter: adapter as unknown as DrizzleAdapter,
@@ -914,6 +917,8 @@ export async function runMigrate(
     // the run ends with it now that its other work is done, and the upgrade's
     // row says so; a plugin's failed `onMigrate` likewise.
     const refusal = storedData.refusal();
+    const hooksFailed =
+      hooksEnding.kind === "failed" ? hooksEnding.error : null;
     const lateFailure = refusal ?? hooksFailed;
     await upgrade.finish({
       files: appliedThisRun,
@@ -946,6 +951,15 @@ export async function runMigrate(
     const duration = Date.now() - startTime;
     logger.divider();
     logger.success(`migrate completed in ${formatDuration(duration)}`);
+
+    // Nothing failed and the schema is applied, but plugins' after-migrate
+    // work was cut short, as the hooks' step said: the run ends with its own
+    // code, so a deploy script reading the code stops here, and running it
+    // again finishes the work. Left for the run to end with, as a command's
+    // other codes without an error are.
+    if (hooksEnding.kind === "unfinished") {
+      process.exitCode = MIGRATE_UNFINISHED_EXIT;
+    }
   } finally {
     await adapter.disconnect();
   }

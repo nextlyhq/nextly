@@ -12,6 +12,12 @@
  * `--step` run leaving files pending, `migrate:create`, `migrate:status` and
  * `migrate:check` run it not at all.
  *
+ * Where the hook sets off an event handler that outlasts the time the run
+ * waits for it, the run names the plugin, says to run it again, and ends
+ * with its own code; the next run, whose handler finishes, ends as any other.
+ * The handler is the plugin's own, waiting on a gate the test holds, and the
+ * wait is cut from 30 s to a fraction of a second for these cases only.
+ *
  * The database starts empty, and nothing boots against it but the hook's own
  * boot; the commands are driven themselves, with the config handed to the
  * loader rather than read from disk.
@@ -79,6 +85,50 @@ vi.mock("../../utils/config-loader", async importOriginal => {
   };
 });
 
+/**
+ * How long the hooks' boot waits for the handlers they set off, where a case
+ * sets it: unset, the boot is the CLI's own, which waits 30 s.
+ */
+const handlerLimit = vi.hoisted(() => ({
+  ms: undefined as number | undefined,
+}));
+
+/** The real boot, handed the case's limit, which the CLI never sets. */
+vi.mock("../plugin-hook-boot", async importOriginal => {
+  const original = await importOriginal<typeof import("../plugin-hook-boot")>();
+  const withBootedPlugins: typeof original.withBootedPlugins = (
+    inputs,
+    cause,
+    work
+  ) =>
+    original.withBootedPlugins(
+      handlerLimit.ms === undefined
+        ? inputs
+        : { ...inputs, handlerWaitMs: handlerLimit.ms },
+      cause,
+      work
+    );
+  return { ...original, withBootedPlugins };
+});
+
+/** The event the plugin's hook sets off, in its own namespace. */
+const WORK_EVENT = "test-omg.work";
+
+/** What the plugin's handler waits on: closed, it outlasts the limit. */
+interface Gate {
+  open: () => void;
+  opened: Promise<void>;
+}
+
+/** A gate, closed until `open` is called. */
+function closedGate(): Gate {
+  let open = (): void => undefined;
+  const opened = new Promise<void>(resolve => {
+    open = resolve;
+  });
+  return { open, opened };
+}
+
 /** What the hook saw each time it ran. */
 interface Observed {
   applied: number;
@@ -103,6 +153,14 @@ describe.each(getConfiguredTestDialects())(
     let hookFails = false;
     /** Whether the hook writes an entry, as a plugin's deploy work can. */
     let hookWrites = false;
+    /** Whether the hook sets off the plugin's handler, as deploy work can. */
+    let hookSetsOff = false;
+    /** How many times the hook has run; each run's event carries its number. */
+    let hookRuns = 0;
+    /** The runs whose handler finished its work, by number. */
+    const finished: number[] = [];
+    /** What the plugin's handler waits on before its work is done. */
+    let gate: Gate | undefined;
 
     /** A connection of the test's own to the database the commands set up. */
     async function open(): Promise<DrizzleAdapter> {
@@ -115,7 +173,20 @@ describe.each(getConfiguredTestDialects())(
       name: "@test/omg",
       version: "1.0.0",
       nextly: "*",
+      contributes: { events: [{ name: WORK_EVENT }] },
+      init(ctx) {
+        // The plugin's own handler of what its hook sets off: it waits on the
+        // gate, as work waiting on a slow service does, then records the run
+        // that set it off. The gate is read when the event arrives.
+        ctx.events.on(WORK_EVENT, async event => {
+          const { run } = event.payload as { run: number };
+          await gate?.opened;
+          finished.push(run);
+        });
+      },
       async onMigrate(_ctx, run) {
+        hookRuns += 1;
+        if (hookSetsOff) _ctx.events.emit(WORK_EVENT, { run: hookRuns });
         if (hookFails) throw new Error("the plugin's deploy work failed");
         if (hookWrites) {
           // Deploy work acts for the site, so it bypasses access rules.
@@ -160,6 +231,11 @@ describe.each(getConfiguredTestDialects())(
       newest = "omg_a";
       hookFails = false;
       hookWrites = false;
+      hookSetsOff = false;
+      hookRuns = 0;
+      finished.length = 0;
+      gate = undefined;
+      handlerLimit.ms = undefined;
       dir = mkdtempSync(join(tmpdir(), "nextly-on-migrate-"));
       loaded.root = dir;
       mkdirSync(join(dir, "migrations"));
@@ -188,6 +264,11 @@ describe.each(getConfiguredTestDialects())(
     }, 60_000);
 
     afterEach(async () => {
+      // A handler a case left waiting finishes, and no code a run set is left
+      // for this process to end with.
+      gate?.open();
+      handlerLimit.ms = undefined;
+      process.exitCode = undefined;
       vi.useRealTimers();
       vi.unstubAllEnvs();
       _resetEnvCache();
@@ -446,5 +527,92 @@ describe.each(getConfiguredTestDialects())(
       await migrate(third);
       expect(observed).toEqual([{ applied: 1, table: true, permission: true }]);
     });
+
+    /**
+     * A migrate whose ending is read rather than required: the code it exits
+     * with, or the one it leaves for the run to end with (0 when none), and
+     * what it said.
+     */
+    async function migrateEnding(
+      config: unknown
+    ): Promise<{ code: number; said: string }> {
+      loaded.config = config;
+      tick();
+      const { context, said } = command();
+      process.exitCode = undefined;
+      const exited = await exiting(() => runMigrate({ cwd: dir }, context));
+      const code = exited ?? Number(process.exitCode ?? 0);
+      process.exitCode = undefined;
+      return { code, said: said.join("\n") };
+    }
+
+    /** The app migrated with the plugin installed: the next migrate runs its hook. */
+    async function installedAndMigrated(): Promise<unknown> {
+      const first = configWith("omg_a");
+      await migrateCreate("first", first);
+      await migrate(first);
+      await recordInstalled();
+      return first;
+    }
+
+    /** The line naming a plugin whose handlers the run stopped. */
+    const CUT_SHORT =
+      "@test/omg: event handlers its onMigrate set off were still running after";
+    /** The line saying how to finish what was stopped. */
+    const RUN_AGAIN =
+      "The schema is applied, but this after-migrate work is unfinished: run nextly migrate again to finish it.";
+
+    it("names the plugin whose handler outlasts the limit, says to run it again, and ends with 5", async () => {
+      const config = await installedAndMigrated();
+      handlerLimit.ms = 300;
+      hookSetsOff = true;
+      gate = closedGate();
+
+      const { code, said } = await migrateEnding(config);
+      // The hook itself ran to its end: only the handler it set off was
+      // stopped, and its work is not done.
+      expect(said).toContain("@test/omg: onMigrate done.");
+      expect(finished).toEqual([]);
+      expect(said).toContain(CUT_SHORT);
+      expect(said).toContain(RUN_AGAIN);
+      expect(code, said).toBe(5);
+    }, 60_000);
+
+    it("ends as today where the handler finishes within the limit", async () => {
+      const config = await installedAndMigrated();
+      handlerLimit.ms = 300;
+      hookSetsOff = true;
+      gate = closedGate();
+      gate.open();
+
+      const { code, said } = await migrateEnding(config);
+      // CONTROL: the handler was set off, and finished its run's work.
+      expect(finished).toEqual([hookRuns]);
+      expect(said).not.toContain(CUT_SHORT);
+      expect(said).not.toContain(RUN_AGAIN);
+      expect(code, said).toBe(0);
+    }, 60_000);
+
+    it("finishes the work on the next migrate, which ends as any other", async () => {
+      const config = await installedAndMigrated();
+      handlerLimit.ms = 300;
+      hookSetsOff = true;
+      gate = closedGate();
+
+      const first = await migrateEnding(config);
+      expect(first.code, first.said).toBe(5);
+      const cutShort = hookRuns;
+      expect(finished).not.toContain(cutShort);
+
+      // Whatever held the work up has cleared: the next run's handler
+      // finishes in time. The work counted is that run's own, not the
+      // stopped handler finishing late.
+      gate.open();
+      const second = await migrateEnding(config);
+      expect(hookRuns).toBe(cutShort + 1);
+      expect(finished).toContain(hookRuns);
+      expect(second.said).not.toContain(CUT_SHORT);
+      expect(second.code, second.said).toBe(0);
+    }, 60_000);
   }
 );

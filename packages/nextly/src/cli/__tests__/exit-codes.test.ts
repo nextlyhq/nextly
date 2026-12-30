@@ -25,9 +25,16 @@ import {
 const SHARED =
   "0 done or nothing to do · 1 failed or refused · 4 stopped by the start-up probe (NEXTLY_STARTUP_PROBE is set) · 130 interrupted";
 
+/** `nextly migrate`'s own codes, as its help must print them. */
+const MIGRATE = [
+  "2 an applied migration file was edited since it ran",
+  "3 a migration the database records applied is missing from the migrations folder",
+  "5 the schema is applied, but plugins' after-migrate work was cut short: run nextly migrate again",
+];
+
 /** The codes each command adds, as its help must print them. */
 const OWN: Record<string, string[]> = {
-  migrate: ["2 an applied migration file was edited since it ran"],
+  migrate: MIGRATE,
   "repair-columns": [
     "2 differences remain (a column that could not be read counts as one)",
     "3 a conversion failed or was interrupted",
@@ -128,7 +135,7 @@ const OWN: Record<string, string[]> = {
               "3 a conversion failed or was interrupted",
             ]
           : name === "migrate"
-            ? ["2 an applied migration file was edited since it ran"]
+            ? MIGRATE
             : name === "migrate:status"
               ? [
                   "with --check: 2 the database and the migrations folder are out of step, 1 it could not tell (a migration in progress, a lock it cannot read, settings that name two databases)",
