@@ -17,7 +17,7 @@ One agent may change 100 items in any 10 minutes on a live site:
 
 The limit is built in, and holds on a live site only: not on a staging site, a preview or your own machine. A person's own sign-in and an ordinary API key aren't held to it.
 
-It is counted in the [limit store](/docs/configuration/limit-store) your site selects. With the default in-memory store, each server process counts for itself, so a site that runs several gives an agent 100 on each. With `rateLimit.store: "database"`, they count together.
+It is counted in the site's database, so it holds across all of the site's servers. While the database can't be asked, agents' changes are [refused](/docs/cli/errors/agent-changes-not-counted).
 
 ## Fix
 

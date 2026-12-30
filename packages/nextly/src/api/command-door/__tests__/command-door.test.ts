@@ -44,6 +44,7 @@ import {
 import { createCliCredentialService } from "../../../auth/cli-credentials/service";
 import { createErrorResponse } from "../../../auth/middleware/error-response";
 import { forgetAILock, recordAILock } from "../../../domains/ai/ai-switch";
+import { memoryChangeLimit } from "../../../domains/agent-access/limits/__tests__/helpers/memory-change-limit";
 import type { AIAccessLevel } from "../../../domains/ai/ai-contract";
 import {
   COMMAND_DOOR_LIMIT_RULES,
@@ -140,6 +141,8 @@ async function doorAt(
   level: AIAccessLevel,
   options: {
     store?: LimitStore;
+    /** Where what agents change is counted, apart from the door's own calls. */
+    changesStore?: LimitStore;
     /**
      * Plugins' operations, listed after core's, typed as the list takes them
      * so a fixture carries everything the list requires of a plugin.
@@ -200,6 +203,7 @@ async function doorAt(
     clientAddress: request => request.headers.get("x-test-address"),
     clientOf: rateLimitClient,
   });
+  const changes = memoryChangeLimit(options.changesStore);
   const operations = await assembleOperationList({
     core: [
       readOperation({
@@ -274,6 +278,7 @@ async function doorAt(
         );
       },
       limits,
+      changes,
       phoneSignInAllowed: () => options.phoneSignIn !== false,
       operations: () => Promise.resolve(operations),
       runs: () => options.runs ?? runRecord(),
@@ -1462,11 +1467,11 @@ describe("what an agent may change on a live site", () => {
   const plan = (...items: number[]) => ({
     plan: items.map(each => ({ operation: sweep.id, input: { items: each } })),
   });
-  const at = (siteState: SiteFacts = LIVE, store?: LimitStore) =>
+  const at = (siteState: SiteFacts = LIVE, changesStore?: LimitStore) =>
     doorAt("full", {
       core: [sweep],
       siteState,
-      ...(store ? { store } : {}),
+      ...(changesStore ? { changesStore } : {}),
     });
   const ask = (door: Door, asked: unknown, token = door.pass) =>
     door.call("POST", bearer(token), ["command"], asked);
@@ -1509,6 +1514,44 @@ describe("what an agent may change on a live site", () => {
     );
     expect((await ask(door, body(1))).status).toBe(200);
     expect((await ask(door, body(1))).status).toBe(429);
+  });
+
+  it("asks nothing of the count for a dry run, a read, a refused plan, or a person's run, and asks before a change begins", async () => {
+    const memory = createMemoryLimitStore();
+    /** The rule each update asked about: the part of its key after the limit's name. */
+    const asked: string[] = [];
+    const door = await at(LIVE, {
+      shared: true,
+      read: keys => memory.read(keys),
+      sweep: () => memory.sweep(),
+      update: (keys, apply) => {
+        asked.push(...keys.map(key => key.split("\u001f")[1] ?? key));
+        // Never once the change began.
+        expect(ran).not.toHaveBeenCalled();
+        return memory.update(keys, apply);
+      },
+    });
+    expect((await ask(door, body(5, true))).status).toBe(200);
+    expect((await ask(door, { ...plan(5, 5), dryRun: true })).status).toBe(200);
+    expect((await ask(door, { operation: SITE_READ, input: {} })).status).toBe(
+      200
+    );
+    // Refused by the approval rules: one operation, and a plan holding it.
+    expect((await ask(door, body(26))).status).toBe(409);
+    expect((await ask(door, plan(1, 26))).status).toBe(409);
+    expect((await ask(door, body(5), door.signIn)).status).toBe(200);
+    expect(asked).toEqual([]);
+
+    // A plan that never fits asks only whether its refusal is on record yet.
+    ran.mockClear();
+    expect((await ask(door, plan(25, 25, 25, 25, 1))).status).toBe(429);
+    expect(asked).toEqual(["refusal-recorded"]);
+
+    // And a change that goes ahead asks once, before it begins (the control).
+    asked.length = 0;
+    expect((await ask(door, plan(5, 5))).status).toBe(200);
+    expect(asked).toEqual(["changes"]);
+    expect(ran).toHaveBeenCalledTimes(2);
   });
 
   it("counts a plan as the sum of its items, before its first operation runs", async () => {
@@ -1684,24 +1727,19 @@ describe("what an agent may change on a live site", () => {
 
   it("refuses an agent's change with 503 while it can't be counted, and serves a person's and a dry run", async () => {
     // The door's own calls are counted; only what agents change can't be.
-    const memory = createMemoryLimitStore();
-    const isChange = (keys: readonly string[]) =>
-      keys.some(key => key.startsWith("agent-changes"));
+    const away = () => Promise.reject(limitStoreUnavailable("unreachable"));
     const door = await at(LIVE, {
       shared: true,
-      read: keys => memory.read(keys),
-      sweep: () => memory.sweep(),
-      update: (keys, apply) =>
-        isChange(keys)
-          ? Promise.reject(limitStoreUnavailable("unreachable"))
-          : memory.update(keys, apply),
+      read: away,
+      sweep: away,
+      update: away,
     });
     const refused = await ask(door, body(1));
     expect(refused.status).toBe(503);
     expect(await errorOf(refused)).toMatchObject({
       code: "AGENT_CHANGES_NOT_COUNTED",
       message:
-        "This site can't count agents' changes right now, so nothing was changed. Try again shortly. People can keep working in the admin.",
+        "This site can't count agents' changes right now, so nothing was changed. Try again shortly.",
     });
     expect(ran).not.toHaveBeenCalled();
     expect(door.rows.at(-1)).toMatchObject({

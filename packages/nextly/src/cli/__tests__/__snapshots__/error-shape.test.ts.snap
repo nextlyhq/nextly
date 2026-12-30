@@ -560,9 +560,9 @@ exports[`each code, as a command ends with it > AGENT_CHANGE_LIMIT_REACHED 1`] =
 `;
 
 exports[`each code, as a command ends with it > AGENT_CHANGES_NOT_COUNTED 1`] = `
-"✗ This site can't count agents' changes right now, so nothing was changed. Try again shortly. People can keep working in the admin.
-  Why:  How much agents change on a live site is limited, and a change nobody can count isn't made. The limit store is the site's own (\`rateLimit.store\`), and it didn't answer. People aren't limited this way, so they can keep working in the admin.
-  Next: Run it again in a minute or two. If it goes on, whoever runs the site should check the limit store and the database.
+"✗ This site can't count agents' changes right now, so nothing was changed. Try again shortly.
+  Why:  How much agents change on a live site is limited, and a change nobody can count isn't made. The count is kept in the site's database, which didn't answer. A person's own runs aren't counted.
+  Next: Run it again in a minute or two. If it goes on, whoever runs the site should check its database.
   Docs: https://nextlyhq.com/docs/cli/errors/agent-changes-not-counted  (AGENT_CHANGES_NOT_COUNTED)"
 `;
 

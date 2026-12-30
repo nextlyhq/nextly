@@ -51,6 +51,7 @@ import { cliCredentialStore } from "../../auth/cli-credentials/store";
 import { acceptedOwnOrigin, validateOrigin } from "../../auth/csrf/validate";
 import { requireApiKeyAuth } from "../../auth/middleware";
 import { getService } from "../../di";
+import type { AgentChangeLimit } from "../../domains/agent-access/limits/agent-changes";
 import { aiTurnedOff } from "../../domains/ai/ai-switch";
 import { effectiveAIAccessLevel } from "../../domains/command-door/ai-access-setting";
 import {
@@ -66,7 +67,10 @@ import {
 import { NextlyError } from "../../errors/nextly-error";
 import { env } from "../../lib/env";
 import { getCoreVersion } from "../../plugins/core-version";
-import { siteLimiterDeps } from "../../plugins/limits/plugin-limits";
+import {
+  siteAgentChangeLimit,
+  siteLimiterDeps,
+} from "../../plugins/limits/plugin-limits";
 import { ensureServicesInitialized } from "../../route-handler";
 import { approvalRequestsOn } from "../approvals/live";
 import {
@@ -118,6 +122,8 @@ export interface CommandDoorDeps
     CommandDoorSiteStateDeps {
   meta: Pick<MetaService, "getEntry">;
   limits: CommandDoorLimits;
+  /** What agents may change on a live site, whichever door they come through. */
+  changes: AgentChangeLimit;
   /** Whether the site's configuration allows phone sign-in, for the discovery document. */
   phoneSignInAllowed: () => boolean;
 }
@@ -329,7 +335,7 @@ async function answerAdmitted(
     access,
     origin: acceptedOwnOrigin(req),
     deps,
-    changes: deps.limits.changes,
+    changes: deps.changes,
   };
   if ("plan" in call) {
     return runPlanAtCommandDoor(call, {
@@ -446,6 +452,7 @@ async function liveDeps(): Promise<CommandDoorDeps> {
     }),
     apiKeys: requireApiKeyAuth,
     limits: createCommandDoorLimits(siteLimiterDeps()),
+    changes: siteAgentChangeLimit(),
     // Read per call, so the document follows a configuration reloaded since.
     phoneSignInAllowed: () =>
       getService("config").agents?.phoneSignIn !== false,

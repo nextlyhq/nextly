@@ -51,7 +51,7 @@ export const NEXTLY_ERROR_STATUS = {
   // Separate from RATE_LIMITED: it is about what a run changes, not how often
   // one is asked for, so a smaller run may fit at once.
   AGENT_CHANGE_LIMIT_REACHED: 429,
-  // The limit store didn't answer, so an agent's change could not be counted
+  // The database didn't answer, so an agent's change could not be counted
   // and wasn't made. Separate from SERVICE_UNAVAILABLE: only agents are held up.
   AGENT_CHANGES_NOT_COUNTED: 503,
   // An agent pass asked for while the site's AI access is Off, or while

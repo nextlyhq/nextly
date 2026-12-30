@@ -24,8 +24,11 @@
  * - **When the count can't be made**, the change is refused, not made
  *   uncounted. People are not agents, so they keep working.
  *
- * Counted in the limit store the site selected, in one step for a whole run,
- * so several servers sharing a store admit no more than one would.
+ * Counted in the site's database, whatever limit store the site selects
+ * (`siteAgentChangeLimit`), in one step for a whole run, so all of a site's
+ * servers admit no more than one would, and a restart gives nothing back. The
+ * count is a transaction of its own, over before the change begins: a change
+ * that rolls back stays counted, and none waits on the other.
  *
  * @module domains/agent-access/limits/agent-changes
  * @experimental
@@ -173,8 +176,9 @@ export interface AgentChangeLimit {
 }
 
 /**
- * The limit over the site's limit store, as `siteLimiterDeps` gives it. Its
- * counts are kept apart from every plugin's and every other limit's.
+ * The limit over the store `deps` name; the site's own is
+ * `siteAgentChangeLimit`. Its counts are kept apart from every plugin's and
+ * every other limit's.
  *
  * @experimental
  */

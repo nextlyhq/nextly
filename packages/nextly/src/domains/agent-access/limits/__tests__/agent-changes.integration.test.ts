@@ -3,13 +3,28 @@
  * of a site on one database, on every dialect: together they admit no more than
  * one would, however the changes are spread over them, and none while the store
  * is away.
+ *
+ * And on a pool of one connection, the usual serverless setting, where a count
+ * made inside the change's transaction, or beside it, would wait for the
+ * connection that transaction holds: the count is over before the change
+ * begins, and what the change does afterwards takes none of it back.
  */
 import { randomUUID } from "node:crypto";
 
 import { afterAll, afterEach, beforeAll, expect, it } from "vitest";
+import { z } from "zod";
 
+import type { CommandDoorCaller } from "../../../../api/command-door/authenticate";
+import {
+  changesTakenFor,
+  countingRuns,
+} from "../../../../api/command-door/count-changes";
 import { createAdapter } from "../../../../database/factory";
 import { setNextlyLogger } from "../../../../observability/logger";
+import { writeOperation } from "../../../../operations/__tests__/fixtures";
+import { NO_ROWS } from "../../../../operations/__tests__/run-fixtures";
+import { assembleOperationList } from "../../../../operations/list";
+import type { ApprovalDecider } from "../../../../operations/run/approval";
 import { describeEachDialect } from "../../../../plugins/__tests__/helpers/dialect-matrix";
 import {
   createTestNextly,
@@ -30,6 +45,196 @@ type TestAdapter = Awaited<ReturnType<typeof createAdapter>>;
 afterEach(() => {
   setNextlyLogger(undefined);
 });
+
+/** How long a flow waits for the pool's one connection before it is refused. */
+const POOL_WAIT_MS = 2_000;
+
+/** An agent's marked key, as the command door knows its caller. */
+const markedKey = (apiKeyId: string): CommandDoorCaller => ({
+  kind: "api-key",
+  key: {
+    userId: "u1",
+    permissions: [],
+    grants: [],
+    roles: [],
+    keyHoldsSuperAdmin: false,
+    apiKeyId,
+    forAgent: true,
+  },
+});
+
+/** Rules that let every run go ahead, so the count alone decides. */
+const EVERY_RUN: ApprovalDecider = {
+  decide: () => Promise.resolve({ kind: "run" }),
+};
+
+describeEachDialect(
+  "what agents may change, on a pool of one connection",
+  dialect => {
+    let current: TestNextly;
+    let one: TestAdapter;
+    let store: DatabaseLimitStore;
+    let changes: AgentChangeLimit;
+
+    beforeAll(async () => {
+      current = await createTestNextly({ dialect });
+      // SQLite has one connection as it is; a server's pool is held to one.
+      one =
+        dialect === "sqlite"
+          ? current.adapter
+          : await createAdapter({
+              type: dialect,
+              url: process.env.DATABASE_URL,
+              pool: { max: 1, connectionTimeoutMs: POOL_WAIT_MS },
+            } as Parameters<typeof createAdapter>[0]);
+      store = createDatabaseLimitStore({
+        adapter: one,
+        generation: "gen-pool-of-one",
+        sweepIntervalMs: false,
+      });
+      changes = createAgentChangeLimit({
+        store,
+        secret: "install secret",
+        singleInstance: false,
+        transactions: one,
+        clientAddress: () => null,
+        clientOf: address => address,
+      });
+    });
+
+    afterAll(async () => {
+      await store?.close();
+      if (one !== current.adapter) await one?.disconnect();
+      await current.destroy();
+    });
+
+    /**
+     * A run, through the run path, of an operation whose change is made in a
+     * transaction, counted as the door counts it.
+     */
+    async function runAs(agent: string, change: () => Promise<void>) {
+      const op = writeOperation({
+        id: "fixture.change",
+        command: ["fixture", "change"],
+        input: z.object({}),
+        output: z.object({}),
+        examples: [{ summary: "Change", input: {} }],
+        run: async () => {
+          await one.transaction(async tx => {
+            await tx.execute("SELECT 1");
+            await change();
+          });
+          return {};
+        },
+      });
+      const list = await assembleOperationList({ core: [op] });
+      return list.run(
+        {
+          operation: op.id,
+          input: {},
+          door: "site",
+          caller: {
+            kind: "person",
+            person: { id: "u1", name: "Uma" },
+            holds: () => Promise.resolve(true),
+            isSuperAdmin: () => Promise.resolve(false),
+          },
+        },
+        {
+          activity: NO_ROWS,
+          approval: countingRuns(
+            EVERY_RUN,
+            op,
+            changesTakenFor({
+              caller: markedKey(agent),
+              credential: "agent-key",
+              environment: "production",
+              changes,
+            })
+          ),
+        }
+      );
+    }
+
+    /** How many changes `agent` has left, by asking for more than there are. */
+    async function leftFor(agent: string): Promise<number> {
+      const asked = await changes.take(
+        { credentialId: agent },
+        100,
+        "once-approved"
+      );
+      if (asked.status !== "refused") throw new Error(asked.status);
+      return asked.left;
+    }
+
+    it("is over before the change opens its transaction, and stays counted when the change rolls back", async () => {
+      const agent = randomUUID();
+      const done = await runAs(agent, () => Promise.resolve());
+      expect(done).toMatchObject({ status: "done" });
+      expect(await leftFor(agent)).toBe(99);
+
+      const failed = await runAs(agent, () =>
+        Promise.reject(new Error("the change failed"))
+      );
+      expect(failed).toMatchObject({ status: "failed" });
+      expect(await leftFor(agent)).toBe(98);
+    }, 60_000);
+
+    it("is refused inside an open transaction at once, which goes on and commits by itself", async () => {
+      const agent = randomUUID();
+      const committed = await one.transaction(async tx => {
+        const startedAt = Date.now();
+        await expect(
+          changes.take({ credentialId: agent }, 1)
+        ).rejects.toMatchObject({ code: "INTERNAL_ERROR" });
+        // Refused, not waited for: the pool's one connection is held here.
+        expect(Date.now() - startedAt).toBeLessThan(POOL_WAIT_MS);
+        await tx.execute("SELECT 1");
+        return "committed";
+      });
+      expect(committed).toBe("committed");
+      expect(await changes.take({ credentialId: agent }, 100)).toEqual({
+        status: "admitted",
+      });
+    }, 60_000);
+
+    it.skipIf(dialect === "sqlite")(
+      "admits no change while another request holds the one connection, and counts none for it",
+      async () => {
+        setNextlyLogger({
+          error: () => undefined,
+          warn: () => undefined,
+          info: () => undefined,
+          debug: () => undefined,
+        });
+        const agent = { credentialId: randomUUID() };
+        let release: () => void = () => undefined;
+        const held = new Promise<void>(resolve => {
+          release = resolve;
+        });
+        let begun: () => void = () => undefined;
+        const holds = new Promise<void>(resolve => {
+          begun = resolve;
+        });
+        const other = one.transaction(async () => {
+          begun();
+          await held;
+        });
+        await holds;
+        try {
+          expect(await changes.take(agent, 1)).toEqual({
+            status: "unavailable",
+          });
+        } finally {
+          release();
+          await other;
+        }
+        expect(await changes.take(agent, 100)).toEqual({ status: "admitted" });
+      },
+      60_000
+    );
+  }
+);
 
 describeEachDialect(
   "what agents may change, on the database store",

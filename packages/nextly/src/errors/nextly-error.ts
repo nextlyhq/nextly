@@ -804,8 +804,8 @@ export class NextlyError extends Error {
   }
 
   /**
-   * An agent's change that could not be counted, since the limit store didn't
-   * answer, and so wasn't made.
+   * An agent's change that could not be counted, since the site's database
+   * didn't answer, and so wasn't made.
    *
    * @experimental
    */
@@ -813,7 +813,7 @@ export class NextlyError extends Error {
     return new NextlyError({
       code: "AGENT_CHANGES_NOT_COUNTED",
       publicMessage:
-        "This site can't count agents' changes right now, so nothing was changed. Try again shortly. People can keep working in the admin.",
+        "This site can't count agents' changes right now, so nothing was changed. Try again shortly.",
       logContext: { reason: "agent-change-limit-store-unavailable" },
     });
   }

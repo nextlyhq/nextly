@@ -94,7 +94,12 @@ import { RunKindRegistry } from "../../domains/data/runs/run-kinds";
 import { JobRegistry } from "../../domains/jobs/job-registry";
 import { JobsRepository } from "../../domains/jobs/jobs-repository";
 import { runJobsPass } from "../../domains/jobs/jobs-runner";
+import { createAgentChangeLimit } from "../../domains/agent-access/limits/agent-changes";
 import { createCommandDoorLimits } from "../../domains/limits/command-door-limits";
+import {
+  createDatabaseLimitStore,
+  type DatabaseLimitStore,
+} from "../../domains/limits/database-limit-store";
 import { createMemoryLimitStore } from "../../domains/limits/memory-limit-store";
 import { MetaService } from "../../domains/meta/services/meta-service";
 import { NextlyError } from "../../errors/nextly-error";
@@ -327,6 +332,7 @@ const item = (op: { id: string }, input?: unknown) => ({
 
 for (const dialect of getConfiguredTestDialects()) {
   describe(`plans through the command door — ${dialect}`, () => {
+    let changesStore: DatabaseLimitStore | undefined;
     let t: TestNextly;
     let meta: MetaService;
     let credentials: CliCredentialService;
@@ -481,12 +487,27 @@ for (const dialect of getConfiguredTestDialects()) {
         clientAddress: () => "203.0.113.9",
         clientOf: rateLimitClient,
       });
+      // What agents change is counted in the site's own database, as a site counts it.
+      changesStore = createDatabaseLimitStore({
+        adapter: t.adapter,
+        generation: "gen-plans",
+        sweepIntervalMs: false,
+      });
+      const changes = createAgentChangeLimit({
+        store: changesStore,
+        secret: SECRET,
+        singleInstance: false,
+        transactions: t.adapter,
+        clientAddress: () => null,
+        clientOf: rateLimitClient,
+      });
       door = createCommandDoor(() =>
         Promise.resolve({
           meta,
           credentials,
           apiKeys: requireApiKeyAuth,
           limits,
+          changes,
           phoneSignInAllowed: () => true,
           operations: () => Promise.resolve(list),
           actorFor: siteActorFor(t.adapter),
@@ -498,6 +519,7 @@ for (const dialect of getConfiguredTestDialects()) {
     }, 180_000);
 
     afterAll(async () => {
+      await changesStore?.close();
       await t?.destroy();
       forgetAILock();
     });
