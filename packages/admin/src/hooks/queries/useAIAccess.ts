@@ -1,7 +1,10 @@
 /**
- * The site's AI access setting: reading it, and changing the level.
+ * The site's AI access settings: reading and changing the level, and who may
+ * connect AI apps.
  *
- * Query key: `["aiAccess"]`, the one setting.
+ * Query keys: `["aiAccess"]` and `["whoMayConnectAIApps"]`, one setting each.
+ * Neither begins with the other, so a change of one never stops the other's
+ * read.
  *
  * @module hooks/queries/useAIAccess
  */
@@ -17,51 +20,81 @@ import {
 import { useAuthSession } from "@admin/hooks/queries/useAuthSession";
 import {
   changeAIAccess,
+  changeWhoMayConnect,
   getAIAccess,
+  getWhoMayConnect,
   type AIAccessChange,
   type AIAccessView,
+  type WhoMayConnectChange,
+  type WhoMayConnectView,
 } from "@admin/services/aiAccessApi";
 
-const aiAccessKeys = { all: () => ["aiAccess"] as const };
+type SettingKey = readonly ["aiAccess"] | readonly ["whoMayConnectAIApps"];
+
+const AI_ACCESS: SettingKey = ["aiAccess"];
+const WHO_MAY_CONNECT: SettingKey = ["whoMayConnectAIApps"];
 
 /**
- * The setting as the server reads it now. Read fresh on every visit
- * (`gcTime: 0`): another person may have changed it between two, and a level
- * kept from before would be shown as the one in force.
+ * A setting as the server reads it now. Read fresh on every visit
+ * (`gcTime: 0`): another person may have changed it between two, and one kept
+ * from before would be shown as the one in force.
  */
-export function useAIAccess(): UseQueryResult<AIAccessView, Error> {
+function useSetting<View>(
+  queryKey: SettingKey,
+  read: () => Promise<View>
+): UseQueryResult<View, Error> {
   const { data: session } = useAuthSession();
-  return useQuery<AIAccessView, Error>({
-    queryKey: aiAccessKeys.all(),
-    queryFn: getAIAccess,
+  return useQuery<View, Error>({
+    queryKey,
+    queryFn: read,
     gcTime: 0,
     enabled: session?.isAuthenticated === true,
   });
 }
 
 /**
- * Change the level. The server's answer replaces the read. A change that
+ * Change a setting. The server's answer replaces the read. A change that
  * failed has the setting read again before it is reported, since what the
- * page shows may be what was wrong: somebody else changed the level, or this
- * change was made and only its answer was lost.
+ * page shows may be what was wrong: somebody else changed it, or this change
+ * was made and only its answer was lost.
  */
-export function useChangeAIAccess(): UseMutationResult<
-  AIAccessView,
-  Error,
-  AIAccessChange
-> {
+function useChangeSetting<View, Change>(
+  queryKey: SettingKey,
+  change: (change: Change) => Promise<View>
+): UseMutationResult<View, Error, Change> {
   const queryClient = useQueryClient();
-  const queryKey = aiAccessKeys.all();
-  return useMutation<AIAccessView, Error, AIAccessChange>({
-    mutationFn: changeAIAccess,
+  return useMutation<View, Error, Change>({
+    mutationFn: change,
     onSuccess: async view => {
-      // A read sent before the change would put the old level back over it.
+      // A read sent before the change would put the old one back over it.
       await queryClient.cancelQueries({ queryKey });
       // Only where the page is still open: written after it was left, the
       // answer would start a kept copy, which the next visit shows as in force.
       if (queryClient.getQueryCache().find({ queryKey }) === undefined) return;
-      queryClient.setQueryData<AIAccessView>(queryKey, view);
+      queryClient.setQueryData<View>(queryKey, view);
     },
     onError: () => queryClient.invalidateQueries({ queryKey }),
   });
 }
+
+/** The AI access level as it is now. */
+export const useAIAccess = (): UseQueryResult<AIAccessView, Error> =>
+  useSetting(AI_ACCESS, getAIAccess);
+
+/** Change the level. */
+export const useChangeAIAccess = (): UseMutationResult<
+  AIAccessView,
+  Error,
+  AIAccessChange
+> => useChangeSetting(AI_ACCESS, changeAIAccess);
+
+/** Who may connect AI apps as it is now, for whoever manages AI access. */
+export const useWhoMayConnect = (): UseQueryResult<WhoMayConnectView, Error> =>
+  useSetting(WHO_MAY_CONNECT, getWhoMayConnect);
+
+/** Change who may connect AI apps. */
+export const useChangeWhoMayConnect = (): UseMutationResult<
+  WhoMayConnectView,
+  Error,
+  WhoMayConnectChange
+> => useChangeSetting(WHO_MAY_CONNECT, changeWhoMayConnect);
