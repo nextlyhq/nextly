@@ -238,12 +238,16 @@ export interface PluginRoutePassDoor {
    * `ctx.agent.asPerson`, with the person it is handed. A route that doesn't
    * give it stops the app from starting.
    *
-   * With a pass, a handler must not: call a service or the Direct API with
-   * `as: "system"` or `overrideAccess: true` for anything the app asked;
-   * read or write content through `ctx.db`, which asks nobody's permission;
-   * queue work that acts for the person later, when the pass may be over; or
-   * keep the agent, or the person it hands over, past the request. Core can't
-   * see any of these: a plugin is trusted code.
+   * With it the author says that, for a request with a pass, the handler:
+   * - reaches content through services and the Direct API alone, as the person
+   *   it is handed, never `as: "system"`, with `overrideAccess: true` or
+   *   through `ctx.db`;
+   * - does all of it within the request, and queues nothing that acts for the
+   *   person later;
+   * - hands neither the agent nor the person on to anything that outlives it.
+   *
+   * It is a word, and a plugin is trusted code: core holds the agent to the
+   * pass and to its request, and leaves the rest to who gives it.
    */
   readonly actsOnlyThroughAgent: true;
   /**

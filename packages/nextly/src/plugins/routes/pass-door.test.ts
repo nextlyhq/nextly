@@ -292,6 +292,33 @@ describe("a route that takes AI apps' passes", () => {
     }
   );
 
+  it("ends the agent with the request: once its answer is read, or its reader has gone", async () => {
+    for (const leave of [
+      (response: Response) => response.text(),
+      (response: Response) => response.body?.cancel(),
+    ]) {
+      let open: () => void = () => {};
+      const left = new Promise<void>(resolve => {
+        open = resolve;
+      });
+      let kept: Promise<unknown> = Promise.resolve();
+      handler.mockImplementationOnce((_req, ctx) => {
+        // What the handler leaves running, in the request's own context.
+        kept = left.then(() =>
+          ctx.agent?.asPerson(async () => "done", { changes: false })
+        );
+        kept.catch(() => undefined);
+        return Response.json({ ok: true });
+      });
+      check.mockClear();
+      await leave(await runPluginRoute(request(withPass), door()));
+      open();
+      await expect(kept).rejects.toMatchObject({ code: "FORBIDDEN" });
+      // At the door, and not again.
+      expect(check).toHaveBeenCalledOnce();
+    }
+  });
+
   it("answers a fault while the pass is read as a fault, never as a refusal", async () => {
     check.mockRejectedValueOnce(new Error("postgres://admin:hunter2@db"));
     const response = await runPluginRoute(request(withPass), door());

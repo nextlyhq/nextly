@@ -895,10 +895,9 @@ export function createCliCredentialService(
 
   /**
    * Whether an AI-app pass's person still holds every role they held when
-   * they consented, read from their assignments in force on every call. A call
-   * made while a role is gone, removed or lapsed, ends the connection, so a
-   * later reassignment brings none of it back. Nothing ends it before a call
-   * is made: a role taken away and given back in between leaves it standing.
+   * they consented, read from their assignments in force when a call is made.
+   * One made while a role is gone, removed or lapsed, ends the connection, and
+   * a later reassignment brings none of it back.
    */
   async function roleRefusal(
     row: CliCredentialRow

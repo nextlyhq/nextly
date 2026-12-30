@@ -14,7 +14,7 @@
  * What is left is a level and a scope of permissions on content
  * (`personScope`), which every gate asks as it asks a key's. No system resource
  * is in it, and neither is publishing, unpublishing, deleting or a workflow's
- * own step: an app works up to a draft. So what lies outside the connection is
+ * own step: an app reads, and submits for review. So what lies outside the connection is
  * answered as what doesn't exist is, by the same gates and in the same words.
  * The level is asked for itself before any change, since a permission's name
  * doesn't say whether what asks for it changes something.
@@ -94,8 +94,8 @@ export interface AiAppAgent {
    * Throws, having done nothing, where the pass no longer stands
    * (`AUTH_REQUIRED`), the site serves it nothing for now
    * (`SERVICE_UNAVAILABLE`), or the work changes something and the app may only
-   * read (`FORBIDDEN`); and once the request has been left, or from inside
-   * another piece of its work.
+   * read (`FORBIDDEN`); and once the request's answer has been read to its end
+   * or its reader has gone, or from inside another piece of its work.
    *
    * Work that has begun is finished. What a slow read found is answered only if
    * the pass still stands.
@@ -207,11 +207,29 @@ interface Served {
   readonly working: boolean;
 }
 
-/** Which request an agent belongs to, so one kept past it does nothing. */
+/** Which request an agent belongs to, so one used in another does nothing. */
 const servedRequest = sharedAcrossCopies(
   "nextly.aiAppRequest",
   () => new AsyncLocalStorage<Served>()
 );
+
+/** The agents whose request has ended, so one kept past it does nothing. */
+const finished = sharedAcrossCopies(
+  "nextly.aiAppsFinished",
+  () => new WeakSet<AiAppAgent>()
+);
+
+/** Say that `agent`'s request has ended: it begins nothing more. */
+export function finishAiApp(agent: AiAppAgent): void {
+  finished.add(agent);
+}
+
+/** The refusal of what an agent is asked where it may not act. */
+function notHere(): NextlyError {
+  return NextlyError.forbidden({
+    logContext: { reason: "ai-app-agent-outside-its-request" },
+  });
+}
 
 /** Serve a request with `agent`, which acts only inside it. */
 export function servingAiApp<T>(agent: AiAppAgent, serve: () => T): T {
@@ -277,6 +295,8 @@ export function aiAppAgent(
     work: (as: HeldPerson) => Promise<T>,
     { changes }: AiAppWork
   ): Promise<T> {
+    // Asked as it begins: the request may have ended while this waited its turn.
+    if (finished.has(agent)) throw notHere();
     const as = await held();
     if (changes && as.level === "read") throw readsAlone();
     const began = performance.now();
@@ -301,11 +321,7 @@ export function aiAppAgent(
     ): Promise<T> {
       const served = servedRequest.getStore();
       // Work inside work would wait for itself.
-      if (served?.agent !== agent || served.working) {
-        throw NextlyError.forbidden({
-          logContext: { reason: "ai-app-agent-outside-its-request" },
-        });
-      }
+      if (served?.agent !== agent || served.working) throw notHere();
       const mine = before.then(() =>
         // A memo of its own, so a rule asked for the piece before is asked again.
         runWithFreshAccessMemo(() => piece(work, kind))

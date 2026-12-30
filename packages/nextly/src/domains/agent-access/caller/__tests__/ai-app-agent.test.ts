@@ -36,6 +36,7 @@ import {
 import type { AIAccessLevel } from "../../../ai/ai-contract";
 import {
   aiAppAgent,
+  finishAiApp,
   servingAiApp,
   type AiAppAgentDeps,
   type HeldPerson,
@@ -364,6 +365,27 @@ describe("an AI app's agent", () => {
     site = "drafts";
     ask.mockRejectedValue(NextlyError.authRequired());
     await expect(still()).rejects.toMatchObject({ code: "AUTH_REQUIRED" });
+  });
+
+  it("begins nothing once its request has ended, what waited its turn included", async () => {
+    const one = agent();
+    const work = vi.fn(async () => "done");
+    await servingAiApp(one, async () => {
+      // The request ends while the first is at work: that one is finished.
+      const first = one.asPerson(async () => {
+        finishAiApp(one);
+        return "finished";
+      }, READ);
+      const waiting = one.asPerson(work, READ);
+      expect(await first).toBe("finished");
+      await expect(waiting).rejects.toMatchObject({ code: "FORBIDDEN" });
+      // Still in the request's own context, as work it left behind is.
+      await expect(one.asPerson(work, READ)).rejects.toMatchObject({
+        code: "FORBIDDEN",
+      });
+    });
+    expect(ask).toHaveBeenCalledOnce();
+    expect(work).not.toHaveBeenCalled();
   });
 
   it("refuses work from inside its own work, rather than wait for itself", async () => {

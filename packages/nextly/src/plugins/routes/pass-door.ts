@@ -23,6 +23,7 @@
  * @experimental
  */
 import type { CheckedAiAppPass } from "../../auth/cli-credentials/ai-app-passes";
+import { readInThisContext } from "../../auth/read-in-this-context";
 import type { AiAppAgent } from "../../domains/agent-access/caller/ai-app-agent";
 import { NextlyError } from "../../errors/nextly-error";
 import { isSignedToken, presentedApiKey } from "../../middleware/rest-callers";
@@ -90,8 +91,12 @@ async function standingPass(
 /** The app a request came from: its agent, and the request it may act in. */
 export interface AppAtDoor {
   readonly agent: AiAppAgent;
-  /** Serve the request: the agent acts inside this and nowhere else. */
-  readonly serving: <T>(serve: () => T) => T;
+  /**
+   * Serve the request: the agent acts inside this and nowhere else, until the
+   * answer has been read to its end. An answer may be sent before the work it
+   * tells of is done, so that is when the request is over.
+   */
+  readonly serving: (serve: () => Promise<Response>) => Promise<Response>;
 }
 
 /**
@@ -108,7 +113,7 @@ export async function appAtDoor(
   const ask = () => standingPass(open, ctx, token);
   const pass = await ask();
   // Loaded once a pass stands: it reaches the services a role is read through.
-  const [{ aiAppAgent, notForNow, servingAiApp }, { container }] =
+  const [{ aiAppAgent, finishAiApp, notForNow, servingAiApp }, { container }] =
     await Promise.all([
       import("../../domains/agent-access/caller/ai-app-agent"),
       import("../../di/container"),
@@ -135,7 +140,18 @@ export async function appAtDoor(
       };
     },
   });
-  return { agent, serving: serve => servingAiApp(agent, serve) };
+  return {
+    agent,
+    serving: serve =>
+      servingAiApp(agent, async () => {
+        try {
+          return readInThisContext(await serve(), () => finishAiApp(agent));
+        } catch (error) {
+          finishAiApp(agent);
+          throw error;
+        }
+      }),
+  };
 }
 
 /** What an agent reads of the site's database, as the adapter answers it. */
