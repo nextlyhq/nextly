@@ -32,6 +32,7 @@
 import type { SupportedDialect } from "@nextlyhq/adapter-drizzle/types";
 import { and, count, eq, inArray, isNull, ne, or, type SQL } from "drizzle-orm";
 
+import { isSameAccountEmail } from "../../../auth/credentials/account-email";
 import { toDbError } from "../../../database/errors";
 import { getDialectTables } from "../../../database/index";
 import { affectedRowCount } from "../../../shared/lib/affected-row-count";
@@ -141,6 +142,9 @@ function toAccount(row: Record<string, unknown>): BindingAccount {
  * holding it commits, so an account that has just moved to another address or
  * been deleted is not returned. SQLite runs one write transaction at a time,
  * so the read is already ordered against every other write.
+ *
+ * An account holds `email` where the two are one address
+ * ({@link isSameAccountEmail}), for a link asked for and for one redeemed.
  */
 export async function lockAccount(
   tx: TokenBindingDb,
@@ -164,7 +168,10 @@ export async function lockAccount(
     .where(and(...conditions))
     .limit(1);
   const [row] = dialect === "sqlite" ? await query : await query.for("update");
-  return row ? toAccount(row) : undefined;
+  const account = row ? toAccount(row) : undefined;
+  return account && isSameAccountEmail(account.email, where.email)
+    ? account
+    : undefined;
 }
 
 /**
@@ -444,7 +451,7 @@ async function holdsAccount(
 }
 
 /**
- * The account holding each of `identifiers`, found as a redemption finds it:
+ * The account holding each of `identifiers`, found as a redemption looks it up:
  * `email = ?`, under the database's own comparison of the column. On MySQL
  * that is the column's collation, case-insensitive by default and exact
  * under `utf8mb4_bin`; on PostgreSQL and SQLite it is exact. Addresses are
