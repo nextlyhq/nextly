@@ -36,6 +36,15 @@ import {
   type ServiceOpts,
 } from "@nextlyhq/plugin-sdk";
 
+import {
+  MAY_STILL_FINISH,
+  TOOL_TIME_LIMIT_MS,
+  tookTooLongText,
+  withinLimit,
+} from "../limits/time-limit";
+
+import { CHANGING_TOOLS } from "./changing";
+
 /**
  * What the review tools take from the request's context: who is asking, the service they ask
  * through, and where an unexpected failure is logged. Narrower than the route context so that
@@ -119,10 +128,33 @@ export type CallIdentity = Pick<ServiceOpts, "authenticatedScope"> & {
 };
 
 /**
- * Does `work` as the request's caller. For an AI app that is the person behind its pass, which
- * is asked again here, before every call and not once for a request; for any other caller, the
- * user and key the request came with. The one place a tool learns whom it works for, so the test
- * over every served tool holds each of them to it.
+ * Waits for `work`, a call of an AI app's, for as long as any one may take. What outlasts that
+ * goes on unheard, so the call that changes something is told it may still finish.
+ */
+async function inTime<T>(work: () => Promise<T>, changes: boolean): Promise<T> {
+  const end = await withinLimit(
+    work,
+    TOOL_TIME_LIMIT_MS,
+    // Nothing here ends the wait early: a tool is handed no signal of the app's.
+    new AbortController().signal
+  );
+  if (end.kind === "answered") return end.answer;
+  throw new NextlyError({
+    code: "TOOL_TIMED_OUT",
+    statusCode: 504,
+    publicMessage: [
+      tookTooLongText(TOOL_TIME_LIMIT_MS),
+      ...(changes ? [MAY_STILL_FINISH] : []),
+    ].join(" "),
+  });
+}
+
+/**
+ * Does `work`, a call of `tool`, as the request's caller. For an AI app that is the person behind
+ * its pass, which is asked again here, before every call and not once for a request, and a tool
+ * that changes something is refused where the app may only read, before the service is asked. For
+ * any other caller it is the user and key the request came with. The one place a tool learns whom
+ * it works for, so the test over every served tool holds each of them to it.
  *
  * @throws `AUTH_REQUIRED` for a request with no user, before `work` runs: answering for nobody
  *   would be answering with no access check at all
@@ -133,9 +165,13 @@ export async function asCaller<T>(
     user,
     authenticatedScope,
   }: Pick<ToolCaller, keyof CallIdentity | "agent">,
+  tool: string,
   work: (as: CallIdentity) => Promise<T>
 ): Promise<T> {
-  if (agent !== undefined) return agent.asPerson(work);
+  if (agent !== undefined) {
+    const changes = CHANGING_TOOLS.has(tool);
+    return agent.asPerson(as => inTime(() => work(as), changes), { changes });
+  }
   if (!user) {
     throw NextlyError.authRequired({
       logContext: { reason: "mcp-tool-without-user" },
@@ -146,15 +182,22 @@ export async function asCaller<T>(
 }
 
 /**
- * Answers with what `work` returns for the request's caller ({@link asCaller}), or with the
- * refusal for whatever it threw.
+ * Answers with what `work`, a call of `tool`, returns for the request's caller
+ * ({@link asCaller}), or with the refusal for whatever it threw.
  */
 export async function forCaller(
   caller: ToolCaller,
+  tool: string,
   work: (opts: ServiceOpts) => Promise<CallToolResult>
 ): Promise<CallToolResult> {
   try {
-    return await asCaller(caller, as => work({ as: "user", ...as }));
+    return await asCaller(caller, tool, ({ user, authenticatedScope }) =>
+      work({
+        as: "user",
+        user,
+        ...(authenticatedScope ? { authenticatedScope } : {}),
+      })
+    );
   } catch (error) {
     return refused(caller.logger, error);
   }

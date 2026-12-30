@@ -45,7 +45,7 @@ import {
   type PluginRouteContext,
 } from "@nextlyhq/plugin-sdk";
 
-import { SUBMIT_FOR_REVIEW_TOOL } from "../tools/submit-for-review";
+import { CHANGING_TOOLS } from "../tools/changing";
 
 const MINUTE = 60_000;
 
@@ -86,14 +86,6 @@ export const CALL_LIMIT_RULES: Record<Rule | typeof REQUESTS, LimitRule> = {
   "endpoint-changes": aMinute(MOST_A_MINUTE),
   [REQUESTS]: aMinute(MOST_REQUESTS_A_MINUTE),
 };
-
-/**
- * The tools that write. Any other name, one no tool has included, is a read, so
- * a test holds this to every tool the endpoint registers.
- */
-export const CHANGING_TOOLS: ReadonlySet<string> = new Set([
-  SUBMIT_FOR_REVIEW_TOOL,
-]);
 
 /** What counting takes from the request's context: who is asking, and the limiter. */
 export type CountedCaller = Pick<

@@ -12,6 +12,7 @@
 import { readableContent, type AuthUser } from "@nextlyhq/plugin-sdk";
 import { getConfiguredTestDialects } from "@nextlyhq/plugin-sdk/testing";
 import { signAccessToken } from "nextly/auth";
+import { defineCollection, defineWorkflow, text } from "nextly/config";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { connectionRecorder } from "../../connections/recorder";
@@ -27,6 +28,7 @@ import {
   post,
   refusalOf,
   reviewCollections,
+  saveIn,
   trustedAssign,
   trustedPart,
   trustedSeen,
@@ -109,11 +111,13 @@ describe.each(getConfiguredTestDialects())(
     afterEach(endInstall);
 
     /** A site with a post and a letter under review, and sign-in on. */
-    async function boot(): Promise<Install> {
+    async function boot(
+      more: typeof reviewCollections = []
+    ): Promise<Install> {
       const install = await bootSignIn(dialect, {}, ISSUER, {
         content: {
           localization: { locales: ["en", "es"], defaultLocale: "en" },
-          collections: reviewCollections,
+          collections: [...reviewCollections, ...more],
         },
       });
       const { handle } = install;
@@ -170,20 +174,12 @@ describe.each(getConfiguredTestDialects())(
      */
     function endBefore(install: SignInInstall, at: number): () => number {
       let asked = 0;
-      // One after the other, though a request's calls all start together: who
-      // asked before the end reads the record before it, on every database.
-      let before: Promise<unknown> = Promise.resolve();
-      install.recorder.stands = (ctx, connectionId) => {
+      install.recorder.stands = async (ctx, connectionId) => {
         asked += 1;
-        const ends = asked === at;
-        const answer = before.then(async () => {
-          if (ends) {
-            await connectionRecorder.ended(ctx, connectionId, "revoked");
-          }
-          return connectionRecorder.stands(ctx, connectionId);
-        });
-        before = answer;
-        return answer;
+        if (asked === at) {
+          await connectionRecorder.ended(ctx, connectionId, "revoked");
+        }
+        return connectionRecorder.stands(ctx, connectionId);
       };
       return () => asked;
     }
@@ -401,6 +397,359 @@ describe.each(getConfiguredTestDialects())(
         callOf(1, "get_initial_context"),
       ]);
       expect(next.status).toBe(401);
+    });
+
+    it("make no change that was let in once the connection ended before it was made", async () => {
+      const install = await boot();
+      const credential = await app(install, DRAFT_POSTS);
+      const submit = await submitOf(install, install.post);
+      // At the door, as the call begins, and once all it needs has been read.
+      const asked = endBefore(install, 3);
+      const body = (
+        await answersOf(
+          await sendAll(install, credential, [
+            callOf(1, "submit_for_review", submit),
+          ])
+        )
+      ).get(1);
+      expect(body && refusalOf(body).code).toBe("AUTH_REQUIRED");
+      expect(asked()).toBe(3);
+      expect(await stageOf(install, install.post)).toBe("writing");
+    });
+
+    it("finish and answer a change that waits for the database as the connection ends, and begin none after it", async () => {
+      const install = await boot();
+      const credential = await app(install, DRAFT_POSTS);
+      const submit = await submitOf(install, install.post);
+      const [connection] = [...install.recorder.connections.keys()];
+      const { adapter } = install.handle;
+      const transaction = adapter.transaction.bind(adapter);
+      let asked = 0;
+      let ends = 0;
+      install.recorder.stands = (ctx, id) => {
+        asked += 1;
+        return connectionRecorder.stands(ctx, id);
+      };
+      vi.spyOn(adapter, "transaction").mockImplementation((async (
+        ...args: Parameters<typeof transaction>
+      ) => {
+        // The change's own transaction: asked about for the last time, and now
+        // waiting for its turn, in which the connection ends.
+        if (asked === 3 && ends === 0) {
+          ends += 1;
+          await connectionRecorder.ended(
+            install.ctx,
+            String(connection),
+            "revoked"
+          );
+        }
+        return transaction(...args);
+      }) as typeof adapter.transaction);
+      const answers = await answersOf(
+        await sendAll(install, credential, [
+          callOf(1, "submit_for_review", submit),
+          callOf(2, "get_initial_context"),
+        ])
+      );
+      expect(ends).toBe(1);
+      const [first, second] = [answers.get(1), answers.get(2)];
+      expect(first && dataOf(first)).toMatchObject({ step: "send" });
+      expect(second && refusalOf(second).code).toBe("AUTH_REQUIRED");
+      expect(await stageOf(install, install.post)).toBe("legal");
+    });
+
+    it("answer what a slow read found only while the connection stands", async () => {
+      /** What the collection's read rule does the next time it is asked. */
+      const rule: { during: () => Promise<unknown> } = {
+        during: async () => undefined,
+      };
+      const install = await boot([
+        defineCollection({
+          slug: "ledgers",
+          access: {
+            read: async () => {
+              await rule.during();
+              return true;
+            },
+          },
+          fields: [text({ name: "title" })],
+        }),
+      ]);
+      const ledger = await draft(install.handle, "ledgers");
+      for (const [slow, code] of [
+        [2_100, "AUTH_REQUIRED"],
+        [0, null],
+      ] as const) {
+        const credential = await app(install, {
+          level: "read",
+          collections: ["ledgers"],
+        });
+        const connection = [...install.recorder.connections.keys()].at(-1);
+        let ended = false;
+        rule.during = async () => {
+          if (ended) return;
+          ended = true;
+          await connectionRecorder.ended(
+            install.ctx,
+            String(connection),
+            "revoked"
+          );
+          await new Promise(resolve => setTimeout(resolve, slow));
+        };
+        const body = (
+          await answersOf(
+            await sendAll(install, credential, [
+              callOf(1, "get_review_state", { document: ledger }),
+            ])
+          )
+        ).get(1);
+        expect(ended).toBe(true);
+        if (body === undefined) throw new Error("the call has no answer");
+        if (code === null) expect(dataOf(body)).toHaveProperty("parts");
+        else expect(refusalOf(body).code).toBe(code);
+        rule.during = async () => undefined;
+      }
+    }, 60_000);
+
+    it("are each judged by a rule as it answers then, also within one request", async () => {
+      const rule = { lets: true };
+      const install = await boot([
+        defineCollection({
+          slug: "ledgers",
+          access: { read: async () => rule.lets },
+          fields: [text({ name: "title" })],
+        }),
+      ]);
+      const document = await draft(install.handle, "ledgers");
+      const credential = await app(install, {
+        level: "read",
+        collections: ["ledgers"],
+      });
+      let asked = 0;
+      install.recorder.stands = (ctx, id) => {
+        asked += 1;
+        // Between the first call and the second.
+        if (asked === 3) rule.lets = false;
+        return connectionRecorder.stands(ctx, id);
+      };
+      const answers = await answersOf(
+        await sendAll(install, credential, [
+          callOf(1, "get_review_state", { document }),
+          callOf(2, "get_review_state", { document }),
+        ])
+      );
+      const [first, second] = [answers.get(1), answers.get(2)];
+      expect(first && dataOf(first)).toHaveProperty("parts");
+      expect(second && refusalOf(second).code).toBe("NOT_FOUND");
+    });
+
+    it("read no collection closed to super-admins after a super-admin allowed it, from the next call on", async () => {
+      const install = await boot();
+      const credential = await app(install, {
+        level: "read",
+        collections: ["letters", "posts"],
+      });
+      expect(await entitiesOf(install, credential)).toEqual([
+        "letters",
+        "posts",
+      ]);
+      // As another server of the site stores it: this one isn't told.
+      const meta = install.handle.getService("metaService") as unknown as {
+        set(key: string, value: unknown): Promise<unknown>;
+      };
+      await meta.set("collections-closed-to-super-admin", {
+        collections: ["letters"],
+      });
+      expect(await entitiesOf(install, credential)).toEqual(["posts"]);
+      const refused = refusalOf(
+        await callTool(install.handlers, credential, "get_review_state", {
+          document: install.letter,
+        })
+      );
+      expect(refused.code).toBe("NOT_FOUND");
+    });
+
+    it("are held to a permission taken away on another server, though this one never hears of it", async () => {
+      const install = await boot();
+      const { handle } = install;
+      const person = await anotherPerson(install, "editor", BOTH);
+      const credential = await app(
+        install,
+        { level: "read", collections: ["letters", "posts"] },
+        person.credential
+      );
+      expect(await entitiesOf(install, credential)).toEqual([
+        "letters",
+        "posts",
+      ]);
+      // The row alone, with no word of a change: what this server kept of the
+      // person's permissions still says they may.
+      const gone = await handle.adapter.delete("role_permissions", {
+        and: [
+          {
+            column: "permissionId",
+            op: "=",
+            value: await permissionId(handle, "read-letters"),
+          },
+        ],
+      });
+      expect(gone).toBeGreaterThan(0);
+      expect(await entitiesOf(install, credential)).toEqual(["posts"]);
+    });
+
+    it("change nothing at Read only, whatever permission a workflow's submit asks for", async () => {
+      /** A collection whose submit step asks for `permission`. */
+      const asking = (permission: string) =>
+        defineCollection({
+          slug: `asks-${permission}`,
+          status: true,
+          versions: { drafts: true },
+          workflow: defineWorkflow({
+            slug: `flow-${permission}`,
+            label: permission,
+            stages: [
+              { name: "writing", label: "Writing" },
+              { name: "legal", label: "Legal" },
+              { name: "cleared", label: "Cleared", allowsPublish: true },
+            ],
+            steps: [
+              {
+                name: "send",
+                label: "Send",
+                kind: "submit",
+                from: "writing",
+                to: "legal",
+                permission,
+              },
+              {
+                name: "clear",
+                label: "Clear",
+                kind: "approve",
+                from: "legal",
+                to: "cleared",
+              },
+            ],
+          }),
+          fields: [text({ name: "title" })],
+        });
+      const permissions = ["read", "update", "hand-in"];
+      const collections = permissions.map(name => `asks-${name}`);
+      const install = await boot(permissions.map(asking));
+      const reader = await app(install, { level: "read", collections });
+      const writer = await app(install, { level: "draft", collections });
+
+      const submitted = async (collection: string, credential: Credential) => {
+        const document = await draft(install.handle, collection);
+        const body = await callTool(
+          install.handlers,
+          credential,
+          "submit_for_review",
+          {
+            document,
+            parts: [null],
+            seen: await trustedSeen(install.handle, document, [null]),
+            comment: "Ready",
+          }
+        );
+        const stage = (await trustedPart(install.handle, document, null))
+          ?.stage;
+        return body.result?.isError === true
+          ? [refusalOf(body).code, stage]
+          : ["submitted", stage];
+      };
+      for (const collection of collections) {
+        expect(await submitted(collection, reader), collection).toEqual([
+          "FORBIDDEN",
+          "writing",
+        ]);
+      }
+      await siteOpens(install, "drafts", "read-only");
+      for (const collection of collections) {
+        expect(await submitted(collection, writer), collection).toEqual([
+          "FORBIDDEN",
+          "writing",
+        ]);
+      }
+      // The control: allowed drafts by both, it submits, but not by a step
+      // whose permission is the workflow's own.
+      await siteOpens(install, "read-only", "drafts");
+      expect(await submitted("asks-read", writer)).toEqual([
+        "submitted",
+        "legal",
+      ]);
+      expect(await submitted("asks-update", writer)).toEqual([
+        "submitted",
+        "legal",
+      ]);
+      expect(await submitted("asks-hand-in", writer)).toEqual([
+        "FORBIDDEN",
+        "writing",
+      ]);
+    });
+
+    it("are told of a language the person may not read as of a document that isn't there", async () => {
+      const install = await boot();
+      const { handle, handlers, letter } = install;
+      await saveIn(handle, letter, "es");
+      const person = await anotherPerson(install, "editor", BOTH);
+      const credential = await app(
+        install,
+        { level: "draft", collections: ["letters", "posts"] },
+        person.credential
+      );
+      const review = dataOf(
+        await callTool<{ parts: PartState[] }>(
+          handlers,
+          credential,
+          "get_review_state",
+          { document: letter }
+        )
+      );
+      const parts = review.parts.map(({ part }) => part);
+      expect(parts).toContain("en");
+      expect(parts).not.toContain("es");
+      const submit = {
+        document: letter,
+        parts: ["es"],
+        seen: await trustedSeen(handle, letter, ["es"]),
+        comment: "Ready for legal",
+      };
+      const ask = async (args: Record<string, unknown>) =>
+        wordsOf(
+          await callTool(handlers, credential, "submit_for_review", args)
+        );
+      const unreadable = await ask(submit);
+      expect(unreadable.code).toBe("NOT_FOUND");
+      expect(unreadable).toEqual(
+        await ask({
+          ...submit,
+          document: { ...letter, id: "00000000-0000-7000-8000-000000000000" },
+        })
+      );
+    });
+
+    it("stop where core itself ended the pass between two calls of a request", async () => {
+      const install = await boot();
+      const credential = await app(install, DRAFT_POSTS);
+      let asked = 0;
+      install.recorder.stands = async (ctx, id) => {
+        asked += 1;
+        // Asked last of the first call's questions: the pass ends after them.
+        if (asked === 2) await install.passes.end({ connectionId: id });
+        return connectionRecorder.stands(ctx, id);
+      };
+      const answers = await answersOf(
+        await sendAll(install, credential, [
+          callOf(1, "get_initial_context"),
+          callOf(2, "get_initial_context"),
+          callOf(3, "get_initial_context"),
+        ])
+      );
+      expect(
+        [1, 2, 3].map(id => answers.get(id)?.result?.isError === true)
+      ).toEqual([false, true, true]);
+      // Core refuses first, so the record isn't asked again.
+      expect(asked).toBe(2);
     });
 
     it("count one by one against the connection's own limit, however many a request holds", async () => {

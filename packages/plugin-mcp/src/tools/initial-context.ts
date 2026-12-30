@@ -143,7 +143,11 @@ export function registerInitialContext(
     // put a thrown message, which can quote a connection string, in front of the agent.
     () =>
       answering(ctx.logger, async () => {
-        const { entities, complete } = await asCaller(ctx, readableContent);
+        const { entities, complete } = await asCaller(
+          ctx,
+          INITIAL_CONTEXT_TOOL,
+          readableContent
+        );
 
         return {
           // The prose and the data are separate fields on purpose; see the module
