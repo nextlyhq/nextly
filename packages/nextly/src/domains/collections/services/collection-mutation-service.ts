@@ -74,6 +74,7 @@ import {
   asNotMigrated,
   collectionNotMigrated,
   collectionRowNotMigrated,
+  fieldNotMigrated,
 } from "../../../database/with-db-errors";
 // The public CollectionServiceResult shape is preserved because the legacy
 // CollectionEntryService facade and CollectionBulkService still consume it;
@@ -121,9 +122,11 @@ import {
   settleColumnNames,
   storedIn,
   stripImmutableSystemFields,
+  unmigratedFieldAmong,
   valueKeysOf,
   withoutContributedColumns,
   writableBodyOf,
+  type RefusedKeysAnswer,
   writeGateFor,
 } from "../../../lib/immutable-system-fields";
 import {
@@ -133,6 +136,7 @@ import {
   transitionGrantNeeded,
   selectPublicationTransition,
   stripUndefinedStatus,
+  statusWordRefusal,
   unknownStatusRefusal,
 } from "../../../lib/status-transition";
 import { forUnpublishedEntry } from "../../../revalidation/compute-tags";
@@ -470,6 +474,7 @@ import { releaseTakenAddresses } from "../../public-addresses/trash-address-call
 import { stopReleasesHolding } from "../../releases/early-stop";
 import { poolCanSpareOne } from "../../schema/busy-table/watch-connection";
 import { liveColumnNames } from "../../schema/pipeline/diff/introspect-live";
+import { isHandedToBuilder } from "../../schema/pipeline/registered-collections";
 import {
   columnsDeclaredBy,
   fieldsStoredOnRow,
@@ -3338,6 +3343,38 @@ export class CollectionMutationService extends BaseService {
       fields,
       executor
     );
+  }
+
+  /**
+   * What a write refused for the keys it names is answered with where one of them names a field
+   * the running configuration declares and the collection's registry row does not hold: that the
+   * database is not migrated for it, naming the field only to trusted server code. A collection
+   * handed to the Schema Builder is the Builder's, whatever its old entry in code declares.
+   */
+  private unmigratedAnswer(
+    params: Parameters<typeof fieldTrustOf>[0] & { collectionName: string },
+    collection: unknown,
+    row: { fields: FieldDefinition[]; tableName: string }
+  ): RefusedKeysAnswer {
+    return keys => {
+      if (
+        isHandedToBuilder(collection as Parameters<typeof isHandedToBuilder>[0])
+      ) {
+        return undefined;
+      }
+      const entity = collectionRowNotMigrated(params.collectionName, row, {
+        trusted: fieldTrustOf(params),
+      });
+      const field = unmigratedFieldAmong(
+        keys,
+        "collection",
+        entity.declaredFields?.(),
+        row.fields
+      );
+      return field === undefined
+        ? undefined
+        : fieldNotMigrated(entity, field, row.tableName);
+    };
   }
 
   /** `body` with its field groups' values under their fields' names (`withDeclaredNamesInside`). */
@@ -9392,18 +9429,56 @@ export class CollectionMutationService extends BaseService {
    */
   /**
    * Refuses a write whose status the collection's workflow cannot place: under a workflow only
-   * "draft" and "published" are statuses, and anything else would be stored past it. A collection
-   * with no workflow stores any value, as before.
+   * "draft" and "published" are statuses, and anything else would be stored past it. With the
+   * lifecycle and no workflow, `statusWordRefusal` answers; `stored` is the status the row written
+   * holds.
    */
   private refuseUnknownStatus(
     collectionName: string,
-    data: Readonly<Record<string, unknown>>
+    collection: unknown,
+    data: Readonly<Record<string, unknown>>,
+    stored?: unknown
   ): void {
-    const refusal = unknownStatusRefusal(
-      data,
-      workflowAttachedTo("collection", collectionName) !== undefined
-    );
+    const refusal =
+      unknownStatusRefusal(
+        data,
+        workflowAttachedTo("collection", collectionName) !== undefined
+      ) ?? statusWordRefusal(data, hasLifecycle(collection), stored);
     if (refusal) throw refusal;
+  }
+
+  /**
+   * {@link refuseUnknownStatus} for an update, judged against the status of the row it writes: the
+   * entry's, or, for a write in another language, that language's own where it keeps one. That one
+   * is read only for a value that would be refused without it, so other writes ask the database
+   * nothing more.
+   */
+  private async refuseUnknownUpdateStatus(
+    collectionName: string,
+    collection: unknown,
+    data: Readonly<Record<string, unknown>>,
+    row: Record<string, unknown>,
+    locale: string | undefined
+  ): Promise<void> {
+    const language = this.otherLanguageOf(locale);
+    const stored =
+      language !== undefined &&
+      statusWordRefusal(data, hasLifecycle(collection)) !== null
+        ? await this.storedStatusInLocale(
+            collectionName,
+            String(row.id),
+            row,
+            language
+          )
+        : row.status;
+    this.refuseUnknownStatus(collectionName, collection, data, stored);
+  }
+
+  /** The language a write naming `locale` is stored in, where it is not the default one. */
+  private otherLanguageOf(locale: string | undefined): string | undefined {
+    if (!this.localization) return undefined;
+    const language = resolveRequestedLocale(this.localization, locale);
+    return language === this.localization.defaultLocale ? undefined : language;
   }
 
   /**
@@ -10836,7 +10911,14 @@ export class CollectionMutationService extends BaseService {
             user: params.user,
           });
           settleColumnNames(validated, "collection", fields, tableName, handed);
-          refuseUnknownFields(validated, "collection", fields, tableName);
+          refuseUnknownFields(
+            validated,
+            "collection",
+            fields,
+            tableName,
+            "refuse",
+            this.unmigratedAnswer(params, collection, { fields, tableName })
+          );
           await this.nameWhatHooksLeft(validated, fields);
           return validated;
         })
@@ -10868,7 +10950,7 @@ export class CollectionMutationService extends BaseService {
 
       // After every hook: a status the workflow cannot place is refused before anything is
       // stored, trusted code included.
-      this.refuseUnknownStatus(params.collectionName, finalData);
+      this.refuseUnknownStatus(params.collectionName, collection, finalData);
       // A hook that publishes a create the gate judged as a draft: what goes
       // live is held to `required`, judged on what the hooks left.
       await this.assertHookPublishedCreateComplete(
@@ -20973,7 +21055,13 @@ export class CollectionMutationService extends BaseService {
       // its name: refused here, with access judged and before any hook, rather than left to fail
       // in the database. The keys a read adds are taken off, so a document sent back as it was
       // read still saves.
-      body = writableBodyOf(body, "collection", fields, tableName);
+      body = writableBodyOf(
+        body,
+        "collection",
+        fields,
+        tableName,
+        this.unmigratedAnswer(params, collection, { fields, tableName })
+      );
       // A field group's value may name its field by its column: moved to the declared name before a
       // rule, a validator or a hook reads it.
       body = await this.namedInside(body, fields);
@@ -21374,7 +21462,13 @@ export class CollectionMutationService extends BaseService {
       stripUndefinedStatus(finalData);
       // A status the workflow cannot place is refused here, after every hook and before the
       // transition gate a trusted write skips, so trusted code is held to it too.
-      this.refuseUnknownStatus(params.collectionName, finalData);
+      await this.refuseUnknownUpdateStatus(
+        params.collectionName,
+        collection,
+        finalData,
+        existingEntry as Record<string, unknown>,
+        params.locale
+      );
 
       // A status-only write was judged by its publish or unpublish gate in
       // place of update. A hook that made it an edit, naming a field or
@@ -27392,7 +27486,14 @@ export class CollectionMutationService extends BaseService {
         }
       }
       // Whatever the hooks did, and where none ran: a name that is no field's has no place to go.
-      refuseUnknownFields(finalData, "collection", fields, tableName);
+      refuseUnknownFields(
+        finalData,
+        "collection",
+        fields,
+        tableName,
+        "refuse",
+        this.unmigratedAnswer(params, collection, { fields, tableName })
+      );
       if (options.runHooks) {
         await this.nameWhatHooksLeft(finalData, fields, tx.getDrizzle());
       }
@@ -27411,7 +27512,7 @@ export class CollectionMutationService extends BaseService {
 
       // After every hook: a status the workflow cannot place is refused before anything is
       // stored, trusted code included.
-      this.refuseUnknownStatus(params.collectionName, finalData);
+      this.refuseUnknownStatus(params.collectionName, collection, finalData);
       // A hook that publishes a create the gate judged as a draft: what goes
       // live is held to `required`, judged on what the hooks left.
       await this.assertHookPublishedCreateComplete(
@@ -30184,7 +30285,14 @@ export class CollectionMutationService extends BaseService {
 
       // Whatever the hooks did, and where none ran: a name that is no field's has no place to go.
       // A hook's own value under a column's name keeps the column it names.
-      refuseUnknownFields(finalData, "collection", fields, tableName, "leave");
+      refuseUnknownFields(
+        finalData,
+        "collection",
+        fields,
+        tableName,
+        "leave",
+        this.unmigratedAnswer(params, collection, { fields, tableName })
+      );
       if (options.runHooks) {
         await this.nameWhatHooksLeft(finalData, fields, tx.getDrizzle());
       }
@@ -30283,7 +30391,12 @@ export class CollectionMutationService extends BaseService {
       stripUndefinedStatus(finalData);
       // A status the workflow cannot place is refused here, after every hook and before the
       // transition gate a trusted write skips, so trusted code is held to it too.
-      this.refuseUnknownStatus(params.collectionName, finalData);
+      this.refuseUnknownStatus(
+        params.collectionName,
+        collection,
+        finalData,
+        existingEntry.status
+      );
       // The payload is final, as on updateEntry: what it moves is told to the
       // hooks after the write and its events. It writes the default language.
       settleWriteParts(
