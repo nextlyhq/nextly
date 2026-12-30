@@ -118,17 +118,24 @@ A Direct API read is checked by your access rules unless it asks for trust, and 
 ```typescript title="src/app/blog/page.tsx"
 import nextlyConfig from "../../../nextly.config";
 import { getNextly } from "nextly";
+import { cachedFind, nextlyTags } from "nextly/runtime";
 
 export default async function BlogPage() {
-  const nextly = await getNextly({ config: nextlyConfig });
-  const { items: posts } = await nextly.find({
-    collection: "posts",
-    // A trusted read: the page shows published posts to anyone.
-    overrideAccess: true,
-    status: "published",
-    sort: "-publishedAt",
-    limit: 10,
-  });
+  const posts = await cachedFind(
+    async () => {
+      const nextly = await getNextly({ config: nextlyConfig });
+      const { items } = await nextly.find({
+        collection: "posts",
+        // A trusted read: the page shows published posts to anyone.
+        overrideAccess: true,
+        status: "published",
+        sort: "-publishedAt",
+        limit: 10,
+      });
+      return items;
+    },
+    { tags: nextlyTags("posts"), keyParts: ["posts", "list"] }
+  );
 
   return (
     <div>
@@ -143,6 +150,8 @@ export default async function BlogPage() {
   );
 }
 ```
+
+`cachedFind` keeps the list, and publishing or changing a published post clears it, so the page shows the change on the next visit. In a new project `next build` needs it here: this page has no address to wait for, so it is made during the build. See [ISR and caching](/docs/guides/isr-caching#tag-a-read).
 
 ### Fetch a Single Post
 
@@ -233,17 +242,23 @@ Query the single in your layout:
 ```typescript title="src/app/blog/layout.tsx"
 import nextlyConfig from "../../../nextly.config";
 import { getNextly } from "nextly";
+import { cachedFind, nextlySingleTags } from "nextly/runtime";
 
 export default async function BlogLayout({
   children,
 }: {
   children: React.ReactNode;
 }) {
-  const nextly = await getNextly({ config: nextlyConfig });
-  const settings = await nextly.findSingle({
-    slug: "blog-settings",
-    overrideAccess: true,
-  });
+  const settings = await cachedFind(
+    async () => {
+      const nextly = await getNextly({ config: nextlyConfig });
+      return nextly.findSingle({
+        slug: "blog-settings",
+        overrideAccess: true,
+      });
+    },
+    { tags: nextlySingleTags("blog-settings"), keyParts: ["blog-settings"] }
+  );
 
   return (
     <div>
