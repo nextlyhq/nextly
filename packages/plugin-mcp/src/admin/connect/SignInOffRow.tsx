@@ -7,10 +7,11 @@
 import type { JSX } from "react";
 
 import { SIGN_IN_LINE } from "../contract";
-import { CopyLine, Row, Says, TextLink } from "../status/parts";
+import { AccessLink, CopyLine, Row, Says, TextLink } from "../status/parts";
 import * as words from "../status/words";
 
-const { address, files, filesLink, line, migrate } = words.TURN_ON_STEPS;
+const { address, files, filesLink, line, migrate, level } =
+  words.TURN_ON_STEPS;
 
 export function SignInOffRow({ manages }: { manages: boolean }): JSX.Element {
   return (
@@ -37,6 +38,9 @@ export function SignInOffRow({ manages }: { manages: boolean }): JSX.Element {
             </li>
             <li>
               <Says text={migrate} />
+            </li>
+            <li>
+              {level} <AccessLink />.
             </li>
           </ol>
         </div>

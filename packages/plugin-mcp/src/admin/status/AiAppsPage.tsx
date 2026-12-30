@@ -18,7 +18,7 @@ import {
   PageHeader,
   usePluginRoute,
 } from "@nextlyhq/plugin-sdk/admin";
-import type { JSX } from "react";
+import { useRef, type JSX } from "react";
 
 import { AddByHandRow } from "../by-hand/AddByHandRow";
 import { ConnectRow } from "../connect/ConnectRow";
@@ -31,6 +31,7 @@ import {
 } from "../contract";
 
 import { AccessLink, QUIET, Row } from "./parts";
+import { Unread, useRetry } from "./Unread";
 import * as words from "./words";
 
 function ConnectSection({ facts }: { facts: AiAppsFacts }): JSX.Element {
@@ -40,17 +41,25 @@ function ConnectSection({ facts }: { facts: AiAppsFacts }): JSX.Element {
       {facts.signIn === "off" ? <SignInOffRow manages={facts.manages} /> : null}
       {/* An app added where none can sign in could never be connected. */}
       {facts.signIn === "on" && facts.manages && facts.address !== null ? (
-        <AddByHandRow />
+        <AddByHandRow address={facts.address} />
       ) : null}
     </FormSection>
   );
 }
 
-/** What AI apps may do now, in one line, with what decides it. */
+/** What AI apps may do now, and what to know of an app that brings a key. */
+function mayDoNow(facts: AiAppsFacts): { what: string; note: string | null } {
+  const what = words.mayDo(facts);
+  if (facts.may === "unread") return { what, note: null };
+  if (facts.may !== "draft") return { what, note: words.OTHER_KEYS };
+  // Where no app signs in, only its key says what it may do at this level.
+  return facts.signIn === "off"
+    ? { what: words.AS_THE_KEY, note: words.ABOUT_THE_KEY }
+    : { what, note: null };
+}
+
 function SettingsSection({ facts }: { facts: AiAppsFacts }): JSX.Element {
-  // At a level that lets agents in, a key's own permissions decide.
-  const isUpToTheKey =
-    facts.signIn === "off" && (facts.may === "read" || facts.may === "draft");
+  const { what, note } = mayDoNow(facts);
   return (
     <FormSection label={words.APP_SETTINGS}>
       <Row
@@ -61,12 +70,8 @@ function SettingsSection({ facts }: { facts: AiAppsFacts }): JSX.Element {
           </>
         }
       >
-        <p className="text-sm font-medium text-foreground">
-          {isUpToTheKey ? words.AS_THE_KEY : words.MAY[facts.may]}
-        </p>
-        {isUpToTheKey ? (
-          <p className={`mt-0.5 ${QUIET}`}>{words.ABOUT_THE_KEY}</p>
-        ) : null}
+        <p className="text-sm font-medium text-foreground">{what}</p>
+        {note === null ? null : <p className={`mt-0.5 ${QUIET}`}>{note}</p>}
       </Row>
     </FormSection>
   );
@@ -99,28 +104,11 @@ function ConnectedSection({ facts }: { facts: AiAppsFacts }): JSX.Element {
   );
 }
 
-/** Why there is nothing to draw, and asking again where that can help. */
-function Unread({
-  error,
-  onRetry,
-}: {
-  error: Error;
-  onRetry: () => void;
-}): JSX.Element {
-  if (isApiError(error) && error.status === 403) {
-    return <p className="text-sm text-foreground">{words.NO_RIGHTS}</p>;
-  }
-  return (
-    <div role="alert" className="grid justify-items-start gap-3">
-      <p className="text-sm text-danger-text">
-        {apiErrorMessage(error, words.UNREADABLE)}
-      </p>
-      <Button type="button" variant="outline" size="sm" onClick={onRetry}>
-        {words.TRY_AGAIN}
-      </Button>
-    </div>
-  );
-}
+/** Why the page couldn't be read, in words. */
+const whyUnread = (error: Error): string =>
+  isApiError(error)
+    ? apiErrorMessage(error, words.UNREADABLE)
+    : words.UNANSWERED;
 
 export function AiAppsPage(): JSX.Element {
   const { data, error, refetch } = usePluginRoute<AiAppsFacts>({
@@ -129,6 +117,8 @@ export function AiAppsPage(): JSX.Element {
     // The level and the connections change elsewhere: asked each time it opens.
     staleTime: 0,
   });
+  const content = useRef<HTMLDivElement>(null);
+  const retry = useRetry(data, refetch, content);
   return (
     <PageFrame type="form">
       <PageHeader
@@ -137,17 +127,19 @@ export function AiAppsPage(): JSX.Element {
         description={words.INTRO}
       />
       {data !== undefined ? (
-        <div className="grid min-w-0 gap-8">
+        <div
+          ref={content}
+          tabIndex={-1}
+          className="grid min-w-0 gap-8 outline-none"
+        >
           <ConnectSection facts={data} />
           <SettingsSection facts={data} />
           <ConnectedSection facts={data} />
         </div>
-      ) : error !== null ? (
-        <Unread error={error} onRetry={refetch} />
+      ) : isApiError(error) && error.status === 403 ? (
+        <p className="text-sm text-foreground">{words.NO_RIGHTS}</p>
       ) : (
-        <p role="status" className="text-sm text-muted-foreground">
-          {words.LOADING}
-        </p>
+        <Unread error={error} why={whyUnread} onRetry={retry} />
       )}
     </PageFrame>
   );

@@ -45,6 +45,11 @@ interface Site {
   readonly address: string;
   /** The site's name in an app's own list. */
   readonly name: string;
+  /**
+   * The origin whose admin the app's address belongs to, where the reader has
+   * the admin open on another; null where they are on it.
+   */
+  readonly adminAt: string | null;
 }
 
 interface App {
@@ -90,9 +95,11 @@ const headers = (key: string) => ({ Authorization: `Bearer ${key}` });
 /** Stands where a person types the key itself. */
 const THE_KEY = "<the key>";
 
-const MAKE_KEY: Step = {
-  says: "In this admin, open **Settings › API Keys**, make a key with **Agent's key** on, and copy it. If you can’t open that page, ask someone who can.",
-};
+const makeKey = ({ adminAt }: Site): Step => ({
+  says: `In ${
+    adminAt === null ? "this admin" : `the admin at \`${adminAt}\``
+  }, open **Settings › API Keys**, make a key with **Agent's key** on, and copy it. If you can’t open that page, ask someone who can.`,
+});
 
 /** For apps started from a terminal, whose files hold the key's name alone. */
 const KEEP_KEY: Step = {
@@ -103,8 +110,10 @@ const KEEP_KEY: Step = {
       value: "read -rs NEXTLY_API_KEY && export NEXTLY_API_KEY",
     },
     {
-      label: "Windows PowerShell",
-      value: '$env:NEXTLY_API_KEY = Read-Host "Key"',
+      label: "PowerShell on Windows",
+      // Plain `Read-Host` shows what is pasted; `-MaskInput` is not in 5.1.
+      value:
+        "$env:NEXTLY_API_KEY = [Net.NetworkCredential]::new('', (Read-Host 'Key' -AsSecureString)).Password",
     },
   ],
 };
@@ -115,8 +124,10 @@ const ALLOW: Step = {
 };
 
 /** For an app that asks for a client ID, and where it returns. */
-const addedByHand = (returnsTo: string): Step => ({
-  says: "Someone who manages AI access chooses **Add an app by hand** on this page, with this return address, and gives you the client ID.",
+const addedByHand = ({ adminAt }: Site, returnsTo: string): Step => ({
+  says: `Someone who manages AI access chooses **Add an app by hand** on this page${
+    adminAt === null ? "" : ` of the admin at \`${adminAt}\``
+  }, with this return address, and gives you the client ID.`,
   copies: [{ label: "Return address", value: returnsTo }],
 });
 
@@ -143,8 +154,8 @@ const APPS: readonly App[] = [
       { says: "Choose **Add**, then **Connect**." },
       ALLOW,
     ],
-    withKey: () => [
-      MAKE_KEY,
+    withKey: site => [
+      makeKey(site),
       {
         says: "Open **Customize › Connectors**, choose **Add**, then **Add custom connector**. On a Team or Enterprise plan, an Owner adds it in **Organization settings › Connectors** and everyone uses the same key, so make it read-only.",
       },
@@ -162,7 +173,7 @@ const APPS: readonly App[] = [
     // https://help.openai.com/en/articles/12584461
     id: "chatgpt",
     name: "ChatGPT",
-    note: "On the web, on Business, Enterprise and Edu plans. On Business, only admins and owners can add one.",
+    note: "On the web, on Business, Enterprise and Edu plans. On Business, only admins and owners can add one. The ChatGPT desktop app connects as **Codex** does: see that tab.",
     callsFromAfar: true,
     signingIn: () => [
       {
@@ -183,7 +194,7 @@ const APPS: readonly App[] = [
     name: "Claude Code",
     signingIn: ({ address, name }) => [
       {
-        says: "Run this in a terminal:",
+        says: `Run this in a terminal. If you added this site with a key before, run \`claude mcp remove ${name}\` first.`,
         copies: [
           {
             label: "Commands",
@@ -193,19 +204,19 @@ const APPS: readonly App[] = [
       },
       ALLOW,
     ],
-    withKey: ({ address, name }) => [
-      MAKE_KEY,
+    withKey: site => [
+      makeKey(site),
       KEEP_KEY,
       {
         says: "In the same terminal, add the site. With the single quotes, the key’s name is saved and not the key.",
         copies: [
           {
             label: "Command",
-            value: `claude mcp add --transport http ${name} ${inShell(address)} --header 'Authorization: Bearer \${NEXTLY_API_KEY}'`,
+            value: `claude mcp add --transport http ${site.name} ${inShell(site.address)} --header 'Authorization: Bearer \${NEXTLY_API_KEY}'`,
           },
         ],
       },
-      { says: `Run \`claude mcp get ${name}\` to see that it connected.` },
+      { says: `Run \`claude mcp get ${site.name}\` to see that it connected.` },
     ],
   },
   {
@@ -229,15 +240,15 @@ const APPS: readonly App[] = [
       },
       ALLOW,
     ],
-    withKey: ({ address, name }) => [
-      MAKE_KEY,
+    withKey: site => [
+      makeKey(site),
       KEEP_KEY,
       {
         says: "Add this to `~/.codex/config.toml`. It holds the key’s name, never the key.",
         copies: [
           {
             label: "config.toml",
-            value: `[mcp_servers.${name}]\nurl = ${JSON.stringify(address)}\nbearer_token_env_var = "NEXTLY_API_KEY"`,
+            value: `[mcp_servers.${site.name}]\nurl = ${JSON.stringify(site.address)}\nbearer_token_env_var = "NEXTLY_API_KEY"`,
           },
         ],
       },
@@ -252,8 +263,8 @@ const APPS: readonly App[] = [
     id: "grok-build",
     name: "Grok Build",
     note: "Formerly Cursor. Its files keep their old names.",
-    signingIn: ({ address, name }) => [
-      addedByHand(GROK_BUILD_RETURNS_TO),
+    signingIn: site => [
+      addedByHand(site, GROK_BUILD_RETURNS_TO),
       {
         says: "Add this to `~/.cursor/mcp.json`, with the client ID in it:",
         copies: [
@@ -261,7 +272,7 @@ const APPS: readonly App[] = [
             label: "mcp.json",
             value: json({
               mcpServers: {
-                [name]: { url: address, auth: { CLIENT_ID } },
+                [site.name]: { url: site.address, auth: { CLIENT_ID } },
               },
             }),
           },
@@ -270,8 +281,8 @@ const APPS: readonly App[] = [
       { says: "Restart Grok Build, and sign in when it asks." },
       ALLOW,
     ],
-    withKey: ({ address, name }) => [
-      MAKE_KEY,
+    withKey: site => [
+      makeKey(site),
       {
         says: "Set the key as `NEXTLY_API_KEY` where Grok Build can read it, such as your shell profile.",
       },
@@ -282,8 +293,8 @@ const APPS: readonly App[] = [
             label: "mcp.json",
             value: json({
               mcpServers: {
-                [name]: {
-                  url: address,
+                [site.name]: {
+                  url: site.address,
                   headers: headers("${env:NEXTLY_API_KEY}"),
                 },
               },
@@ -300,8 +311,8 @@ const APPS: readonly App[] = [
     id: "vs-code",
     name: "VS Code",
     note: "For chats with GitHub Copilot.",
-    withKey: ({ address, name }) => [
-      MAKE_KEY,
+    withKey: site => [
+      makeKey(site),
       KEEP_KEY,
       {
         says: "Add this to `~/.copilot/mcp-config.json`:",
@@ -310,9 +321,9 @@ const APPS: readonly App[] = [
             label: "mcp-config.json",
             value: json({
               mcpServers: {
-                [name]: {
+                [site.name]: {
                   type: "http",
-                  url: address,
+                  url: site.address,
                   headers: headers("${NEXTLY_API_KEY}"),
                   tools: ["*"],
                 },
@@ -332,16 +343,16 @@ const APPS: readonly App[] = [
     id: "devin-desktop",
     name: "Devin Desktop",
     note: "Formerly Windsurf.",
-    withKey: ({ address, name }) => [
-      MAKE_KEY,
+    withKey: site => [
+      makeKey(site),
       {
-        says: "Add this to `~/.config/devin/mcp_config.json`, with the key in it. Don’t share that file.",
+        says: "In your project, add this to `.devin/mcp_config.local.json`, with the key in it. Devin keeps that file out of git: run `git status` before you commit, and see that it isn’t listed. For every project, use `~/.config/devin/mcp_config.json` instead.",
         copies: [
           {
-            label: "mcp_config.json",
+            label: "mcp_config.local.json",
             value: json({
               mcpServers: {
-                [name]: { url: address, headers: headers(THE_KEY) },
+                [site.name]: { url: site.address, headers: headers(THE_KEY) },
               },
             }),
           },
@@ -367,8 +378,8 @@ const APPS: readonly App[] = [
         says: "Copy the code you are shown, paste it into **Enter authorization code** and choose **Submit**.",
       },
     ],
-    withKey: () => [
-      MAKE_KEY,
+    withKey: site => [
+      makeKey(site),
       {
         says: "Open **Plugins › Installed** and find **MCP Servers**. Choose **+**, then **+ Custom**.",
       },
@@ -384,8 +395,8 @@ const APPS: readonly App[] = [
     id: "gemini-cli",
     name: "Gemini CLI",
     note: "For organisations with Gemini Code Assist, and paid API keys.",
-    signingIn: ({ address, name }) => [
-      addedByHand(GEMINI_RETURNS_TO),
+    signingIn: site => [
+      addedByHand(site, GEMINI_RETURNS_TO),
       {
         says: "Add this to `~/.gemini/settings.json`, with the client ID in it:",
         copies: [
@@ -393,8 +404,8 @@ const APPS: readonly App[] = [
             label: "settings.json",
             value: json({
               mcpServers: {
-                [name]: {
-                  httpUrl: address,
+                [site.name]: {
+                  httpUrl: site.address,
                   oauth: {
                     enabled: true,
                     clientId: CLIENT_ID,
@@ -406,11 +417,11 @@ const APPS: readonly App[] = [
           },
         ],
       },
-      { says: `Start \`gemini\` and type \`/mcp auth ${name}\`.` },
+      { says: `Start \`gemini\` and type \`/mcp auth ${site.name}\`.` },
       ALLOW,
     ],
-    withKey: ({ address, name }) => [
-      MAKE_KEY,
+    withKey: site => [
+      makeKey(site),
       {
         says: "Add this to `~/.gemini/settings.json`, with the key in it. Don’t share that file.",
         copies: [
@@ -418,7 +429,7 @@ const APPS: readonly App[] = [
             label: "settings.json",
             value: json({
               mcpServers: {
-                [name]: { httpUrl: address, headers: headers(THE_KEY) },
+                [site.name]: { httpUrl: site.address, headers: headers(THE_KEY) },
               },
             }),
           },
@@ -432,10 +443,10 @@ const APPS: readonly App[] = [
     id: "perplexity",
     name: "Perplexity",
     callsFromAfar: true,
-    withKey: () => [
-      MAKE_KEY,
+    withKey: site => [
+      makeKey(site),
       {
-        says: "Open **Plugins**. Choose **Add custom**, then **Add MCP connector**, then **Remote**.",
+        says: "Open **Plugins**. Choose **Add custom**, then **Add MCP connector**, then **Remote**. An administrator can add it for the whole organisation, in **Organization settings › Connectors**: everyone uses the same key, so make it read-only.",
       },
       { says: "Give it a name and paste the address." },
       {
@@ -472,11 +483,13 @@ function shownFor(app: App, site: Site, signIn: "on" | "off"): Shown {
 export function appTabs({
   address,
   signIn,
+  adminAt = null,
 }: {
   readonly address: string;
   readonly signIn: "on" | "off";
+  readonly adminAt?: string | null;
 }): readonly AppTab[] {
-  const site = { address, name: shortNameOf(address) };
+  const site = { address, name: shortNameOf(address), adminAt };
   return APPS.map(app => ({
     id: app.id,
     name: app.name,

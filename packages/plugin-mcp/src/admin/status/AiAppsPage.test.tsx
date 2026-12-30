@@ -8,13 +8,14 @@
  * site's answers are the route's own shape.
  */
 import {
+  act,
   fireEvent,
   render,
   screen,
   waitFor,
   within,
 } from "@testing-library/react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { appTabs } from "../connect/app-steps";
 import {
@@ -24,11 +25,13 @@ import {
   MCP_PLUGIN,
   SIGN_IN_LINE,
   type AiAppsFacts,
+  type ToolsDo,
 } from "../contract";
 
 const sdk = vi.hoisted(() => ({
   route: vi.fn(),
   refetch: vi.fn(),
+  relist: vi.fn(),
   write: vi.fn(),
   config: vi.fn((): Record<string, unknown> | undefined => ({
     endpoint: "/mcp",
@@ -43,6 +46,7 @@ vi.mock(import("@nextlyhq/plugin-sdk/admin"), async original => ({
 }));
 
 import { AiAppsPage } from "./AiAppsPage";
+import { COPIED_FOR_MS } from "./parts";
 import * as words from "./words";
 
 type On = Extract<AiAppsFacts, { signIn: "on" }>;
@@ -52,11 +56,21 @@ type Off = Extract<AiAppsFacts, { signIn: "off" }>;
 const HERE = `${window.location.origin}/admin/api/mcp`;
 const LIVE = "https://harborcafe.com/admin/api/mcp";
 
+/** What the endpoint's tools do today. */
+const TOOLS: ToolsDo = {
+  readContent: false,
+  listMedia: false,
+  submitForReview: true,
+  writeDrafts: false,
+  uploadMedia: false,
+};
+
 const on = (changes: Partial<On> = {}): AiAppsFacts => ({
   signIn: "on",
   manages: true,
   address: HERE,
   may: "draft",
+  tools: TOOLS,
   mayConnect: true,
   connected: 2,
   ...changes,
@@ -67,12 +81,31 @@ const off = (changes: Partial<Off> = {}): AiAppsFacts => ({
   manages: true,
   address: LIVE,
   may: "draft",
+  tools: TOOLS,
   ...changes,
 });
 
-function open(data: AiAppsFacts | undefined, error: Error | null = null): void {
-  sdk.route.mockReturnValue({ data, error, refetch: sdk.refetch });
-  render(<AiAppsPage />);
+/** An app added by hand, as its route lists it. */
+const DESK = {
+  id: "0199-desk",
+  name: "Desk",
+  clientId: "nextly-app-AbCdEfGhIjKlMnOpQrStUv",
+  redirectUris: ["http://localhost:8787/callback"],
+};
+
+/** What each of the page's reads answers: its own, and the apps added by hand. */
+let answers: {
+  page: { data?: AiAppsFacts; error: Error | null };
+  apps: { data?: unknown; error: Error | null };
+};
+const listing = (...items: (typeof DESK)[]) => ({
+  data: { items, meta: { hasNext: false } },
+  error: null,
+});
+
+function open(data: AiAppsFacts | undefined, error: Error | null = null) {
+  answers.page = { ...(data === undefined ? {} : { data }), error };
+  return render(<AiAppsPage />);
 }
 
 const said = () => document.body.textContent ?? "";
@@ -83,6 +116,8 @@ const inSettings = (text: string) =>
     text
   );
 
+const CONNECT = "Connect an AI app";
+
 /** Opens the dialog `name`'s button opens. */
 function openDialog(name: string) {
   fireEvent.click(screen.getByRole("button", { name }));
@@ -92,7 +127,13 @@ function openDialog(name: string) {
 const clipboard = vi.fn<(text: string) => Promise<void>>();
 
 beforeEach(() => {
-  vi.clearAllMocks();
+  vi.resetAllMocks();
+  answers = { page: { error: null }, apps: listing() };
+  sdk.route.mockImplementation(({ path }: { path: string }) =>
+    path === AI_APPS_ROUTE
+      ? { ...answers.page, refetch: sdk.refetch }
+      : { ...answers.apps, refetch: sdk.relist }
+  );
   clipboard.mockResolvedValue();
   Object.defineProperty(navigator, "clipboard", {
     configurable: true,
@@ -100,8 +141,9 @@ beforeEach(() => {
   });
 });
 
-it("asks its one route afresh each time it opens", () => {
-  open(on());
+it("asks its route afresh each time it opens", () => {
+  open(on({ manages: false }));
+  expect(sdk.route).toHaveBeenCalledOnce();
   expect(sdk.route).toHaveBeenCalledWith({
     plugin: MCP_PLUGIN,
     path: AI_APPS_ROUTE,
@@ -112,10 +154,12 @@ it("asks its one route afresh each time it opens", () => {
   ).toBeVisible();
 });
 
+const LEVELS = ["read", "draft", "nothing", "paused", "unread"] as const;
+
 describe("what AI apps may do", () => {
   it.each([
     ["read", "Read only.", undefined],
-    ["draft", "Read and write drafts.", undefined],
+    ["draft", "Read, and submit for review.", undefined],
     [
       "nothing",
       "Nothing. AI access is Off.",
@@ -131,7 +175,7 @@ describe("what AI apps may do", () => {
     open(on({ may }));
     expect(inSettings(line)).toBeVisible();
     // That line and no other level's.
-    for (const other of Object.values(words.MAY)) {
+    for (const other of LEVELS.map(each => words.mayDo(on({ may: each })))) {
       expect(said().includes(other), other).toBe(other === line);
     }
     // The button stays, and says what an app would wait for.
@@ -152,24 +196,32 @@ describe("what AI apps may do", () => {
     );
   });
 
-  it.each(["read", "draft"] as const)(
-    "is up to the key while signing in is off, at %s",
-    may => {
-      open(off({ may }));
-      expect(inSettings(words.AS_THE_KEY)).toBeVisible();
-      expect(said()).not.toContain(words.MAY[may]);
-    }
-  );
+  it("names drafts once the endpoint has tools that write them", () => {
+    open(on({ tools: { ...TOOLS, writeDrafts: true } }));
+    expect(inSettings("Read and write drafts.")).toBeVisible();
+    expect(said()).not.toContain("submit for review");
+  });
 
-  it.each(["nothing", "paused"] as const)(
-    "is nothing with a key too, at %s",
-    may => {
-      open(off({ may }));
-      expect(inSettings(words.MAY[may])).toBeVisible();
-      expect(said()).not.toContain(words.AS_THE_KEY);
-      expect(
-        screen.getByRole("button", { name: "Connect an AI app" })
-      ).toHaveAccessibleDescription(words.WAITS[may] ?? "");
+  it("is up to the key while signing in is off, where the level leaves a key what it holds", () => {
+    open(off({ may: "draft" }));
+    expect(inSettings("What the app’s key allows.")).toBeVisible();
+    expect(said()).not.toContain("Read, and submit for review.");
+  });
+
+  it.each([
+    ["read", "Read only."],
+    ["nothing", "Nothing. AI access is Off."],
+    ["paused", "Nothing while agents are paused."],
+  ] as const)(
+    "is the level's with a key too, at %s, which holds agents' keys and no others",
+    (may, line) => {
+      for (const facts of [off({ may }), on({ may })]) {
+        const { unmount } = open(facts);
+        expect(inSettings(line)).toBeVisible();
+        expect(inSettings(words.OTHER_KEYS)).toBeVisible();
+        expect(said()).not.toContain(words.AS_THE_KEY);
+        unmount();
+      }
     }
   );
 
@@ -194,6 +246,7 @@ describe("while signing in is off", () => {
       "the two route files",
       SIGN_IN_LINE,
       "nextly migrate",
+      "choose Read only or Drafts in Access.",
     ]) {
       expect(said()).toContain(part);
     }
@@ -250,11 +303,24 @@ describe("while signing in is on", () => {
     expect(said()).not.toContain("aiAppPassPlugins");
   });
 
-  it("tells a person whose role can't connect an app, and keeps the button", () => {
+  it("tells a person whose role can't connect an app by signing in, and keeps the button", () => {
     open(on({ manages: false, mayConnect: false }));
+    expect(words.ROLE_MAY_NOT).toContain("by signing in");
     expect(
       screen.getByRole("button", { name: "Connect an AI app" })
     ).toHaveAccessibleDescription(words.ROLE_MAY_NOT);
+  });
+
+  it("gives both reasons where the site and the role each keep an app out", () => {
+    open(on({ manages: false, mayConnect: false, may: "nothing" }));
+    const reasons = [words.WAITS.nothing ?? "", words.ROLE_MAY_NOT];
+    expect(
+      screen.getByRole("button", { name: "Connect an AI app" })
+    ).toHaveAccessibleDescription(reasons.join(" "));
+    const dialog = openDialog("Connect an AI app");
+    expect(dialog.getAllByRole("note").map(each => each.textContent)).toEqual(
+      reasons
+    );
   });
 
   it("claims nothing of a role that couldn't be read", () => {
@@ -288,9 +354,36 @@ describe("the site's address", () => {
   it("is warned about in the dialog where the admin is open on another", () => {
     open(on({ address: LIVE }));
     const dialog = openDialog("Connect an AI app");
-    expect(dialog.getByRole("note")).toHaveTextContent(
-      `Apps must use the main one: ${LIVE}`
+    const note = dialog.getByRole("note");
+    // Where to make a key or add an app, and the two hosts to name.
+    expect(note).toHaveTextContent(
+      "Apps use https://harborcafe.com, so open the admin there to make a key or add an app."
     );
+    expect(note).toHaveTextContent(
+      `names both hosts in the plugin’s allowedHosts: harborcafe.com and ${window.location.hostname}.`
+    );
+    fireEvent.mouseDown(dialog.getByRole("tab", { name: "VS Code" }), {
+      button: 0,
+    });
+    expect(
+      dialog.getByRole("link", { name: /^Open API Keys/ })
+    ).toHaveAttribute("href", `https://harborcafe.com${API_KEYS_PAGE}`);
+    expect(dialog.getByRole("tabpanel")).toHaveTextContent(
+      "In the admin at https://harborcafe.com, open Settings › API Keys"
+    );
+  });
+
+  it("is warned about before an app is added by hand, too", () => {
+    open(on({ address: LIVE }));
+    expect(openDialog("Add an app by hand").getByRole("note")).toHaveTextContent(
+      "open the admin there"
+    );
+  });
+
+  it("names no hosts where only the port differs", () => {
+    open(on({ address: `http://${window.location.hostname}:4100/admin/api/mcp` }));
+    const note = openDialog("Connect an AI app").getByRole("note");
+    expect(note).not.toHaveTextContent("allowedHosts");
   });
 
   it("is given with no warning where the admin is open on it", () => {
@@ -308,7 +401,9 @@ describe("the site's address", () => {
       open(facts);
       expect(button("Connect an AI app")).toBeNull();
       expect(button("Add an app by hand")).toBeNull();
-      expect(screen.getByText(words.NO_ADDRESS)).toBeVisible();
+      expect(screen.getByRole("note")).toHaveTextContent(
+        "A developer sets NEXT_PUBLIC_APP_URL to this site’s address"
+      );
     }
   );
 });
@@ -373,9 +468,23 @@ describe("the dialog that connects an app", () => {
     const again = await dialog.findByRole("button", {
       name: `Copied: ${words.ADDRESS}`,
     });
+    // Once by the address: no other line has been copied.
+    expect(dialog.getAllByRole("button", { name: /^Copied/ })).toHaveLength(1);
     clipboard.mockRejectedValue(new Error("denied"));
     fireEvent.click(again);
     expect(await dialog.findByText(words.NOT_COPIED)).toBeVisible();
+  });
+
+  it("keeps the app that was open while it is closed, since adding an app by hand is a step of some", async () => {
+    const dialog = live();
+    fireEvent.mouseDown(dialog.getByRole("tab", { name: "Gemini CLI" }), {
+      button: 0,
+    });
+    fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(
+      openDialog("Connect an AI app").getByRole("tab", { name: "Gemini CLI" })
+    ).toHaveAttribute("aria-selected", "true");
   });
 
   it("closes with Escape, and gives the focus back to its button", async () => {
@@ -391,7 +500,7 @@ describe("the dialog that connects an app", () => {
 });
 
 describe("adding an app by hand", () => {
-  const CLIENT_ID = "nextly-app-AbCdEfGhIjKlMnOpQrStUv";
+  const CLIENT_ID = DESK.clientId;
   const typed = (dialog: ReturnType<typeof openDialog>, addresses: string) => {
     fireEvent.change(dialog.getByRole("textbox", { name: "Name" }), {
       target: { value: "Desk" },
@@ -432,6 +541,8 @@ describe("adding an app by hand", () => {
         ],
       },
     });
+    // The list under the button has it from now on.
+    expect(sdk.relist).toHaveBeenCalledTimes(1);
     fireEvent.click(screen.getByRole("button", { name: "Copy: Client ID" }));
     expect(clipboard).toHaveBeenCalledWith(CLIENT_ID);
 
@@ -448,17 +559,23 @@ describe("adding an app by hand", () => {
       Object.assign(new Error("Validation failed."), {
         status: 400,
         code: "VALIDATION_ERROR",
-        data: { errors: [{ path: "redirectUris[0]", message: "Use https." }] },
+        data: { errors: [{ path: "redirectUris[1]", message: "Use https." }] },
       })
     );
     open(on());
     const dialog = openDialog("Add an app by hand");
-    typed(dialog, "http://a.example");
+    // A blank line between: the number is the field's own.
+    const typedIn = "https://a.example/back\n\nhttp://b.example";
+    typed(dialog, typedIn);
     fireEvent.click(dialog.getByRole("button", { name: "Add app" }));
     const field = dialog.getByRole("textbox", { name: "Return addresses" });
     await waitFor(() => expect(field).toHaveFocus());
-    expect(field).toHaveAccessibleDescription(/Use https\./);
-    expect(field).toHaveValue("http://a.example");
+    expect(field).toHaveAccessibleDescription(/Line 3: Use https\./);
+    // A long word in it is broken rather than run off the form.
+    expect(dialog.getByText("Line 3: Use https.").parentElement).toHaveClass(
+      "[overflow-wrap:anywhere]"
+    );
+    expect(field).toHaveValue(typedIn);
     expect(dialog.getByRole("textbox", { name: "Name" })).not.toBeInvalid();
     expect(dialog.getByRole("button", { name: "Add app" })).toBeEnabled();
   });
@@ -476,14 +593,136 @@ describe("adding an app by hand", () => {
     );
   });
 
-  it("sends one app once, however often it is pressed", () => {
-    sdk.write.mockReturnValue(new Promise(() => {}));
+  it("sends one app once, and stays open until the site has answered", async () => {
+    let answer: (app: unknown) => void = () => {};
+    sdk.write.mockReturnValue(new Promise(resolve => (answer = resolve)));
     open(on());
     const dialog = openDialog("Add an app by hand");
     typed(dialog, "https://a.example/back");
     fireEvent.click(dialog.getByRole("button", { name: "Add app" }));
     fireEvent.click(dialog.getByRole("button", { name: "Adding…" }));
     expect(sdk.write).toHaveBeenCalledTimes(1);
+    for (const leave of ["Cancel", "Close"]) {
+      fireEvent.click(dialog.getByRole("button", { name: leave }));
+    }
+    fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
+    expect(screen.getByRole("dialog")).toBeVisible();
+    await act(async () => answer({ message: "Added.", item: DESK }));
+    expect(screen.getByRole("heading", { name: "Desk is added" })).toBeVisible();
+  });
+
+  it("says that the answer didn't arrive, and that adding it again is safe", async () => {
+    sdk.write.mockRejectedValue(new TypeError("Failed to fetch"));
+    open(on());
+    const dialog = openDialog("Add an app by hand");
+    typed(dialog, "https://a.example/back");
+    fireEvent.click(dialog.getByRole("button", { name: "Add app" }));
+    const alert = await dialog.findByRole("alert");
+    expect(alert).toHaveTextContent("never make a second app");
+    expect(said()).not.toContain("Failed to fetch");
+  });
+});
+
+describe("the apps added by hand", () => {
+  const LAMP = {
+    ...DESK,
+    id: "0199-lamp",
+    name: "Lamp",
+    clientId: "nextly-app-ZyXwVuTsRqPoNmLkJiHgFe",
+  };
+  const removal = () =>
+    sdk.write.mock.calls.map(([sent]) => [sent.method, sent.mount, sent.path]);
+  /** Opens the question about `name`. */
+  const remove = (name: string) => {
+    fireEvent.click(screen.getByRole("button", { name: `Remove ${name}` }));
+    return within(screen.getByRole("dialog", { name: `Remove ${name}?` }));
+  };
+
+  it("are listed under the button with their client IDs, to whoever may add one", () => {
+    answers.apps = listing(LAMP, DESK);
+    const { unmount } = open(on());
+    const list = within(
+      screen.getByRole("list", { name: "Apps added by hand" })
+    );
+    expect(list.getAllByRole("listitem")).toHaveLength(2);
+    expect(list.getByText(LAMP.clientId)).toBeVisible();
+    expect(list.getAllByText(/localhost:8787/)).toHaveLength(2);
+    unmount();
+    open(on({ manages: false }));
+    expect(screen.queryByRole("list", { name: "Apps added by hand" })).toBeNull();
+    expect(said()).not.toContain(LAMP.clientId);
+  });
+
+  it("are asked about before one is removed, which keeping it does not", async () => {
+    answers.apps = listing(LAMP, DESK);
+    open(on());
+    const question = remove("Desk");
+    expect(screen.getByRole("dialog")).toHaveTextContent(
+      words.WHAT_REMOVING_DOES
+    );
+    fireEvent.click(question.getByRole("button", { name: "Keep it" }));
+    await waitFor(() => expect(button("Remove Desk")).toHaveFocus());
+    expect(sdk.write).not.toHaveBeenCalled();
+  });
+
+  it("lose the one that is removed, with the focus on what stays", async () => {
+    sdk.write.mockResolvedValue({ message: "Removed.", item: { id: DESK.id } });
+    answers.apps = listing(LAMP, DESK);
+    const { rerender } = open(on());
+    sdk.relist.mockImplementation(() => {
+      answers.apps = listing(LAMP);
+    });
+    fireEvent.click(remove("Desk").getByRole("button", { name: "Remove" }));
+    await waitFor(() => expect(button("Add an app by hand")).toHaveFocus());
+    expect(removal()).toEqual([["DELETE", "root", "/mcp/apps/0199-desk"]]);
+    expect(sdk.relist).toHaveBeenCalledTimes(1);
+    rerender(<AiAppsPage />);
+    expect(button("Remove Desk")).toBeNull();
+    expect(button("Remove Lamp")).toBeVisible();
+    expect(screen.getByText("Desk is removed.")).toHaveAttribute(
+      "role",
+      "status"
+    );
+  });
+
+  it("lose one that was gone already, as a removal asked for twice finds it", async () => {
+    sdk.write.mockRejectedValue(
+      Object.assign(new Error("Not found."), { status: 404 })
+    );
+    answers.apps = listing(DESK);
+    open(on());
+    fireEvent.click(remove("Desk").getByRole("button", { name: "Remove" }));
+    expect(await screen.findByText("Desk is removed.")).toBeVisible();
+    expect(sdk.relist).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    [
+      new TypeError("Failed to fetch"),
+      "so the app may be removed already. Choose Remove again to be sure.",
+    ],
+    [
+      Object.assign(new Error("The database is away."), { status: 503 }),
+      "The database is away.",
+    ],
+  ])("keep one that couldn't be removed, and say why: %s", async (error, why) => {
+    sdk.write.mockRejectedValue(error);
+    answers.apps = listing(DESK);
+    open(on());
+    const question = remove("Desk");
+    fireEvent.click(question.getByRole("button", { name: "Remove" }));
+    expect(await question.findByRole("alert")).toHaveTextContent(why);
+    expect(said()).not.toContain("Failed to fetch");
+    expect(sdk.relist).not.toHaveBeenCalled();
+  });
+
+  it("can be asked for again where they couldn't be read, and leave the rest of the page as it is", () => {
+    answers.apps = { error: new TypeError("Failed to fetch") };
+    open(on());
+    expect(screen.getByRole("alert")).toHaveTextContent(words.LIST_UNREAD);
+    expect(button("Add an app by hand")).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    expect(sdk.relist).toHaveBeenCalledTimes(1);
   });
 });
 
@@ -494,11 +733,40 @@ describe("while there is nothing to draw", () => {
     expect(screen.queryAllByRole("button")).toEqual([]);
   });
 
-  it("says that it couldn't be read, and asks again when told to", () => {
-    open(undefined, Object.assign(new Error("Down."), { status: 503 }));
+  it("says that it couldn't be read, and that it asks again, until the page is there", () => {
+    const { rerender } = open(
+      undefined,
+      Object.assign(new Error("Down."), { status: 503 })
+    );
     expect(screen.getByRole("alert")).toHaveTextContent("Down.");
-    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    // The admin's reads forget why they failed as they are asked again.
+    sdk.refetch.mockImplementation(() => {
+      answers.page = { error: null };
+    });
+    const again = screen.getByRole("button", { name: "Try again" });
+    again.focus();
+    fireEvent.click(again);
+    rerender(<AiAppsPage />);
+    expect(again).toHaveTextContent("Trying again…");
+    expect(again).toHaveAttribute("aria-busy", "true");
+    expect(again).toHaveFocus();
+    fireEvent.click(again);
     expect(sdk.refetch).toHaveBeenCalledTimes(1);
+
+    answers.page = { data: on(), error: null };
+    rerender(<AiAppsPage />);
+    // The button is gone: the page has the focus, and not the document.
+    expect(button("Trying again…")).toBeNull();
+    expect(document.activeElement).toContainElement(
+      button("Connect an AI app")
+    );
+    expect(document.activeElement).not.toBe(document.body);
+  });
+
+  it("says that the answer didn't arrive, not what the browser calls it", () => {
+    open(undefined, new TypeError("Failed to fetch"));
+    expect(screen.getByRole("alert")).toHaveTextContent(words.UNANSWERED);
+    expect(said()).not.toContain("Failed to fetch");
   });
 
   it("tells a person with no role so, with nothing to press", () => {
@@ -508,17 +776,68 @@ describe("while there is nothing to draw", () => {
   });
 });
 
-/** A colour of its own: a literal, or a class of the palette rather than a token. */
-const OWN_COLOUR =
-  /#[0-9a-f]{3,8}\b|\b(?:rgba?|hsla?|oklch)\(|\b(?:bg|text|border|outline|ring|fill|stroke)-(?:\[#|(?:white|black|(?:slate|gray|zinc|neutral|stone|red|orange|amber|yellow|green|blue|indigo|violet|pink|rose)-\d))/i;
+describe("a line that was copied", () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
 
-it("takes every colour from the theme, so light and dark both hold", () => {
-  for (const facts of [on({ may: "nothing", address: LIVE }), off()]) {
+  it("says so for a moment, and again when it is copied again", async () => {
+    open(on());
+    const dialog = openDialog("Connect an AI app");
+    const line = (says: string) =>
+      dialog.queryByRole("button", { name: `${says}: ${words.ADDRESS}` });
+    for (let time = 1; time <= 2; time += 1) {
+      await act(async () => {
+        fireEvent.click(line("Copy") as HTMLElement);
+      });
+      expect(line("Copied")).not.toBeNull();
+      act(() => vi.advanceTimersByTime(COPIED_FOR_MS));
+      expect(line("Copied")).toBeNull();
+    }
+    expect(clipboard).toHaveBeenCalledTimes(2);
+  });
+});
+
+/**
+ * A colour of its own: a literal, or a class of the palette, or one made in
+ * brackets, rather than a token's.
+ */
+const OWN_COLOUR =
+  /#[0-9a-f]{3,8}\b|\b(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch|color)\(|\b(?:bg|text|border|outline|ring|fill|stroke|shadow|accent|caret|decoration|divide|from|via|to)-(?:\[(?:#|rgb|hsl|okl|color)|(?:white|black|(?:slate|gray|zinc|neutral|stone|red|orange|amber|yellow|lime|green|emerald|teal|cyan|sky|blue|indigo|violet|purple|fuchsia|pink|rose)-\d))/i;
+
+it("tells a colour of its own from a token", () => {
+  for (const own of [
+    "text-red-500",
+    "hover:bg-white",
+    "bg-[#fff]",
+    "border-emerald-300/40",
+    "color: rgb(0 0 0)",
+  ]) {
+    expect(own).toMatch(OWN_COLOUR);
+  }
+  for (const token of ["text-foreground", "border-warning-border", "to-do"]) {
+    expect(token).not.toMatch(OWN_COLOUR);
+  }
+});
+
+it.each([
+  ["the page and an app that signs in", on({ may: "nothing", address: LIVE }), CONNECT],
+  ["signing in off, and an app with a key", off(), CONNECT],
+  ["adding an app by hand", on({ address: LIVE }), "Add an app by hand"],
+  ["removing one", on(), "Remove Desk"],
+] as const)(
+  "takes every colour from the theme, so light and dark both hold: %s",
+  (_what, facts, opens) => {
+    answers.apps = listing(DESK);
     open(facts);
+    fireEvent.click(screen.getByRole("button", { name: opens }));
+    expect(screen.getByRole("dialog")).toBeVisible();
     for (const each of document.body.querySelectorAll("*")) {
       const written = `${each.getAttribute("class") ?? ""} ${each.getAttribute("style") ?? ""}`;
       expect(written).not.toMatch(OWN_COLOUR);
     }
   }
-  expect(OWN_COLOUR.test("text-red-500")).toBe(true);
-});
+);

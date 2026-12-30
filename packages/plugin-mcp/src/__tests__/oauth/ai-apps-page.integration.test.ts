@@ -35,6 +35,15 @@ import {
   type SignInInstall,
 } from "./sign-in-install";
 
+/** What the endpoint's own tools do, as the page is told. */
+const TOOLS = {
+  readContent: false,
+  listMedia: false,
+  submitForReview: true,
+  writeDrafts: false,
+  uploadMedia: false,
+};
+
 /** The page's route, in the plugin's namespace. */
 const PATH = ["plugins", "@nextlyhq", "plugin-mcp", AI_APPS_ROUTE.slice(1)];
 
@@ -49,6 +58,10 @@ async function told(
     }),
     { params: Promise.resolve({ params: PATH }) }
   );
+  // One person's answer is never kept for another. Nobody's refusal is core's.
+  if (answer.status !== 401) {
+    expect(answer.headers.get("cache-control")).toContain("no-store");
+  }
   return {
     status: answer.status,
     json: (await answer.json()) as Record<string, unknown>,
@@ -93,6 +106,7 @@ describe.each(getConfiguredTestDialects())(
           manages: true,
           address: RESOURCE,
           may: "draft",
+          tools: TOOLS,
           mayConnect: true,
           connected: 0,
         },
@@ -108,6 +122,7 @@ describe.each(getConfiguredTestDialects())(
         manages: false,
         address: RESOURCE,
         may: "draft",
+        tools: TOOLS,
         mayConnect: true,
         connected: 1,
       });
@@ -162,27 +177,78 @@ describe.each(getConfiguredTestDialects())(
       });
     });
 
-    it("gives an app added from it to an owner, and refuses an editor", async () => {
+    it("offers what takes managing AI access to exactly those the routes let do it", async () => {
       const install = await bootSignIn(dialect);
-      const { credential } = await anotherPerson(install);
-      const add = (as: Credential) =>
-        call(install, "POST", "/apps", {
-          credential: as,
+      const editor = await anotherPerson(install);
+      const manager = await anotherPerson(install, "manager", [
+        "manage-ai-access",
+      ]);
+      const found: unknown[] = [];
+      for (const [who, credential] of [
+        ["owner", install.owner],
+        ["manager", manager.credential],
+        ["editor", editor.credential],
+      ] as const) {
+        const { manages } = (await told(install, credential)).json;
+        const added = await call(install, "POST", "/apps", {
+          credential,
           type: "application/json",
           body: JSON.stringify({
-            name: "Desk",
+            name: `Desk of ${who}`,
             redirectUris: ["http://localhost:8787/callback"],
           }),
         });
-      expect((await add(credential)).status).toBe(403);
-      const added = await add(install.owner);
-      expect(added.status).toBe(201);
-      expect(await added.json()).toMatchObject({
-        item: {
-          name: "Desk",
-          clientId: expect.stringMatching(/^nextly-app-[A-Za-z0-9]{22}$/),
-        },
+        // As the page asks for them.
+        const listed = await call(install, "GET", "/apps", {
+          credential,
+          search: "limit=100",
+        });
+        found.push([who, manages, added.status, listed.status]);
+      }
+      expect(found).toEqual([
+        ["owner", true, 201, 200],
+        ["manager", true, 201, 200],
+        ["editor", false, 403, 403],
+      ]);
+    });
+
+    it("adds an app once, however often it is asked to, and removes it once", async () => {
+      const install = await bootSignIn(dialect);
+      const send = async (method: "GET" | "POST" | "DELETE", path: string) => {
+        const answer = await call(install, method, path, {
+          credential: install.owner,
+          ...(method === "POST"
+            ? {
+                type: "application/json",
+                body: JSON.stringify({
+                  name: "Desk",
+                  redirectUris: ["http://localhost:8787/callback"],
+                }),
+              }
+            : {}),
+        });
+        return {
+          status: answer.status,
+          json: (await answer.json()) as Record<string, unknown>,
+        };
+      };
+      // As the page asks again where the first answer never came.
+      const first = await send("POST", "/apps");
+      const second = await send("POST", "/apps");
+      expect([first.status, second.status]).toEqual([201, 200]);
+      const app = first.json.item as { id: string; clientId: string };
+      expect(second.json.item).toMatchObject({
+        id: app.id,
+        clientId: app.clientId,
       });
+      const list = await send("GET", "/apps");
+      expect(list.json).toMatchObject({
+        items: [{ name: "Desk", clientId: app.clientId }],
+        meta: { hasNext: false },
+      });
+      expect((await send("DELETE", `/apps/${app.id}`)).status).toBe(200);
+      expect((await send("DELETE", `/apps/${app.id}`)).status).toBe(404);
+      expect((await send("GET", "/apps")).json.items).toEqual([]);
     });
 
     it("is refused to a person with no role, to an API key and to nobody", async () => {
@@ -212,7 +278,7 @@ describe.each(getConfiguredTestDialects())(
 
     /** A site that doesn't list the plugin, at `address`. */
     async function boot(
-      address: string,
+      address: string | undefined,
       allowedHosts: string[] = [HOST]
     ): Promise<{
       handle: TestNextly;
@@ -248,7 +314,13 @@ describe.each(getConfiguredTestDialects())(
       }
       expect(await told(site, site.owner)).toEqual({
         status: 200,
-        json: { signIn: "off", manages: true, address: RESOURCE, may: "read" },
+        json: {
+          signIn: "off",
+          manages: true,
+          address: RESOURCE,
+          may: "read",
+          tools: TOOLS,
+        },
       });
       expect(
         (await told(site, await customerOf(site.handle))).status
@@ -262,6 +334,15 @@ describe.each(getConfiguredTestDialects())(
       [`http://${HOST}`, [HOST]],
     ])("gives no address at %s, answered on %j", async (address, hosts) => {
       const site = await boot(address, hosts);
+      expect((await told(site, site.owner)).json).toMatchObject({
+        signIn: "off",
+        address: null,
+      });
+    });
+
+    it("gives no address where none is configured, though the site knows the request's own as its own", async () => {
+      vi.stubEnv("NEXTLY_ALLOWED_ORIGINS", ISSUER);
+      const site = await boot(undefined);
       expect((await told(site, site.owner)).json).toMatchObject({
         signIn: "off",
         address: null,

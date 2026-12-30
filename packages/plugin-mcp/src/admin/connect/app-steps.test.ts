@@ -115,6 +115,10 @@ describe("the steps by signing in", () => {
     expect(copied(tabs("on")["claude-code"])).toEqual([
       `claude mcp add --transport http harborcafe-com ${ADDRESS}\nclaude mcp login harborcafe-com`,
     ]);
+    // A name can't be added twice.
+    expect(said(tabs("on")["claude-code"])).toContain(
+      "If you added this site with a key before, run `claude mcp remove harborcafe-com` first."
+    );
     expect(copied(tabs("on").codex)).toEqual([
       `[mcp_servers.harborcafe-com]\nurl = "${ADDRESS}"`,
       "codex mcp login harborcafe-com",
@@ -123,19 +127,37 @@ describe("the steps by signing in", () => {
 });
 
 describe("the steps with a key", () => {
-  it("begin by making an agent's key, and never hold one", () => {
-    for (const tab of appTabs({ address: ADDRESS, signIn: "off" })) {
-      if (tab.shown.by !== "key") continue;
+  it("begin by making an agent's key", () => {
+    const withKey = appTabs({ address: ADDRESS, signIn: "off" }).filter(
+      tab => tab.shown.by === "key"
+    );
+    expect(withKey).toHaveLength(9);
+    for (const tab of withKey) {
       expect(stepsOf(tab)[0]?.says, tab.name).toContain("**Agent's key**");
-      for (const value of copied(tab)) {
-        // The key's name in the environment, or a place to type it.
-        const bearer = /Bearer (.+?)['"]/.exec(value)?.[1];
-        if (bearer === undefined) continue;
-        expect(bearer, tab.name).toMatch(
-          /^(?:\$\{(?:env:)?NEXTLY_API_KEY\}|<the key>)$/
-        );
-      }
     }
+  });
+
+  it("ask for the key without showing it, on Windows too", () => {
+    const [unix, windows, ...others] = copied(tabs("off").codex);
+    expect(unix).toBe("read -rs NEXTLY_API_KEY && export NEXTLY_API_KEY");
+    expect(windows).toMatch(/^\$env:NEXTLY_API_KEY = .*-AsSecureString/);
+    expect(others).toHaveLength(1);
+  });
+
+  it("say where one key serves everyone, and to make that one read-only", () => {
+    const shared = appTabs({ address: ADDRESS, signIn: "off" })
+      .filter(tab => /everyone uses the same key, so make it read-only/.test(said(tab)))
+      .map(tab => tab.id);
+    expect(shared).toEqual(["claude", "perplexity"]);
+  });
+
+  it("put a key typed into a project's file in the one git leaves out", () => {
+    const devin = said(tabs("off")["devin-desktop"]);
+    const own = devin.indexOf("`.devin/mcp_config.local.json`");
+    expect(own).toBeGreaterThan(-1);
+    expect(devin.indexOf("`~/.config/devin/mcp_config.json`")).toBeGreaterThan(
+      own
+    );
   });
 
   it("keep the key's name from the shell, so the key itself isn't saved", () => {
@@ -146,21 +168,67 @@ describe("the steps with a key", () => {
 });
 
 describe("a file's entry and a command", () => {
-  it.each(["on", "off"] as const)(
-    "hold this site's address, and are whole (signing in %s)",
-    signIn => {
-      for (const tab of appTabs({ address: ADDRESS, signIn })) {
-        for (const value of copied(tab).filter(each => each.startsWith("{"))) {
-          const { mcpServers } = JSON.parse(value) as {
-            mcpServers: Record<string, { url?: string; httpUrl?: string }>;
-          };
-          expect(Object.keys(mcpServers), tab.name).toEqual(["harborcafe-com"]);
-          const site = mcpServers["harborcafe-com"];
-          expect(site?.url ?? site?.httpUrl, tab.name).toBe(ADDRESS);
-        }
-      }
-    }
-  );
+  /** The entry each app that has one is given, by the app: whole, as its file holds it. */
+  const entries = (signIn: "on" | "off") =>
+    Object.fromEntries(
+      Object.entries(tabs(signIn)).flatMap(([id, tab]) =>
+        copied(tab)
+          .filter(value => value.startsWith("{"))
+          .map(value => {
+            const { mcpServers } = JSON.parse(value) as {
+              mcpServers: Record<string, unknown>;
+            };
+            expect(Object.keys(mcpServers), id).toEqual(["harborcafe-com"]);
+            return [id, mcpServers["harborcafe-com"]];
+          })
+      )
+    );
+  // Written out for each app, since each reads other words and takes a key in
+  // another way: one app's in another's file connects to nothing.
+  const VS_CODE = {
+    type: "http",
+    url: ADDRESS,
+    headers: { Authorization: "Bearer ${NEXTLY_API_KEY}" },
+    tools: ["*"],
+  };
+  const DEVIN = {
+    url: ADDRESS,
+    headers: { Authorization: "Bearer <the key>" },
+  };
+
+  it("are each app's own with a key", () => {
+    expect(entries("off")).toEqual({
+      "grok-build": {
+        url: ADDRESS,
+        headers: { Authorization: "Bearer ${env:NEXTLY_API_KEY}" },
+      },
+      "vs-code": VS_CODE,
+      "devin-desktop": DEVIN,
+      "gemini-cli": {
+        httpUrl: ADDRESS,
+        headers: { Authorization: "Bearer <the key>" },
+      },
+    });
+    expect(copied(tabs("off").codex).at(-1)).toBe(
+      `[mcp_servers.harborcafe-com]\nurl = "${ADDRESS}"\nbearer_token_env_var = "NEXTLY_API_KEY"`
+    );
+  });
+
+  it("are each app's own by signing in", () => {
+    expect(entries("on")).toEqual({
+      "grok-build": { url: ADDRESS, auth: { CLIENT_ID: "nextly-app-…" } },
+      "vs-code": VS_CODE,
+      "devin-desktop": DEVIN,
+      "gemini-cli": {
+        httpUrl: ADDRESS,
+        oauth: {
+          enabled: true,
+          clientId: "nextly-app-…",
+          redirectUri: "http://localhost:7777/oauth/callback",
+        },
+      },
+    });
+  });
 
   it("quote an address a shell would read as more than one word", () => {
     const [commands] = copied(
@@ -168,6 +236,26 @@ describe("a file's entry and a command", () => {
     );
     expect(commands).toBe(
       `claude mcp add --transport http a-com 'https://a.com/x;rm%20-rf$(id)'\\''/mcp'\nclaude mcp login a-com`
+    );
+  });
+});
+
+describe("the admin a key is made in, and an app added in", () => {
+  const says = (adminAt: string | null, id: string, signIn: "on" | "off") =>
+    stepsOf(
+      appTabs({ address: ADDRESS, signIn, adminAt }).find(tab => tab.id === id)
+    )[0]?.says;
+
+  it("is this one where apps connect to the address it is open on", () => {
+    expect(says(null, "codex", "off")).toContain("In this admin, open");
+    expect(says(null, "gemini-cli", "on")).toContain("on this page, with");
+  });
+
+  it("is named where it is another", () => {
+    const at = "https://harborcafe.com";
+    expect(says(at, "codex", "off")).toContain(`In the admin at \`${at}\`, open`);
+    expect(says(at, "gemini-cli", "on")).toContain(
+      `on this page of the admin at \`${at}\`, with`
     );
   });
 });

@@ -6,7 +6,7 @@
  * @module admin/connect/ConnectRow
  */
 import { Button, Dialog, DialogTrigger } from "@nextlyhq/plugin-sdk/admin";
-import { useId, type JSX } from "react";
+import { useId, useState, type JSX } from "react";
 
 import type { AiAppsFacts } from "../contract";
 import { Notice, QUIET, Row } from "../status/parts";
@@ -14,12 +14,14 @@ import * as words from "../status/words";
 
 import { ConnectDialog } from "./ConnectDialog";
 
-/** What keeps an app this person connects now from getting in, if anything. */
-function waitsFor(facts: AiAppsFacts): string | undefined {
-  if (facts.signIn === "on" && facts.mayConnect === false) {
-    return words.ROLE_MAY_NOT;
-  }
-  return words.WAITS[facts.may];
+/** Everything that keeps an app this person connects now from getting in. */
+function waitsFor(facts: AiAppsFacts): string[] {
+  const site = words.WAITS[facts.may];
+  const role = facts.signIn === "on" && facts.mayConnect === false;
+  return [
+    ...(site === undefined ? [] : [site]),
+    ...(role ? [words.ROLE_MAY_NOT] : []),
+  ];
 }
 
 function Plug(): JSX.Element {
@@ -42,11 +44,13 @@ function Plug(): JSX.Element {
 export function ConnectRow({ facts }: { facts: AiAppsFacts }): JSX.Element {
   const waitsId = useId();
   const waits = waitsFor(facts);
+  // Kept while the dialog is closed: adding an app by hand is a step of some.
+  const [app, setApp] = useState<string | null>(null);
   const { address } = facts;
   return (
     <Row title={words.CONNECT_AN_APP} about={words.ABOUT_CONNECTING}>
       {address === null ? (
-        <Notice>{words.NO_ADDRESS}</Notice>
+        <Notice text={words.NO_ADDRESS} />
       ) : (
         <div className="grid justify-items-start gap-2">
           <Dialog>
@@ -54,7 +58,7 @@ export function ConnectRow({ facts }: { facts: AiAppsFacts }): JSX.Element {
               <Button
                 type="button"
                 variant="outline"
-                aria-describedby={waits === undefined ? undefined : waitsId}
+                aria-describedby={waits.length === 0 ? undefined : waitsId}
               >
                 <Plug />
                 {words.CONNECT_AN_APP}
@@ -64,12 +68,16 @@ export function ConnectRow({ facts }: { facts: AiAppsFacts }): JSX.Element {
               signIn={facts.signIn}
               address={address}
               waits={waits}
+              app={app}
+              onApp={setApp}
             />
           </Dialog>
-          {waits === undefined ? null : (
-            <p id={waitsId} className={QUIET}>
-              {waits}
-            </p>
+          {waits.length === 0 ? null : (
+            <div id={waitsId} className={`grid gap-1 ${QUIET}`}>
+              {waits.map(each => (
+                <p key={each}>{each}</p>
+              ))}
+            </div>
           )}
         </div>
       )}

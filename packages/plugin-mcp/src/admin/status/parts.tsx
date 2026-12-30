@@ -5,7 +5,7 @@
  * @module admin/status/parts
  */
 import { Button } from "@nextlyhq/plugin-sdk/admin";
-import { useId, useState, type JSX, type ReactNode } from "react";
+import { useEffect, useId, useState, type JSX, type ReactNode } from "react";
 
 import { ACCESS_PAGE } from "../contract";
 
@@ -66,13 +66,13 @@ export function Row({
 }
 
 /** Something to know before going on; the words carry it, not the colour. */
-export function Notice({ children }: { children: ReactNode }): JSX.Element {
+export function Notice({ text }: { text: string }): JSX.Element {
   return (
     <p
       role="note"
       className="rounded-md border border-warning-border bg-warning-surface px-3 py-2 text-xs leading-relaxed [overflow-wrap:anywhere] text-foreground"
     >
-      {children}
+      <Says text={text} />
     </p>
   );
 }
@@ -104,6 +104,9 @@ export function Says({ text }: { text: string }): JSX.Element {
   );
 }
 
+/** How long a copy button says that it copied. */
+export const COPIED_FOR_MS = 2_000;
+
 /**
  * Text to copy whole: shown in full, selectable, and scrolling inside its own
  * box, so the page around it never does.
@@ -117,7 +120,14 @@ export function CopyLine({
 }): JSX.Element {
   const labelId = useId();
   const [outcome, setOutcome] = useState<"copied" | "refused" | null>(null);
+  useEffect(() => {
+    if (outcome !== "copied") return;
+    const soon = setTimeout(() => setOutcome(null), COPIED_FOR_MS);
+    return () => clearTimeout(soon);
+  }, [outcome]);
   const copy = async (): Promise<void> => {
+    // Said anew each time, also straight after the last.
+    setOutcome(null);
     try {
       await navigator.clipboard.writeText(value);
       setOutcome("copied");

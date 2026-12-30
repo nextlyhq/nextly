@@ -1,17 +1,22 @@
 /**
- * Settings › AI › AI apps in a browser, on a site that serves the MCP endpoint:
+ * Settings › AI › AI apps in a browser. Every test here is skipped on a site
+ * whose MCP plugin hosts no such page, which is every site until the plugin
+ * serves AI apps signing in: until then this file shows nothing about the page.
+ * On a site that has it, with signing in off, which is how the suite's own site
+ * is set up:
  *
  * - The page and its Connect dialog at 390, 1024 and 1440 px in light and dark,
  *   held to axe's WCAG 2.2 AA scan and never running off the side.
  * - Last in the Settings panel's AI group.
  * - From the keyboard: the button opens the dialog, the copy button copies the
  *   address, and Escape closes it and gives the focus back.
- * - What AI apps may do follows the level set on Access.
- * - An editor reaches it from the Settings panel, can connect an app, and is
- *   offered nothing that takes managing AI access.
+ * - What is said of AI apps, and of connecting one, while AI access is Off.
+ * - An editor reaches it from the Settings panel and has the Connect button,
+ *   with neither the way to add an app by hand nor the line that turns signing
+ *   in on.
  *
- * The page comes with AI apps signing in: a version of the plugin that doesn't
- * serve that has no such page, and these tests have nothing to open there.
+ * Not here: a site with signing in on, so nothing of the apps added by hand or
+ * of the number of connected ones; and no app is connected.
  */
 import { expect, type APIRequestContext, type Page } from "@playwright/test";
 
@@ -68,7 +73,7 @@ test.beforeAll(async ({ playwright }, testInfo) => {
 });
 
 test.beforeEach(async ({ baseURL }) => {
-  test.skip(!hasPage, "this version of the plugin serves no sign-in");
+  test.skip(!hasPage, "the site's MCP plugin hosts no AI apps page");
   await setLevel("drafts", new URL(baseURL ?? "").origin);
 });
 

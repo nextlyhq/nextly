@@ -22,15 +22,22 @@ import { CopyLine, Notice, QUIET, Says, TextLink } from "../status/parts";
 import * as words from "../status/words";
 
 import { appTabs, type AppTab } from "./app-steps";
+import { OtherAddress, otherAdminOf } from "./OtherAddress";
 
-/** Whether the admin is open on another address than the one apps connect to. */
-const isElsewhere = (address: string): boolean =>
-  new URL(address).origin !== window.location.origin;
-
-function Steps({ app: { note, shown } }: { app: AppTab }): JSX.Element {
+function Steps({
+  app: { note, shown },
+  adminAt,
+}: {
+  app: AppTab;
+  adminAt: string | null;
+}): JSX.Element {
   return (
     <div className="grid min-w-0 gap-3 pt-3">
-      {note === undefined ? null : <p className={QUIET}>{note}</p>}
+      {note === undefined ? null : (
+        <p className={QUIET}>
+          <Says text={note} />
+        </p>
+      )}
       {shown.by === "nothing" ? (
         <p className="text-sm text-foreground">{shown.why}</p>
       ) : (
@@ -38,7 +45,7 @@ function Steps({ app: { note, shown } }: { app: AppTab }): JSX.Element {
           {shown.by === "key" ? (
             <p className="text-sm text-foreground">
               {words.WITH_A_KEY}{" "}
-              <TextLink href={API_KEYS_PAGE} inNewTab>
+              <TextLink href={`${adminAt ?? ""}${API_KEYS_PAGE}`} inNewTab>
                 {words.OPEN_API_KEYS}
               </TextLink>
             </p>
@@ -68,13 +75,19 @@ export function ConnectDialog({
   signIn,
   address,
   waits,
+  app,
+  onApp,
 }: {
   signIn: AiAppsFacts["signIn"];
   address: string;
-  /** What keeps an app from getting in now, if anything. */
-  waits: string | undefined;
+  /** What keeps an app from getting in now. */
+  waits: readonly string[];
+  /** The app whose tab is open; null for the first. */
+  app: string | null;
+  onApp: (app: string) => void;
 }): JSX.Element {
-  const apps = appTabs({ address, signIn });
+  const adminAt = otherAdminOf(address);
+  const apps = appTabs({ address, signIn, adminAt });
   return (
     <DialogContent
       size="lg"
@@ -85,12 +98,16 @@ export function ConnectDialog({
         <DialogDescription>{words.DIALOG_INTRO}</DialogDescription>
       </DialogHeader>
       <div className="grid min-w-0 gap-4">
-        {waits === undefined ? null : <Notice>{waits}</Notice>}
-        {isElsewhere(address) ? (
-          <Notice>{words.otherAddress(address)}</Notice>
-        ) : null}
+        {waits.map(each => (
+          <Notice key={each} text={each} />
+        ))}
+        <OtherAddress address={address} />
         <CopyLine label={words.ADDRESS} value={address} />
-        <Tabs defaultValue={apps[0]?.id} className="min-w-0">
+        <Tabs
+          value={app ?? apps[0]?.id}
+          onValueChange={onApp}
+          className="min-w-0"
+        >
           <TabsList
             aria-label={words.APPS}
             // Every app in sight, on as many lines as that takes.
@@ -102,9 +119,9 @@ export function ConnectDialog({
               </TabsTrigger>
             ))}
           </TabsList>
-          {apps.map(app => (
-            <TabsContent key={app.id} value={app.id}>
-              <Steps app={app} />
+          {apps.map(each => (
+            <TabsContent key={each.id} value={each.id}>
+              <Steps app={each} adminAt={adminAt} />
             </TabsContent>
           ))}
         </Tabs>
