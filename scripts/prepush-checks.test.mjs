@@ -60,6 +60,11 @@ describe("how the runner reads a check's ending", () => {
       verdict: "could not run",
       detail: "it was ended by SIGKILL",
     });
+    // As a shell that waited for the command reports the same ending.
+    expect(outcomeOf({ status: 137, signal: null })).toEqual({
+      verdict: "could not run",
+      detail: "it was ended by SIGKILL",
+    });
     expect(outcomeOf({ error: new Error("spawn sh ENOENT") })).toEqual({
       verdict: "could not run",
       detail: "spawn sh ENOENT",

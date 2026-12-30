@@ -10,6 +10,11 @@
  * command's code was imported. The real actions never load, so the test is
  * fast and touches no database.
  *
+ * It holds for the commands the program itself defines, which are all it runs
+ * here. A project's own (`nextly posts list`) is found only once the project's
+ * configuration has loaded, so its first line, the same database line, comes
+ * after that load and before the command's own code.
+ *
  * What would separate a correct program from a broken one:
  * - a command that declares no first line;
  * - a first line printed by the command's own code, after it loads;

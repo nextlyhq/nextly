@@ -31,12 +31,21 @@ export type FieldWriteReader = IssueReader & {
   readonly visitor?: VisitorGrantsLoader;
 };
 
+/** The key the reader is judged by, if any, as the write's own gate reads it. */
+function scopeOf(reader: IssueReader) {
+  const id = reader.user?.id;
+  return effectiveCallerScope(
+    reader.authenticatedScope,
+    typeof id === "string" ? id : undefined
+  );
+}
+
 /** Which kind of caller the reader is. */
 function kindOf(reader: IssueReader): PluginFieldWriteCaller["kind"] {
   // Trusted code is let through by every check, as the write's own access
   // lets it through.
   if (reader.overrideAccess === true) return "system";
-  if (effectiveCallerScope(reader.authenticatedScope)?.actorType === "apiKey") {
+  if (scopeOf(reader)?.actorType === "apiKey") {
     return "apiKey";
   }
   if (typeof reader.user?.id === "string" && reader.user.id !== "") {
@@ -75,7 +84,7 @@ export function fieldWriteCaller(
       // inside its transaction where it has them.
       const roles = (await reader.grants?.())?.roles;
       return callerMayPerform(
-        effectiveCallerScope(reader.authenticatedScope),
+        scopeOf(reader),
         action,
         resource,
         { id: userId, ...(roles === undefined ? {} : { roles }) },

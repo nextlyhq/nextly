@@ -80,8 +80,8 @@ export interface PortableSelect<TDefinition> {
    * @experimental Read the rows locked until the transaction ends:
    * `update` (`FOR UPDATE`) keeps any other transaction from changing or
    * locking them, `share` (`FOR SHARE`) only from changing them. Either reads
-   * the latest committed rows, which on MySQL a plain read inside a
-   * transaction does not: it reads the snapshot its first read took. Meant
+   * the latest committed rows, which a plain read inside a transaction at
+   * REPEATABLE READ does not: it reads the snapshot its first read took. Meant
    * for `tx` inside `ctx.db.transaction` or an in-transaction hook; on the
    * pooled `ctx.db` the lock ends with the statement. SQLite runs one writer
    * at a time, so there it reads the rows as a plain read does. Refused in a
@@ -691,12 +691,21 @@ export interface PluginDatabase {
    * carries on. When `fn` itself throws, its error is the one the caller
    * receives.
    *
+   * Without options it reads committed data on PostgreSQL and MySQL alike:
+   * each read sees what other transactions have committed by the time it
+   * runs (READ COMMITTED: PostgreSQL's default, and on MySQL the level the
+   * adapter opens transactions at). The exceptions run at REPEATABLE READ: a
+   * PostgreSQL database or role that defaults to it, and a MySQL site that
+   * keeps it, by `db.mysql.transactionIsolation`, a statement-based binary
+   * log, or sessions that start with autocommit off. On SQLite transactions
+   * run one at a time.
+   *
    * With `{ isolation: "snapshot" }` the transaction is read-only, and every
    * read inside it sees the database as it was at its first read, whatever
    * other transactions commit meanwhile: REPEATABLE READ on PostgreSQL and on
-   * MySQL, where it is already the default, and on SQLite the serial
-   * transaction every one already is. A write through `tx` is refused. For
-   * reading several facts that must describe one moment.
+   * MySQL, and on SQLite the serial transaction every one already is. A write
+   * through `tx` is refused. For reading several facts that must describe one
+   * moment.
    */
   transaction<R>(
     fn: (tx: PluginTransaction) => Promise<R>,
@@ -813,8 +822,11 @@ export interface PluginTransactionBounds {
 export interface PluginTransactionOptions {
   /**
    * `"snapshot"`: read-only, every read from one snapshot (see
-   * `PluginDatabase.transaction`). Absent, the database's default isolation,
-   * READ COMMITTED on PostgreSQL.
+   * `PluginDatabase.transaction`). Absent, READ COMMITTED: PostgreSQL's
+   * default, and the level Nextly opens its MySQL transactions at. REPEATABLE
+   * READ where a PostgreSQL database or role defaults to it, or a MySQL site
+   * keeps it (`db.mysql.transactionIsolation`, a statement-based binary log,
+   * or sessions that start with autocommit off).
    */
   isolation?: "snapshot";
 }

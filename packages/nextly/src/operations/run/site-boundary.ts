@@ -82,6 +82,8 @@ const NAMESPACES: ReadonlySet<string> = new Set([
   "translations",
   "releases",
   "workflows",
+  // What a collection or a Single is made of, as the person may know it.
+  "fields",
 ]);
 
 /** A namespace's calls a plan may make: reads, by the names the Direct API gives them. */
@@ -105,6 +107,7 @@ const NAMED_READS: ReadonlySet<string> = new Set([
   "media.copyOf",
   "media.copiesOf",
   "versions.compare",
+  "fields.describe",
   "translations.sourceChange",
   "translations.units",
   "workflows.reviewState",

@@ -45,6 +45,7 @@ export type FormatAction =
   | "bold"
   | "italic"
   | "link"
+  | "wordStyle"
   | WordColourAction
   | "clear"
   | FormatBlockAction
@@ -71,8 +72,8 @@ export function isWordColourAction(
 }
 
 /**
- * What the bar offers a Text: bold, italic, a link, a text color, a
- * highlight, Clear formatting, and "Turn into".
+ * What the bar offers a Text: bold, italic, a link, a word style, a text
+ * color, a highlight, Clear formatting, and "Turn into".
  *
  * Configured per block rather than drawn as one fixed row, so a passage that
  * holds more (headings, lists) is offered more by the same bar. "Turn into"
@@ -86,6 +87,9 @@ export const TEXT_FORMAT_ACTIONS: readonly FormatAction[] = [
   "bold",
   "italic",
   "link",
+  // The site's named looks for a few words, after the marks and the link
+  // and before Clear formatting, which ends the word formats.
+  "wordStyle",
   "colour",
   "highlight",
   "clear",
@@ -94,13 +98,14 @@ export const TEXT_FORMAT_ACTIONS: readonly FormatAction[] = [
 
 /**
  * What the bar offers a whole passage, as a Rich text holds: a Text's marks,
- * link, colours and Clear formatting, then H2, H3, bullets, numbers and quote,
- * then "Turn into".
+ * link, word style, colours and Clear formatting, then H2, H3, bullets,
+ * numbers and quote, then "Turn into".
  */
 export const RICH_TEXT_FORMAT_ACTIONS: readonly FormatAction[] = [
   "bold",
   "italic",
   "link",
+  "wordStyle",
   "colour",
   "highlight",
   "clear",
@@ -128,6 +133,11 @@ export interface FormatSelection {
   readonly italic: boolean;
   readonly link: { readonly url: string; readonly newTab: boolean } | null;
   /**
+   * The word styles the selected words wear, each once (`null` for words
+   * wearing none); absent where the editor does not say.
+   */
+  readonly wordStyles?: readonly (string | null)[];
+  /**
    * The block the caret is in, for a whole passage; `other` for one the bar
    * has no button for. Absent for a one-paragraph passage, which has one.
    */
@@ -150,6 +160,11 @@ export interface FormatSession {
    * offered where the editor has it.
    */
   clearFormatting?(): void;
+  /**
+   * Give the selected words a word style by id, or take theirs off with
+   * `null`; offered where the editor has it.
+   */
+  wordStyle?(id: string | null): void;
   /**
    * Give the selected words a colour or a highlight, as the passage stores
    * it, or take it off with `null`; offered where the editor has it.
@@ -211,6 +226,11 @@ export interface FormatBarSnapshot {
    */
   readonly turning: boolean;
   /**
+   * The "Word style" choices are open, by the Word style button. Only while
+   * the passage's text controls are drawn.
+   */
+  readonly styling: boolean;
+  /**
    * Which colour button's choices are open, if either's. Only while the
    * passage's text controls are drawn.
    */
@@ -233,7 +253,12 @@ export interface FormatBarSnapshot {
  * pressed on the keyboard over a colour's choices, would come back and take the
  * focus once that closed.
  */
-const NONE_OPEN = { linking: false, turning: false, colouring: null } as const;
+const NONE_OPEN = {
+  linking: false,
+  turning: false,
+  styling: false,
+  colouring: null,
+} as const;
 
 /**
  * Whether anything is open in place of the buttons, whose keys are then its
@@ -242,7 +267,9 @@ const NONE_OPEN = { linking: false, turning: false, colouring: null } as const;
 export function takesTheBar(
   open: Pick<FormatBarSnapshot, keyof typeof NONE_OPEN>
 ): boolean {
-  return open.linking || open.turning || open.colouring !== null;
+  return (
+    open.linking || open.turning || open.styling || open.colouring !== null
+  );
 }
 
 const EMPTY: FormatBarSnapshot = {
@@ -267,6 +294,8 @@ export interface FormatBarStore {
   readonly setLinking: (open: boolean) => void;
   /** Open the "Turn into" choices; refused as the address field is. */
   readonly setTurning: (open: boolean) => void;
+  /** Open the "Word style" choices; refused as the address field is. */
+  readonly setStyling: (open: boolean) => void;
   /** Open one colour's choices, or close them; refused as the others are. */
   readonly setColouring: (open: WordColourAction | null) => void;
   /**
@@ -352,6 +381,11 @@ export function createFormatBarStore(): FormatBarStore {
       if (snapshot.target === null || snapshot.colouring === colouring) return;
       if (colouring !== null && !shown()) return;
       set(colouring === null ? { colouring } : { ...NONE_OPEN, colouring });
+    },
+    setStyling: styling => {
+      if (snapshot.target === null || snapshot.styling === styling) return;
+      if (styling && !shown()) return;
+      set(styling ? { ...NONE_OPEN, styling } : { styling });
     },
     drawn: element => {
       drawing.set(element, (drawing.get(element) ?? 0) + 1);

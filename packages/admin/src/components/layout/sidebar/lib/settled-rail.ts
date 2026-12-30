@@ -50,8 +50,11 @@ export function railEntryDecided(
       // which the plugins in the workspace answer name.
       return !pending.permissions && !pending.workspace;
     case "media":
-    case "settings":
       return !pending.permissions;
+    // Shown by the reader's grants, and otherwise by a page open to every
+    // reader or a plugin's page, both of which the workspace answer decides.
+    case "settings":
+      return !pending.permissions && !pending.workspace;
     // The builders, shown by the workspace answer's builder switch and the
     // reader's `mayChangeSchema`, both in that answer, or by the user-field
     // screens' grants, which the permission list holds.

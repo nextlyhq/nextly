@@ -148,6 +148,12 @@ export const WORD_GROUPS: readonly WordGroup[] = [
         label: "Not the exact number of picks",
         description: `When a field needs an exact number of choices. ${MIN}`,
       },
+      {
+        key: "fileTooLarge",
+        label: "File too large",
+        description:
+          "When a file is larger than its field takes. Use {size} for the limit.",
+      },
     ],
   },
   {

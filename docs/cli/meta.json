@@ -4,11 +4,15 @@
     "login",
     "sites",
     "whoami",
+    "content",
+    "workflows",
     "approvals",
+    "plan-run",
     "api-keys",
     "users-create",
     "ai",
     "mcp",
+    "agents-setup",
     "errors"
   ]
 }

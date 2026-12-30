@@ -2437,7 +2437,7 @@ describe("reloadNextlyConfig", () => {
         config: {},
         logger: { warn: () => undefined },
       });
-      expect([...getActiveConfiguredPlugins()].sort()).toEqual([
+      expect([...(getActiveConfiguredPlugins() ?? [])].sort()).toEqual([
         "@acme/earlier",
         "@acme/quiet",
       ]);
@@ -2451,7 +2451,7 @@ describe("reloadNextlyConfig", () => {
       expect(pipelineApplySpy).not.toHaveBeenCalled();
       // A refused reload keeps the previous configuration, and with it the plugins it lists: not
       // the one this reload's configuration lists.
-      expect([...getActiveConfiguredPlugins()].sort()).toEqual([
+      expect([...(getActiveConfiguredPlugins() ?? [])].sort()).toEqual([
         "@acme/earlier",
         "@acme/quiet",
       ]);

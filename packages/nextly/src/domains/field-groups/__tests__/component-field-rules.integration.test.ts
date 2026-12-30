@@ -47,6 +47,7 @@ import {
 import { createDynamicHandlers } from "../../../routeHandler";
 import { invalidateAllPermissionCaches } from "../../../services/lib/permissions";
 import { writeFieldGroupType } from "../storage/field-group-type-key";
+import { grantsNamed } from "../../../auth/__tests__/helpers/grants-named";
 
 type Doc = Record<string, unknown>;
 
@@ -773,6 +774,12 @@ describe.each(getConfiguredTestDialects())(
               "read-authors",
               "read-site",
             ],
+            grants: grantsNamed([
+              "create-pages",
+              "read-pages",
+              "read-authors",
+              "read-site",
+            ]),
           },
         } as never);
       const ownerOnlyIn = (doc: Doc) =>

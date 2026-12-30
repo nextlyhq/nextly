@@ -15,7 +15,8 @@ describe("buildSingleErrorResult records the typed fields", () => {
   it("carries the code, status and public data of a rate limit", () => {
     const result = buildSingleErrorResult(
       NextlyError.rateLimited({ retryAfterSeconds: 30 }),
-      "Failed to read single"
+      "Failed to read single",
+      "postgresql"
     );
 
     expect(result.code).toBe("RATE_LIMITED");
@@ -28,7 +29,8 @@ describe("buildSingleErrorResult records the typed fields", () => {
     // enough for the converter to rebuild the same error.
     const result = buildSingleErrorResult(
       NextlyError.authRequired(),
-      "Failed to read single"
+      "Failed to read single",
+      "postgresql"
     );
     const rebuilt = errorFromServiceEnvelope(result);
 
@@ -43,7 +45,8 @@ describe("buildSingleErrorResult records the typed fields", () => {
       NextlyError.validation({
         errors: [{ path: "title", code: "REQUIRED", message: "Required." }],
       }),
-      "Failed to update single"
+      "Failed to update single",
+      "postgresql"
     );
 
     // The reason travels with the issue: a boundary normalising this array
@@ -55,8 +58,55 @@ describe("buildSingleErrorResult records the typed fields", () => {
     expect(result.code).toBe("VALIDATION_ERROR");
   });
 
+  it.each([
+    ["postgresql", { code: "23505" }, "DUPLICATE", 409],
+    ["postgresql", { code: "40P01" }, "CONFLICT", 409],
+    ["mysql", { code: "ER_DUP_ENTRY", errno: 1062 }, "DUPLICATE", 409],
+    ["mysql", { code: "ER_LOCK_DEADLOCK", errno: 1213 }, "CONFLICT", 409],
+    ["sqlite", { code: "SQLITE_CONSTRAINT_UNIQUE" }, "DUPLICATE", 409],
+  ] as const)(
+    "answers what a %s database refused by its reason: %o",
+    (dialect, driver, code, statusCode) => {
+      const raw = Object.assign(new Error("driver text: a value"), driver);
+      const result = buildSingleErrorResult(raw, "Failed", dialect);
+
+      expect(result).toMatchObject({ success: false, code, statusCode });
+      expect(result.message).not.toContain("driver text");
+    }
+  );
+
+  it.each([
+    ["postgresql", { code: "08006" }],
+    ["postgresql", { code: "ECONNRESET" }],
+    ["mysql", { code: "PROTOCOL_CONNECTION_LOST" }],
+    ["mysql", { code: "ETIMEDOUT" }],
+  ] as const)(
+    "names no reason for a connection %s lost, whose write may be stored: %o",
+    (dialect, driver) => {
+      const raw = Object.assign(new Error("driver text"), driver);
+      const result = buildSingleErrorResult(raw, "Failed", dialect);
+
+      expect(result).toMatchObject({ success: false, statusCode: 500 });
+      expect(result.code).toBeUndefined();
+    }
+  );
+
+  it("names no reason for a statement refused after the write had committed", () => {
+    const raw = Object.assign(new Error("driver text"), { code: "23505" });
+    const result = buildSingleErrorResult(raw, "Failed", "postgresql", {
+      written: true,
+    });
+
+    expect(result).toMatchObject({ success: false, statusCode: 500 });
+    expect(result.code).toBeUndefined();
+  });
+
   it("leaves the typed fields absent for an untyped error", () => {
-    const result = buildSingleErrorResult(new Error("boom"), "Failed");
+    const result = buildSingleErrorResult(
+      new Error("boom"),
+      "Failed",
+      "postgresql"
+    );
     expect(result.code).toBeUndefined();
   });
 });
@@ -71,7 +121,8 @@ describe("the Single boundaries rebuild the error rather than its status", () =>
     );
     const result = buildSingleErrorResult(
       NextlyError.rateLimited({ retryAfterSeconds: 30 }),
-      "Failed"
+      "Failed",
+      "postgresql"
     );
 
     const err = createErrorFromSingleResult({
@@ -114,7 +165,8 @@ describe("the Single boundaries keep an issue's code", () => {
       NextlyError.validation({
         errors: [{ path: "title", code: "REQUIRED", message: "Required." }],
       }),
-      "Failed"
+      "Failed",
+      "postgresql"
     );
 
     const err = createErrorFromSingleResult({

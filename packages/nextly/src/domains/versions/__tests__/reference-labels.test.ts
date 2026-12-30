@@ -54,6 +54,7 @@ import {
   toReferenceRequest,
   type ReferenceRequest,
 } from "../reference-labels";
+import { grantsNamed } from "../../../auth/__tests__/helpers/grants-named";
 
 const user = { id: "u1", roles: ["editor"] } as unknown as UserContext;
 
@@ -433,6 +434,7 @@ describe("resolveReferenceLabels — API-key scope", () => {
   const apiKey = (permissions: string[]): AuthenticatedScope => ({
     actorType: "apiKey",
     permissions,
+    grants: grantsNamed(permissions),
   });
 
   it("passes the authenticated scope to the target read", async () => {

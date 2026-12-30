@@ -341,6 +341,33 @@ function structuredDataProblems(facts: PageFacts): Problem[] {
             note: `${subject.detail ?? subject.label}: the route reads the ${label} without the entry it names. Read the page with a depth of at least 1.`,
           },
         };
+      case "field":
+        return {
+          ...base,
+          action: COPY_NOTE,
+          fix: {
+            place: "developer" as const,
+            note: `${subject.detail ?? subject.label}: visitors can't read the page's ${problem.field ?? label} field, which holds the ${label}: its read rule refuses them, or it is hidden. Change that, or map another field.`,
+          },
+        };
+      case "access":
+        return {
+          ...base,
+          action: COPY_NOTE,
+          fix: {
+            place: "developer" as const,
+            note: `${subject.detail ?? subject.label}: visitors can't read the entry its ${label} links to. Publish that entry, or let the Public role read its collection.`,
+          },
+        };
+      case "retry":
+        return {
+          ...base,
+          action: COPY_NOTE,
+          fix: {
+            place: "developer" as const,
+            note: `${subject.detail ?? subject.label}: the entry its ${label} links to could not be read. Check again; if this stays, the server's log says what failed.`,
+          },
+        };
       // One of the entry's own dates, which Nextly sets when the page is
       // saved or first published: the page is where that is done.
       case "save":

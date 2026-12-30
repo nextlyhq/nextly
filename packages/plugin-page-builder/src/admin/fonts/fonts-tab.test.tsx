@@ -33,7 +33,10 @@ const FROM_CODE: FontFaceDef = {
 
 vi.mock("@nextlyhq/plugin-sdk/client", () => ({
   useCan: (permission: string) =>
-    permission === "update-site-style" ? can.update : false,
+    permission === "update-site-style" ||
+    permission === "edit-page-builder-design-system"
+      ? can.update
+      : false,
 }));
 
 // "Publish design changes" reads the site style on its own, through a query

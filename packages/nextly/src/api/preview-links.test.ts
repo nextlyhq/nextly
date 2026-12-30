@@ -155,6 +155,7 @@ import {
 } from "./route-auth";
 
 import { mintPreviewLink, revokePreviewLinks } from "./preview-links";
+import { grantsNamed } from "../auth/__tests__/helpers/grants-named";
 
 /** The value the mocked `env` supplies, named once so both sides agree. */
 const SECRET = "a-test-secret-value";
@@ -1153,6 +1154,7 @@ describe("mintPreviewLink", () => {
     ).mockResolvedValue({
       userId: "owner-who-can-read",
       permissions: ["update-pages"],
+      grants: grantsNamed(["update-pages"]),
       roles: [],
       authMethod: "api-key",
       apiKeyId: "key-1",

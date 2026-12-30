@@ -58,8 +58,10 @@ import {
 const COLLECTION_ACTIONS = [
   "create",
   "delete",
+  "empty",
   "publish",
   "read",
+  "restore",
   "unpublish",
   "update",
 ];

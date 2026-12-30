@@ -520,7 +520,8 @@ async function promotedDocument(
         await keepDeniedAtStored({
           update: ctx.callerData,
           stored: promoted,
-          applyRules: promotionRules(ctx, live),
+          // Read over the promoted document, as the publish leaves it.
+          applyRules: promotionRules(ctx, live, promoted),
           // A field's one instance the caller sends without its id is the one held, as the save
           // stores it, at any depth: never kept beside it, nor refused for its id.
           definitions: shapeDefinitionsIn(ctx.fields, slug =>
@@ -609,7 +610,12 @@ async function resolveForLocale(
  */
 function promotionRules(
   ctx: PromoteGateContext,
-  live: Record<string, unknown>
+  live: Record<string, unknown>,
+  /**
+   * The document the rules read a part of it over, where they judge less than the whole; the live
+   * one otherwise, which a value refused keeps.
+   */
+  entry: Record<string, unknown> = live
 ): (document: Record<string, unknown>) => Promise<void> {
   return async document => {
     await applyFieldWriteAccess({
@@ -622,6 +628,7 @@ function promotionRules(
       overrideAccess: ctx.overrideAccess,
       grants: ctx.grants,
       id: ctx.entryId,
+      entry,
     });
     await applyFieldGroupWriteAccessToDocument({
       document,

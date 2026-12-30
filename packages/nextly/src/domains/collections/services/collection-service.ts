@@ -1337,8 +1337,11 @@ export class CollectionService extends BaseService {
    */
   // Reached only through the DI container, which the dead-code gate cannot trace.
   // fallow-ignore-next-line unused-class-member
-  async rebuildMediaUsage(collectionName: string): Promise<number> {
-    return this.entryService.rebuildMediaUsage(collectionName);
+  async rebuildMediaUsage(
+    collectionName: string,
+    heldLanguages: readonly string[]
+  ): Promise<number> {
+    return this.entryService.rebuildMediaUsage(collectionName, heldLanguages);
   }
 
   /**

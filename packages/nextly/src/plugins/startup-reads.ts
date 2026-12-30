@@ -52,7 +52,7 @@ export function carriedStartupRead(
 
 /**
  * Each plugin page that declares startup reads, by its admin address
- * (`/admin/plugins/<slug>/<path>`), with the admin API paths it reads.
+ * (`pluginPageAddress`), with the admin API paths it reads.
  *
  * Only what the startup request can carry: a path it would refuse, and any
  * read past {@link MAX_PAGE_STARTUP_READS}, are left out. Boot refuses both
@@ -71,7 +71,8 @@ export function adminStartupScreens(
         .map(read => carriedStartupRead(plugin.name, read))
         .filter(path => path !== null)
         .slice(0, MAX_PAGE_STARTUP_READS);
-      if (paths.length > 0) screens[pluginPageAddress(slug, page.path)] = paths;
+      if (paths.length === 0) continue;
+      screens[pluginPageAddress(slug, page.path, page.forbidsFraming)] = paths;
     }
   }
   return screens;

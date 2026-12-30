@@ -1,7 +1,9 @@
 /**
- * The translation queue: the Translations rail item opens it, its filters say
- * what is missing and what is out of date, and a run works through several
- * fields with "Save and next" — by keyboard, at any width, in both themes.
+ * The translation queue: the Translations rail item and the old worklist
+ * address open it, its filters say what is missing and what is out of date
+ * with each one's count, and a run works through several texts with "Save and
+ * next" and "Skip" — a text inside a repeater among them — by keyboard, at any
+ * width, in both themes, with no error on the page.
  *
  * Takes the place of the old worklist spec, of which there was none: the
  * worklist page had no e2e of its own, so nothing is removed here — the page
@@ -78,13 +80,38 @@ async function storedIn(
 const escaped = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
 /**
- * The field button of `title`'s document, by the name the list reads it by:
- * the field and its state, as the button shows them, then the document.
+ * The row of `title`'s text in `field`, by the name the list reads it by: the
+ * document and the text's state, as the row shows them, then where the text is
+ * ("Authors · Biography").
  */
 function fieldButton(page: Page, title: string, field: string) {
   return page.getByRole("button", {
-    name: new RegExp(`^${escaped(field)}, [^,]+, ${escaped(title)}, in `),
+    name: new RegExp(`^${escaped(title)}, [^,]+, [^·]+ · ${escaped(field)}$`),
   });
+}
+
+/** A filter of the bar, by its name, with or without its count. */
+function filterButton(page: Page, filter: string) {
+  return page
+    .getByRole("group", { name: "Show" })
+    .getByRole("button", { name: new RegExp(`^${escaped(filter)}( |$)`) });
+}
+
+/**
+ * A filter's count as the bar shows it ("9", or "500+" for a floor), or
+ * undefined where it shows none.
+ */
+async function filterCount(
+  page: Page,
+  filter: string
+): Promise<{ count: number; exact: boolean } | undefined> {
+  const shown = await filterButton(page, filter)
+    .locator('[class*="tabular-nums"]')
+    .allInnerTexts();
+  const parts = /^(\d+)(\+)?$/.exec(shown[0]?.trim() ?? "");
+  return parts === null
+    ? undefined
+    : { count: Number(parts[1]), exact: parts[2] === undefined };
 }
 
 /**
@@ -115,7 +142,7 @@ async function openQueue(
   theme: Theme = "light"
 ): Promise<void> {
   await gotoAdmin(page, `${QUEUE}${query}`, theme);
-  await expect(page.getByText("Language", { exact: true })).toBeVisible();
+  await expect(page.getByRole("combobox", { name: "Language" })).toBeVisible();
 }
 
 /**
@@ -152,21 +179,24 @@ interface Listed {
 }
 
 /**
- * The fields the queue lists, in its order, as each button names them
- * ("Biography, missing, Queued author …, in Authors").
+ * The texts the queue lists, in its order, as each row names them
+ * ("Queued author …, Missing, Authors · Biography").
  */
 async function listedFields(page: Page): Promise<Listed[]> {
   const names = await page
     .getByRole("list", { name: "Translation work" })
-    .getByRole("button", { name: /, in / })
+    .getByRole("button", { name: / · / })
     .evaluateAll(buttons =>
       buttons.map(button => button.getAttribute("aria-label") ?? "")
     );
   return names.flatMap(name => {
-    const parts = /^(.+?), [^,]+, (.+), in [^,]+$/.exec(name);
+    const parts =
+      /^(.+), (?:Missing|Out of date|May be out of date), [^·]+ · (.+)$/.exec(
+        name
+      );
     return parts === null
       ? []
-      : [{ field: parts[1] ?? "", title: parts[2] ?? "" }];
+      : [{ field: parts[2] ?? "", title: parts[1] ?? "" }];
   });
 }
 
@@ -204,12 +234,15 @@ test.describe("the translation queue", () => {
     await expect(page).toHaveURL(url => url.pathname === `${ADMIN}${QUEUE}`);
 
     // The queue's own filters, and not the worklist's five tabs: the page
-    // answers per field now, and its questions are the queue's.
+    // answers per text now, and its questions are the queue's. It opens on
+    // All.
     for (const filter of FILTERS) {
-      await expect(
-        page.getByRole("button", { name: filter, exact: true })
-      ).toBeVisible();
+      await expect(filterButton(page, filter)).toBeVisible();
     }
+    await expect(filterButton(page, "All")).toHaveAttribute(
+      "aria-pressed",
+      "true"
+    );
     for (const gone of GONE_TABS) {
       await expect(
         page.getByRole("button", { name: gone, exact: true })
@@ -242,23 +275,47 @@ test.describe("the translation queue", () => {
     await openQueue(page);
     const list = page.getByRole("list", { name: "Translation work" });
 
+    // All, which the queue opens on: both, each named for why it is here.
+    await expect(fieldButton(page, fresh.title, "Biography")).toBeVisible();
+    await expect(fieldButton(page, moved.title, "Biography")).toBeVisible();
+    await expect(list).toContainText("Missing");
+    await expect(list).toContainText("Out of date");
+
+    // Each filter's count, said with it. The site's texts are shared with
+    // every other spec, so the numbers are read rather than assumed: all of
+    // them counted, All is Missing and Out of date together, and each holds
+    // at least this spec's own.
+    const counts = {
+      all: await filterCount(page, "All"),
+      missing: await filterCount(page, "Missing"),
+      outOfDate: await filterCount(page, "Out of date"),
+    };
+    expect(counts.all, "All shows its count").toBeDefined();
+    expect(counts.missing, "Missing shows its count").toBeDefined();
+    expect(counts.outOfDate, "Out of date shows its count").toBeDefined();
+    expect(counts.missing?.count).toBeGreaterThanOrEqual(1);
+    expect(counts.outOfDate?.count).toBeGreaterThanOrEqual(1);
+    if (counts.all?.exact === true) {
+      expect(counts.all.count).toBe(
+        (counts.missing?.count ?? 0) + (counts.outOfDate?.count ?? 0)
+      );
+    }
+
     // Missing: the fresh author, and not the one whose work is its age.
+    await filterButton(page, "Missing").click();
+    await expect(filterButton(page, "Missing")).toHaveAttribute(
+      "aria-pressed",
+      "true"
+    );
     await expect(fieldButton(page, fresh.title, "Biography")).toBeVisible();
     await expect(fieldButton(page, moved.title, "Biography")).toHaveCount(0);
 
-    await page
-      .getByRole("button", { name: "Out of date", exact: true })
-      .click();
+    await filterButton(page, "Out of date").click();
     await expect(fieldButton(page, moved.title, "Biography")).toBeVisible();
     await expect(fieldButton(page, fresh.title, "Biography")).toHaveCount(0);
-
-    // All: both, each named for why it is here.
-    await page.getByRole("button", { name: "All", exact: true }).click();
-    await expect(list).toContainText("Missing");
-    await expect(fieldButton(page, moved.title, "Biography")).toBeVisible();
   });
 
-  test("a run through three fields in Spanish saves each and moves on", async ({
+  test("a run through three texts in Spanish saves two, skips one, and moves on", async ({
     page,
   }) => {
     await page.setViewportSize({ width: 1440, height: 900 });
@@ -273,59 +330,190 @@ test.describe("the translation queue", () => {
       if (authors.length > 0) await page.waitForTimeout(1100);
       authors.push(await createAuthor(page, { bio }));
     }
-    // The run in the queue's order: the newest author first.
-    const run = [...authors].reverse();
+    // The run in the queue's order: the newest author first. The middle one
+    // is skipped; the other two are saved.
+    const [first, skipped, last] = [...authors].reverse();
+    const formOf = (title: string) =>
+      page.getByRole("form", { name: `${title}, Spanish translation` });
 
     await openQueue(page);
-    // The three fresh biographies are the run; select its first by hand.
-    await selectField(page, run[0].title, "Biography");
 
-    const words = ["Primera", "Segunda", "Tercera"];
-    // Whether the save before moved the run here by itself, which leaves the
-    // keyboard in the field; at the first step it was selected by hand.
-    let movedHere = false;
-    for (const [index, author] of run.entries()) {
-      // The item on screen is this author's Biography in Spanish, and the
-      // list marks it as the selected one.
-      const item = page.getByRole("form", {
-        name: `${author.title}, Spanish translation`,
-      });
-      await expect(item, `the run is at ${author.title}`).toBeVisible();
-      await expect(
-        fieldButton(page, author.title, "Biography")
-      ).toHaveAttribute("aria-pressed", "true");
-      const box = item.getByRole("textbox", { name: "Biography" });
-      if (movedHere) await expect(box).toBeFocused();
-      const next =
-        index < run.length - 1
-          ? await listedAfter(page, author.title, "Biography")
-          : undefined;
-      await box.fill(`${words[index]} biografía`);
-      await page.getByRole("button", { name: "Save and next" }).click();
-      // The save took once its field has left the list.
-      await expect(fieldButton(page, author.title, "Biography")).toHaveCount(0);
-      // The save lands in the language alone, live at once (no drafts here).
-      const stored = await storedIn(page, author.id, "es");
-      expect(stored.bio).toBe(`${words[index]} biografía`);
-      if (next === undefined) continue;
-      // The run moved on to the field listed next. Another spec's document
-      // updated between two of this run's authors is listed between them:
-      // the run is shown to land there, and this run's next author is then
-      // chosen by hand, so nothing of another spec's is written.
-      await expect(
-        page.getByRole("form", { name: `${next.title}, Spanish translation` })
-      ).toBeVisible();
-      const ours = run[index + 1];
-      movedHere = next.title === ours?.title && next.field === "Biography";
-      if (!movedHere && ours !== undefined) {
-        await selectField(page, ours.title, "Biography");
-      }
-    }
+    // The first: saved, and the run moves on to what is listed after it.
+    await selectField(page, first.title, "Biography");
+    // The row being worked on is said as the current one.
+    await expect(fieldButton(page, first.title, "Biography")).toHaveAttribute(
+      "aria-current",
+      "true"
+    );
+    const afterFirst = await listedAfter(page, first.title, "Biography");
+    await formOf(first.title)
+      .getByRole("textbox", { name: "Biography" })
+      .fill("Primera biografía");
+    await page.getByRole("button", { name: "Save and next" }).click();
+    await expect(fieldButton(page, first.title, "Biography")).toHaveCount(0);
+    await expect(formOf(afterFirst.title)).toBeVisible();
+    expect((await storedIn(page, first.id, "es")).bio).toBe(
+      "Primera biografía"
+    );
 
-    // The run is done with what it loaded: the saved fields are off the list.
-    for (const author of authors) {
-      await expect(fieldButton(page, author.title, "Biography")).toHaveCount(0);
+    // The second: written in, then skipped. The run asks before it leaves
+    // words unsaved; discarded, it moves on, nothing is saved, and the text
+    // stays on the list, the run's to come back to.
+    await selectField(page, skipped.title, "Biography");
+    const afterSkipped = await listedAfter(page, skipped.title, "Biography");
+    await formOf(skipped.title)
+      .getByRole("textbox", { name: "Biography" })
+      .fill("Borrador sin guardar");
+    await page.getByRole("button", { name: "Skip" }).click();
+    const ask = page.getByRole("alertdialog", {
+      name: "Leave with unsaved changes?",
+    });
+    await expect(ask).toBeVisible();
+    await ask.getByRole("button", { name: "Discard" }).click();
+    await expect(formOf(afterSkipped.title)).toBeVisible();
+    await expect(fieldButton(page, skipped.title, "Biography")).toHaveCount(1);
+    expect((await storedIn(page, skipped.id, "es")).bio ?? null).toBeNull();
+
+    // The third: saved, and off the list.
+    await selectField(page, last.title, "Biography");
+    await formOf(last.title)
+      .getByRole("textbox", { name: "Biography" })
+      .fill("Tercera biografía");
+    await page.getByRole("button", { name: "Save and next" }).click();
+    await expect(fieldButton(page, last.title, "Biography")).toHaveCount(0);
+    expect((await storedIn(page, last.id, "es")).bio).toBe("Tercera biografía");
+
+    // The skipped text is still listed once the saves are in.
+    await expect(fieldButton(page, skipped.title, "Biography")).toHaveCount(1);
+  });
+
+  test("an item says where its text is, its field, its source and its current value, and opens the editor", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    const author = await createAuthor(page, {
+      bio: "Written in English.",
+      jobTitle: "Computer scientist",
+    });
+    await publishIn(page, author.id, "es", { bio: "Escrito antes." });
+    await page.waitForTimeout(1100);
+    await expectOk(
+      await page.request.patch(`${AUTHORS}/${author.id}`, {
+        data: {
+          bio: "Written in English, then changed.",
+          status: "published",
+          _overwrite: true,
+        },
+      }),
+      "moving the source"
+    );
+
+    await openQueue(page);
+    await selectField(page, author.title, "Biography");
+    const item = page.getByRole("form", {
+      name: `${author.title}, Spanish translation`,
+    });
+    // Where it is and the field it is in, over the text.
+    await expect(page.getByText(`Authors › ${author.title}`)).toBeVisible();
+    await expect(
+      page.getByRole("heading", { level: 2, name: "Biography" })
+    ).toBeVisible();
+    // Its source beside the value it holds now, which is what is out of date.
+    await expect(
+      item.getByText("Written in English, then changed.")
+    ).toBeVisible();
+    await expect(item.getByRole("textbox", { name: "Biography" })).toHaveValue(
+      "Escrito antes."
+    );
+    // The playground's fields give no note, so the column beside draws
+    // nothing and takes no space.
+    await expect(
+      page.getByRole("complementary", { name: "About this field" })
+    ).toHaveCount(0);
+
+    // The document's translation page, in the language being written.
+    await page.getByRole("link", { name: "Open in the editor" }).click();
+    await expect(page).toHaveURL(
+      url =>
+        url.pathname ===
+          `${ADMIN}/translations/collections/authors/${author.id}` &&
+        url.searchParams.get("locale") === "es"
+    );
+  });
+
+  test("a text inside a repeater is listed and written on its own", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    const title = `Queued note ${uniqueTag()}`;
+    const id = await createEntry(page.request, "translator-notes", {
+      title,
+      slides: [{ caption: "First slide", position: 1 }],
+    });
+
+    // Arabic: the notes' Spanish is read-only for everyone.
+    await openQueue(page, "?locale=ar&state=missing");
+    const caption = page.getByRole("button", {
+      name: new RegExp(`^${escaped(title)}, Missing, [^·]+ · .*Caption$`),
+    });
+    for (let guard = 0; guard < 10; guard += 1) {
+      await queueLoaded(page);
+      if ((await caption.count()) > 0) break;
+      const more = page.getByRole("button", { name: "Load more" });
+      if ((await more.count()) === 0) break;
+      await more.click();
+      await expect(page.getByRole("button", { name: "Loading…" })).toHaveCount(
+        0
+      );
     }
+    await caption.click();
+    const item = page.getByRole("form", {
+      name: `${title}, Arabic translation`,
+    });
+    await expect(item.getByText("First slide")).toBeVisible();
+    await item.getByRole("textbox").fill("الشريحة الأولى");
+    await page.getByRole("button", { name: "Save and next" }).click();
+    await expect(caption).toHaveCount(0);
+    const stored = await page.request.get(
+      `/admin/api/collections/translator-notes/entries/${id}?locale=ar&fallback-locale=none`
+    );
+    await expectOk(stored, "reading the note in Arabic");
+    const note = (await stored.json()) as {
+      slides?: { caption?: string | null }[];
+    };
+    expect(note.slides?.[0]?.caption).toBe("الشريحة الأولى");
+  });
+
+  test("the old worklist address opens the queue", async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    // The worklist's own filters, as a saved link would carry them.
+    await gotoAdmin(page, `${QUEUE}?locale=es&state=not-translated`);
+    await expect(page.getByRole("combobox", { name: "Language" })).toHaveText(
+      /Spanish/
+    );
+    await expect(filterButton(page, "All")).toHaveAttribute(
+      "aria-pressed",
+      "true"
+    );
+    await queueLoaded(page);
+  });
+
+  test("the queue and its item draw with no error on the page", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    const errors: string[] = [];
+    page.on("console", message => {
+      if (message.type() === "error") errors.push(message.text());
+    });
+    page.on("pageerror", error => errors.push(error.message));
+    const author = await createAuthor(page, { bio: "No errors here." });
+
+    await openQueue(page);
+    await queueLoaded(page);
+    await selectField(page, author.title, "Biography");
+    await expect(targetBox(page, "Biography")).toBeVisible();
+    expect(errors, "errors on the queue").toEqual([]);
   });
 
   test("an Arabic field is written right to left", async ({ page }) => {

@@ -53,6 +53,7 @@ import {
   filterUnsafeStatements,
   findUnexpectedDestructiveStatements,
 } from "./filter-unsafe-statements";
+import { isManagedTable } from "./managed-tables";
 import { pushInActiveSchema } from "./pg-active-schema-push";
 import { assertSchemaLockHeld, markedForSchemaLock } from "./schema-lock";
 import { isIdempotencyError, splitStatements } from "./sql-statement-utils";
@@ -124,11 +125,20 @@ export async function freshPushSchema(
   // refuses) leaves nothing behind: a table rebuild stopped between its steps
   // would otherwise leave its `__new_` table for the next run to trip on.
   const passes = async (open?: () => void): Promise<FreshPushResult> => {
-    const first = await planForDialect(dialect, db, schema, options);
-    const firstPass = await applyPushResult(dialect, db, schema, first, open);
+    const plan = () =>
+      options.inPlanRead === undefined
+        ? planForDialect(dialect, db, schema, options)
+        : options.inPlanRead(on =>
+            planForDialect(dialect, on, schema, options)
+          );
+    const first = await plan();
+    const { runStatements } = options;
+    const apply = (result: typeof first) =>
+      applyPushResult(dialect, db, schema, result, open, runStatements);
+    const firstPass = await apply(first);
     if (!isDegraded(first)) return firstPass;
 
-    const second = await planForDialect(dialect, db, schema, options);
+    const second = await plan();
     // A second pass that degrades again adds no column either: on a push
     // that must not report success with columns missing, that is a refusal,
     // and SQLite's transaction undoes the first pass with it.
@@ -137,7 +147,7 @@ export async function freshPushSchema(
         "the push degraded twice to the additive-tables-only baseline"
       );
     }
-    const secondPass = await applyPushResult(dialect, db, schema, second, open);
+    const secondPass = await apply(second);
     return {
       hints: [...firstPass.hints, ...secondPass.hints],
       statementsExecuted: [
@@ -164,6 +174,28 @@ export interface FreshPushOptions {
    * missing.
    */
   refuseUnplannable?: boolean;
+  /**
+   * Leave the drops of the site's own tables and their indexes out of the plan without a warning.
+   * SQLite's introspection cannot be scoped, so a push of the core tables alone plans to drop
+   * every collection's, Single's and field group's. Unset, each is blocked with a warning, as a
+   * drop of any other table outside the pushed schema is either way; `nextly migrate` leaves it
+   * unset, so its warnings stay, one for a leftover `dc_` table nobody registers included.
+   */
+  ignoreSiteTables?: boolean;
+  /**
+   * Runs each planning, given the handle it reads the database on, for a caller that bounds how
+   * long a read may take. Absent, it reads on the push's own handle.
+   */
+  inPlanRead?: <T>(read: (db: unknown) => Promise<T>) => Promise<T>;
+  /**
+   * Runs the statements on PostgreSQL and MySQL in place of the push, for a caller that bounds
+   * their wait for a busy table. `passOver` says which failures the push lets go. SQLite's run in
+   * the push's own transaction either way, where the connection's busy timeout bounds each wait.
+   */
+  runStatements?: (
+    statements: string[],
+    passOver: (error: unknown) => boolean
+  ) => Promise<unknown>;
 }
 
 /**
@@ -211,7 +243,22 @@ async function planForDialect(
       "drizzle-kit's rename resolver crashed, and MySQL's fallback adds no column"
     );
   }
-  return result;
+  if (options.ignoreSiteTables !== true) return result;
+  return {
+    ...result,
+    sqlStatements: splitStatements(result.sqlStatements).filter(
+      statement => !dropsSiteTable(statement)
+    ),
+  };
+}
+
+/** Whether a statement drops a table named as Nextly names a site's own, or an index on one. */
+function dropsSiteTable(statement: string): boolean {
+  const name =
+    /^DROP\s+(?:TABLE|INDEX)\s+(?:IF\s+EXISTS\s+)?["`]?(?:(?:idx|uq)_)?(\w+)/i.exec(
+      statement
+    )?.[1];
+  return name !== undefined && isManagedTable(name);
 }
 
 /**
@@ -291,7 +338,8 @@ async function applyPushResult(
   schema: Record<string, unknown>,
   result: { sqlStatements: string[]; hints: KitHint[] },
   /** SQLite's: opens the push's transaction before its first statement. */
-  open?: () => void
+  open?: () => void,
+  runStatements?: FreshPushOptions["runStatements"]
 ): Promise<FreshPushResult> {
   // The statements to run and the ones to strip, as `planFreshPush` reports
   // them; the stripped ones are surfaced via hints + warn below.
@@ -328,6 +376,15 @@ async function applyPushResult(
         `by drizzle-kit (core reconciles must never destroy data; route ` +
         `intentional drops through migrations): ${statement}`
     );
+  }
+
+  if (
+    runStatements !== undefined &&
+    dialect !== "sqlite" &&
+    runnable.length > 0
+  ) {
+    await runStatements(runnable, isIdempotencyError);
+    return { hints, statementsExecuted: runnable };
   }
 
   // A degraded pass cannot add a column, so an index over one it lacks is a

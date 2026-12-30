@@ -10,7 +10,7 @@
 import { NextlyError } from "@nextlyhq/plugin-sdk";
 import { describe, expect, it } from "vitest";
 
-import { runPipeline } from "../run";
+import { probePipeline, runPipeline } from "../run";
 import type {
   HandedAnswer,
   PipelineRun,
@@ -274,5 +274,67 @@ describe("the order a run takes its steps in", () => {
     expect(sent).toEqual([
       { instructions: "i", data: "d", maxOutputTokens: 1_000 },
     ]);
+  });
+});
+
+describe("the steps a probe takes", () => {
+  it("checks, gathers as the run would and looks in the cache, then stops: no budget, request, call, result or record", async () => {
+    for (const [found, cached] of [
+      [HANDED, true],
+      [undefined, false],
+    ] as const) {
+      const { steps, taken, records } = recording({
+        cacheLook: () => Promise.resolve(found),
+      });
+      const outcome = await probePipeline(
+        { ...RUN, request: { ...RUN.request, probe: true } },
+        steps
+      );
+      expect(taken).toEqual([
+        "permissions",
+        "data",
+        "instructions",
+        "cacheLook",
+      ]);
+      expect(records).toEqual([]);
+      expect(outcome).toEqual({
+        output: { cached },
+        usage: {
+          model: null,
+          tokensIn: 0,
+          tokensOut: 0,
+          estimatedCostMicroUsd: null,
+        },
+      });
+    }
+  });
+
+  it("looks in the cache for what the run would send, its instructions made for the same content", async () => {
+    const looked: unknown[] = [];
+    const overrides: Partial<PipelineSteps> = {
+      instructions: (_run, data) =>
+        Promise.resolve([`for ${JSON.stringify(data.content)}`]),
+      cacheLook: (_run, prepared) => {
+        looked.push(prepared);
+        return Promise.resolve(HANDED);
+      },
+    };
+    await runPipeline(RUN, recording(overrides).steps, noTracer);
+    await probePipeline(
+      { ...RUN, request: { ...RUN.request, probe: true } },
+      recording(overrides).steps
+    );
+    expect(looked).toHaveLength(2);
+    expect(looked[1]).toEqual(looked[0]);
+  });
+
+  it("is refused where a run is, before anything is gathered", async () => {
+    const { steps, taken } = recording({
+      permissions: () => Promise.reject(NextlyError.forbidden()),
+    });
+    await expect(
+      probePipeline({ ...RUN, request: { ...RUN.request, probe: true } }, steps)
+    ).rejects.toThrow();
+    expect(taken).toEqual(["permissions"]);
   });
 });

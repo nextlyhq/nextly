@@ -9,7 +9,8 @@
  * a pending edit stores the whole document as it looked when it was saved, so
  * two languages' edits cannot be merged without inventing a rule for which
  * shared value wins. So such a write is refused while any other language holds
- * one, and the person is told which.
+ * one, and the person is told which. A take-down that leaves each change waiting
+ * (`leavesChangesWaiting`) decides nothing about them, and is not refused.
  *
  * One rule for the collection and the Single write paths, which ask it under
  * their row lock, and for a release's readiness, which asks it ahead of the

@@ -13,6 +13,8 @@
 import type { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
 
+import { GET_REVIEW_STATE_TEXT } from "../review-texts";
+
 import { answered, forCaller, type ToolCaller } from "./answer";
 import { DocumentRef } from "./inputs";
 
@@ -45,8 +47,7 @@ export function registerGetReviewState(
     GET_REVIEW_STATE_TOOL,
     {
       title: "Get a document's review state",
-      description:
-        "Where a document stands in review, part by part (a language, or null for the part every language shares): its stage, whether it may be published, who it waits for, its last move, and each step out of its stage with whether you may take it. Read it before `submit_for_review`, which needs each part's `revision` and `version`.",
+      description: `${GET_REVIEW_STATE_TEXT} Read it before \`submit_for_review\`, which needs each part's \`revision\` and \`version\`.`,
       inputSchema: INPUT,
       outputSchema: OUTPUT,
       annotations: { readOnlyHint: true },

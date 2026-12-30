@@ -31,6 +31,37 @@ describe("DiscardDraftConfirmDialog", () => {
     ).toBeInTheDocument();
   });
 
+  it("says what a discard leaves on a document that isn't published", () => {
+    const { rerender } = render(
+      <DiscardDraftConfirmDialog
+        open
+        isPublished={false}
+        onOpenChange={vi.fn()}
+        entryLabel="Hello world"
+        onConfirm={vi.fn()}
+      />
+    );
+    expect(
+      screen.getByText(
+        "Discarding deletes the waiting change. Hello world goes back to what was saved without it."
+      )
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/stays live/i)).not.toBeInTheDocument();
+
+    rerender(
+      <DiscardDraftConfirmDialog
+        open
+        isPublished={false}
+        onOpenChange={vi.fn()}
+        entryLabel={null}
+        onConfirm={vi.fn()}
+      />
+    );
+    expect(
+      screen.getByText(/waiting change\. This entry goes back to/)
+    ).toBeInTheDocument();
+  });
+
   it("falls back to 'this entry' when entryLabel is empty/null/whitespace", () => {
     const { rerender } = render(
       <DiscardDraftConfirmDialog

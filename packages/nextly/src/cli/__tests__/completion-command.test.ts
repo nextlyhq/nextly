@@ -30,16 +30,13 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
-import {
-  CI_MARKERS,
-  DEPLOY_BUILD_MARKERS,
-  detectAgent,
-} from "@nextlyhq/telemetry";
+import { CI_MARKERS, DEPLOY_BUILD_MARKERS } from "@nextlyhq/telemetry";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { COMPLETION_SHELLS } from "../../operations/core/discover/completion-scripts";
 import type { CompletionShell } from "../../operations/core/discover/completion-scripts";
 
+import { asPerson } from "./helpers/person-environment";
 import { ENTRY_ENV, NEXTLY_RUN_TIMEOUT, runNextly } from "./helpers/run-nextly";
 
 const ENTRY = realpathSync(
@@ -60,6 +57,17 @@ const FIRST_LINE: Readonly<Record<CompletionShell, string>> = {
   zsh: "#compdef nextly",
   fish: "# nextly completion for fish",
   powershell: "# nextly completion for PowerShell",
+};
+
+/**
+ * A path as each shell's script must write it, in single quotes: bash and zsh leave the quotes for
+ * a quote in it, fish escapes a quote and every backslash, PowerShell doubles a quote.
+ */
+const WRITTEN: Readonly<Record<CompletionShell, (path: string) => string>> = {
+  bash: path => `'${path.replaceAll("'", "'\\''")}'`,
+  zsh: path => `'${path.replaceAll("'", "'\\''")}'`,
+  fish: path => `'${path.replaceAll("\\", "\\\\").replaceAll("'", "\\'")}'`,
+  powershell: path => `'${path.replaceAll("'", "''")}'`,
 };
 
 /** The start of each line debug mode prints for a usage event. */
@@ -131,9 +139,9 @@ function usageEnv(imports: string[]): Record<string, string | undefined> {
   ]) {
     for (const name of names) env[name] = undefined;
   }
-  for (const [name, value] of Object.entries(process.env)) {
-    if (detectAgent({ [name]: value }).run_by === "agent")
-      env[name] = undefined;
+  const person = asPerson(process.env);
+  for (const name of Object.keys(process.env)) {
+    if (!(name in person)) env[name] = undefined;
   }
   return env;
 }
@@ -148,7 +156,7 @@ describe("nextly completion <shell>", () => {
       expect(script).toMatch(/^# Install: nextly completion /m);
       expect(script).toContain(`nextly completion ${shell}`);
       // It runs the nextly that printed it, by that entry's real path.
-      expect(script).toContain(ENTRY.replace(/'/g, "'\\''"));
+      expect(script).toContain(WRITTEN[shell](ENTRY));
     }
   );
 

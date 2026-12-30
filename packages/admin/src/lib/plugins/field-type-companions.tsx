@@ -31,6 +31,8 @@ import {
 } from "react";
 import type { Control, FieldValues } from "react-hook-form";
 
+import { sharedValue } from "@admin/lib/shared-value";
+
 import { holdsFieldOfType } from "./document-view-registry";
 
 /** @experimental What a field type's companion is drawn with. */
@@ -47,8 +49,9 @@ export interface FieldTypeCompanionProps {
 export type FieldTypeCompanion = ComponentType<FieldTypeCompanionProps>;
 
 /** The companions by field type, replaced whole on each change. */
-let registered: ReadonlyMap<string, readonly FieldTypeCompanion[]> = new Map();
-const listeners = new Set<() => void>();
+const registered = sharedValue<
+  ReadonlyMap<string, readonly FieldTypeCompanion[]>
+>(new Map());
 
 /**
  * @experimental Draw `companion` once in each document editor whose fields
@@ -59,19 +62,11 @@ export function registerFieldTypeCompanion(
   fieldType: string,
   companion: FieldTypeCompanion
 ): void {
-  const current = registered.get(fieldType) ?? [];
+  const current = registered.read().get(fieldType) ?? [];
   if (current.includes(companion)) return;
-  const next = new Map(registered);
+  const next = new Map(registered.read());
   next.set(fieldType, [...current, companion]);
-  registered = next;
-  for (const listener of listeners) listener();
-}
-
-function subscribe(listener: () => void): () => void {
-  listeners.add(listener);
-  return () => {
-    listeners.delete(listener);
-  };
+  registered.replace(next);
 }
 
 /**
@@ -86,9 +81,9 @@ export function FieldTypeCompanions({
   control: Control<FieldValues>;
 }): JSX.Element {
   const companions = useSyncExternalStore(
-    subscribe,
-    () => registered,
-    () => registered
+    registered.subscribe,
+    registered.read,
+    registered.read
   );
   const drawn = useMemo(
     () =>

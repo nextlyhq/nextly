@@ -18,12 +18,14 @@ import {
   buildGenerationFailed,
   buildMigrationsNotApplied,
   buildStrictWarnings,
+  codeDiffersFromDatabase,
   coreTablesNotCreated,
   coreTablesNotReconciled,
   databaseCatalogUnreadable,
   mediaApplyOutsideProject,
   mediaConfigOutsideProject,
   mediaReindexOutsideProject,
+  mediaReindexUndeclaredContent,
   mediaUploadsMoveRefused,
   mediaUploadsMoveUnfinished,
   mediaStorageUnlistable,
@@ -68,7 +70,11 @@ export const COMMAND_CASES = {
       pendingMigrations: ["20261029_100000_add_posts"],
       failedMigrations: [],
     }),
-  CORE_TABLES_NOT_RECONCILED: () => coreTablesNotReconciled(),
+  CORE_TABLES_NOT_RECONCILED: () =>
+    coreTablesNotReconciled(
+      ["nextly_recent_items", "api_keys.for_agent"],
+      new Error("must be owner of table api_keys")
+    ),
   DATABASE_CATALOG_UNREADABLE: () => databaseCatalogUnreadable(),
   CORE_TABLES_NOT_CREATED: () =>
     coreTablesNotCreated(new Error('permission denied for schema "public"')),
@@ -94,6 +100,17 @@ export const COMMAND_CASES = {
     mediaConfigOutsideProject("../other-project/nextly.config.ts", PROJECT),
   MEDIA_APPLY_OUTSIDE_PROJECT: () => mediaApplyOutsideProject(PROJECT),
   MEDIA_REINDEX_OUTSIDE_PROJECT: () => mediaReindexOutsideProject(PROJECT),
+  CODE_DIFFERS_FROM_DATABASE: () =>
+    codeDiffersFromDatabase("The record could miss media that is in use:", [
+      "collection `posts`: only in the code: `subtitle`; only in the database: `hero`",
+    ]),
+  MEDIA_REINDEX_UNDECLARED_CONTENT: () =>
+    mediaReindexUndeclaredContent(["collection `pages`: `layout`"]),
+  MEDIA_REINDEX_OVERTAKEN: () =>
+    // As `domains/media/usage/reindex-usage.ts` throws it.
+    NextlyError.conflict({
+      logContext: { reason: "media-usage-rebuild-overtaken" },
+    }),
   MEDIA_UPLOADS_MOVE_REFUSED: () =>
     mediaUploadsMoveRefused([
       "public/uploads is a mounted disk of its own. Files moved off it are no longer on that disk. Mount it at .nextly/uploads instead (or copy its files there), or keep this folder by setting the local storage's basePath to it.",

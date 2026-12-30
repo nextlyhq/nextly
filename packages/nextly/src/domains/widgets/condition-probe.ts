@@ -29,7 +29,10 @@
  */
 
 import { callerHoldsAny } from "../../auth/access/route-gate-adapters";
-import { scopeHoldsSuperAdmin } from "../../auth/authenticated-scope";
+import {
+  scopeGrants,
+  scopeHoldsSuperAdmin,
+} from "../../auth/authenticated-scope";
 import { COLLECTION_DEFINITION_PERMISSIONS } from "../../auth/collection-definition-policy";
 import { authorizationGroups } from "../../auth/entity-read-access";
 import { wouldReadOwnNewCollection } from "../../auth/new-entity-access-policy";
@@ -206,7 +209,9 @@ export function conditionProbe(caller: ReadCaller): ConditionProbe {
       return wouldReadOwnNewCollection({
         userId: caller.user.id,
         isApiKey: caller.authenticatedScope?.actorType === "apiKey",
-        permissions: caller.authenticatedScope?.permissions ?? [],
+        grants: caller.authenticatedScope
+          ? scopeGrants(caller.authenticatedScope)
+          : [],
         keyHoldsSuperAdmin: scopeHoldsSuperAdmin(caller.authenticatedScope),
       });
     })();
