@@ -25,6 +25,7 @@ import {
   useEditorState,
   useNoticeQueue,
 } from "@nextlyhq/builder/shell";
+import { loadInlineRichTextEditor } from "@nextlyhq/plugin-sdk/admin";
 import { useMemo } from "react";
 
 // The same sheets, in the same order, as the canvas harness; see there.
@@ -40,6 +41,12 @@ const HARNESS_SOURCE = "e2e-locks-harness";
 
 /** No breakpoints: nothing here is responsive, so the canvas's width decides nothing. */
 const NO_BREAKPOINTS = { breakpoints: { viewport: [], container: [] } };
+
+/**
+ * The text editor the page builder hands its panel. Without one every text
+ * field is read-only, so no test could tell a lock from its absence.
+ */
+const CONTENT_SERVICES = { loadRichTextEditor: loadInlineRichTextEditor };
 
 /** Register the locked blocks once, as `useCoreBlocks` registers the core ones. */
 function useLockedBlocks(): void {
@@ -117,7 +124,12 @@ export function BuilderLocksHarness({ seed }: { seed: "placed" | "broken" }) {
           notices={notices}
           // The rail's panel that holds the inserter, which it names "Add".
           availablePanels={["add"]}
-          inspector={<InspectorPanel editor={editor} />}
+          inspector={
+            <InspectorPanel
+              editor={editor}
+              contentServices={CONTENT_SERVICES}
+            />
+          }
           renderPanel={panel =>
             panel === "add" ? <InsertPanel editor={editor} /> : null
           }
