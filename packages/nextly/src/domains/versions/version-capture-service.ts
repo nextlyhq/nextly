@@ -43,6 +43,8 @@ export interface CaptureInput {
   createdBy?: string | null;
   /** The run that recorded the version; see `InsertVersionInput.importRunId`. */
   importRunId?: string | null;
+  /** When what it holds was written; now when absent. */
+  createdAt?: Date;
   label?: string | null;
   locale?: string | null;
   sourceVersionNo?: number | null;
@@ -226,6 +228,7 @@ async function insertWithRetry(
           changedParts: input.changedParts ?? null,
           createdBy: input.createdBy ?? null,
           importRunId: input.importRunId ?? null,
+          ...(input.createdAt ? { createdAt: input.createdAt } : {}),
         })
       );
       return { versionNo, retried: attempt > 1 };

@@ -3180,7 +3180,8 @@ export class SingleQueryService extends BaseService {
     );
     const { companion: companionData } = splitLocalizedWrite(
       localizedDefaults,
-      localizedFields
+      localizedFields,
+      "name"
     );
     const companionStatus = companion.hasStatus
       ? (status ?? "draft")
@@ -3340,7 +3341,11 @@ export class SingleQueryService extends BaseService {
     // A container placing a component is split by that component's fields, as the seed splits it.
     const { companion: values } = splitLocalizedWrite(
       built.localizedDefaults,
-      await withComponentShapes(seed.localizedFields, this.adapter.getDrizzle())
+      await withComponentShapes(
+        seed.localizedFields,
+        this.adapter.getDrizzle()
+      ),
+      "name"
     );
     const status = (built.document as { status?: string }).status;
     return {

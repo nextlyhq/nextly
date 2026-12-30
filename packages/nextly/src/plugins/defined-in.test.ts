@@ -10,10 +10,18 @@
  * process formats as empty), one that throws where traces are off (every
  * `definePlugin` call fails), and one keyed by a property any code can set.
  */
+import { sep } from "node:path";
+import { fileURLToPath } from "node:url";
+
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { definePlugin } from "./define-plugin";
 import { callerFileOf, definedIn, withDefinedIn } from "./defined-in";
+
+/** This file as Vite names it in a stack: with `/` on Windows too. */
+const THIS_FILE = fileURLToPath(import.meta.url)
+  .split(sep)
+  .join("/");
 
 const originalPrepare = Error.prepareStackTrace;
 const originalLimit = Error.stackTraceLimit;
@@ -40,13 +48,13 @@ describe("the file that defined a plugin", () => {
       version: "1.0.0",
       nextly: ">=0.0.0",
     });
-    expect(definedIn(plugin)).toBe(new URL(import.meta.url).pathname);
+    expect(definedIn(plugin)).toBe(THIS_FILE);
   });
 
   it("is read past someone else's prepareStackTrace, which is put back", () => {
     const theirs = () => "their stack";
     Error.prepareStackTrace = theirs;
-    expect(callsRead()).toBe(new URL(import.meta.url).pathname);
+    expect(callsRead()).toBe(THIS_FILE);
     expect(Error.prepareStackTrace).toBe(theirs);
     expect(new Error("after").stack).toBe("their stack");
   });

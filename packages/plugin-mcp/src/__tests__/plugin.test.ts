@@ -6,6 +6,7 @@ import { iconsTheAdminCannotDraw } from "@nextlyhq/plugin-sdk/testing/admin";
 
 import { CONSENT_PAGE } from "../admin/contract";
 import { BLOCKS_AUDIT, blockedAppsRoutes } from "../blocks/routes";
+import { CALL_LIMIT_RULES } from "../limits/call-limits";
 import { APPS_AUDIT, appsByHandRoutes } from "../oauth/apps-by-hand";
 import { FORGET_SCHEDULE, forgetJob } from "../oauth/document-rows";
 import { CLIENT_DOCUMENT_LIMIT_RULES } from "../oauth/registry";
@@ -132,22 +133,40 @@ describe("the plugin is published and inert", () => {
     // version to be behind of, an audit kind or a limit added to it fails here.
     const on = mcpPlugin({ enabled: true });
     expect(on.schemaVersion).toBeUndefined();
-    expect(Object.keys(on.contributes ?? {})).toEqual(["routes"]);
+    expect(on.whenAllowed).toBeUndefined();
+    expect(Object.keys(on.contributes ?? {})).toEqual(["routes", "limits"]);
+    expect(on.contributes?.limits).toEqual(CALL_LIMIT_RULES);
     // A site must list a plugin that asks for AI-app passes before it starts.
     expect(on.capabilities).toBeUndefined();
     expect(on.init).toBeUndefined();
   });
 
-  it("brings all that AI apps need together with sign-in, and nothing of it while it is off", () => {
-    // Read from where each part is defined, so one added there and forgotten
-    // in the plugin fails.
-    const on = buildMcpPlugin({ enabled: true }, EVERY_PART);
-    expect(on.capabilities).toEqual({ auth: { aiAppPasses: true } });
-    expect(on.init).toBeTypeOf("function");
-    expect(on.schemaVersion).toBe(mcpSchemaPlugin.schemaVersion);
-    expect(on.contributes?.schema).toBe(mcpSchema);
-    // The page a person allows an app on, which only an app's request opens.
-    expect(on.contributes?.admin).toEqual({
+  it("asks nothing of a site that doesn't list it, sign-in's parts in the package or not", () => {
+    // What core gives an unlisted site is the definition without the part.
+    const { whenAllowed, ...unlisted } = buildMcpPlugin(
+      { enabled: true },
+      EVERY_PART
+    );
+    expect(Object.keys(whenAllowed ?? {})).toEqual(["aiAppPasses"]);
+    expect(unlisted.capabilities).toBeUndefined();
+    expect(unlisted.schemaVersion).toBeUndefined();
+    expect(unlisted.init).toBeUndefined();
+    // The endpoint's own three, and the one the consent page asks first.
+    expect(unlisted.contributes?.routes?.map(route => route.path)).toEqual([
+      "/mcp",
+      "/mcp",
+      "/mcp",
+      "/mcp/oauth/request",
+    ]);
+    // The admin is the same either way, so its pages are built once: the page
+    // a person allows an app on, which only an app's request opens.
+    expect(Object.keys(unlisted.contributes ?? {})).toEqual([
+      "routes",
+      "limits",
+      "admin",
+    ]);
+    expect(unlisted.contributes?.limits).toEqual(CALL_LIMIT_RULES);
+    expect(unlisted.contributes?.admin).toEqual({
       pages: [
         {
           ...CONSENT_PAGE,
@@ -158,6 +177,18 @@ describe("the plugin is published and inert", () => {
       ],
       clientConfig: { endpoint: "/mcp" },
     });
+  });
+
+  it("brings all that AI apps need in one part, and nothing of it while the endpoint is off", () => {
+    // Read from where each part is defined, so one added there and forgotten
+    // in the plugin fails.
+    const on =
+      buildMcpPlugin({ enabled: true }, EVERY_PART).whenAllowed?.aiAppPasses ??
+      {};
+    expect(on.capabilities).toEqual({ auth: { aiAppPasses: true } });
+    expect(on.init).toBeTypeOf("function");
+    expect(on.schemaVersion).toBe(mcpSchemaPlugin.schemaVersion);
+    expect(on.contributes?.schema).toBe(mcpSchema);
     expect(on.contributes?.jobs?.map(job => job.slug)).toEqual([
       forgetJob(() => null).slug,
     ]);
@@ -187,7 +218,6 @@ describe("the plugin is published and inert", () => {
       address: () => null,
     };
     expect(places(on.contributes?.routes)).toEqual([
-      ...places(mcpPlugin({ enabled: true }).contributes?.routes),
       ...places(
         appsByHandRoutes("/mcp", {
           endConnections: async () => {},
@@ -201,15 +231,17 @@ describe("the plugin is published and inert", () => {
     // One part short is as good as none: the same definition as shipped.
     const { fetchDocument: _missing, ...short } = EVERY_PART;
     const without = buildMcpPlugin({ enabled: true }, short);
-    expect(without.schemaVersion).toBeUndefined();
-    expect(Object.keys(without.contributes ?? {})).toEqual(["routes"]);
+    expect(without.whenAllowed).toBeUndefined();
+    expect(Object.keys(without.contributes ?? {})).toEqual([
+      "routes",
+      "limits",
+    ]);
     expect(places(without.contributes?.routes)).toEqual(
       places(mcpPlugin({ enabled: true }).contributes?.routes)
     );
 
     const off = buildMcpPlugin({}, EVERY_PART);
-    expect(off.capabilities).toBeUndefined();
-    expect(off.schemaVersion).toBeUndefined();
+    expect(off.whenAllowed).toBeUndefined();
     expect(off.contributes).toBeUndefined();
   });
 

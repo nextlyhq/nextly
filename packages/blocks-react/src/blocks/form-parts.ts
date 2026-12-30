@@ -351,3 +351,22 @@ export const FORM_WORDS_CSS: string = ["field", "submit", "message"]
 
 /** The key the words rule is hoisted under, once per page. */
 export const FORM_WORDS_STYLE_KEY = "nx-form-words";
+
+/** The form's button while the form is being sent. */
+const SENDING_BUTTON = `form[aria-busy="true"]>.${blockPartClassName("core/form", "submit")}`;
+
+/**
+ * How a visitor sees that the form is being sent: its button fades in and
+ * out, or, where less motion is asked for, stays faded, for as long as the
+ * form is marked `aria-busy`. A slow answer otherwise looks like a press
+ * that did nothing. In `:where()`, so any style a site sets for the same
+ * mark wins. Hoisted once per page by the block's render.
+ */
+export const FORM_SENDING_CSS: string = [
+  `:where(${SENDING_BUTTON}){animation:nx-form-sending .8s ease-in-out infinite alternate}`,
+  "@keyframes nx-form-sending{from{opacity:.8}to{opacity:.4}}",
+  `@media (prefers-reduced-motion:reduce){:where(${SENDING_BUTTON}){animation:none;opacity:.6}}`,
+].join("");
+
+/** The key the sending rule is hoisted under, once per page. */
+export const FORM_SENDING_STYLE_KEY = "nx-form-sending";

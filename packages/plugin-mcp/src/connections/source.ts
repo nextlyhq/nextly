@@ -160,7 +160,7 @@ export function connectedAppsSource(
     name: "ai-apps",
     title: "Connected by web address",
     about:
-      "AI apps you approved on the consent page. They reach your live site through the MCP plugin.",
+      "AI apps approved on the consent page. They reach your live site through the MCP plugin.",
     kinds: { [APP]: { one: "AI app", many: "AI apps" } },
     async list(ctx, { person, page, limit, signal }) {
       signal.throwIfAborted();
