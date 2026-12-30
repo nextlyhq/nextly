@@ -61,32 +61,40 @@ async function shownById(
   return shown;
 }
 
-const SEEN = z.strictObject({ seenHash: z.string().regex(/^[0-9a-f]{64}$/) });
+const SEEN = z.strictObject({
+  seenHash: z.string().regex(/^[0-9a-f]{64}$/),
+  goesLive: z.boolean().default(false),
+});
 
-/** The hash of the value the person was shown, which every accept says. */
-async function seenHashOf(req: Request): Promise<string> {
+/**
+ * What the person was shown, which every accept says: the hash of the field's
+ * value, and whether they were told that the value goes live at once.
+ */
+async function seenOf(req: Request): Promise<z.infer<typeof SEEN>> {
   const body: unknown = await req.json().catch(() => undefined);
   const seen = SEEN.safeParse(body);
   if (!seen.success) {
     throw NextlyError.invalidInput({
       message:
-        'Send { "seenHash": "..." }, the `currentHash` the suggestion was answered with.',
+        'Send { "seenHash": "..." }, the `currentHash` the suggestion was answered with, and "goesLive": true where it was answered so.',
       logContext: { reason: "ai-suggestion-accept-invalid" },
     });
   }
-  return seen.data.seenHash;
+  return seen.data;
 }
 
 /**
  * Accepts a suggestion as the signed-in person: the value proposed saved in
- * its field as their own draft. Only a person accepts; whoever acts for one
- * is refused before anything is looked up. Refused too where the field no
- * longer holds the value they were shown.
+ * its field as their own draft, or as their own live save where the entry
+ * keeps no draft of a change. Only a person accepts; whoever acts for one is
+ * refused before anything is looked up. Refused too where the field no longer
+ * holds the value they were shown, and where the value would go live and the
+ * accept doesn't say they were told so.
  */
 async function acceptAsPerson(
   req: Request,
   ctx: PluginRouteContext
-): Promise<{ id: string; keptBack: readonly string[] }> {
+): Promise<{ id: string; keptBack: readonly string[]; live: boolean }> {
   requireCaller(ctx);
   if (ctx.caller?.authMethod !== "session" || ctx.user === null) {
     throw NextlyError.personOnly({
@@ -94,7 +102,7 @@ async function acceptAsPerson(
       logContext: { reason: "ai-suggestion-accept-not-a-person" },
     });
   }
-  const seenHash = await seenHashOf(req);
+  const seen = await seenOf(req);
   const { row } = await shownById(ctx);
   const found = await aiSuggestionToAccept(
     await ctx.caller.identity(),
@@ -107,12 +115,20 @@ async function acceptAsPerson(
     }
   );
   if (found === null) throw notThere();
-  if (contentHashOf(found.current) !== seenHash) {
+  if (contentHashOf(found.current) !== seen.seenHash) {
     throw NextlyError.conflict({
       reason: "state",
       message:
         "This field changed since you were shown it, so nothing was saved. Look at its value beside the suggestion, then accept again.",
       logContext: { reason: "ai-suggestion-field-changed", id: row.id },
+    });
+  }
+  if (found.goesLive && !seen.goesLive) {
+    throw NextlyError.conflict({
+      reason: "state",
+      message:
+        'This entry keeps no drafts, so an accepted suggestion is live at once. Nothing was saved. Tell the person so, then accept with "goesLive": true.',
+      logContext: { reason: "ai-suggestion-goes-live-unsaid", id: row.id },
     });
   }
   const person = String(ctx.user.id);
@@ -125,7 +141,7 @@ async function acceptAsPerson(
     row,
     req
   );
-  return { id: row.id, keptBack: saved.keptBack };
+  return { id: row.id, keptBack: saved.keptBack, live: found.goesLive };
 }
 
 /**
@@ -147,7 +163,8 @@ function mayDismiss(ctx: PluginRouteContext, row: SuggestionRow): boolean {
  *   newest first, each beside its field's value now;
  * - `GET /suggestions/:id`: one of them;
  * - `POST /suggestions/:id/accept`: a signed-in person's accept, which puts it
- *   in the field as their draft; `{ "seenHash" }` says the value they saw;
+ *   in the field as their draft, or live where the entry keeps none;
+ *   `{ "seenHash", "goesLive" }` says what they were shown;
  * - `DELETE /suggestions/:id`: a dismissal, which takes it away at once.
  */
 export function suggestionRoutes(): PluginRoute[] {

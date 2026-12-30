@@ -52,6 +52,17 @@ export function noPlace(as: KeptAs, why: string): NextlyError {
   });
 }
 
+/** The collection `collection` as its registry holds it, or the refusal of one that isn't there. */
+export async function collectionAt(
+  collection: string
+): Promise<ReturnType<typeof resolvedCollectionView>> {
+  const found = await getService("collectionsHandler").getCollection({
+    collectionName: collection,
+  });
+  if (!found.success) throw createErrorFromResult(found);
+  return resolvedCollectionView(found.data);
+}
+
 /** The place's collection and the field as it declares it, or a refusal where a result can't go to it. */
 export async function fieldAt(
   { collection, field }: ResultPlace,
@@ -60,11 +71,7 @@ export async function fieldAt(
   view: ReturnType<typeof resolvedCollectionView>;
   declared: object;
 }> {
-  const found = await getService("collectionsHandler").getCollection({
-    collectionName: collection,
-  });
-  if (!found.success) throw createErrorFromResult(found);
-  const view = resolvedCollectionView(found.data);
+  const view = await collectionAt(collection);
   const declared = addressableFields(view.fields).find(
     each => (each as { name?: unknown }).name === field
   ) as { type?: unknown; virtual?: unknown; options?: unknown } | undefined;

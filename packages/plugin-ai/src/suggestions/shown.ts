@@ -1,5 +1,6 @@
 import {
   aiSuggestionsShownTo,
+  type AISuggestionShown,
   type PluginRouteContext,
 } from "@nextlyhq/plugin-sdk";
 import { z } from "zod";
@@ -21,6 +22,11 @@ export interface AISuggestionView {
   readonly currentHash: string;
   /** `outdated` once the field isn't what it was when the suggestion was made. */
   readonly state: "waiting" | "outdated";
+  /**
+   * Whether a person's accept is live at once: the entry keeps no draft of a
+   * change. An accept has to say it back, so a screen says it first.
+   */
+  readonly goesLive: boolean;
   readonly madeBy: AIMadeBy;
   readonly createdAt: string;
 }
@@ -69,11 +75,14 @@ export async function shownSuggestions(
   );
   return asked.flatMap(({ row }, at) => {
     const shown = answers[at];
-    return shown ? [{ row, view: viewOf(row, shown.current) }] : [];
+    return shown ? [{ row, view: viewOf(row, shown) }] : [];
   });
 }
 
-function viewOf(row: SuggestionRow, current: unknown): AISuggestionView {
+function viewOf(
+  row: SuggestionRow,
+  { current, goesLive }: AISuggestionShown
+): AISuggestionView {
   const currentHash = contentHashOf(current);
   return {
     id: row.id,
@@ -84,6 +93,7 @@ function viewOf(row: SuggestionRow, current: unknown): AISuggestionView {
     current,
     currentHash,
     state: currentHash === row.contentHash ? "waiting" : "outdated",
+    goesLive,
     madeBy: madeByOf(row),
     createdAt: row.createdAt.toISOString(),
   };
