@@ -330,13 +330,53 @@ anything: `nextly migrate:resolve --failed-cleanup <file>`. A field is not moved
 either, since each entry may hold several rows of it, which one field cannot keep: add a new field
 instead.
 
-A field kept for each language cannot be moved with its values yet. Every installation now keeps
-a translatable field's values per language, so this covers `text`, `textarea`, `richText`, `email`
+A field kept for each language moves with every language's text. Every installation keeps a
+translatable field's values per language, so this covers `text`, `textarea`, `richText`, `email`
 and `code` fields unless they set `localized: false` (see
-[which fields are translated](/docs/localization#choose-what-gets-translated)). `migrate:create` refuses such a move before
-it writes anything, naming the field: answer no when it asks, or leave out `--accept-moves`, to
-write it as a delete at the old place and an empty field at the new one, which loses its values.
-A field kept once for every language, such as a `number`, moves with its values.
+[which fields are translated](/docs/localization#choose-what-gets-translated)). Its text is in the
+entity's translations table, where a group keeps its text in a column of its own beside its
+structure on the entity's row. The move's own migration file adds the column the group needs for
+its first text, copies each language's text to the new place, stops before it clears anything
+where a language's text did not arrive, then clears the old place and drops the column a field or
+group no longer needs; its `DOWN` does the same the other way. A language with no text of its own
+still reads as before. The dropped column needs the
+[data-loss consent](#a-migration-that-deletes-data). Where a field deleted earlier left a column of
+the moved field's name in the translations table, the move takes that column and sets it in every
+row, so the deleted field's old text is not shown. A field kept once for every language, such as a
+`number`, moves with its values as before.
+
+Text an earlier release left in a group's own value, which a language with no text of its own
+reads, moves with the field: between groups to the same place in the other group, and out of a
+group to the default language, where that language has no text of its own. Where the config names
+no default language, nothing says whose that text is, and the migration stops before it changes
+anything where such text is there, naming the field.
+
+`migrate:create` and the Schema Builder refuse, before anything is written and naming the field:
+
+- a move that would change whether the field keeps a value for each language;
+- moving a group or repeater that keeps translated text inside it;
+- a move in a change that also turns translation on or off for its collection, Single or field
+  group, or in which the group it leaves or enters also starts or stops keeping other text: save
+  that change first;
+- a move out of a group onto a field kept unique within each language: move it first, then make it
+  unique in a later change;
+- in `migrate:create`, a field inside a group with no name, whose text is kept once there, and a
+  move whose translations column the latest snapshot does not record: run `migrate:create` without
+  the move first, then make the move.
+
+Pending translation suggestions and the marks that say a translation is out of date are kept by the
+field's path, and a move does not carry them: a suggestion for the moved field is not offered again,
+and a translation marked out of date loses the mark. No text is lost. `migrate:create` and the
+Schema Builder's review say how many of each a move leaves, for which field, before it is made.
+
+On PostgreSQL and SQLite a migration that stops or fails changes nothing. On MySQL, which commits
+each schema statement as it runs, every stop of a move runs before the file changes anything, and
+the stopped file is recorded as cleaned up with `nextly migrate:resolve --failed-cleanup <file>`,
+as the stop's message says. A failure after the translations table has changed leaves the field's
+old place as it was until the clears, so its text is still read; once the clears have run, every
+language's text is at the new place, which only the field's new definition reads. `nextly migrate`
+does not run such a file again: restore the database from the backup you took before migrating,
+then run `nextly migrate` again.
 
 A field group's own field is not moved into, out of or between groups while the field group is
 placed inside a named group or a repeater, whether in a collection, a Single or another field group.
@@ -354,7 +394,10 @@ publish or discard those drafts and run `nextly migrate` again. `nextly migrate:
 same way where a working draft written after the move holds the field at its new place. On MySQL, which commits each schema
 statement as it runs, the stopped file is first recorded as cleaned up with
 `nextly migrate:resolve --failed-cleanup <file>`, as the stop's message says: the stop ran before
-the file changed anything. A field group's values sit in the drafts of
+the file changed anything. For a field kept for each language, the migration also stops where a
+working draft clears the group the field moves into (the group it moves out of, on the way down),
+since publishing that draft would clear the text the move brought there; the Schema Builder refuses
+such a move, naming the group. A field group's values sit in the drafts of
 every entity that uses it, which a migration written without the database cannot look through:
 `migrate:create` says so, and you publish or discard those drafts before you run it.
 
