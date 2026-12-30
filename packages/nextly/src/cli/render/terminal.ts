@@ -9,8 +9,8 @@
  * answered from the acting identity, and no marker gives a run anything it wouldn't have without
  * one. A marker can only take away: a run on this machine that a known tool makes isn't taken for
  * one at a terminal, so what is kept for a terminal is refused it, and it isn't told the revision an
- * out-of-date change would need (`operations/run/cli.ts`). A tool that sets no marker is not told
- * apart from a person.
+ * out-of-date change would need (`operations/run/cli-this-machine.ts`). A tool that sets no marker
+ * is not told apart from a person.
  *
  * @module cli/render/terminal
  * @experimental

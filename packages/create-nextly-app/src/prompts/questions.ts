@@ -248,7 +248,7 @@ export function guidedQuestions(context: QuestionsContext): FlowQuestion[] {
       default: answers => planned(answers).agents,
       options: [
         { value: "claude-code", label: "Claude Code" },
-        { value: "cursor", label: "Cursor" },
+        { value: "cursor", label: "Grok Build", hint: "formerly Cursor" },
         { value: "codex", label: "Codex" },
       ],
     },

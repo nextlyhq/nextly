@@ -24,12 +24,12 @@ import type { CheckedInput } from "../../../domains/schema/describe/check-input"
 import type { ChangedText } from "../../../domains/schema/describe/given-texts";
 import type { InputProblem } from "../../../domains/schema/describe/input-places";
 import { changesSinceStartedFrom } from "../../../domains/versions/recovery-point-changes";
+import { shownByDueRelease } from "../../../domains/versions/shown-by-due-release";
 import {
   type DecodedVersion,
   NEW_DOCUMENT_VERSION,
   storedVersionOf,
 } from "../../../domains/versions/stale-version";
-import { shownByDueRelease } from "../../../domains/versions/stays-draft";
 import { NextlyError } from "../../../errors/nextly-error";
 import type {
   StaleVersionPublicData,

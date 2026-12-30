@@ -328,8 +328,10 @@ async function signedInTo(
 
 /** Whether a site's error says that the run ended as refused (`RunRefusedPublicData`). */
 function saysRunRefused(answer: SiteAnswer): boolean {
-  const { error } = answer.body as { error?: { data?: unknown } | null };
-  const data = error?.data as { runRefused?: unknown } | null | undefined;
+  const data = errorDataOf(answer) as
+    | { runRefused?: unknown }
+    | null
+    | undefined;
   return data?.runRefused === true;
 }
 
@@ -376,8 +378,7 @@ const ContentRefusalSchema = z.object({
 
 /** What the site said of a content save it refused, in the form an error's data has. */
 function contentRefusalData(answer: SiteAnswer): PublicData | undefined {
-  const { error } = answer.body as { error?: { data?: unknown } | null };
-  const { data } = ContentRefusalSchema.safeParse(error?.data ?? {});
+  const { data } = ContentRefusalSchema.safeParse(errorDataOf(answer) ?? {});
   if (data?.errors !== undefined) return { errors: data.errors };
   if (data?.draftRefusal !== undefined) {
     return { draftRefusal: data.draftRefusal };

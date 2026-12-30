@@ -85,7 +85,10 @@ import {
   storedFilesOf,
   type MediaFilesRecord,
 } from "../domains/media/stored-files";
-import type { ServiceErrorCode } from "../errors/error-codes";
+import {
+  NEXTLY_ERROR_STATUS,
+  type ServiceErrorCode,
+} from "../errors/error-codes";
 import { consoleLogger } from "../shared/types";
 import { mediaPageQuerySchema, type MediaPageQuery } from "../types/media";
 
@@ -649,7 +652,8 @@ export class MediaFolderService extends BaseService {
       });
       return {
         success: false,
-        statusCode: 500,
+        // The canonical table's status for the code, never one of its own.
+        statusCode: NEXTLY_ERROR_STATUS.INTERNAL_ERROR,
         code: "INTERNAL_ERROR",
         message: "Failed to retrieve folders",
         data: [],

@@ -1,0 +1,57 @@
+---
+title: Try it with the MCP Inspector
+description: Look at the tools your site serves, and call them yourself, with the MCP Inspector.
+---
+
+The [MCP Inspector](https://modelcontextprotocol.io/docs/tools/inspector) is the protocol's own tool for testing a server. It shows you what an agent would see, which tells a problem of your site from a problem of the agent.
+
+It runs through `npx` and needs a recent Node.js, 22.23.4, 24.22.1 or 26.12.1 at the least.
+
+## Your site's endpoint
+
+List the tools with a [key](/docs/plugins/mcp/connection-keys) in your environment:
+
+```bash
+npx @modelcontextprotocol/inspector --cli https://cms.example.com/admin/api/mcp \
+  --transport http \
+  --header "Authorization: Bearer $NEXTLY_API_KEY" \
+  --method tools/list
+```
+
+Then call one:
+
+```bash
+npx @modelcontextprotocol/inspector --cli https://cms.example.com/admin/api/mcp \
+  --transport http \
+  --header "Authorization: Bearer $NEXTLY_API_KEY" \
+  --method tools/call --tool-name get_initial_context
+```
+
+`get_initial_context` is a good first one: it lists what the key may read.
+
+For the Inspector's page in your browser, leave out `--cli` and `--method`:
+
+```bash
+npx @modelcontextprotocol/inspector \
+  --server-url https://cms.example.com/admin/api/mcp --transport http \
+  --header "Authorization: Bearer $NEXTLY_API_KEY"
+```
+
+Open the address it prints, which carries a token of its own. You can also add your site to the Inspector's saved servers, but it saves a header as you wrote it, the key included, in `~/.mcp-inspector/mcp.json`.
+
+- **Protocol:** the Inspector speaks the 2025 revisions unless you add `--protocol-era modern`. The endpoint serves both.
+- **A `405` in its Network tab** is expected: on the 2025 revisions the Inspector also asks for a stream of notifications, which the endpoint doesn't have.
+
+## The server on your own machine
+
+From your project's folder, let the Inspector start [`nextly mcp`](/docs/cli/mcp):
+
+```bash
+npx @modelcontextprotocol/inspector npx nextly mcp
+```
+
+It needs no key and no site. The tools it lists are on [What agents can do](/docs/plugins/mcp/what-agents-can-do).
+
+## What a failure tells you
+
+If the Inspector is refused too, the cause is in your site or the key: look up the status in [Troubleshooting](/docs/plugins/mcp/troubleshooting). If the Inspector works and the agent doesn't, compare the address and the header the agent sends.

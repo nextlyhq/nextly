@@ -39,7 +39,7 @@
  * @module operations/run/site-boundary
  * @experimental
  */
-import { CALLER_OPTION_KEYS } from "../../direct-api/namespaces/helpers";
+import { CALLER_OPTION_KEYS } from "../../direct-api/caller-option-keys";
 import { stayingDraft } from "../../domains/versions/stays-draft";
 import { NextlyError } from "../../errors/nextly-error";
 import type {

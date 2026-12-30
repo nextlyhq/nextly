@@ -785,10 +785,20 @@ export function coercedAnswer(type: string, value: unknown): unknown {
   }
 }
 
+/**
+ * Whether a type's answer is a text of several lines, whose line breaks are
+ * kept when it is cleaned; every other text is one line. Reads nothing outside
+ * itself, as {@link coercedAnswer}: the page script carries it too.
+ */
+export function keepsLineBreaks(type: string): boolean {
+  return type === "textarea";
+}
+
 /** The functions here the page script carries as written. */
 export const ANSWER_RULES: readonly ((...args: never[]) => unknown)[] = [
   coercedAnswer,
   isBlank,
+  keepsLineBreaks,
 ];
 
 // ============================================================

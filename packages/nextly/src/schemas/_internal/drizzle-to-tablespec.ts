@@ -142,6 +142,53 @@ export interface DeclaredUnique {
   partial: boolean;
 }
 
+/** A name a table declares, or undefined where it is none. */
+function nameOrNone(name: unknown): string | undefined {
+  return typeof name === "string" ? name : undefined;
+}
+
+/** An index as its table declares it, unique or not. */
+function declaredIndexOf(entry: unknown): DeclaredUnique & { unique: boolean } {
+  const { name, unique, columns, where } = ((
+    entry as { config?: unknown } | null
+  )?.config ?? {}) as {
+    name?: unknown;
+    unique?: unknown;
+    columns?: unknown;
+    where?: unknown;
+  };
+  return {
+    name: nameOrNone(name),
+    columns: columnNamesOf(columns),
+    partial: where !== undefined && where !== null,
+    unique: unique === true,
+  };
+}
+
+/** A table's unique constraints, then each column's own `.unique()`. */
+function declaredConstraintsOf(
+  table: Table,
+  constraints: readonly unknown[]
+): { name: string | undefined; columns: string[] }[] {
+  const ofTheTable = constraints.map(entry => {
+    const { name, columns } = (entry ?? {}) as {
+      name?: unknown;
+      columns?: unknown;
+    };
+    return { name: nameOrNone(name), columns: columnNamesOf(columns) };
+  });
+  const ofItsColumns = Object.values(getColumns(table)).flatMap(column => {
+    const { isUnique, uniqueName } = column as {
+      isUnique?: unknown;
+      uniqueName?: unknown;
+    };
+    return isUnique === true
+      ? [{ name: nameOrNone(uniqueName), columns: [column.name] }]
+      : [];
+  });
+  return [...ofTheTable, ...ofItsColumns];
+}
+
 /**
  * The uniqueness a table declares that `drizzleTableToTableSpec` cannot carry: a column's own
  * `.unique()`, a table's unique constraint and a partial index, which the spec leaves out. For a
@@ -155,54 +202,21 @@ export function declaredUniquesOf(
   try {
     const config = tableConfigOf(table, dialect);
     if (!config) return undefined;
-    const names = new Set<string>();
-    const columnLists: string[][] = [];
-    const uniques: DeclaredUnique[] = [];
-    for (const entry of config.indexes) {
-      const declared = ((entry as { config?: unknown } | null)?.config ??
-        {}) as {
-        name?: unknown;
-        unique?: unknown;
-        columns?: unknown;
-        where?: unknown;
-      };
-      const name =
-        typeof declared.name === "string" ? declared.name : undefined;
-      if (name !== undefined) names.add(name);
-      if (declared.unique !== true) continue;
-      uniques.push({
-        name,
-        columns: columnNamesOf(declared.columns),
-        partial: declared.where !== undefined && declared.where !== null,
-      });
-    }
-    // A constraint covers every row; Drizzle can declare none that does not.
-    const constraint = (name: unknown, columns: string[]) => {
-      columnLists.push(columns);
-      uniques.push({
-        name: typeof name === "string" ? name : undefined,
-        columns,
-        partial: false,
-      });
+    const indexes = config.indexes.map(declaredIndexOf);
+    const constraints = declaredConstraintsOf(table, config.uniqueConstraints);
+    return {
+      names: new Set(
+        [...indexes, ...constraints].flatMap(({ name }) => name ?? [])
+      ),
+      columnLists: constraints.map(({ columns }) => columns),
+      uniques: [
+        ...indexes
+          .filter(({ unique }) => unique)
+          .map(({ name, columns, partial }) => ({ name, columns, partial })),
+        // A constraint covers every row; Drizzle can declare none that does not.
+        ...constraints.map(each => ({ ...each, partial: false })),
+      ],
     };
-    for (const entry of config.uniqueConstraints) {
-      const { name, columns } = (entry ?? {}) as {
-        name?: unknown;
-        columns?: unknown;
-      };
-      if (typeof name === "string") names.add(name);
-      constraint(name, columnNamesOf(columns));
-    }
-    for (const column of Object.values(getColumns(table))) {
-      const { isUnique, uniqueName } = column as {
-        isUnique?: unknown;
-        uniqueName?: unknown;
-      };
-      if (isUnique !== true) continue;
-      if (typeof uniqueName === "string") names.add(uniqueName);
-      constraint(uniqueName, [column.name]);
-    }
-    return { names, columnLists, uniques };
   } catch {
     return undefined;
   }

@@ -8,7 +8,8 @@
  * instances sharing the store, are admitted no more than the rules allow.
  * Each entry says whether its lack of room refuses the reservation
  * (`enforce`) and when it is counted (`count`), and comes back with its own
- * verdict.
+ * verdict. An entry can take several attempts of a window rule at once
+ * (`amount`), all of them or none, still in that one update.
  *
  * Keys are the plugin's own: each is stored as the plugin's name, the rule's
  * name and an HMAC of the key, keyed by a value derived from the install's
@@ -33,6 +34,8 @@ import {
   countAttempt,
   hasRoom,
   holdsNothing,
+  LIMIT_RULE_BOUNDS,
+  mostAtOnce,
   readRuleState,
   releaseAttempt,
   retryAfterMs,
@@ -74,12 +77,22 @@ export interface LimitEntry extends LimitTarget {
    * count without room never moves a wait in force.
    */
   count?: "admitted" | "unanimous" | "always";
+  /**
+   * How many attempts this entry takes, 1 (the default) to 10,000: for one
+   * request that is worth several. Its rule has room only when all of them
+   * fit, and they are counted, and given back, together. More than one only
+   * under a window rule, and not with `count: "always"`: a backoff rule counts
+   * attempts in a row, and an amount counted without room would have no bound.
+   */
+  amount?: number;
 }
 
 /** What one entry's rule said, and whether the entry was counted. @experimental */
 export interface EntryVerdict extends LimitTarget {
   readonly hadRoom: boolean;
   readonly counted: boolean;
+  /** How many attempts the entry takes, where that is more than one. */
+  readonly amount?: number;
 }
 
 /** An admitted reservation, to give back with `release`. @experimental */
@@ -106,10 +119,19 @@ export type LimitReservation =
   | { status: "admitted"; reservation: AdmittedReservation }
   | {
       status: "refused";
-      /** Milliseconds after which the reservation would be admitted. */
+      /**
+       * Milliseconds after which the reservation would be admitted, every
+       * entry's whole amount included. Under `neverFits` it is no such
+       * promise, only a number that can be read as one.
+       */
       retryAfterMs: number;
       /** The rules whose lack of room refused it. */
       refusedBy: readonly string[];
+      /**
+       * Those of `refusedBy` that admit no such amount however long the wait:
+       * ask for less at once. Absent when there are none.
+       */
+      neverFits?: readonly string[];
       entries: readonly EntryVerdict[];
     }
   | { status: "unavailable" };
@@ -265,6 +287,40 @@ export function createPluginLimiter(deps: PluginLimiterDeps): PluginLimiter {
         .digest("base64url"),
     ].join(PART);
 
+  /** How many attempts an entry takes, refusing an amount that is none. */
+  const amountOf = (entry: { rule: string; amount?: number }): number => {
+    const { amount = 1 } = entry;
+    const { max } = LIMIT_RULE_BOUNDS.windowMax;
+    if (!Number.isSafeInteger(amount) || amount < 1 || amount > max) {
+      throw misuse(
+        plugin,
+        `a limit amount must be a whole number, 1 to ${max}.`,
+        {
+          rule: entry.rule,
+        }
+      );
+    }
+    return amount;
+  };
+
+  /**
+   * How many attempts an entry asks for, refusing more than one where one is
+   * all that can be counted ({@link LimitEntry}). Asked of a reservation being
+   * made only: one given back is held to the run it was counted in, whatever
+   * its rule has become since.
+   */
+  const amountAsked = (entry: LimitEntry, rule: LimitRule): number => {
+    const amount = amountOf(entry);
+    if (amount > 1 && (rule.type !== "window" || entry.count === "always")) {
+      throw misuse(
+        plugin,
+        'an amount above 1 needs a window rule, and a count other than "always".',
+        { rule: entry.rule }
+      );
+    }
+    return amount;
+  };
+
   /** Check a list of targets: 1 to 16, none twice. */
   const checkTargets = <T extends LimitTarget>(targets: readonly T[]) => {
     if (
@@ -329,7 +385,10 @@ export function createPluginLimiter(deps: PluginLimiterDeps): PluginLimiter {
 
   return {
     async reserve(entries) {
-      const checked = checkTargets(entries);
+      const checked = checkTargets(entries).map(entry => ({
+        ...entry,
+        amount: amountAsked(entry.target, entry.rule),
+      }));
       assertNoOpenTransaction(deps.transactions, "A plugin limit reservation");
       const id = randomBytes(9).toString("base64url");
       try {
@@ -340,7 +399,7 @@ export function createPluginLimiter(deps: PluginLimiterDeps): PluginLimiter {
               readRuleState(entry.rule, current.get(entry.key)?.value, now)
             );
             const room = checked.map((entry, index) =>
-              hasRoom(entry.rule, states[index], now)
+              hasRoom(entry.rule, states[index], now, entry.amount)
             );
             const refusing = checked
               .map((entry, index) => ({ entry, index }))
@@ -369,7 +428,8 @@ export function createPluginLimiter(deps: PluginLimiterDeps): PluginLimiter {
                   states[index],
                   now,
                   hadRoom,
-                  id
+                  id,
+                  entry.amount
                 );
                 after[index] = next;
                 write.set(entry.key, stored(entry.rule, next, now));
@@ -379,6 +439,7 @@ export function createPluginLimiter(deps: PluginLimiterDeps): PluginLimiter {
                 key: entry.target.key,
                 hadRoom,
                 counted,
+                ...(entry.amount === 1 ? {} : { amount: entry.amount }),
               };
             });
 
@@ -398,18 +459,24 @@ export function createPluginLimiter(deps: PluginLimiterDeps): PluginLimiter {
                 },
               };
             }
+            const neverFits = refusing
+              .filter(({ entry }) => entry.amount > mostAtOnce(entry.rule))
+              .map(({ entry }) => entry.target.rule);
             return {
               write,
               result: {
                 status: "refused",
                 retryAfterMs: Math.max(
                   ...refusing.map(({ entry, index }) =>
-                    retryAfterMs(entry.rule, after[index], now)
+                    retryAfterMs(entry.rule, after[index], now, entry.amount)
                   )
                 ),
                 refusedBy: [
                   ...new Set(refusing.map(({ entry }) => entry.target.rule)),
                 ],
+                ...(neverFits.length === 0
+                  ? {}
+                  : { neverFits: [...new Set(neverFits)] }),
                 entries: verdicts,
               },
             };
@@ -445,7 +512,10 @@ export function createPluginLimiter(deps: PluginLimiterDeps): PluginLimiter {
         );
       const targets = chosen.map(({ entry }) => entry);
       if (targets.length === 0) return { status: "done" };
-      const checked = checkTargets(targets);
+      const checked = checkTargets(targets).map(entry => ({
+        ...entry,
+        amount: amountOf(entry.target),
+      }));
       if (!Number.isFinite(reservation.at)) {
         throw misuse(
           plugin,
@@ -470,7 +540,8 @@ export function createPluginLimiter(deps: PluginLimiterDeps): PluginLimiter {
                 state,
                 reservation.id,
                 reservation.at,
-                chosen[index]?.epoch ?? ""
+                chosen[index]?.epoch ?? "",
+                entry.amount
               );
               if (released)
                 write.set(entry.key, stored(entry.rule, released, now));

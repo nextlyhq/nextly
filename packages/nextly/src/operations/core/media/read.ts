@@ -217,7 +217,7 @@ const mediaListOperation = defineOperation({
     { summary: "Items in the folder named Menus", input: { folder: "Menus" } },
     { summary: "Items in no folder", input: { folder: "root" } },
     {
-      summary: "Images whose name or alt text says menu",
+      summary: "Images whose name, alt text or caption says menu",
       input: { type: "image", search: "menu" },
     },
   ],

@@ -29,10 +29,8 @@ import {
   nameOf,
   type FieldGroupFieldsBySlug,
 } from "./field-group-instances";
-import {
-  lookupOncePerFieldGroup,
-  type FieldGroupFieldsSource,
-} from "./live-read-access";
+import { lookupOncePerFieldGroup } from "./live-read-access";
+import type { FieldGroupDataService } from "./services/field-group-data-service";
 
 /** The named fields stored at the level `fields` are declared for, a group with no name opened. */
 function fieldsAt(
@@ -86,8 +84,52 @@ interface Walk {
 }
 
 /**
- * One instance with each value under a column's name put under the declared one, as `takes`
- * decides, and the instances placed directly in it the same; itself where nothing changes.
+ * The fields of a field group stored under a column of another name, each with that column; one
+ * whose column is itself a field's declared name is left out, since the name says that field.
+ */
+function namedApartIn(
+  own: readonly FieldConfig[]
+): { name: string; column: string }[] {
+  const names = new Set(fieldsAt(own).map(({ name }) => name));
+  return [...names].flatMap(name => {
+    const column = columnApartFrom(name);
+    return column === undefined || names.has(column) ? [] : [{ name, column }];
+  });
+}
+
+/**
+ * One instance's own values, each under a column's name put under the declared one as `takes`
+ * decides; the instance itself where nothing changes.
+ */
+function ownValuesNamed(
+  instance: Record<string, unknown>,
+  slug: string,
+  own: readonly FieldConfig[],
+  takes: Takes
+): Record<string, unknown> {
+  const order = Object.keys(instance);
+  // A copy, which keeps what is under a symbol too.
+  const named = { ...instance };
+  let changed = false;
+  for (const { name, column } of namedApartIn(own)) {
+    if (!Object.hasOwn(named, column)) continue;
+    const taken = takes({
+      slug,
+      name,
+      beside: Object.hasOwn(instance, name),
+      last: order.indexOf(column) > order.indexOf(name),
+    });
+    if (taken === "leave") continue;
+    if (taken === "take") named[name] = named[column];
+    delete named[column];
+    changed = true;
+  }
+  return changed ? named : instance;
+}
+
+/**
+ * One instance with its own values named ({@link ownValuesNamed}) and the instances placed
+ * directly in it the same; itself where nothing changes.
  */
 function namedInstance(
   instance: unknown,
@@ -99,28 +141,11 @@ function namedInstance(
   const own = slug === undefined ? undefined : walk.groups.get(slug);
   // An instance of no field group its field offers has no fields to name: its save refuses it.
   if (slug === undefined || own === undefined) return instance;
-  const declared = fieldsAt(own);
-  const order = Object.keys(instance);
-  // A copy, which keeps what is under a symbol too.
-  const named = { ...instance };
-  let changed = false;
-  for (const { name } of declared) {
-    const column = columnApartFrom(name);
-    if (column === undefined || !Object.hasOwn(named, column)) continue;
-    if (declared.some(other => other.name === column)) continue;
-    const taken = walk.takes({
-      slug,
-      name,
-      beside: Object.hasOwn(instance, name),
-      last: order.indexOf(column) > order.indexOf(name),
-    });
-    if (taken === "leave") continue;
-    if (taken === "take") named[name] = named[column];
-    delete named[column];
-    changed = true;
-  }
-  const inside = instancesNamed(named, own, walk);
-  return changed || inside !== named ? inside : instance;
+  return instancesNamed(
+    ownValuesNamed(instance, slug, own, walk.takes),
+    own,
+    walk
+  );
 }
 
 /** `value` with the instances its own field-group fields hold named ({@link namedInstance}). */
@@ -179,7 +204,7 @@ function keysInside(value: unknown, into: Set<string>): Set<string> {
 export async function withDeclaredNamesInside(params: {
   data: Record<string, unknown>;
   fields: readonly FieldConfig[];
-  source: FieldGroupFieldsSource | undefined;
+  source: FieldGroupDataService | undefined;
   executor?: unknown;
   from: "caller" | "hooks";
 }): Promise<Record<string, unknown>> {
@@ -192,7 +217,7 @@ export async function withDeclaredNamesInside(params: {
   if (source === undefined || keys.size === 0) return data;
   // Not asked with a transaction's handle: the definitions are read on it, as the write reads them.
   const columns =
-    executor === undefined ? await source.getColumnsNamedApart?.() : undefined;
+    executor === undefined ? await source.getColumnsNamedApart() : undefined;
   if (columns !== undefined && !columns.some(column => keys.has(column))) {
     return data;
   }
@@ -208,7 +233,7 @@ export async function withDeclaredNamesInside(params: {
   const translated = new Map<string, ReadonlySet<string>>();
   for (const [slug, own] of groups) {
     if (!columnsNamedApart(own).some(column => keys.has(column))) continue;
-    const names = await source.getTranslatedFieldNames?.(slug, executor);
+    const names = await source.getTranslatedFieldNames(slug, executor);
     if (names) translated.set(slug, names);
   }
   return instancesNamed(data, fields, {
