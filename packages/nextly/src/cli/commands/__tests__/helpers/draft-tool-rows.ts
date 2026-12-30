@@ -388,6 +388,19 @@ export async function draftsAsVi(
   }
   expect(JSON.stringify(await draft(note))).toContain(PLANTED.words);
 
+  // Nor taken out by parts, which would leave as little of it.
+  const erased = refused(
+    await asked("update_draft", {
+      ...note,
+      rev: whole.rev,
+      richText: { body: { edits: [{ find: PLANTED.words, replace: "x" }] } },
+    })
+  );
+  expect(erased.data?.errors).toMatchObject([
+    { path: 'richText["body"]', code: "TEXT_NOT_KEPT" },
+  ]);
+  expect(JSON.stringify(await draft(note))).toContain(PLANTED.words);
+
   // Where there is no preview at all, a part changed leads to the same: the editor, and a person.
   const part = await asked("update_draft", {
     ...note,

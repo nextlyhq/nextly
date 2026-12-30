@@ -108,7 +108,7 @@ const NEXT_BY_DRAFT_REFUSAL: Readonly<Record<string, string>> = {
 
 /** What to do next where a text would be written over that couldn't be had back. */
 const NEXT_ON_TEXT_NOT_KEPT =
-  "Nothing was saved, since a text would be written over that couldn't be had back. Change parts of it with `richText` and `edits`. What clears it, or takes out a row or a group that holds it, can't be done here: tell the person, who can do it in the admin.";
+  "Nothing was saved, since a text would be written over that couldn't be had back. Change parts of it with `richText` and `edits` that leave most of it as it is. What replaces it, clears it, or takes out a row or a group that holds it, can't be done here: tell the person, who can do it in the admin.";
 
 /** What to do next after a refused save, where its data says more than its code does. */
 function nextForRefusedSave(data: unknown): string | undefined {

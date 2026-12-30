@@ -231,9 +231,9 @@ const contentCreateOperation = defineOperation({
   output: SAVED_OUTPUT,
   level: "draft",
   effects: SAVES_DRAFTS,
-  doors: ["local", "site", "chat"],
-  // Marked for agents. The adapter keeps its tool from outside apps (`notOn`) until a person decides.
-  chatExposed: true,
+  doors: ["local", "site"],
+  // For coding tools alone. Whether apps from outside may save drafts is for a person to decide.
+  codingTools: true,
   permission: {
     kind: "entity",
     action: "create",
@@ -283,9 +283,9 @@ const contentUpdateOperation = defineOperation({
   output: SAVED_OUTPUT,
   level: "draft",
   effects: CHANGES_DRAFTS,
-  doors: ["local", "site", "chat"],
-  // Marked for agents. The adapter keeps its tool from outside apps (`notOn`) until a person decides.
-  chatExposed: true,
+  doors: ["local", "site"],
+  // For coding tools alone. Whether apps from outside may save drafts is for a person to decide.
+  codingTools: true,
   permission: {
     kind: "entity",
     action: "update",

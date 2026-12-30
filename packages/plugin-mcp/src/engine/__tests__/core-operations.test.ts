@@ -63,6 +63,7 @@ interface DocumentedOperation {
   readonly effects: AgentOperation["effects"];
   readonly doors: readonly Door[];
   readonly chatExposed: boolean;
+  readonly codingTools?: boolean;
   readonly long: boolean;
   /** Null on an operation that touches no content. */
   readonly content: "read" | "write" | null;
@@ -76,14 +77,7 @@ interface DocumentedOperation {
 const PASSED_OVER: Readonly<Record<Door, readonly string[]>> = {
   local: ["jobs.cancel", "jobs.get", "jobs.list"],
   site: ["jobs.cancel", "jobs.get", "jobs.list"],
-  // Whether apps from outside may save drafts is for a person to decide first.
-  chat: [
-    "content.create",
-    "content.update",
-    "jobs.cancel",
-    "jobs.get",
-    "jobs.list",
-  ],
+  chat: ["jobs.cancel", "jobs.get", "jobs.list"],
   deploy: [],
 };
 
@@ -104,6 +98,7 @@ const TOOLS = [
 const SERVED: Readonly<Record<Door, readonly string[]>> = {
   local: TOOLS,
   site: TOOLS,
+  // Whether apps from outside may save drafts is for a person to decide first.
   chat: TOOLS.filter(
     name => name !== "create_draft" && name !== "update_draft"
   ),
@@ -151,6 +146,9 @@ function agentOperationOf(entry: DocumentedOperation): AgentOperation {
     effects: entry.effects,
     doors: entry.doors,
     chatExposed: entry.chatExposed,
+    ...(entry.codingTools === undefined
+      ? {}
+      : { codingTools: entry.codingTools }),
     long: entry.long,
     ...(entry.content === null ? {} : { content: entry.content }),
   };
@@ -179,7 +177,8 @@ function canNeedApprovalPage(operation: AgentOperation): boolean {
 /**
  * What is wrong with `row`'s marks on the operation it names: it answers to another name; it is
  * not marked for agents; it is not on the AI-app door or the local one; some run of it can need
- * the approval page.
+ * the approval page. A row kept from the AI apps names an operation marked for coding tools alone,
+ * which isn't on their door.
  */
 function marksDrift(
   row: ToolTableRow,
@@ -187,14 +186,21 @@ function marksDrift(
   names: ReadonlyMap<string, string>
 ): string[] {
   const name = names.get(operation.id) ?? operation.id;
+  const isKept = row.notOn?.includes("chat") === true;
+  const isMarked = isKept
+    ? operation.codingTools === true && !operation.chatExposed
+    : operation.chatExposed;
   return [
     ...(name === row.name
       ? []
       : [`${row.name}: "${operation.id}" answers to "${name}"`]),
-    ...(operation.chatExposed
+    ...(isMarked
       ? []
       : [`${row.name}: "${operation.id}" is not marked for agents`]),
-    ...(["chat", "local"] as const)
+    ...(isKept && operation.doors.includes("chat")
+      ? [`${row.name}: "${operation.id}" is on the chat door its row keeps it from`]
+      : []),
+    ...(isKept ? (["local"] as const) : (["chat", "local"] as const))
       .filter(door => !operation.doors.includes(door))
       .map(door => `${row.name}: "${operation.id}" is not on the ${door} door`),
     ...(canNeedApprovalPage(operation)

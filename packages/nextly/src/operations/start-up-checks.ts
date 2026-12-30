@@ -511,6 +511,28 @@ const chatMarkProblems: DefinitionCheck = op => {
   return [];
 };
 
+/** The mark for coding tools alone: a yes or left out, never with the chat door, nor without checks. */
+const codingToolsMarkProblems: DefinitionCheck = op => {
+  if (op.codingTools === undefined) return [];
+  if (op.codingTools !== true) {
+    return [
+      `its mark for coding tools is ${quoted(op.codingTools)}; it may only be true, or left out`,
+    ];
+  }
+  const kind = op.permission?.kind;
+  return [
+    ...(op.chatExposed === true ||
+    (Array.isArray(op.doors) && op.doors.includes("chat"))
+      ? [
+          "it is marked for coding tools alone, and chat apps may see it or its doors have theirs",
+        ]
+      : []),
+    ...(kind === "maintenance" || kind === "project"
+      ? [`a ${kind} operation runs without access checks, so it is no agent's tool`]
+      : []),
+  ];
+};
+
 /** Only core's fixed set of schema operations runs on the deploy door. */
 const deployDoorProblems: DefinitionCheck = op => {
   if (!Array.isArray(op.doors) || !op.doors.includes("deploy")) return [];
@@ -1130,6 +1152,7 @@ const DEFINITION_CHECKS: readonly DefinitionCheck[] = [
   effectsProblems,
   doorsProblems,
   chatMarkProblems,
+  codingToolsMarkProblems,
   siteDataMarkProblems,
   deployDoorProblems,
   permissionProblems,

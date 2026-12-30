@@ -228,7 +228,7 @@ const UPDATE_DRAFT_DESCRIPTION = [
   "Changes one entry of a collection, or a Single, as a draft: what is published stays as it is until a person publishes the change, which no tool does, or a release that is planned already does; `goesLiveAt` in the answer says when.",
   'Read it with get_entry and `draft`: true first, and send its `_rev` as `rev`: {"collection": "posts", "id": "...", "rev": "7.en:3", "fields": {"title": "Summer menu"}}. For a Single nobody has opened yet, `rev` is new.',
   "`fields` takes only what changes: a group as its changed parts, a list as all its rows, one it has as its `id` and the changed parts. A row goes only by its id in `removeRows`.",
-  'Change part of a rich text with `richText` and `edits`, which leaves the rest as it is stored: {"body": {"edits": [{"find": "Munday", "replace": "Monday"}]}}. Each `find` is Markdown that stands in the text exactly once. A whole text given anew can lose formatting Markdown has no way to write; the answer says what was lost, and one that couldn\'t be had back is refused.',
+  'Change part of a rich text with `richText` and `edits`, which leaves the rest as it is stored: {"body": {"edits": [{"find": "Munday", "replace": "Monday"}]}}. Each `find` is Markdown that stands in the text exactly once. A whole text given anew can lose formatting Markdown has no way to write; the answer says what was lost, and a change that leaves little of a text that couldn\'t be had back is refused.',
   "Refused where somebody changed the entry since `rev`, where somebody has it open in the admin, and where the change would be live at once. Everything wrong with the values is told at once, each by its path.",
   VALUES_ARE_DATA,
 ].join(" ");

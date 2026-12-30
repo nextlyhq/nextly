@@ -55,7 +55,7 @@ one's tool name, and the engine that runs one for a caller.
 
 | Part        | From                                                                                                                                  |
 | ----------- | ------------------------------------------------------------------------------------------------------------------------------------- |
-| Served      | operations marked for agents (`chatExposed`) that run on the door and that a row of the adapter's table names; others are passed over |
+| Served      | operations marked for agents (`chatExposed`, or `codingTools` for coding tools alone) that run on the door and that a row of the adapter's table names; others are passed over |
 | Name        | the operation list's name, which must have a row in the adapter's table (`TOOL_TABLE`) naming the operation                           |
 | Title       | the operation's summary                                                                                                               |
 | Description | the operation's description, or the table row's own where the tool doesn't take all the operation does                                |
