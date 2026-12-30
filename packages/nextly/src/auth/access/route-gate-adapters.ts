@@ -910,10 +910,13 @@ async function departedRefuses(
 ): Promise<boolean> {
   const declared = declaredOf(resource, rules);
   if (!asksTheEntity(action, resource, declared)) return false;
-  const target: JudgedTarget = await withDepartedPluginOfSlug(
-    resource,
-    declared
-  );
+  let target: JudgedTarget;
+  try {
+    target = await withDepartedPluginOfSlug(resource, declared);
+  } catch {
+    // A registry that cannot be read refuses rather than lets through.
+    return true;
+  }
   return targetRefusal(actor, target) !== null;
 }
 
@@ -932,10 +935,13 @@ async function withoutDeparted(
   for (const permission of permissions) {
     const declared = declaredOf(permission.resource, rules);
     if (asksTheEntity(permission.action, permission.resource, declared)) {
-      const target = await withDepartedPluginOfSlug(
-        permission.resource,
-        declared
-      );
+      let target: JudgedTarget;
+      try {
+        target = await withDepartedPluginOfSlug(permission.resource, declared);
+      } catch {
+        // A registry that cannot be read counts the permission for nothing.
+        continue;
+      }
       if (
         target.departedPlugin !== null &&
         targetRefusal(await (actor ??= actorOf(caller)), target) !== null

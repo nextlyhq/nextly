@@ -168,13 +168,21 @@ export async function relatedRowReads(
   // What the service registers now; without one, the rules the app declared
   // stand in, which no answer kept without the service reads.
   const bare: AccessTarget = { kind: "collection", slug };
-  const undeclared = await withDepartedPlugin(bare);
   const registered = rbac?.getRegisteredTarget(slug);
-  const target = rbac
-    ? registered
-      ? await withDepartedPlugin(registered)
-      : undeclared
-    : targetAsDeclared(undeclared);
+  let undeclared: JudgedTarget;
+  let target: JudgedTarget;
+  try {
+    undeclared = await withDepartedPlugin(bare);
+    target = rbac
+      ? registered
+        ? await withDepartedPlugin(registered)
+        : undeclared
+      : targetAsDeclared(undeclared);
+  } catch {
+    // A registry that cannot be read withholds the row rather than failing
+    // the read, as a user's failed lookup does here.
+    return readOf(false);
+  }
   const scope = caller.scope?.actorType === "apiKey" ? caller.scope : undefined;
   // A departed plugin's collection is withheld from everyone but a
   // super-admin, before every answer below, several of which pass a caller

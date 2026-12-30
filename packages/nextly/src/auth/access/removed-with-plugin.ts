@@ -16,7 +16,11 @@
  *
  * @module auth/access/removed-with-plugin
  */
-import { departedPluginOf } from "../../domains/dynamic-collections/services/removed-from-code-writes";
+import {
+  departedPluginOf,
+  departureOf,
+  type RegistryLookup,
+} from "../../domains/dynamic-collections/services/removed-from-code-writes";
 
 import type { AccessTarget, JudgedTarget } from "./decide";
 
@@ -38,25 +42,39 @@ export async function withDepartedPlugin(
 /**
  * The target a way in judges for `slug` where it may not know the kind: the
  * registered target, looked up as {@link withDepartedPlugin} looks it up, or,
- * where nothing is registered under the slug, a collection or a Single whose
- * plugin left the configuration: the kind asked first (`kind`, a collection
- * where unsaid), then the other, which keeps the kind asked where neither
- * departed. A departed plugin registers no rules, so a way in
- * that took every unregistered slug for a collection would pass a departed
- * plugin's Single.
+ * where nothing is registered under the slug, the kind asked (`kind`, a
+ * collection where unsaid), and the other kind only where the registry holds
+ * none of the kind asked (`fallback`, on unless the way in reads one kind):
+ * a collection and a Single may share a slug, and a live one is never judged
+ * as a departed one of the other kind. A departed plugin registers no rules,
+ * so a way in that took every unregistered slug for a collection would pass a
+ * departed plugin's Single.
  */
 export async function withDepartedPluginOfSlug(
   slug: string,
   registered: AccessTarget | undefined,
-  options: { executor?: unknown; kind?: "collection" | "single" } = {}
+  options: {
+    executor?: unknown;
+    kind?: "collection" | "single";
+    fallback?: boolean;
+    /** Where the registry is read; the services' registries where absent. */
+    lookup?: RegistryLookup;
+  } = {}
 ): Promise<JudgedTarget> {
-  const { kind = "collection", ...read } = options;
-  if (registered !== undefined) return withDepartedPlugin(registered, read);
-  const asked = await withDepartedPlugin({ kind, slug }, read);
-  if (asked.departedPlugin !== null) return asked;
-  const other = await withDepartedPlugin(
-    { kind: kind === "collection" ? "single" : "collection", slug },
-    read
-  );
-  return other.departedPlugin !== null ? other : asked;
+  const { kind = "collection", fallback = true, executor, lookup } = options;
+  if (registered !== undefined) {
+    return withDepartedPlugin(registered, { executor });
+  }
+  const asked = await departureOf(kind, slug, { executor, lookup });
+  if (typeof asked === "object") {
+    return { kind, slug, departedPlugin: asked.plugin };
+  }
+  if (asked === "absent" && fallback) {
+    const otherKind = kind === "collection" ? "single" : "collection";
+    const other = await departureOf(otherKind, slug, { executor, lookup });
+    if (typeof other === "object") {
+      return { kind: otherKind, slug, departedPlugin: other.plugin };
+    }
+  }
+  return { kind, slug, departedPlugin: null };
 }

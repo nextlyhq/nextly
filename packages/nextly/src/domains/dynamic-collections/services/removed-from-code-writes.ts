@@ -81,7 +81,7 @@ export function restoreDeclaredEntities(
 }
 
 /** The registry row's identity, or null when the registry holds none. */
-type RegistryLookup = (
+export type RegistryLookup = (
   kind: RemovableEntityKind,
   slug: string,
   executor?: unknown
@@ -170,11 +170,35 @@ export async function departedPluginOf(
   slug: string,
   options: { executor?: unknown; lookup?: RegistryLookup } = {}
 ): Promise<string | null> {
-  const row = await removedRow(kind, slug, {
-    executor: options.executor,
-    lookup: options.lookup ?? readRegistryRowForRead,
-  });
-  return (row && pluginOfSource(row.source)) ?? null;
+  const departure = await departureOf(kind, slug, options);
+  return typeof departure === "object" ? departure.plugin : null;
+}
+
+/**
+ * What the registry says of `slug`'s entity of `kind`, for a read: its plugin
+ * left the configuration (`{ plugin }`), it is kept by this configuration or
+ * cannot be told apart from one that is (`"kept"`), or the registry holds no
+ * entity of that kind under the slug (`"absent"`). A collection and a Single
+ * may share a slug, so a way in that does not know the kind it reads asks the
+ * other kind only where the first is absent, never past a live entity.
+ */
+export async function departureOf(
+  kind: RemovableEntityKind,
+  slug: string,
+  options: { executor?: unknown; lookup?: RegistryLookup } = {}
+): Promise<{ readonly plugin: string } | "kept" | "absent"> {
+  const slugs = declaredOfKind(kind);
+  if (slugs === undefined || slugs.has(slug)) return "kept";
+  const row = await (options.lookup ?? readRegistryRowForRead)(
+    kind,
+    slug,
+    options.executor
+  );
+  if (row === null) return "absent";
+  const plugin = registryRowRemovedFromCode(kind, row)
+    ? pluginOfSource(row.source)
+    : undefined;
+  return plugin === undefined ? "kept" : { plugin };
 }
 
 /** The registry row of the entity `slug` names, where that is removed from code. */

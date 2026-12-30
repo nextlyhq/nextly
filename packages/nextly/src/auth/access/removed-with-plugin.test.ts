@@ -24,6 +24,7 @@ import {
   type PermissionGrant,
 } from "./actor";
 import { decide, targetRefusal, type JudgedTarget } from "./decide";
+import { withDepartedPluginOfSlug } from "./removed-with-plugin";
 
 const reads = (slug: string): PermissionGrant[] => [
   { slug: `read-${slug}`, action: "read", resource: slug },
@@ -90,6 +91,47 @@ describe("which entities a departed plugin left", () => {
     expect(await departedPluginOf("collection", "orders", { lookup })).toBe(
       null
     );
+  });
+});
+
+describe("a slug a collection and a Single share", () => {
+  /** A registry answering each kind from its own rows. */
+  const byKind =
+    (rows: { collection?: string; single?: string }) =>
+    (kind: string, slug: string) => {
+      const source = rows[kind as "collection" | "single"];
+      return Promise.resolve(source === undefined ? null : { slug, source });
+    };
+
+  it("judges a live collection as itself, whatever a departed Single of its slug", async () => {
+    publishDeclaredEntities({ collections: [], singles: [] });
+    const lookup = byKind({
+      collection: "builder",
+      single: "plugin:@acme/shop",
+    });
+    expect(
+      await withDepartedPluginOfSlug("about", undefined, { lookup })
+    ).toEqual({ kind: "collection", slug: "about", departedPlugin: null });
+  });
+
+  it("finds a departed Single where no collection holds the slug", async () => {
+    publishDeclaredEntities({ collections: [], singles: [] });
+    const lookup = byKind({ single: "plugin:@acme/shop" });
+    expect(
+      await withDepartedPluginOfSlug("about", undefined, { lookup })
+    ).toEqual({ kind: "single", slug: "about", departedPlugin: "@acme/shop" });
+  });
+
+  it("reads only the kind asked where the read is of one kind", async () => {
+    publishDeclaredEntities({ collections: [], singles: [] });
+    const lookup = byKind({ single: "plugin:@acme/shop" });
+    expect(
+      await withDepartedPluginOfSlug("about", undefined, {
+        lookup,
+        kind: "collection",
+        fallback: false,
+      })
+    ).toEqual({ kind: "collection", slug: "about", departedPlugin: null });
   });
 });
 

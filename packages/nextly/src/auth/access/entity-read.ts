@@ -155,16 +155,32 @@ export async function closureVerdict(
   rbac: RBACAccessControlService | undefined,
   reading?: "collection" | "single",
   snapshot?: ContentRegistrySnapshot
-): Promise<{ target: JudgedTarget; refused: boolean }> {
+): Promise<{ target: JudgedTarget; refused: false } | { refused: true }> {
   const marked = await closureMark(slug, caller, rbac, reading, snapshot);
-  // A Single the registry names keeps its kind; otherwise the slug is looked
-  // up as either kind, as nothing is registered for a departed plugin's.
-  const target =
-    marked.target.kind === "single"
-      ? await withDepartedPlugin(marked.target)
-      : await withDepartedPluginOfSlug(slug, rbac?.getRegisteredTarget(slug));
-  if (marked.refused) return { target, refused: true };
-  return { target, refused: await departedRefuses(caller, target) };
+  if (marked.refused) return { refused: true };
+  let target: JudgedTarget;
+  try {
+    // A Single the registry names keeps its kind. Otherwise the slug is read
+    // as the kind the read is of, where the caller knows it, and as either
+    // kind where it does not: a departed plugin registers nothing.
+    target =
+      marked.target.kind === "single"
+        ? await withDepartedPlugin(marked.target)
+        : await withDepartedPluginOfSlug(
+            slug,
+            rbac?.getRegisteredTarget(slug),
+            {
+              kind: reading ?? "collection",
+              fallback: reading === undefined,
+            }
+          );
+  } catch {
+    // A registry that cannot be read refuses the read rather than failing it,
+    // as a caller's lookup that fails does here.
+    return { refused: true };
+  }
+  if (await departedRefuses(caller, target)) return { refused: true };
+  return { target, refused: false };
 }
 
 /**
@@ -217,8 +233,9 @@ export async function readsEntity(
   caller: ReadAccessCaller,
   rbac: RBACAccessControlService | undefined
 ): Promise<FilteredRead> {
-  const { target, refused } = await closureVerdict(slug, caller, rbac);
-  if (refused) return readOf(false);
+  const closure = await closureVerdict(slug, caller, rbac);
+  if (closure.refused) return readOf(false);
+  const { target } = closure;
   return caller.authMethod === "api-key"
     ? keyReads(slug, caller, rbac, target)
     : userReads(slug, caller, rbac, target);

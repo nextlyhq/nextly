@@ -343,8 +343,9 @@ function actorOfQuestion(q: GateQuestion): Promise<Actor> | Actor {
  * `null` where the target is not departed, or the caller is a super-admin.
  *
  * A caller holding the permission it asked with is told the plugin left and
- * how to bring it back. Anyone else, a visitor included, is refused as for
- * any collection they may not act on, so the refusal names no plugin to them.
+ * how to bring it back. Anyone else is refused as for any collection they may
+ * not act on, so the refusal names no plugin to them: a visitor is asked to
+ * sign in, as for any collection the Public role does not open.
  */
 async function departedVerdict(
   kind: "collection" | "single",
@@ -352,6 +353,11 @@ async function departedVerdict(
   target: JudgedTarget
 ): Promise<GateVerdict | null> {
   if (target.departedPlugin === null) return null;
+  // A visitor is never a super-admin: refused as for a collection it may not
+  // read, asked to sign in, so a departed slug answers as any other does.
+  if (q.principal === null && !q.user) {
+    return kind === "collection" ? UNAUTHENTICATED : INSUFFICIENT;
+  }
   let actor: Actor;
   try {
     actor = await actorOfQuestion(q);
@@ -359,9 +365,7 @@ async function departedVerdict(
     return { allowed: false, refusal: "failed", error };
   }
   if (targetRefusal(actor, target) === null) return null;
-  if (actor.kind === "visitor" || !holdsPermission(actor, q.action, q.slug)) {
-    return INSUFFICIENT;
-  }
+  if (!holdsPermission(actor, q.action, q.slug)) return INSUFFICIENT;
   return {
     allowed: false,
     refusal: "removed-with-plugin",
@@ -379,12 +383,18 @@ async function gateVerdict(
   q: GateQuestion
 ): Promise<GateVerdict> {
   // A slug nothing registers may name either kind: the route gate asks the
-  // collection gate of a Single's slug too.
-  const target = await withDepartedPluginOfSlug(
-    q.slug,
-    q.rules?.getRegisteredTarget(q.slug),
-    { executor: q.executor, kind }
-  );
+  // collection gate of a Single's slug too. A registry that cannot be read
+  // answers as a caller's access that cannot be read: refused, not guessed.
+  let target: JudgedTarget;
+  try {
+    target = await withDepartedPluginOfSlug(
+      q.slug,
+      q.rules?.getRegisteredTarget(q.slug),
+      { executor: q.executor, kind }
+    );
+  } catch (error) {
+    return { allowed: false, refusal: "failed", error };
+  }
   const departed = await departedVerdict(kind, q, target);
   if (departed) return departed;
   // A plugin's person is judged by the rule alone, and a target that declares
