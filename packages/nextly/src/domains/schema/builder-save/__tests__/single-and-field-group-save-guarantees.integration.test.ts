@@ -1,12 +1,13 @@
 /**
- * What a Schema Builder save of a Single or a field group guarantees about the project it leaves,
- * beyond writing its migration: the commands that read the project find nothing left to do, a save
- * that cannot write its migration or its definition changes nothing, a save over a history the
- * commands would refuse is refused the same way, a save over a busy table changes nothing, and the
- * definition file holds what the registry holds. Known gaps are skipped where they stand.
+ * What a Schema Builder save of a collection, a Single or a field group guarantees about the
+ * project it leaves, beyond writing its migration: the commands that read the project find nothing
+ * left to do, a save that cannot write its migration or its definition changes nothing, a save over
+ * a history the commands would refuse is refused the same way, a save over a busy table changes
+ * nothing, and the definition file holds what the registry holds. Known gaps are skipped where
+ * they stand.
  *
- * Each case runs for a Single and a field group, through the services every Builder entry point
- * reaches, on every configured dialect.
+ * Each case runs for a collection, a Single and a field group, through the services every Builder
+ * entry point reaches, on every configured dialect.
  */
 import {
   chmodSync,
@@ -104,7 +105,7 @@ interface Kind {
   slug: string;
   table: string;
   /** The definition file's list holding it. */
-  listed: "singles" | "components";
+  listed: "collections" | "singles" | "components";
   create(fields: Field[]): Promise<unknown>;
   change(
     t: TestNextly,
@@ -171,6 +172,61 @@ const SINGLE: Kind = {
   },
 };
 
+/** A collection, saved through its Schema Builder dialog. */
+const COLLECTION: Kind = {
+  name: "a collection",
+  slug: "notes",
+  table: "dc_notes",
+  listed: "collections",
+  create: fields =>
+    dispatchCollections(
+      {} as ServiceContainer,
+      "createCollection",
+      {},
+      { name: "notes", label: "Note", fields }
+    ),
+  change: async (t, fields, rename) =>
+    dispatchCollections(
+      {} as ServiceContainer,
+      "applySchemaChanges",
+      { collectionName: "notes" },
+      {
+        fields,
+        confirmed: true,
+        // The version the Builder read, as its dialog sends it back.
+        schemaVersion: (
+          await t
+            .getService("collectionRegistryService")
+            .getCollectionBySlug("notes")
+        )?.schemaVersion,
+        ...renameResolutions("dc_notes", rename),
+      }
+    ),
+  remove: () =>
+    dispatchCollections(
+      {} as ServiceContainer,
+      "deleteCollection",
+      { collectionName: "notes" },
+      {}
+    ),
+  // The row as stored, every column of it; a collection keeps its label as `labels.singular`.
+  row: async t => {
+    const stored = await t
+      .getService("collectionRegistryService")
+      .getCollectionBySlug("notes");
+    return stored === null
+      ? null
+      : { ...stored, label: stored.labels?.singular };
+  },
+  seed: async (t, value) => {
+    await t.nextly.create({
+      collection: "notes",
+      data: { heading: value },
+      overrideAccess: true,
+    } as never);
+  },
+};
+
 const KINDS: Kind[] = [
   SINGLE,
   {
@@ -227,6 +283,7 @@ const KINDS: Kind[] = [
       );
     },
   },
+  COLLECTION,
 ];
 
 const text = (name: string): Field => ({ name, type: "text" });
