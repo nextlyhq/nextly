@@ -88,7 +88,7 @@ export async function handResult(
   }
   if (task.resultGoesTo === "draft" && request.draft !== undefined) {
     await request.draft.save(checked);
-    await deps.site.draftSaved(run).catch(() => undefined);
+    await deps.site.draftSaved(run, answeredBy).catch(() => undefined);
   }
   return undefined;
 }
