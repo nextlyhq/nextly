@@ -42,7 +42,6 @@ import {
   number,
   openProject,
   overviewOf,
-  parsed,
   Project,
   query,
   quoted,
@@ -310,22 +309,23 @@ describe.each(getConfiguredTestDialects())(
           }
           const kept = async (): Promise<string[]> => {
             const q = quoted(project.dialect);
-            const rows = await query<{ path: string; content: string }>(
+            // Each row by its path and the fingerprint it was kept under, text on every dialect.
+            const rows = await query<{ path: string; fingerprint: string }>(
               project.t,
-              `SELECT ${q("field_path")} AS path, ${q("content")} AS content FROM ${q(TRANSLATION_SOURCES_TABLE)} WHERE ${q("scope_slug")} = '${project.subject.slug}'`
+              `SELECT ${q("field_path")} AS path, ${q("fingerprint")} AS fingerprint FROM ${q(TRANSLATION_SOURCES_TABLE)} WHERE ${q("scope_slug")} = '${project.subject.slug}'`
             );
-            // Kept as JSON text, read back as the value it holds.
-            return rows
-              .map(row => `${row.path}=${String(parsed(row.content))}`)
-              .sort();
+            return rows.map(row => `${row.path}=${row.fingerprint}`).sort();
           };
 
           await project.moved(GROUPED, [INTO_META]);
           // A text inside a group is kept under the group, the way down after its separator.
-          expect(await kept()).toEqual(["meta#.subtitle=Hello", "note=n"]);
+          expect(await kept()).toEqual([
+            "meta#.subtitle=f-subtitle",
+            "note=f-note",
+          ]);
 
           await project.moved(ROW, [OUT_OF_META]);
-          expect(await kept()).toEqual(["note=n", "subtitle=Hello"]);
+          expect(await kept()).toEqual(["note=f-note", "subtitle=f-subtitle"]);
         }
       );
 
