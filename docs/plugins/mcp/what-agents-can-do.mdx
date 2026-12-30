@@ -44,11 +44,11 @@ List a collection's entries, newest first. Only reads.
 - **`collection`** (required): text, at most 200 characters. The collection, by its slug.
 - **`status`**: `published`, `draft` or `all`. published (unless given), draft, or all.
 - **`locale`**: text, at most 35 characters. One language, by its code.
-- **`fields`**: a list of at most 200, each text, at most 200 characters. Return only these fields.
+- **`fields`**: a list of 1 to 200, each text, at most 200 characters. Return only these fields.
 - **`where`**: text, at most 10,000 characters. A filter as JSON, as the REST API takes it: \{"title":\{"contains":"menu"\}\}.
 - **`sort`**: text, at most 1,000 characters. A field to sort by, or several with commas between; - before one sorts it descending.
 - **`limit`**: a whole number from 1 to 100, `20` unless given. How many items one page holds: 20 unless given, at most 100.
-- **`after`**: text. The `page.next` cursor from the previous answer, to get the page after it. Send it with the same other inputs as the call that returned it.
+- **`after`**: text, or empty. The `page.next` cursor from the previous answer, to get the page after it. Send it with the same other inputs as the call that returned it.
 - **`format`**: `concise` or `detailed`, `concise` unless given. How much the answer carries: `concise` (the default) gives the fields that identify each item; `detailed` gives every field.
 
 What the agent is told of it:
@@ -64,7 +64,7 @@ Show one entry of a collection, or a Single. Only reads.
 - **`id`**: text, at most 200 characters. The entry's ID, for a collection.
 - **`status`**: `published`, `draft` or `all`. published (unless given), draft, or all.
 - **`locale`**: text, at most 35 characters. One language, by its code.
-- **`fields`**: a list of at most 200, each text, at most 200 characters. Return only these fields.
+- **`fields`**: a list of 1 to 200, each text, at most 200 characters. Return only these fields.
 - **`draft`**: `true` or `false`. Show the draft that waits to be published, where there is one.
 - **`format`**: `concise` or `detailed`, `concise` unless given. Both formats give the whole answer here.
 
@@ -76,7 +76,7 @@ What the agent is told of it:
 
 Show where an entry or Single stands in review. Only reads.
 
-- **`document`**: `{ collection, id }` or `{ single }`. The document: `{ collection, id }` for an entry, `{ single }` for a Single.
+- **`document`**: `{ collection, id }` (`collection`: text, at most 200 characters; `id`: text, at most 200 characters) or `{ single }` (`single`: text, at most 200 characters). The document: `{ collection, id }` for an entry, `{ single }` for a Single.
 - **`format`**: `concise` or `detailed`, `concise` unless given. How much the answer carries: `concise` (the default) gives the fields that identify each item; `detailed` gives every field.
 
 What the agent is told of it:
@@ -100,7 +100,7 @@ What the agent is told of it:
 List what waits for you in review, oldest first. Only reads.
 
 - **`limit`**: a whole number from 1 to 100, `20` unless given. How many items one page holds: 20 unless given, at most 100.
-- **`after`**: text. The `page.next` cursor from the previous answer, to get the page after it. Send it with the same other inputs as the call that returned it.
+- **`after`**: text, or empty. The `page.next` cursor from the previous answer, to get the page after it. Send it with the same other inputs as the call that returned it.
 - **`format`**: `concise` or `detailed`, `concise` unless given. How much the answer carries: `concise` (the default) gives the fields that identify each item; `detailed` gives every field.
 
 What the agent is told of it:

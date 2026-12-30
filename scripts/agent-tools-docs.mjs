@@ -85,12 +85,31 @@ function kindOf(schema) {
     : undefined;
 }
 
+const characters = n => count(n, "character", "characters");
+
+/** Text with its bounds. One character at least goes without saying; text that may be empty says so. */
+function textWords({ minLength = 0, maxLength }) {
+  if (minLength > 1)
+    return maxLength === undefined
+      ? `text, at least ${characters(minLength)}`
+      : `text, from ${minLength} to ${characters(maxLength)}`;
+  const words =
+    maxLength === undefined ? "text" : `text, at most ${characters(maxLength)}`;
+  return minLength === 1 ? words : `${words}, or empty`;
+}
+
+/** How long a list may be, as it stands after "a list". */
+function lengthWords({ minItems = 0, maxItems }) {
+  if (minItems > 0)
+    return maxItems === undefined
+      ? ` of at least ${minItems}`
+      : ` of ${minItems} to ${maxItems}`;
+  return maxItems === undefined ? "" : ` of at most ${maxItems}`;
+}
+
 const WORDS = {
   enum: schema => either(schema.enum.map(value => code(value))),
-  string: ({ maxLength }) =>
-    maxLength === undefined
-      ? "text"
-      : `text, at most ${count(maxLength, "character", "characters")}`,
+  string: textWords,
   integer({ minimum, maximum }) {
     if (minimum !== undefined && maximum !== undefined)
       return `a whole number from ${minimum} to ${maximum}`;
@@ -100,12 +119,17 @@ const WORDS = {
       : `a whole number, at most ${maximum}`;
   },
   boolean: () => "`true` or `false`",
-  array({ items, maxItems }, where) {
-    const most = maxItems === undefined ? "" : ` of at most ${maxItems}`;
-    return `a list${most}, each ${taken(items ?? {}, `${where}[]`)}`;
+  array: (schema, where) =>
+    `a list${lengthWords(schema)}, each ${taken(schema.items ?? {}, `${where}[]`)}`,
+  /** Its keys, then what each takes. A key that may be left out says so, and so does a value that takes other keys. */
+  object({ properties = {}, required = [], additionalProperties }, where) {
+    const keys = Object.entries(properties).map(
+      ([name, schema]) =>
+        `${code(name)}${required.includes(name) ? "" : ", if given"}: ${taken(schema, `${where}.${name}`)}`
+    );
+    if (additionalProperties !== false) keys.push("other keys: anything");
+    return `${code(`{ ${Object.keys(properties).join(", ")} }`)} (${keys.join("; ")})`;
   },
-  object: ({ properties = {} }) =>
-    code(`{ ${Object.keys(properties).join(", ")} }`),
 };
 
 /** What an input takes, in words. `where` names it in a refusal. */
@@ -121,7 +145,12 @@ function taken(schema, where) {
     "default",
     ...(kind ? COVERED[kind] : []),
   ];
-  const unknown = Object.keys(schema).filter(key => !known.includes(key));
+  // Other keys are taken as they are or not at all: a rule on them has no words.
+  const others = schema.additionalProperties ?? true;
+  const ruled = typeof others === "object" && Object.keys(others).length > 0;
+  const unknown = Object.keys(schema).filter(
+    key => !known.includes(key) || (key === "additionalProperties" && ruled)
+  );
   if (!kind || unknown.length > 0) {
     throw new Error(
       `this script has no words for what \`${where}\` takes (${unknown.join(", ") || JSON.stringify(schema.type)})`

@@ -45,6 +45,8 @@ const listOf = change => ({
     },
   ],
 });
+const inputOf = (tools, tool, input) =>
+  tools.find(({ name }) => name === tool).inputSchema.properties[input];
 const taking = schema =>
   listOf({ inputSchema: { type: "object", properties: { thing: schema } } });
 
@@ -82,6 +84,38 @@ describe("what makes the page and the list differ", () => {
     [
       "an input's bounds",
       ([tool]) => (tool.inputSchema.properties.collection.maxLength = 7),
+    ],
+    [
+      "an input's lower bound",
+      ([tool]) => (tool.inputSchema.properties.collection.minLength = 20),
+    ],
+    [
+      "an input that may now be empty",
+      ([tool]) => delete tool.inputSchema.properties.collection.minLength,
+    ],
+    [
+      "a list's lower bound",
+      tools => (inputOf(tools, "find_entries", "fields").minItems = 10),
+    ],
+    [
+      "a bound inside a value with keys",
+      tools =>
+        (inputOf(
+          tools,
+          "get_review_state",
+          "document"
+        ).anyOf[0].properties.collection.maxLength = 7),
+    ],
+    [
+      "a key that may now be left out",
+      tools =>
+        inputOf(tools, "get_review_state", "document").anyOf[0].required.pop(),
+    ],
+    [
+      "a value that now takes other keys",
+      tools =>
+        delete inputOf(tools, "get_review_state", "document").anyOf[0]
+          .additionalProperties,
     ],
     [
       "an input that became required",
@@ -183,8 +217,18 @@ describe("the tools' words on the page", () => {
   });
 
   it.each([
-    [{ type: "string" }, "text."],
-    [{ type: "string", maxLength: 1 }, "text, at most 1 character."],
+    [{ type: "string" }, "text, or empty."],
+    [{ type: "string", minLength: 1 }, "text."],
+    [
+      { type: "string", minLength: 1, maxLength: 1 },
+      "text, at most 1 character.",
+    ],
+    [{ type: "string", maxLength: 9 }, "text, at most 9 characters, or empty."],
+    [{ type: "string", minLength: 2 }, "text, at least 2 characters."],
+    [
+      { type: "string", minLength: 2, maxLength: 9 },
+      "text, from 2 to 9 characters.",
+    ],
     [{ type: "integer", minimum: 1 }, "a whole number, at least 1."],
     [
       { type: "boolean", default: false },
@@ -195,10 +239,34 @@ describe("the tools' words on the page", () => {
       "a list of at most 3, each `a`, `b` or `c`.",
     ],
     [
+      { type: "array", minItems: 1, items: { type: "boolean" } },
+      "a list of at least 1, each `true` or `false`.",
+    ],
+    [
       {
-        anyOf: [{ type: "object", properties: { id: {} } }, { type: "string" }],
+        type: "array",
+        minItems: 1,
+        maxItems: 3,
+        items: { type: "boolean" },
       },
-      "`{ id }` or text.",
+      "a list of 1 to 3, each `true` or `false`.",
+    ],
+    [
+      {
+        anyOf: [
+          {
+            type: "object",
+            properties: {
+              id: { type: "string", minLength: 1 },
+              part: { type: "boolean" },
+            },
+            required: ["id"],
+            additionalProperties: false,
+          },
+          { type: "object", properties: { at: { type: "boolean" } } },
+        ],
+      },
+      "`{ id, part }` (`id`: text; `part`, if given: `true` or `false`) or `{ at }` (`at`, if given: `true` or `false`; other keys: anything).",
     ],
   ])("say what an input takes: %j", (schema, words) => {
     expect(renderTools(taking(schema))).toContain(`- **\`thing\`**: ${words}`);
@@ -224,6 +292,19 @@ describe("what the page has no words for", () => {
       "a rule deep in a list",
       taking({ type: "array", items: { type: "string", format: "uri" } }),
       /`find_things.thing\[\]` takes \(format\)/,
+    ],
+    [
+      "a rule on a key of a value",
+      taking({
+        type: "object",
+        properties: { id: { type: "string", pattern: "^a" } },
+      }),
+      /`find_things.thing.id` takes \(pattern\)/,
+    ],
+    [
+      "a rule on a value's other keys",
+      taking({ type: "object", additionalProperties: { type: "string" } }),
+      /`find_things.thing` takes \(additionalProperties\)/,
     ],
   ])("%s is refused by name", (_, list, message) => {
     expect(() => renderTools(list)).toThrow(message);
