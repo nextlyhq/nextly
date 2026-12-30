@@ -517,10 +517,10 @@ describeEachDialect("the publish menu, without translations", dialect => {
       const doc = await made(kind, setup);
 
       const { item } = (await doc.describeIt()).json as { item: Doc };
-      const { menu, publish } = await bothWays(kind, setup);
-
       expect(item?.waiting).toEqual({ goesLive: true, stays: ["en"] });
       expect(item?._rev).toBe(await doc.version());
+
+      const { menu, publish } = await bothWays(kind, setup);
       expect(menu.status).toBe(200);
       expect(menu).toEqual(publish);
       expect(menu.live["pt-BR"]!.local).toMatchObject({ words: "novo" });

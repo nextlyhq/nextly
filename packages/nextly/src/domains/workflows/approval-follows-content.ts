@@ -244,7 +244,7 @@ interface SaveWithdrawal {
   /** The version the save recorded, whose shared values other languages may show. */
   saved: VersionRow | undefined;
   /** The document's fields, and the translated ones; null for a document that is not translated. */
-  table: Pick<DocumentTable, "fields" | "translated" | "dialect">;
+  table: Pick<DocumentTable, "fields" | "translated" | "dialect" | "localized">;
   accountable: string | null;
   now: Date;
 }

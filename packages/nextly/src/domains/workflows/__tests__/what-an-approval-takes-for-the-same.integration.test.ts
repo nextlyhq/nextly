@@ -11,8 +11,21 @@
  * Asked where a value may stand: on the page's own row, on a field group's row, in a group's JSON,
  * and in a field group held in a group, which is stored as it was sent. How a date's fraction is
  * kept differs by database, and is asked in `an-approved-change-goes-live-as-approved`.
+ *
+ * Every site keeps its texts per language, one with no languages set up among them, so every pair is
+ * asked on that one too, and the pairs of texts wherever the page or its field groups are translated.
  */
-import { afterAll, beforeAll, expect, it, onTestFinished, vi } from "vitest";
+import { randomUUID } from "node:crypto";
+
+import {
+  afterAll,
+  beforeAll,
+  describe,
+  expect,
+  it,
+  onTestFinished,
+  vi,
+} from "vitest";
 
 import { superAdminUser } from "../../../__tests__/fixtures/permission-holders";
 import { perLanguageStorageSuite } from "../../../__tests__/storage-layout";
@@ -68,7 +81,9 @@ interface Linked {
   one: Doc;
   other: Doc;
 }
-type Value = Doc | ((linked: Linked) => Doc);
+/** What a value may name: those, and the id the admin gives a new row or field group. */
+type Named = Linked & { newId: string };
+type Value = Doc | ((named: Named) => Doc);
 
 interface Pair {
   what: string;
@@ -89,6 +104,44 @@ const none = (field: string, empty: unknown): Pick<Pair, "one" | "other"> => ({
   other: { [field]: empty },
 });
 const row = (value: Doc): Doc => ({ lines: [{ id: "a", mark: 1, ...value }] });
+
+/** An empty text: one kept per language is read as none, and one every language shares is not. */
+const TEXTS: Pair[] = [
+  {
+    what: "no text and an empty one",
+    ...none("words", ""),
+    same: EVERYWHERE,
+    different: [],
+    ofSingle: true,
+  },
+  {
+    what: "a text left out of a row and an empty one",
+    one: row({}),
+    other: row({ words: "" }),
+    same: EVERYWHERE,
+    different: [],
+    ofSingle: true,
+  },
+  {
+    what: "no text and one",
+    ...none("words", "unseen"),
+    same: [],
+    different: EVERYWHERE,
+  },
+  {
+    what: "no text every language shares and an empty one",
+    ...none("shared", ""),
+    same: [],
+    different: ["page", "row", "json"],
+  },
+  {
+    what: "no text and an empty one, in a group every language shares",
+    one: { whole: { words: null } },
+    other: { whole: { words: "" } },
+    same: [],
+    different: ["page", "row"],
+  },
+];
 
 const PAIRS: Pair[] = [
   // No value and an empty list: the rows of a field group alone are read as a list with none.
@@ -130,12 +183,16 @@ const PAIRS: Pair[] = [
     different: [],
     ofSingle: true,
   },
-  // In JSON one in a list is given an id by its save, so both name it here.
+  // With the id the admin gives a new one, as in JSON its save gives one to one in a list.
   {
-    what: "a named field group of several kinds, by itself and in a list",
-    one: { kind: { id: "k", _componentType: "leaf", mark: 2 } },
-    other: { kind: [{ id: "k", _componentType: "leaf", mark: 2 }] },
-    same: ["json", "held"],
+    what: "a new field group of several kinds, by itself and in a list",
+    one: ({ newId }) => ({
+      kind: { id: newId, _componentType: "leaf", mark: 2 },
+    }),
+    other: ({ newId }) => ({
+      kind: [{ id: newId, _componentType: "leaf", mark: 2 }],
+    }),
+    same: EVERYWHERE,
     different: [],
     ofSingle: true,
   },
@@ -145,34 +202,7 @@ const PAIRS: Pair[] = [
     same: ["page", "row", "json"],
     different: ["held"],
   },
-  // An empty text: a text is kept per language, and a blank one is no translation.
-  {
-    what: "no text and an empty one",
-    ...none("words", ""),
-    same: EVERYWHERE,
-    different: [],
-    ofSingle: true,
-  },
-  {
-    what: "a text left out of a row and an empty one",
-    one: row({}),
-    other: row({ words: "" }),
-    same: EVERYWHERE,
-    different: [],
-    ofSingle: true,
-  },
-  {
-    what: "no text and one",
-    ...none("words", "unseen"),
-    same: [],
-    different: EVERYWHERE,
-  },
-  {
-    what: "no text every language shares and an empty one",
-    ...none("shared", ""),
-    same: [],
-    different: ["page", "row", "json"],
-  },
+  ...TEXTS,
   {
     what: "no choice and an empty text",
     ...none("pick", ""),
@@ -303,257 +333,342 @@ interface Case {
   same: boolean;
 }
 
-/** Every pair, each way, in each place it is asked in. */
-const CASES: Case[] = PAIRS.flatMap(pair =>
-  (["entry", "Single"] as const)
-    .filter(kind => kind === "entry" || pair.ofSingle)
-    .flatMap(kind =>
-      EVERYWHERE.filter(
-        place => pair.same.includes(place) || pair.different.includes(place)
-      ).flatMap(place => {
-        const asked = { kind, place, same: pair.same.includes(place) };
-        const at = `${pair.what}, ${place}, ${kind}`;
-        const there = { ...asked, name: at, from: pair.one, to: pair.other };
-        const back = {
-          ...asked,
-          name: `${at}, the other way`,
-          from: pair.other,
-          to: pair.one,
-        };
-        return pair.oneWay ? [there] : [there, back];
-      })
-    )
-);
-const named = (cases: Case[]) => cases.map(one => [one.name, one] as const);
+/** `pairs`, each way, in each place it is asked in. */
+const casesOf = (pairs: readonly Pair[]): Case[] =>
+  pairs.flatMap(pair =>
+    (["entry", "Single"] as const)
+      .filter(kind => kind === "entry" || pair.ofSingle)
+      .flatMap(kind =>
+        EVERYWHERE.filter(
+          place => pair.same.includes(place) || pair.different.includes(place)
+        ).flatMap(place => {
+          const asked = { kind, place, same: pair.same.includes(place) };
+          const name = `${pair.what}, ${place}, ${kind}`;
+          const there = { ...asked, name, from: pair.one, to: pair.other };
+          const back = {
+            ...asked,
+            name: `${name}, the other way`,
+            from: pair.other,
+            to: pair.one,
+          };
+          return pair.oneWay ? [there] : [there, back];
+        })
+      )
+  );
+const named = (cases: readonly Case[]) =>
+  cases.map(asked => [asked.name, asked] as const);
+
 /** The cases that approve each value once: many pairs start from the same one. */
-const APPROVED_ONCE = CASES.filter(
-  (asked, index) =>
-    CASES.findIndex(
-      ({ kind, place, from }) =>
-        kind === asked.kind &&
-        place === asked.place &&
-        (typeof from === "function"
-          ? from === asked.from
-          : JSON.stringify(from) === JSON.stringify(asked.from))
-    ) === index
-);
-const SINGLES = CASES.filter(({ kind }) => kind === "Single");
-const singleOf = (asked: Case) => `home-${SINGLES.indexOf(asked)}`;
+const approvedOnce = (cases: readonly Case[]) =>
+  cases.filter(
+    (asked, index) =>
+      cases.findIndex(
+        ({ kind, place, from }) =>
+          kind === asked.kind &&
+          place === asked.place &&
+          (typeof from === "function"
+            ? from === asked.from
+            : JSON.stringify(from) === JSON.stringify(asked.from))
+      ) === index
+  );
+
+interface Site {
+  /** Whether it has languages set up, and what of it is translated. */
+  languages: boolean;
+  page: boolean;
+  fieldGroups: boolean;
+  pairs: readonly Pair[];
+}
+const SITES: Record<string, Site> = {
+  "three languages, nothing translated": {
+    languages: true,
+    page: false,
+    fieldGroups: false,
+    pairs: PAIRS,
+  },
+  "no languages": {
+    languages: false,
+    page: false,
+    fieldGroups: false,
+    pairs: PAIRS,
+  },
+  "a translated page alone": {
+    languages: true,
+    page: true,
+    fieldGroups: false,
+    pairs: TEXTS,
+  },
+  "translated field groups alone": {
+    languages: true,
+    page: false,
+    fieldGroups: true,
+    pairs: TEXTS,
+  },
+  "both translated": {
+    languages: true,
+    page: true,
+    fieldGroups: true,
+    pairs: TEXTS,
+  },
+};
 
 describeEachDialect("an approval compares by what is kept", dialect => {
-  let t: TestNextly;
-  let api: Awaited<ReturnType<typeof documentRequests>>;
-  let linked: Linked;
+  describe.each(Object.entries(SITES))("%s", (_site, site) => {
+    const CASES = casesOf(site.pairs);
+    const SINGLES = CASES.filter(({ kind }) => kind === "Single");
+    const singleOf = (asked: Case) => `home-${SINGLES.indexOf(asked)}`;
+    const language = site.languages ? { locale: "en" } : {};
+    const within = (path: string) =>
+      site.languages ? `${path}?locale=en&fallback-locale=none&` : `${path}?`;
 
-  beforeAll(async () => {
-    const plain = () => [
-      number({ name: "mark" }),
-      text({ name: "words" }),
-      select({ name: "pick", options: [{ label: "A", value: "a" }] }),
-    ];
-    const values = () => [
-      ...plain(),
-      select({
-        name: "picks",
-        hasMany: true,
-        options: [{ label: "A", value: "a" }],
-      }),
-      text({ name: "texts", hasMany: true }),
-      number({ name: "numbers", hasMany: true }),
-      chips({ name: "tags" }),
-      relationship({ name: "link", relationTo: "topics" }),
-      relationship({ name: "links", relationTo: "topics", hasMany: true }),
-      relationship({ name: "either", relationTo: ["topics", "notes"] }),
-      upload({ name: "files", relationTo: "media", hasMany: true }),
-      number({ name: "amount" }),
-      number({ name: "price", dbType: "decimal", precision: 12, scale: 6 }),
-      checkbox({ name: "yes" }),
-      date({ name: "day" }),
-      json({ name: "payload" }),
-      repeater({ name: "lines", fields: plain() }),
-      fieldGroup({ name: "leaves", component: "leaf", repeatable: true }),
-      fieldGroup({ name: "kind", components: ["leaf", "twig"] }),
-      text({ name: "shared", localized: false }),
-    ];
-    const kept = {
-      status: true,
-      versions: { drafts: true },
-      workflow: reviewWorkflow(),
-      fields: [
-        text({ name: "title" }),
-        ...values(),
-        fieldGroup({ name: "own", component: "kinds" }),
-        group({ name: "box", fields: values() }),
-        group({
-          name: "hold",
-          fields: [fieldGroup({ name: "kept", component: "kinds" })],
+    let t: TestNextly;
+    let api: Awaited<ReturnType<typeof documentRequests>>;
+    let linked: Linked;
+
+    beforeAll(async () => {
+      const plain = () => [
+        number({ name: "mark" }),
+        text({ name: "words" }),
+        select({ name: "pick", options: [{ label: "A", value: "a" }] }),
+      ];
+      const values = () => [
+        ...plain(),
+        select({
+          name: "picks",
+          hasMany: true,
+          options: [{ label: "A", value: "a" }],
         }),
-      ],
+        text({ name: "texts", hasMany: true }),
+        number({ name: "numbers", hasMany: true }),
+        chips({ name: "tags" }),
+        relationship({ name: "link", relationTo: "topics" }),
+        relationship({ name: "links", relationTo: "topics", hasMany: true }),
+        relationship({ name: "either", relationTo: ["topics", "notes"] }),
+        upload({ name: "files", relationTo: "media", hasMany: true }),
+        number({ name: "amount" }),
+        number({ name: "price", dbType: "decimal", precision: 12, scale: 6 }),
+        checkbox({ name: "yes" }),
+        date({ name: "day" }),
+        json({ name: "payload" }),
+        repeater({ name: "lines", fields: plain() }),
+        fieldGroup({ name: "leaves", component: "leaf", repeatable: true }),
+        fieldGroup({ name: "kind", components: ["leaf", "twig"] }),
+        text({ name: "shared", localized: false }),
+        group({
+          name: "whole",
+          localized: false,
+          fields: [text({ name: "words" })],
+        }),
+      ];
+      const kept = {
+        localized: site.page,
+        status: true,
+        versions: { drafts: true },
+        workflow: reviewWorkflow(),
+        fields: [
+          text({ name: "title" }),
+          ...values(),
+          fieldGroup({ name: "own", component: "kinds" }),
+          group({ name: "box", fields: values() }),
+          group({
+            name: "hold",
+            fields: [fieldGroup({ name: "kept", component: "kinds" })],
+          }),
+        ],
+      };
+      t = await createTestNextly({
+        dialect,
+        ...(site.languages
+          ? {
+              localization: {
+                locales: ["en", "es", "fr"],
+                defaultLocale: "en",
+              },
+            }
+          : {}),
+        fieldGroups: Object.entries({
+          leaf: plain(),
+          twig: plain(),
+          kinds: values(),
+        }).map(([slug, fields]) =>
+          defineFieldGroup({ slug, localized: site.fieldGroups, fields })
+        ),
+        collections: [
+          defineCollection({
+            slug: "topics",
+            fields: [text({ name: "title" })],
+          }),
+          defineCollection({
+            slug: "notes",
+            fields: [text({ name: "title" })],
+          }),
+          defineCollection({ slug: "pages", ...kept }),
+        ],
+        singles: SINGLES.map(asked =>
+          defineSingle({ slug: singleOf(asked), ...kept })
+        ),
+      });
+      api = await documentRequests(t, await superAdminUser(t, "editor"));
+      const topic = (title: string) =>
+        api.ok(
+          api.send("POST", "collections/topics/entries", { title, slug: title })
+        );
+      linked = { one: await topic("one"), other: await topic("other") };
+    }, 180_000);
+
+    afterAll(() => t?.destroy());
+
+    let made = 0;
+
+    /** The document at `path`, once `change` is saved over it and approved. */
+    async function changed(scopeSlug: string, path: string, change: Doc) {
+      // A key of its own: one may ask only so often.
+      const mine = await documentRequests(t, "editor");
+      const live = () =>
+        mine.ok(mine.send("GET", `${within(path)}status=all&depth=0`));
+      const patch = (body: Doc) =>
+        mine.send("PATCH", within(path), { ...body, _overwrite: true });
+      // A shared value too, so a translated page has a shared part to approve.
+      const mark = (made += 1);
+      const save = (value: Doc) => patch({ title: "new", mark, ...value });
+      await mine.ok(save(change));
+      const scopeKind = path.startsWith("singles/") ? "single" : "collection";
+      const entryId = String((await live()).id);
+      const parts = site.page ? [null, "en"] : [null];
+      await submitAndApprove(t, { scopeKind, scopeSlug, entryId }, parts);
+      const publish = () => patch({ status: "published" });
+      return { live, save, publish };
+    }
+
+    const LIVE = {
+      title: "live",
+      status: "published",
+      _withoutReview: { reason: "The page as it stands" },
     };
-    t = await createTestNextly({
-      dialect,
-      localization: { locales: ["en", "es", "fr"], defaultLocale: "en" },
-      fieldGroups: [
-        defineFieldGroup({ slug: "leaf", fields: plain() }),
-        defineFieldGroup({ slug: "twig", fields: plain() }),
-        defineFieldGroup({ slug: "kinds", fields: values() }),
-      ],
-      collections: [
-        defineCollection({ slug: "topics", fields: [text({ name: "title" })] }),
-        defineCollection({ slug: "notes", fields: [text({ name: "title" })] }),
-        defineCollection({ slug: "pages", ...kept }),
-      ],
-      singles: SINGLES.map(asked =>
-        defineSingle({ slug: singleOf(asked), ...kept })
-      ),
-    });
-    api = await documentRequests(t, await superAdminUser(t, "editor"));
-    const topic = (title: string) =>
-      api.ok(
-        api.send("POST", "collections/topics/entries", { title, slug: title })
-      );
-    linked = { one: await topic("one"), other: await topic("other") };
-  }, 180_000);
+    async function approvedEntry(slug: string, change: Doc) {
+      const { item } = await t.nextly.create({
+        collection: slug,
+        ...language,
+        data: { ...LIVE, slug: `page-${(made += 1)}` },
+      } as never);
+      const id = String((item as Doc).id);
+      return changed(slug, `collections/${slug}/entries/${id}`, change);
+    }
 
-  afterAll(() => t?.destroy());
-
-  /** The document at `path`, once `change` is saved over it and approved. */
-  async function changed(scopeSlug: string, path: string, change: Doc) {
-    // A key of its own: one may ask only so often.
-    const mine = await documentRequests(t, "editor");
-    const live = () => mine.read(path, "en", "&status=all&depth=0");
-    const save = (value: Doc) =>
-      mine.save(path, "en", { title: "new", ...value });
-    await mine.ok(save(change));
-    const scopeKind = path.startsWith("singles/") ? "single" : "collection";
-    const entryId = String((await live()).id);
-    await submitAndApprove(t, { scopeKind, scopeSlug, entryId }, [null]);
-    const publish = () => mine.save(path, "en", { status: "published" });
-    return { live, save, publish };
-  }
-
-  const LIVE = {
-    title: "live",
-    status: "published",
-    _withoutReview: { reason: "The page as it stands" },
-  };
-  let made = 0;
-  async function approvedEntry(slug: string, change: Doc) {
-    const { item } = await t.nextly.create({
-      collection: slug,
-      data: { ...LIVE, slug: `page-${(made += 1)}` },
-    } as never);
-    const id = String((item as Doc).id);
-    return changed(slug, `collections/${slug}/entries/${id}`, change);
-  }
-
-  /** A live page with `asked.from` saved over it and approved. */
-  async function approved(asked: Case) {
-    const placed = (value: Value) =>
-      PLACES[asked.place](typeof value === "function" ? value(linked) : value);
-    if (asked.kind === "entry") {
-      const page = await approvedEntry("pages", placed(asked.from));
+    /** A live page with `asked.from` saved over it and approved. */
+    async function approved(asked: Case) {
+      const given = { ...linked, newId: randomUUID() };
+      const placed = (value: Value) =>
+        PLACES[asked.place](typeof value === "function" ? value(given) : value);
+      if (asked.kind === "entry") {
+        const page = await approvedEntry("pages", placed(asked.from));
+        return { ...page, save: (value: Value) => page.save(placed(value)) };
+      }
+      const slug = singleOf(asked);
+      await t.nextly.updateSingle({
+        slug,
+        ...language,
+        data: { ...LIVE, _overwrite: true },
+      } as never);
+      const page = await changed(slug, `singles/${slug}`, placed(asked.from));
       return { ...page, save: (value: Value) => page.save(placed(value)) };
     }
-    const slug = singleOf(asked);
-    await t.nextly.updateSingle({
-      slug,
-      data: { ...LIVE, _overwrite: true },
-    } as never);
-    const page = await changed(slug, `singles/${slug}`, placed(asked.from));
-    return { ...page, save: (value: Value) => page.save(placed(value)) };
-  }
 
-  it.each(named(APPROVED_ONCE))(
-    "publishes as approved: %s",
-    async (_, asked) => {
-      const page = await approved(asked);
+    it.each(named(approvedOnce(CASES)))(
+      "publishes as approved: %s",
+      async (_, asked) => {
+        const page = await approved(asked);
 
-      const answer = await page.publish();
+        const answer = await page.publish();
 
-      expect(answer.status, JSON.stringify(answer.json)).toBe(200);
-      expect((await page.live()).title).toBe("new");
-    }
-  );
+        expect(answer.status, JSON.stringify(answer.json)).toBe(200);
+        expect((await page.live()).title).toBe("new");
+      }
+    );
 
-  it.each(named(CASES.filter(({ same }) => same)))(
-    "goes on holding the approval: %s",
-    async (_, asked) => {
-      const page = await approved(asked);
+    it.each(named(CASES.filter(({ same }) => same)))(
+      "goes on holding the approval: %s",
+      async (_, asked) => {
+        const page = await approved(asked);
 
-      await api.ok(page.save(asked.to));
-      const answer = await page.publish();
+        await api.ok(page.save(asked.to));
+        const answer = await page.publish();
 
-      expect(answer.status, JSON.stringify(answer.json)).toBe(200);
-      expect((await page.live()).title).toBe("new");
-    }
-  );
+        expect(answer.status, JSON.stringify(answer.json)).toBe(200);
+        expect((await page.live()).title).toBe("new");
+      }
+    );
 
-  it.each(named(CASES.filter(({ same }) => !same)))(
-    "refuses what wasn't approved: %s",
-    async (_, asked) => {
-      const page = await approved(asked);
+    it.each(named(CASES.filter(({ same }) => !same)))(
+      "refuses what wasn't approved: %s",
+      async (_, asked) => {
+        const page = await approved(asked);
 
-      await api.ok(page.save(asked.to));
-      const answer = await page.publish();
+        await api.ok(page.save(asked.to));
+        const answer = await page.publish();
 
-      expect(answer.status, JSON.stringify(answer.json)).toBe(400);
-      expect(JSON.stringify(answer.json)).toContain("NOT_APPROVED");
-      expect((await page.live()).title).toBe("live");
-    }
-  );
+        expect(answer.status, JSON.stringify(answer.json)).toBe(400);
+        expect(JSON.stringify(answer.json)).toContain("NOT_APPROVED");
+        expect((await page.live()).title).toBe("live");
+      }
+    );
 
-  // A Builder collection keeps its many-to-many links in a table of their own, which has no way to
-  // tell no value from an empty list.
-  it.each([
-    ["none, then an empty list", null, []],
-    ["an empty list, then none", [], null],
-  ])(
-    "holds for links kept in their own table: %s",
-    async (_way, one, other) => {
-      vi.stubEnv("NODE_ENV", "development");
-      onTestFinished(() => vi.unstubAllEnvs());
-      const slug = one === null ? "stories" : "articles";
-      const topics = {
-        name: "topics",
-        type: "relationship",
-        options: { relationType: "manyToMany", target: "topics" },
-      };
-      await dispatchCollections(
-        {} as ServiceContainer,
-        "createCollection",
-        {},
-        {
-          name: slug,
-          label: slug,
-          fields: [{ name: "title", type: "text" }, topics],
-          status: true,
-          versions: true,
-          workflow: "review",
-        }
-      );
-      const page = await approvedEntry(slug, { topics: one });
+    // A Builder collection keeps its many-to-many links in a table of their own, which has no way to
+    // tell no value from an empty list.
+    it.skipIf(site.pairs !== PAIRS || !site.languages).each([
+      ["none, then an empty list", null, []],
+      ["an empty list, then none", [], null],
+    ])(
+      "holds for links kept in their own table: %s",
+      async (_way, one, other) => {
+        vi.stubEnv("NODE_ENV", "development");
+        onTestFinished(() => vi.unstubAllEnvs());
+        const slug = one === null ? "stories" : "articles";
+        const topics = {
+          name: "topics",
+          type: "relationship",
+          options: { relationType: "manyToMany", target: "topics" },
+        };
+        await dispatchCollections(
+          {} as ServiceContainer,
+          "createCollection",
+          {},
+          {
+            name: slug,
+            label: slug,
+            fields: [
+              { name: "title", type: "text" },
+              { name: "mark", type: "number" },
+              topics,
+            ],
+            status: true,
+            versions: true,
+            workflow: "review",
+          }
+        );
+        const page = await approvedEntry(slug, { topics: one });
 
-      await api.ok(page.save({ topics: other }));
-      const answer = await page.publish();
+        await api.ok(page.save({ topics: other }));
+        const answer = await page.publish();
 
-      expect(answer.status, JSON.stringify(answer.json)).toBe(200);
-      const live = await page.live();
-      expect([live.title, live.topics]).toEqual(["new", []]);
-    }
-  );
+        expect(answer.status, JSON.stringify(answer.json)).toBe(200);
+        const live = await page.live();
+        expect([live.title, live.topics]).toEqual(["new", []]);
+      }
+    );
 
-  it("is never asked about a number sent as a text, which no save takes", async () => {
-    const page = await approved({
-      name: "a number",
-      kind: "entry",
-      place: "page",
-      from: { amount: 5 },
-      to: {},
-      same: true,
+    it("is never asked about a number sent as a text, which no save takes", async () => {
+      const page = await approved({
+        name: "a number",
+        kind: "entry",
+        place: "page",
+        from: { amount: 5 },
+        to: {},
+        same: true,
+      });
+
+      expect((await page.save({ amount: "5" })).status).toBe(400);
+      expect((await page.publish()).status).toBe(200);
     });
-
-    expect((await page.save({ amount: "5" })).status).toBe(400);
-    expect((await page.publish()).status).toBe(200);
   });
 });

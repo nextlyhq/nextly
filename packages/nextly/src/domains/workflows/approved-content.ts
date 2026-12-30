@@ -13,8 +13,11 @@
  * only where the definitions say the value is one it does that to. These are all of them:
  * - Null and a key left out, on a row: a version holds a field never set either way, and a field
  *   group's row is written whole.
- * - Null, a key left out and `""`, for a text, everywhere: a text is kept per language, and a blank
- *   one is read as no translation (`isBlank`).
+ * - Null, a key left out and `""`, for a text its table keeps per language, by itself or inside a
+ *   group or a repeater: a read gives a blank one as none. On every site, since every installation
+ *   keeps such texts so, one with a single language among them. Which texts those are, and what is
+ *   read of them, is asked of what the read itself asks (`textsKept`, `withTextsAsRead`): a text
+ *   every language shares isn't one, nor is one laid out by a group with no name.
  * - Null and `[]`, for the rows of a repeatable field group and an entry's many-to-many links: they
  *   are rows of another table, of which none is read as an empty list.
  * - Null and `""`, for a date's column, which has no empty text.
@@ -50,7 +53,14 @@ import { holdsOneOfSeveral, instanceHeld } from "../field-groups/one-instance";
 import { isFieldGroupFieldType } from "../field-groups/storage/field-group-field-type";
 import { currentFieldGroupTypeKey } from "../field-groups/storage/field-group-type-key";
 import { isBlank } from "../i18n/blank-value";
-import { isFieldLocalized } from "../i18n/classify-fields";
+import type { LocalizedFieldRef } from "../i18n/companion-join";
+import { storesPerLanguage } from "../i18n/per-language-storage";
+import {
+  localizedFieldRefs,
+  type CompanionFieldLike,
+} from "../i18n/runtime/companion-schema-build";
+import { withShapesFrom } from "../i18n/runtime/component-shapes";
+import { assembleSharedStructure } from "../i18n/shared-structure";
 import { usesJunctionTable } from "../schema/field-rules";
 import type { VersionsDbApi } from "../versions/db-api";
 import type { ComponentSchemas } from "../versions/restore-snapshot";
@@ -86,6 +96,8 @@ function inColumn(place: Place): boolean {
 interface Reading {
   dialect: SupportedDialect;
   groups: ComponentSchemas;
+  /** What each field group's table keeps per language, by its slug. */
+  texts: ReadonlyMap<string, readonly LocalizedFieldRef[]>;
   /**
    * The objects the definitions say are rows the system gives an id: a field group's instance, and
    * a repeater's row that declares no `id` of its own.
@@ -132,11 +144,36 @@ function holdsRows(field: FieldConfig, place: Place): boolean {
 }
 
 /**
- * Whether a field holds a text kept per language, which is read as none where it is blank: null,
- * left out or empty (`isBlank`).
+ * What the table of `entity`, a document's or a field group's, keeps per language: what its
+ * translations table is built from and its reads put together (`localizedFieldRefs`), each
+ * container with what it holds of a text inside.
  */
-function holdsText(field: FieldConfig): boolean {
-  return isFieldLocalized(field, true);
+function textsKept(
+  entity: { localized: boolean; fields: readonly FieldConfig[] },
+  groups: ComponentSchemas
+): LocalizedFieldRef[] {
+  if (!storesPerLanguage(entity)) return [];
+  const named = entity.fields as readonly CompanionFieldLike[];
+  return withShapesFrom(localizedFieldRefs(named), groups);
+}
+
+/**
+ * `row`, a table's own, with its texts as a read gives them where no other language is asked: one
+ * that is blank or left out as none, inside a container too (`assembleSharedStructure`).
+ */
+function withTextsAsRead(
+  row: Values,
+  texts: readonly LocalizedFieldRef[]
+): Values {
+  const read = { ...row };
+  for (const { name, sharedStructure } of texts) {
+    if (sharedStructure === undefined) {
+      if (isBlank(read[name])) read[name] = null;
+    } else if (Object.hasOwn(read, name)) {
+      read[name] = assembleSharedStructure(read[name], [], sharedStructure);
+    }
+  }
+  return read;
 }
 
 /** Whether a field's own column holds an instant, which has no form for an empty text. */
@@ -195,16 +232,20 @@ function instanceAsStored(
 ): unknown {
   const slug = fieldGroupOfInstance(field, value);
   const group = slug === undefined ? undefined : reading.groups.get(slug);
-  if (!isValues(value) || group === undefined || group.resolved === false) {
+  if (!isValues(value) || slug === undefined || group === undefined) {
     return value;
   }
+  if (group.resolved === false) return value;
   const own = fieldsOfRow(group.fields);
+  const read = inColumn(place)
+    ? withTextsAsRead(value, reading.texts.get(slug) ?? [])
+    : value;
   // A row of the field group's table keeps its declared fields, one left out as none, beside its
   // id and its kind: what else a read gives of it, its timestamps among them, is the table's.
   const row = inColumn(place)
     ? {
         ...Object.fromEntries(
-          own.map(each => [each.name, value[String(each.name)] ?? null])
+          own.map(each => [each.name, read[String(each.name)] ?? null])
         ),
         id: value.id,
         [currentFieldGroupTypeKey]: slug,
@@ -246,9 +287,7 @@ function valueAsStored(
   place: Place,
   reading: Reading
 ): unknown {
-  if (isBlank(value) && (holdsText(field) || holdsDate(field, place))) {
-    return null;
-  }
+  if (value === "" && holdsDate(field, place)) return null;
   if (value === null || value === undefined) {
     return holdsRows(field, place) ? [] : value;
   }
@@ -266,7 +305,7 @@ function valueAsStored(
     : containerAsStored(field, inner, value, place, reading);
 }
 
-/** A copy of `row` with each value of `fields` as its write stores it: those it names, and its texts. */
+/** A copy of `row` with each value of `fields` it names as its write stores it. */
 function rowAsStored(
   row: Values,
   fields: readonly FieldConfig[],
@@ -276,7 +315,7 @@ function rowAsStored(
   const stored = { ...row };
   for (const field of fields) {
     const name = String(field.name);
-    if (!Object.hasOwn(stored, name) && !holdsText(field)) continue;
+    if (!Object.hasOwn(stored, name)) continue;
     stored[name] = valueAsStored(field, stored[name], place, reading);
   }
   return stored;
@@ -317,7 +356,7 @@ export interface ApprovedQuestion {
   /** What the part shows now, as a version holds it. */
   snapshot: unknown;
   /** The document's fields, the translated ones among them, and the database they are kept in. */
-  table: Pick<DocumentTable, "fields" | "translated" | "dialect">;
+  table: Pick<DocumentTable, "fields" | "translated" | "dialect" | "localized">;
   /** The fields the workflow lets an edit change while an approval stands. */
   exemptFields: readonly string[];
 }
@@ -375,11 +414,15 @@ export async function holdsApprovedContent(
   if (stillApproved(approval.digest, snapshot, entity, exempt)) return true;
   const approved = await approvedContent(db, question, exempt);
   if (approved === undefined) return false;
+  const groups = await resolveComponentSchemas(
+    [...table.fields],
+    (db as { getDrizzle?: () => unknown }).getDrizzle?.()
+  );
   const reading: Reading = {
     dialect: table.dialect,
-    groups: await resolveComponentSchemas(
-      [...table.fields],
-      (db as { getDrizzle?: () => unknown }).getDrizzle?.()
+    groups,
+    texts: new Map(
+      [...groups].map(([slug, group]) => [slug, textsKept(group, groups)])
     ),
     rows: new WeakSet(),
   };
@@ -388,10 +431,16 @@ export async function holdsApprovedContent(
   const left = new Set([...keysLeftOut(entity), ...exempt]);
   // As the digest reads them: without the framework's keys and the exempt fields, and a top-level
   // field holding nothing like one that is absent.
+  const texts = textsKept(table, groups);
   const contentOf = (held: unknown): Values =>
     Object.fromEntries(
       Object.entries(
-        rowAsStored(snapshotRecord(held), fields, own, reading)
+        rowAsStored(
+          withTextsAsRead(snapshotRecord(held), texts),
+          fields,
+          own,
+          reading
+        )
       ).filter(
         ([key, value]) =>
           !left.has(key) && value !== null && value !== undefined

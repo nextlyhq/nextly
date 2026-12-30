@@ -13,6 +13,7 @@ import { getService } from "../../../di";
 import { addressableFields } from "../../../shared/addressable-fields";
 import { directComponentFields } from "../../field-groups/direct-component-fields";
 import { extractFieldGroupReferences } from "../../field-groups/storage/field-group-field-type";
+import type { ComponentSchemas } from "../../versions/restore-snapshot";
 import type { LocalizedFieldRef } from "../companion-join";
 import { storesPerLanguage } from "../per-language-storage";
 import {
@@ -50,6 +51,14 @@ export async function withComponentShapes(
     placing as Parameters<typeof resolveComponentSchemas>[0],
     executor
   );
+  return withShapesFrom(refs, schemas);
+}
+
+/** {@link withComponentShapes} from `schemas`, for a caller that resolved the components already. */
+export function withShapesFrom(
+  refs: readonly LocalizedFieldRef[],
+  schemas: ComponentSchemas
+): LocalizedFieldRef[] {
   const fieldsOf = (slug: string) => {
     const schema = schemas.get(slug);
     return schema?.resolved === false ? undefined : schema?.fields;
