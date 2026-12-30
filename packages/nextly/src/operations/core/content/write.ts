@@ -25,6 +25,7 @@ import type { ChangedText } from "../../../domains/schema/describe/given-texts";
 import type { InputProblem } from "../../../domains/schema/describe/input-places";
 import { changesSinceStartedFrom } from "../../../domains/versions/recovery-point-changes";
 import {
+  type DecodedVersion,
   NEW_DOCUMENT_VERSION,
   storedVersionOf,
 } from "../../../domains/versions/stale-version";
@@ -176,6 +177,8 @@ async function assertRevision(
   if (rev === (before === undefined ? NEW_DOCUMENT_VERSION : current)) return;
   const id = typeof before?.id === "string" ? before.id : undefined;
   const given = storedVersionOf(rev);
+  const another = ofAnotherLanguage(rev, given, storedVersionOf(current));
+  if (another !== undefined) throw refusal(another);
   const change =
     id === undefined || given === undefined
       ? undefined
@@ -187,7 +190,41 @@ async function assertRevision(
           locale: locale ?? Object.keys(given.languages)[0] ?? null,
           reader: { trusted: false, ...readerOf(context) },
         });
-  throw refusal(staleRevision(rev, current, change));
+  const tellsRevision = context.byAgent !== true;
+  const stale = staleRevision(rev, current, change, tellsRevision);
+  throw refusal(tellsRevision ? stale : withoutRevision(stale));
+}
+
+/** The refusal of a revision read in another language than the change is in; undefined for any other. */
+function ofAnotherLanguage(
+  rev: string,
+  given: DecodedVersion | undefined,
+  current: DecodedVersion | undefined
+): NextlyError | undefined {
+  const of = Object.keys(given?.languages ?? {});
+  const now = Object.keys(current?.languages ?? {});
+  if (of.length === 0 || now.length === 0) return undefined;
+  if (of.some(each => now.includes(each))) return undefined;
+  return new NextlyError({
+    code: "STALE_VERSION",
+    publicMessage: `The revision ${rev} is of another language (${of.join(", ")}), and this change is in ${now.join(", ")}. Read the entry in ${now.join(", ")} with draft, then make your change on that and give its _rev.`,
+    logContext: { reason: "content-update-revision-of-another-language" },
+  });
+}
+
+/**
+ * `error` without the revision the entry has now, for an agent: given it, one can send its change
+ * again over work it hasn't read.
+ */
+function withoutRevision(error: NextlyError): NextlyError {
+  const { currentVersion: _now, ...told } = (error.publicData ??
+    {}) as Partial<StaleVersionPublicData>;
+  return new NextlyError({
+    code: error.code,
+    publicMessage: error.publicMessage,
+    publicData: told,
+    logContext: error.logContext,
+  });
 }
 
 /** Who is told of a change: the person the run acts as. */
@@ -198,7 +235,9 @@ const readerOf = ({ access }: OperationContext) => ({
 function staleRevision(
   rev: string,
   current: string | undefined,
-  change: StaleVersionPublicData | undefined
+  change: StaleVersionPublicData | undefined,
+  /** Whether the revision it has now is said. */
+  tellsRevision: boolean
 ): NextlyError {
   const { changedBy, changedAt } = change ?? {};
   const who =
@@ -208,7 +247,7 @@ function staleRevision(
   const what =
     current === undefined
       ? "It has no content yet, so it has no such revision."
-      : `${who === "" ? `It has changed since then${when}` : `${who} it${when}`}, and its revision is ${current} now.`;
+      : `${who === "" ? `It has changed since then${when}` : `${who} it${when}`}${tellsRevision ? `, and its revision is ${current} now` : ""}.`;
   return new NextlyError({
     code: "STALE_VERSION",
     publicMessage: `This change was made from revision ${rev}. ${what} ${READ_AGAIN}`,
@@ -656,7 +695,7 @@ const PUT_RIGHT: ReadonlySet<string> = new Set([
 ]);
 
 /** Saves what `looked` holds, and answers the entry's ID. */
-async function save(looked: Looked): Promise<string> {
+async function save(looked: Looked, byAgent: boolean): Promise<string> {
   const { nextly, named, locale, checked, before } = looked;
   const { data } = checked;
   try {
@@ -685,7 +724,13 @@ async function save(looked: Looked): Promise<string> {
   } catch (error) {
     // Nothing was written: what was found by the look has changed since, or the save knows more.
     if (!NextlyError.is(error)) throw error;
-    if (PUT_RIGHT.has(error.code)) throw refusal(error);
+    if (PUT_RIGHT.has(error.code)) {
+      throw refusal(
+        byAgent && error.code === "STALE_VERSION"
+          ? withoutRevision(error)
+          : error
+      );
+    }
     // What the save alone knows to be wrong with a value, by its place in what was given.
     const { errors } = (error.publicData ??
       {}) as Partial<ValidationPublicData>;
@@ -764,7 +809,7 @@ export async function saveContent(
   if (!checked.isChanged) {
     return answerOf(looked, before, { saved: "nothing", id: idOf(before) });
   }
-  const id = await save(looked);
+  const id = await save(looked, context.byAgent === true);
   const isSingle = names.source.kind === "single";
   const after = await readNow(
     nextly,

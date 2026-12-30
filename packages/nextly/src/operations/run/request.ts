@@ -94,10 +94,16 @@ export interface OperationRunRequest {
   /** Return the plan and change nothing. */
   readonly dryRun?: boolean;
   /**
-   * A person at a terminal on this machine asked for it (`OperationContext.atTerminal`): said by
-   * the command line alone, never by a door from what a caller sent.
+   * It was made at a terminal on this machine, by no known coding tool
+   * (`OperationContext.atTerminal`): said by the command line alone, never by a door from what a
+   * caller sent.
    */
   readonly atTerminal?: boolean;
+  /**
+   * An agent is known to make it (`OperationContext.byAgent`): said by the door, from the credential
+   * it resolved or the tool it serves.
+   */
+  readonly byAgent?: boolean;
   /**
    * A plan this run must still match, such as an approved one: when a fresh
    * plan's fingerprint differs, the run changes nothing.

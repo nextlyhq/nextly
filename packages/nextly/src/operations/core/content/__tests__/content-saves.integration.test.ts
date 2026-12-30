@@ -384,6 +384,78 @@ describe.each(getConfiguredTestDialects())("saving content (%s)", dialect => {
     }
   });
 
+  it("doesn't give an agent the revision its change is out of date for, so that it reads again", async () => {
+    const { _rev: rev } = await draftOf(ed, target);
+    await site.t.nextly.update({
+      ...target,
+      data: { title: "Adas", _overwrite: true },
+      user: { id: "ada" },
+    } as never);
+    const current = String((await draftOf(ed, target))._rev);
+    const input = { ...target, rev, fields: { title: "Mine" } };
+    const agent = await site.agentPass("ed");
+    const outcome = await site.run(agent, "content.update", input);
+    expect(endOf(outcome)).toMatchObject({
+      status: "refused",
+      exitCode: 2,
+      code: "STALE_VERSION",
+      says: expect.stringMatching(
+        /Ada changed it at .*\. Read it again with draft/
+      ) as unknown,
+    });
+    const { error } = outcome as { error: NextlyError };
+    expect(error.publicData).toMatchObject({ changedBy: { name: "Ada" } });
+    expect(JSON.stringify([error.publicMessage, error.publicData])).not.toContain(
+      current
+    );
+    // The control: a person is told it.
+    expect(endOf(await site.run(ed, "content.update", input)).says).toContain(
+      `its revision is ${current} now`
+    );
+
+    // The save's own refusal of one that moved in between says no more.
+    const { _rev: now } = await draftOf(ed, target);
+    const approval: ApprovalDecider = {
+      decide: async () => {
+        await site.t.nextly.update({
+          ...target,
+          data: { title: "Between", _overwrite: true },
+        } as never);
+        return { kind: "run" };
+      },
+    };
+    const late = await site.run(
+      agent,
+      "content.update",
+      { ...input, rev: now },
+      { approval }
+    );
+    expect(late).toMatchObject({ status: "refused", exitCode: 2 });
+    const { error: told } = late as { error: NextlyError };
+    const { _rev: after } = await draftOf(ed, target);
+    expect(JSON.stringify([told.publicMessage, told.publicData])).not.toContain(
+      String(after)
+    );
+  });
+
+  it("says of a revision of another language that it is one, not that the entry changed", async () => {
+    const { _rev: german } = await draftOf(ed, { ...target, locale: "de" });
+    expect(german).toMatch(/\.de:/);
+    for (const [, reader] of doors) {
+      const end = endOf(
+        await site.run(reader, "content.update", {
+          ...target,
+          rev: german,
+          fields: { title: "Mine" },
+        })
+      );
+      expect(end).toMatchObject({ exitCode: 2, code: "STALE_VERSION" });
+      expect(end.says).toContain("is of another language (de)");
+      expect(end.says).toContain("Read the entry in en with draft");
+      expect(end.says).not.toContain("changed");
+    }
+  });
+
   it("refuses with exit 2 where somebody has it open, in words for another and for oneself", async () => {
     const locks = container.get<DocumentLockService>("documentLockService");
     const ref = { scopeKind: "collection", slug: PAPERS, entryId: id } as const;

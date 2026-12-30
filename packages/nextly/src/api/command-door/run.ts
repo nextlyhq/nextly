@@ -168,6 +168,12 @@ export interface CommandDoorActor {
   readonly apiKeys?: OperationApiKeysContext;
 }
 
+/** The credentials that are an agent's. */
+const AGENT_CREDENTIALS: ReadonlySet<CommandDoorCredentialKind> = new Set([
+  "agent-pass",
+  "agent-key",
+]);
+
 /** What the door runs operations with. */
 export interface CommandDoorRunDeps {
   /** The site's operation list: core's operations and each plugin's. */
@@ -699,6 +705,7 @@ export async function runAtCommandDoor(
       input: call.input,
       door: DOOR,
       caller: actor.caller,
+      byAgent: AGENT_CREDENTIALS.has(actor.credential),
       ...(call.dryRun === true ? { dryRun: true } : {}),
     },
     {

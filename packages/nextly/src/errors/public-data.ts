@@ -238,6 +238,17 @@ export type StaleVersionPublicData = {
 };
 
 /**
+ * What an agent is told of the same refusal: who and when, and not the version the document has now,
+ * so that it reads the document again rather than send its change over work it hasn't seen.
+ *
+ * @experimental
+ */
+export type StaleForAgentPublicData = Omit<
+  StaleVersionPublicData,
+  "currentVersion"
+>;
+
+/**
  * What an update refused for saying neither which version it was made from
  * nor that it overwrites tells its caller: the keys that say either, so a
  * client can be told how to send one. `revsKey` only where the update names
@@ -403,7 +414,7 @@ export interface RunRefusedPublicData {
 /**
  * Why a save that may only leave a draft was refused, beside the refusal's words: somebody has the
  * document open in the admin, the save would change what visitors see, the caller may not save it, or
- * it would write over a text for good, which only a person at a terminal may ask for.
+ * it would write over a text for good, which is asked for at a terminal alone.
  *
  * @experimental
  */
@@ -425,6 +436,7 @@ export type PublicData =
   | StoppedSavePublicData
   | RefusedPartwayPublicData
   | StaleVersionPublicData
+  | StaleForAgentPublicData
   | VersionRequiredPublicData
   | SampleContentPublicData
   | RemovedFromCodePublicData

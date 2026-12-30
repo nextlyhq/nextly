@@ -464,6 +464,8 @@ export interface Reader {
   readonly site: SiteHandles;
   /** Whether the request says that it was made at a terminal. */
   readonly atTerminal?: boolean;
+  /** Whether the door says that an agent makes the run. */
+  readonly byAgent?: boolean;
 }
 
 /** The site, and how to read it. */
@@ -613,6 +615,7 @@ export async function contentSite(dialect: TestDialect): Promise<ContentSite> {
         },
       } as unknown as Parameters<typeof actorFor>[0])),
       door: "site",
+      byAgent: true,
     }),
     signedIn: async id => ({
       ...(await actorFor({
@@ -651,7 +654,12 @@ export async function contentSite(dialect: TestDialect): Promise<ContentSite> {
       if (key === null || "statusCode" in key) throw new Error("no key");
       return { ...(await actorFor({ kind: "api-key", key })), door: "site" };
     },
-    run: ({ caller, door, site, atTerminal }, operation, input, more = {}) =>
+    run: (
+      { caller, door, site, atTerminal, byAgent },
+      operation,
+      input,
+      more = {}
+    ) =>
       (more.operations ?? operations).run(
         {
           operation,
@@ -660,6 +668,7 @@ export async function contentSite(dialect: TestDialect): Promise<ContentSite> {
           caller,
           ...(more.dryRun === true ? { dryRun: true } : {}),
           ...(atTerminal === undefined ? {} : { atTerminal }),
+          ...(byAgent === undefined ? {} : { byAgent }),
         },
         {
           activity: NO_ROWS,

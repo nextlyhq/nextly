@@ -647,15 +647,17 @@ async function siteOutcome(
     const actor: DocumentActor = {
       person: gate.kind === "person" ? gate.person.name : null,
     };
+    const byAgent = (await agentIn(process.env)) !== null;
     const request = {
       operation: operation.id,
       input,
       door,
       caller,
       dryRun,
-      // By the terminal itself, which a script, a pipe and a coding tool's shell don't have; never
-      // by a guess at who runs the command.
-      atTerminal: canPrompt(),
+      // A terminal, which a script and a pipe don't have, and no coding tool that says it runs the
+      // command. Who sits at the terminal is not to be told.
+      atTerminal: canPrompt() && !byAgent,
+      byAgent,
     };
     // Who may follow a background run is decided from the run's kind, read here on the same
     // connection, before the site's services start.
