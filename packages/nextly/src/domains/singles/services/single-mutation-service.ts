@@ -6430,8 +6430,11 @@ export class SingleMutationService extends BaseService {
               // language's copy of a translated component's shared parts. Asked
               // of a translated Single, as it is of a translated entry: in one
               // without translations a change saved in another language has no
-              // base in this one, and would be taken for somebody else's.
-              if (companion && singleMeta.localized === true) {
+              // base in this one, and would be taken for somebody else's. Text
+              // an earlier restore left in the shared part is no language's:
+              // the publish would drop it with the change, so it refuses, for
+              // every Single.
+              if (companion) {
                 const { live, shared, views, byHand } =
                   await this.liveSharedDocument(
                     tx,
@@ -6484,22 +6487,25 @@ export class SingleMutationService extends BaseService {
                 // A request that retypes the live value of a field the
                 // change is behind on publishes nothing behind live, so it
                 // goes through in one step.
-                const stale = await outOfDateSharedFields(tx, {
-                  ref: {
-                    scopeKind: "single",
-                    scopeSlug: slug,
-                    entryId: existingDoc.id,
-                  },
-                  locale: singleDraftLocale ?? null,
-                  shared: sharedFieldsJudged(shared, byHand),
-                  live,
-                  pending: {
-                    ...snapshotRecord(pendingDraft.snapshot),
-                    ...currentData,
-                    ...promotedComponents,
-                  },
-                  views,
-                });
+                const stale =
+                  singleMeta.localized === true
+                    ? await outOfDateSharedFields(tx, {
+                        ref: {
+                          scopeKind: "single",
+                          scopeSlug: slug,
+                          entryId: existingDoc.id,
+                        },
+                        locale: singleDraftLocale ?? null,
+                        shared: sharedFieldsJudged(shared, byHand),
+                        live,
+                        pending: {
+                          ...snapshotRecord(pendingDraft.snapshot),
+                          ...currentData,
+                          ...promotedComponents,
+                        },
+                        views,
+                      })
+                    : [];
                 if (stale.length > 0) {
                   throw await sharedValuesConflict({
                     kind: "single",
