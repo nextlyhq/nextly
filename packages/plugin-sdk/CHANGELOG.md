@@ -1,6 +1,6 @@
 # @nextlyhq/plugin-sdk
 
-## 0.0.2-alpha.107
+## 0.0.2-alpha.106.10
 
 ### Patch Changes
 
@@ -11,10 +11,10 @@
 - [#6832](https://github.com/nextlyhq/nextly/pull/6832) [`f56f3fe`](https://github.com/nextlyhq/nextly/commit/f56f3fe3090864e16434e1ad921f914384696271) Thanks [@mobeenabdullah](https://github.com/mobeenabdullah)! - A create or an update that is refused for a field of the entry which the configuration declares and the database has not been migrated for is answered with ENTITY_NOT_MIGRATED (HTTP 409). Trusted server code is told the field, a REST caller only the collection. Run `nextly migrate` before serving a build that adds a field.
 
 - Updated dependencies [[`f56f3fe`](https://github.com/nextlyhq/nextly/commit/f56f3fe3090864e16434e1ad921f914384696271), [`f56f3fe`](https://github.com/nextlyhq/nextly/commit/f56f3fe3090864e16434e1ad921f914384696271)]:
-  - nextly@0.0.2-alpha.107
-  - @nextlyhq/admin@0.0.2-alpha.107
-  - @nextlyhq/blocks-engine@0.0.2-alpha.107
-  - @nextlyhq/ui@0.0.2-alpha.107
+  - nextly@0.0.2-alpha.106.10
+  - @nextlyhq/admin@0.0.2-alpha.106.10
+  - @nextlyhq/blocks-engine@0.0.2-alpha.106.10
+  - @nextlyhq/ui@0.0.2-alpha.106.10
 
 ## 0.0.2-alpha.106.9
 
