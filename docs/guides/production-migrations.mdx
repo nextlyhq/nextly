@@ -885,8 +885,8 @@ With [`db.runMigrationsOnBoot`](#pattern-4-run-migrations-on-boot-opt-in), the s
 What a production start still writes is its own upkeep, none of which compares your build with
 the database:
 
-- the [setup token](/docs/guides/deployment#the-first-administrator), made while the install has
-  no administrator and cleared once it has one;
+- the [setup token](/docs/guides/deployment#the-first-administrator), cleared once the install
+  has an administrator (a start never makes one);
 - stored secrets sealed again under the current `NEXTLY_SECRET`, before any plugin starts;
 - on SQLite, the database file's journal mode;
 - after the start, the built-in email templates and, on SQLite, a one-time repair of timestamps
