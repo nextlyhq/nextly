@@ -123,7 +123,9 @@ import {
   askBeforeRun,
   type AskDeps,
   type AskedBeforeRun,
+  INTERRUPTED_EXIT_CODE,
 } from "../../cli/site-questions/ask-before-run";
+import { answeredYes, INTERRUPTED } from "../../cli/site-questions/index";
 import { answerAtTerminal } from "../../cli/site-questions/terminal-answer";
 import { exitRun } from "../../cli/usage-data/exit";
 import { createCliAdapter, openDryRunAdapter } from "../../cli/utils/adapter";
@@ -666,6 +668,23 @@ async function siteOutcome(
     // must change nothing.
     const refused = await operations.check(request, reads);
     const noWait = command.opts<{ wait?: boolean }>().wait === false;
+    let answered: "yes" | "no" | "interrupted" | undefined;
+    /** Shows the plan and asks what it asks, at this terminal, on standard error. */
+    const confirm = async (plan: OperationPlan): Promise<boolean> => {
+      for (const line of planLines(plan)) {
+        process.stderr.write(`${withoutControls(line)}\n`);
+      }
+      const answer = await answerAtTerminal(
+        `${withoutControls(plan.asks ?? "")} [y/N]`
+      );
+      answered =
+        answer === INTERRUPTED
+          ? "interrupted"
+          : answeredYes("yes-or-no", answer, "")
+            ? "yes"
+            : "no";
+      return answered === "yes";
+    };
     const ask = async (): Promise<Asked> => {
       // The site's one run record, once its services have started.
       const runs: OperationRunsDependency = {
@@ -679,6 +698,7 @@ async function siteOutcome(
         site: LOCAL_SITE,
         activity: SITE_ACTIVITY_LOG,
         runs,
+        ...(request.atTerminal ? { confirm } : {}),
       });
       const job = runToFollow(operation, outcome, door, noWait);
       return job === undefined
@@ -709,7 +729,18 @@ async function siteOutcome(
     );
     detached = asked.followed?.kind === "detached";
     if (asked.outcome.plan !== undefined) keepPlan(asked.outcome.plan);
-    return renderedOutcome(asked, runTarget(door), actor, operation, here);
+    const rendered = renderedOutcome(
+      asked,
+      runTarget(door),
+      actor,
+      operation,
+      here
+    );
+    if (answered === "no") return { ...rendered, declined: true };
+    // Ctrl-C at the question is no answer: the run ends as an interrupted one, which is no failure.
+    return answered === "interrupted"
+      ? { ...rendered, exitCode: INTERRUPTED_EXIT_CODE, errors: [] }
+      : rendered;
   } finally {
     const closed = adapter.disconnect().catch(() => {});
     // A run left to the jobs runner on Ctrl+C may still be mid-step, its write holding a

@@ -37,7 +37,14 @@ import { isPublicState } from "../../../lib/content-states";
 import type { ValidatableField } from "../../../shared/lib/entry-validation";
 import { applyFieldDefaults } from "../../../shared/lib/field-defaults";
 import { getFieldFunctions } from "../../../shared/lib/field-level-registry";
-import type { OperationContext, OperationPlanDraft } from "../../definition";
+import { convertRichTextToMarkdown } from "../../../shared/lib/rich-text-markdown";
+import { shownText } from "../../../shared/lib/shown-text";
+import type {
+  OperationContext,
+  OperationPlan,
+  OperationPlanDraft,
+  OperationRunContext,
+} from "../../definition";
 import { refusal } from "../../run/refusal";
 
 import { declaredNames, type DeclaredNames } from "./field-names";
@@ -87,7 +94,7 @@ interface Looked {
   /** The fields that must have a value before it can be published. */
   readonly required: readonly string[];
   /** The texts that couldn't be had back, each with why. */
-  readonly forGood: readonly InputProblem[];
+  readonly forGood: readonly TextForGood[];
 }
 
 const namedOf = (input: Input): Named =>
@@ -253,6 +260,14 @@ function assertStaysDraft(
   );
 }
 
+/** A text that would be written over for good, with the start of what it says now. */
+interface TextForGood extends InputProblem {
+  readonly saysNow: string;
+}
+
+/** How much of such a text a person is shown to know it by. */
+const OLD_TEXT_SHOWN = 300;
+
 /** What a text is rewritten for good for, and how else it can be changed. */
 const FOR_GOOD_NEEDS =
   "edits, which change only what they name; to write over it all the same, a person at a terminal on the site's own machine adds --replace-for-good";
@@ -289,10 +304,10 @@ const asksForGood = (input: Input): boolean =>
 async function writtenOverForGood(
   texts: readonly ChangedText[],
   entry: EntryOfTexts | undefined
-): Promise<InputProblem[]> {
+): Promise<TextForGood[]> {
   if (entry === undefined) return [];
   const kept = keptTexts(entry);
-  const found: InputProblem[] = [];
+  const found: TextForGood[] = [];
   for (const text of texts) {
     const { isWhole, isChanged, before, change } = text;
     if (!isWhole || !isChanged || !before) continue;
@@ -311,15 +326,30 @@ async function writtenOverForGood(
           : [`Formatting that would go: ${lost.join("; ")}.`]),
       ].join(" "),
       needs: FOR_GOOD_NEEDS,
+      saysNow:
+        shownText(convertRichTextToMarkdown(before), OLD_TEXT_SHOWN) ??
+        "nothing that can be shown as text",
     });
   }
   return found;
 }
 
-/** Refuses a run that writes over what couldn't be had back, unless it was asked to. */
-function assertMayReplace(input: Input, { forGood }: Looked): void {
-  const isAsked = asksForGood(input);
-  if (forGood.length > 0 && !isAsked) throw refusal(refusedInput(forGood));
+/**
+ * Refuses a run that writes over what couldn't be had back, unless it was asked to, and the person
+ * was shown each such text and said yes to it (`plan`).
+ */
+function assertMayReplace(
+  input: Input,
+  { forGood }: Looked,
+  plan: OperationPlan | null
+): void {
+  const { forGood: shown } = plan?.target ?? {};
+  const unasked = asksForGood(input)
+    ? forGood.filter(
+        ({ path }) => !(Array.isArray(shown) && shown.includes(placeIn(path)))
+      )
+    : forGood;
+  if (unasked.length > 0) throw refusal(refusedInput(unasked));
 }
 
 /**
@@ -494,13 +524,18 @@ export async function planSave(
           ...changeLines(foretold),
           ...missingLines(foretold),
           ...forGood.map(
-            ({ path, message }) =>
-              `${placeIn(path)}: ${message}${isAsked ? "" : " The run needs --replace-for-good for it, given by a person at a terminal."}`
+            ({ path, message, saysNow }) =>
+              `${placeIn(path)}: ${message} ${isAsked ? `It says now: ${saysNow}` : "The run needs --replace-for-good for it, given by a person at a terminal."}`
           ),
         ]
       : [`Save nothing: ${what} says all of this already.`],
     triggers: [],
-    target: { ...named, rev: rev ?? null, locale: input.locale ?? null },
+    target: {
+      ...named,
+      rev: rev ?? null,
+      locale: input.locale ?? null,
+      forGood: forGood.map(({ path }) => placeIn(path)),
+    },
     ...(rev === undefined
       ? {}
       : {
@@ -512,6 +547,14 @@ export async function planSave(
     // What the run asks for decides, not only what is found: the text a run may write over for good
     // is looked for again when it saves.
     removesForGood: isAsked,
+    ...(isAsked && isChanged && forGood.length > 0
+      ? {
+          asks:
+            forGood.length === 1
+              ? "Write over this text for good?"
+              : `Write over these ${forGood.length} texts for good?`,
+        }
+      : {}),
     summary: {
       action: before === undefined ? "Create" : "Change",
       count: 1,
@@ -616,11 +659,11 @@ function answerOf(
 
 /** Creates or changes an entry, or a Single, as a draft. */
 export async function saveContent(
-  context: OperationContext,
+  context: OperationRunContext,
   input: Input
 ): Promise<SavedOutput> {
   const looked = await look(context, input);
-  assertMayReplace(input, looked);
+  assertMayReplace(input, looked, context.plan);
   const { nextly, named, names, locale, before, checked } = looked;
   if (!checked.isChanged) {
     return answerOf(looked, before, { saved: "nothing", id: idOf(before) });

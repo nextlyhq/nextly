@@ -34,6 +34,7 @@ import {
   type TestNextly,
 } from "../../../../plugins/test-nextly";
 import { NO_ROWS } from "../../../__tests__/run-fixtures";
+import type { OperationPlan } from "../../../definition";
 import { assembleOperationList, type OperationList } from "../../../list";
 import type { ApprovalDecider } from "../../../run/approval";
 import { localCaller } from "../../../run/local-door";
@@ -470,6 +471,8 @@ export interface ContentSite {
     more?: {
       readonly dryRun?: boolean;
       readonly approval?: ApprovalDecider;
+      /** What the person answers a question of the run; yes where they are at a terminal. */
+      readonly confirm?: (plan: OperationPlan) => Promise<boolean>;
       /** Another list than core's own. */
       readonly operations?: OperationList;
     }
@@ -638,7 +641,14 @@ export async function contentSite(dialect: TestDialect): Promise<ContentSite> {
           ...(more.dryRun === true ? { dryRun: true } : {}),
           ...(atTerminal === undefined ? {} : { atTerminal }),
         },
-        { activity: NO_ROWS, approval: more.approval ?? EVERY_RUN, site }
+        {
+          activity: NO_ROWS,
+          approval: more.approval ?? EVERY_RUN,
+          site,
+          ...(atTerminal === true
+            ? { confirm: more.confirm ?? (() => Promise.resolve(true)) }
+            : {}),
+        }
       ),
     destroy: () => t.destroy(),
   };

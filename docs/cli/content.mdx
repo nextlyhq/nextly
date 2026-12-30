@@ -153,7 +153,15 @@ Before a whole text is written over, the command looks whether what it says now 
 
 The message names the text. Add `--replace-for-good` to write over it all the same, or change parts of it with `edits`, which never needs that. A dry run names such texts in `forGood` and says that the run needs the flag.
 
-Only a person at a terminal may give that flag, on the machine the site's database is on. An agent, an API key, a script and every run with `--site` are refused, whatever the approval rules allow: they change parts of the text with `edits`, or a person does it in the admin. Such a run counts as one that removes data for good, so a database stamped as production needs [`--production-database`](/docs/environments) too.
+Only a person at a terminal may give that flag, on the machine the site's database is on. An agent, an API key, a script and every run with `--site` are refused, whatever the approval rules allow: they change parts of the text with `edits`, or a person does it in the admin.
+
+Before anything is saved, the command shows each text that would go: its field, and the start of what it says now. Then it asks, and only `y` goes ahead. `--yes` never answers this question; a dry run shows the same without asking. Such a run counts as one that removes data for good, so a database stamped as production needs [`--production-database`](/docs/environments) too.
+
+<Callout type="warn">
+  Nextly doesn't guess who is typing. An agent that you give a terminal of its
+  own acts with your rights there, this one included. Let it run commands
+  without one, or keep your coding tool asking you before each command.
+</Callout>
 
 This happens where a collection keeps no versions, or so few that the save removes the last one with the text.
 

@@ -226,6 +226,7 @@
     "operation-kept-for-person",
     "operation-live-database-refused",
     "operation-needs-person",
+    "operation-not-confirmed",
     "operation-not-trusted",
     "operation-outside-project",
     "operation-page-only",

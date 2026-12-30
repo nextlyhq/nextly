@@ -371,6 +371,12 @@ export interface OperationPlanDraft {
    */
   readonly removesForGood?: boolean;
   /**
+   * What a person is asked before the run goes ahead, as a question a yes answers. They are shown
+   * the plan's steps first, so those hold what the answer is about. Only the command line at a
+   * terminal can ask, and `--yes` never answers it: anywhere else, such a run changes nothing.
+   */
+  readonly asks?: string;
+  /**
    * The run in one line, as a person deciding on it reads it: what it does,
    * to how many of what (`count` is what the approval rules weigh against
    * the bulk number), and a detail line.

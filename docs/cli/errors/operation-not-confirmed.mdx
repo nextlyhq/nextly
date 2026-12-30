@@ -1,0 +1,24 @@
+---
+title: OPERATION_NOT_CONFIRMED
+description: "A run that asks a person at the terminal before it goes ahead was not answered yes, so nothing was changed."
+---
+
+## Cause
+
+A run that asks a person at the terminal before it goes ahead was not answered yes, so nothing was changed.
+
+Some runs can't be undone, such as [writing over a text for good](/docs/cli/content#a-text-that-couldnt-be-had-back). The command line shows what would go and asks. Only `y` or `yes` goes ahead: anything else, Enter and the end of input included, changes nothing.
+
+## Fix
+
+- Run the command again and answer `y`. `--yes` never answers this question.
+- To see what it would do without being asked, add `--dry-run`.
+
+## Example
+
+```text
+✗ `nextly content update` was not answered yes, so nothing was changed.
+  Why:  What this run would do can't be undone, so it goes ahead only once a person at the terminal has seen it and answers y. Enter and the end of input are no, and --yes never answers it.
+  Next: Run the command again and answer y, or add --dry-run to see what it would do without being asked.
+  Docs: https://nextlyhq.com/docs/cli/errors/operation-not-confirmed  (OPERATION_NOT_CONFIRMED)
+```
