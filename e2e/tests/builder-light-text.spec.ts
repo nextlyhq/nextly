@@ -11,6 +11,11 @@ import { expect, type APIRequestContext, type Page } from "@playwright/test";
 import { layerRow, openLayers, selection } from "./canvas/editor-driver";
 import { gotoAdmin } from "./support/admin";
 import { canvasBlock, canvasFrame } from "./support/canvas-frame";
+import {
+  appliedStyleRow,
+  blockStyleCards,
+  blockStyleTiles,
+} from "./support/inspector-top";
 import { includingHidden, test } from "./support/test";
 
 const PAGES = "/admin/api/collections/pages/entries";
@@ -196,10 +201,13 @@ test.describe("Use light text", () => {
     await openBuilder(page, id);
     await select(page, "hero");
     await page.getByRole("tab", { name: "Style" }).click();
-    await page
-      .locator('[role="tabpanel"]:not([hidden])')
+    // Dark, from the block style cards the "Applied style" row's Change
+    // opens; the click closes them, and the row names it.
+    await (await blockStyleTiles(page))
       .getByRole("radio", { name: "Dark", exact: true })
       .click();
+    await expect(blockStyleCards(page)).toHaveCount(0);
+    await expect(appliedStyleRow(page)).toContainText("Dark");
     await add(page, "Text");
     const [textId] = await childIds(page);
     // The look's band and the new Text's color, read from the canvas: the

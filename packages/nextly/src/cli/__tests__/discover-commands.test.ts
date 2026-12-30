@@ -170,11 +170,15 @@ function documentOf(stdout: string) {
   };
 }
 
-/** `text` with what differs from one machine or run to the next replaced by a name. */
+/**
+ * `text` with what differs from one machine or run to the next replaced by a name, and a path in the
+ * project written with `/`, where Windows prints its own `\`.
+ */
 function steady(text: string): string {
   return text
     .replaceAll(project, "<project>")
     .replaceAll(empty, "<empty>")
+    .replace(/<project>\S*/g, path => path.replaceAll("\\", "/"))
     .replace(/\d+\.\d+\.\d+(-[0-9A-Za-z.]+)?/g, "<version>")
     .replace(/^(OS +).*$/m, "$1<os>");
 }

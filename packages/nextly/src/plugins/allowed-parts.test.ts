@@ -722,6 +722,7 @@ describe("every reader of a plugin's definition", () => {
             readFileSync(path.join(root, file), "utf8")
           )
       )
+      .map(file => file.split(path.sep).join("/"))
       .sort();
     // `resolve.ts` hands `resolvePlugins` a settled list in both its callers;
     // the copies in `plugin-consent.ts` are those a settled list is handed to

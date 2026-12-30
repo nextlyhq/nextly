@@ -1193,7 +1193,8 @@ export class FieldGroupMutationService extends BaseService {
     const shaped = { ...schema, localizedFields };
     const { main, companion, sharedStructures } = splitLocalizedWrite(
       data,
-      localizedFields
+      localizedFields,
+      "name"
     );
     // The main row goes through serializeComponentRow, but the companion is upserted directly.
     // Serialize the companion values the same way so a JSON-backed localized field (richText/
