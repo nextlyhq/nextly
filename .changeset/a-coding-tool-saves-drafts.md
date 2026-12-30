@@ -29,6 +29,6 @@
 "@nextlyhq/module-specifiers": patch
 ---
 
-A coding tool can write drafts for you: `nextly mcp` gains the tools `create_draft` and `update_draft`, on this machine and on a saved site from the AI access level Drafts up (experimental). They do what `nextly content create` and `nextly content update` do, as the person the tool works for, and save drafts only: nothing is live until a person publishes it. A change names the revision it was made from, and is refused where somebody saved the entry since or has it open in the admin.
+A coding tool can write drafts for you: `nextly mcp` gains the tools `create_draft` and `update_draft`, on this machine and on a saved site from the AI access level Drafts up (experimental). They do what `nextly content create` and `nextly content update` do, as the person the tool works for, and save drafts only: nothing is live until a person publishes it, or a release that is planned already does, whose time the answer gives. A change names the revision it was made from, and is refused where somebody saved the entry since or has it open in the admin.
 
 Where a call is refused, the tool's answer says what is wrong with each value by its place, and what helps next, the same on this machine and through a saved site.

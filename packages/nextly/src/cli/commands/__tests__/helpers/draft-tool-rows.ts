@@ -310,11 +310,12 @@ export async function draftsAsVi(
   const late = refused(
     await asked("update_draft", { ...paper, rev, ...title })
   );
-  expect(late).toMatchObject({
-    code: "STALE_VERSION",
-    data: { currentVersion: (await draft(paper))._rev },
-  });
+  expect(late.code).toBe("STALE_VERSION");
   expect(late.next).toContain("Read it again");
+  expect(late.said).toContain("This change was made from revision");
+  // Not told which it is now, she reads the words before she changes them.
+  const { _rev: current } = await draft(paper);
+  expect(JSON.stringify([late.said, late.data])).not.toContain(String(current));
 
   // Somebody has it open: named as data, and no advice to try again at once.
   await acquireDocumentLock(
@@ -378,6 +379,13 @@ export async function draftsAsVi(
     refused(await asked("update_draft", { ...whole, replaceForGood: true }))
       .data?.errors
   ).toMatchObject([{ path: "replaceForGood", code: "UNKNOWN_KEY" }]);
+  // Nor is it cleared, or replaced by one as it is stored.
+  for (const body of [null, richTextOf("New", "New.")]) {
+    expect(
+      refused(await asked("update_draft", { ...whole, fields: { body } })).data
+        ?.errors
+    ).toMatchObject([{ path: "fields.body", code: "TEXT_NOT_KEPT" }]);
+  }
   expect(JSON.stringify(await draft(note))).toContain(PLANTED.words);
 
   // Where there is no preview at all, a part changed leads to the same: the editor, and a person.

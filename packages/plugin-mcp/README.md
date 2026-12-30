@@ -17,8 +17,8 @@ The endpoint serves five tools: `get_initial_context`, `get_workflow`, `get_revi
 A coding tool on your own machine gets nine tools through `nextly mcp`, as you. Seven only read:
 `find_entries`, `get_entry` and `describe_collection` for content, `list_media` for the media
 library, and `get_workflow`, `get_review_state` and `list_waiting_for_review` for review. Two save
-drafts, `create_draft` and `update_draft`: nothing they do is live until a person publishes it. See
-[`nextly mcp`](https://nextlyhq.com/docs/cli/mcp).
+drafts, `create_draft` and `update_draft`: nothing they do is live until a person publishes it, or a
+release that is planned already does. See [`nextly mcp`](https://nextlyhq.com/docs/cli/mcp).
 
 ## Install
 

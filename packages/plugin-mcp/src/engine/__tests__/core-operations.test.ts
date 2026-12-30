@@ -76,7 +76,14 @@ interface DocumentedOperation {
 const PASSED_OVER: Readonly<Record<Door, readonly string[]>> = {
   local: ["jobs.cancel", "jobs.get", "jobs.list"],
   site: ["jobs.cancel", "jobs.get", "jobs.list"],
-  chat: ["jobs.cancel", "jobs.get", "jobs.list"],
+  // Whether apps from outside may save drafts is for a person to decide first.
+  chat: [
+    "content.create",
+    "content.update",
+    "jobs.cancel",
+    "jobs.get",
+    "jobs.list",
+  ],
   deploy: [],
 };
 
@@ -97,7 +104,9 @@ const TOOLS = [
 const SERVED: Readonly<Record<Door, readonly string[]>> = {
   local: TOOLS,
   site: TOOLS,
-  chat: TOOLS,
+  chat: TOOLS.filter(
+    name => name !== "create_draft" && name !== "update_draft"
+  ),
   deploy: [],
 };
 

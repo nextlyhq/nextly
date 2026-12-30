@@ -81,7 +81,7 @@ function ignore(): void {}
 /** What to do next, for the codes whose advice is more exact than their status's. */
 const NEXT_BY_CODE: Readonly<Partial<Record<NextlyErrorCode, string>>> = {
   STALE_VERSION:
-    "The item changed since the version you sent. Read it again and make the change against what you read.",
+    "The version you sent is not the one the item has now. Read it again, in the language of your change, and make the change against what you read.",
   VERSION_REQUIRED:
     "This change must say which version of the item it changes. Read the item and send its version back with the change.",
   RATE_LIMITED:
@@ -108,7 +108,7 @@ const NEXT_BY_DRAFT_REFUSAL: Readonly<Record<string, string>> = {
 
 /** What to do next where a text would be written over that couldn't be had back. */
 const NEXT_ON_TEXT_NOT_KEPT =
-  "Nothing was saved, since a text would be written over that couldn't be had back. Change parts of it with `richText` and `edits`. Only a person can write over the whole of it, with the command line or in the admin.";
+  "Nothing was saved, since a text would be written over that couldn't be had back. Change parts of it with `richText` and `edits`. What clears it, or takes out a row or a group that holds it, can't be done here: tell the person, who can do it in the admin.";
 
 /** What to do next after a refused save, where its data says more than its code does. */
 function nextForRefusedSave(data: unknown): string | undefined {
@@ -309,7 +309,11 @@ const detail = (text: string): string =>
  * says of an entry that somebody has open or changed. Those words can quote what is stored, a
  * choice's name or what the call sent, so they come after the sentence that says so.
  */
-function detailLines({ message, data }: NextlyErrorResponseJSON): string[] {
+function detailLines({
+  code: refusedAs,
+  message,
+  data,
+}: NextlyErrorResponseJSON): string[] {
   const errors = fieldOf(data, "errors");
   const problems = (Array.isArray(errors) ? errors : []).flatMap(
     (each: unknown) => {
@@ -326,7 +330,7 @@ function detailLines({ message, data }: NextlyErrorResponseJSON): string[] {
   const more = problems.length - MAX_DETAILS;
   const lines = [
     ...(typeof fieldOf(data, "draftRefusal") === "string" ||
-    typeof fieldOf(data, "currentVersion") === "string"
+    refusedAs === "STALE_VERSION"
       ? [`- ${detail(message)}`]
       : []),
     ...problems.slice(0, MAX_DETAILS),

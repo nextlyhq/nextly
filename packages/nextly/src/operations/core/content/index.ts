@@ -232,7 +232,7 @@ const contentCreateOperation = defineOperation({
   level: "draft",
   effects: SAVES_DRAFTS,
   doors: ["local", "site", "chat"],
-  // Marked for agents, whose tools they are.
+  // Marked for agents. The adapter keeps its tool from outside apps (`notOn`) until a person decides.
   chatExposed: true,
   permission: {
     kind: "entity",
@@ -284,7 +284,7 @@ const contentUpdateOperation = defineOperation({
   level: "draft",
   effects: CHANGES_DRAFTS,
   doors: ["local", "site", "chat"],
-  // Marked for agents, whose tools they are.
+  // Marked for agents. The adapter keeps its tool from outside apps (`notOn`) until a person decides.
   chatExposed: true,
   permission: {
     kind: "entity",

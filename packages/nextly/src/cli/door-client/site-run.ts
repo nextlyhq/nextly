@@ -383,9 +383,14 @@ function contentRefusalData(answer: SiteAnswer): PublicData | undefined {
     return { draftRefusal: data.draftRefusal };
   }
   const { currentVersion, changedBy, changedAt } = data ?? {};
-  if (currentVersion !== undefined) {
+  // An agent is told who changed it and when, and not which version it has now.
+  if (
+    currentVersion !== undefined ||
+    changedBy !== undefined ||
+    changedAt !== undefined
+  ) {
     return {
-      currentVersion,
+      ...(currentVersion === undefined ? {} : { currentVersion }),
       ...(changedBy === undefined ? {} : { changedBy }),
       ...(changedAt === undefined ? {} : { changedAt }),
     };
