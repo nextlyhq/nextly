@@ -29,4 +29,4 @@
 "@nextlyhq/module-specifiers": patch
 ---
 
-A code field downloads the grammar of its own language, not of all nine. The code is there to read and to type in at once, and its colours come a moment later without moving a line. A version comparison and the email editor's test data load their one language the same way.
+An entry's editor no longer downloads the code editor on pages that show no code: about 177 KB less, gzipped, for each entry opened or created. A code field downloads the grammar of its own language, not of all nine. The code is there to read and to type in at once, and its colours come a moment later without moving a line. A version comparison and the email editor's test data load their one language the same way.
