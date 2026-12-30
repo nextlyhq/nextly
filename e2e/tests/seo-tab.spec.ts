@@ -240,7 +240,10 @@ test("a Single the plugin extends has the same tab, and keeps SEO out of its con
   await expect(seoTab(page)).toBeVisible();
   await expectNoSeoFieldIn(page.locator("main"));
 
-  await page.getByLabel("Summary").fill(`The home of this site ${run}.`);
+  await page
+    .locator("main")
+    .getByLabel("Summary")
+    .fill(`The home of this site ${run}.`);
   await seoTab(page).click();
   await expect(sourceOf(descriptionField(page))).toContainText(
     "Empty uses the SEO home's summary"

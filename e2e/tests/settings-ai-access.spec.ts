@@ -241,7 +241,9 @@ for (const role of ["editor", "admin"] as const) {
       page.getByRole("heading", { level: 1, name: "AI access" })
     ).toBeVisible();
     await expect(page.getByText(READ_ONLY)).toBeVisible();
-    await expect(page.locator("main").getByText("Drafts")).toBeVisible();
+    await expect(
+      page.locator("main").getByText("Drafts", { exact: true })
+    ).toBeVisible();
     await expect(page.getByRole("radio")).toHaveCount(0);
     await expectFitsAndPassesAxe(page);
 
