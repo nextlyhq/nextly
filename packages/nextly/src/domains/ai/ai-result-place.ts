@@ -6,6 +6,7 @@
  */
 import { runWithAccessMemo } from "../../auth/access/request-memo";
 import { runDetachedFromRequest } from "../../auth/caller-scope";
+import type { FieldConfig } from "../../collections/fields/types";
 import { isVirtualField } from "../../collections/fields/virtual";
 import { getService } from "../../di/service-access";
 import { createErrorFromResult } from "../../direct-api/namespaces/helpers";
@@ -14,8 +15,20 @@ import { DOCUMENT_VERSION_KEY } from "../../lib/system-columns";
 import { fieldPartsHaveEditRules } from "../../plugins/field-parts-rules";
 import { runAsCalled, type ServiceOpts } from "../../plugins/service-opts";
 import { addressableFields } from "../../shared/addressable-fields";
-import { withCurrentLanguages } from "../i18n/configured-locales";
+import {
+  appLocalization,
+  withCurrentLanguages,
+} from "../i18n/configured-locales";
+import {
+  hasOneLanguage,
+  keepsContentPerLanguage,
+} from "../i18n/per-language-fields";
 import { readDocumentIn } from "../i18n/pipeline/document-access";
+import {
+  translatedAsStored,
+  translationColumnsOf,
+} from "../i18n/translated-as-stored";
+import { schemaDraftSplit } from "../versions/draft-split-eligibility";
 import { resolvedCollectionView } from "../versions/resolved-collection-view";
 import { detachedSnapshot } from "../widgets/detached-snapshot";
 
@@ -90,6 +103,44 @@ export async function refusePartsWithEditRules(
       `parts of "${field}" have edit rules of their own, which a result from AI can't be held to yet`
     );
   }
+}
+
+/**
+ * Refuse a field every language shows, in an entry that is live, where its collection keeps no draft
+ * for a change to wait in: a save of such a change alone is refused there
+ * (`DraftHoldDecision.refusesSharedEdit`), so no model is asked for one.
+ */
+export async function refuseSharedWhileLive(
+  { collection, id, field }: ResultPlace,
+  { view, declared }: Awaited<ReturnType<typeof fieldAt>>,
+  as: KeptAs
+): Promise<void> {
+  if (view.status !== true || hasOneLanguage(appLocalization())) return;
+  const readGroup = (slug: string) =>
+    getService("fieldGroupDataService").getComponentDefinition(slug);
+  if (!(await keepsContentPerLanguage(view, readGroup))) return;
+  const { names } = translatedAsStored(
+    translationColumnsOf(view.fields),
+    view.fields
+  );
+  if (
+    names.has(field) ||
+    (await keepsContentPerLanguage(
+      { fields: [declared as FieldConfig] },
+      readGroup
+    )) ||
+    (await schemaDraftSplit(view)).eligible ||
+    (await getService("collectionsHandler").saveKeepsDraft({
+      collectionName: collection,
+      entryId: id,
+    }))
+  ) {
+    return;
+  }
+  throw noPlace(
+    as,
+    `"${field}" is the same in every language of an entry that is published, whose collection keeps no draft for such a change to wait in`
+  );
 }
 
 /** The entry as `caller` would edit it, any waiting draft in place, and the version it was read at. */

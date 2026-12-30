@@ -30,6 +30,7 @@ import {
   fieldAt,
   placeOf,
   refusePartsWithEditRules,
+  refuseSharedWhileLive,
   type ResultPlace,
 } from "./ai-result-place";
 
@@ -47,7 +48,7 @@ export async function admitRunDraft(
   target: AIRunTarget | null
 ): Promise<AdmittedDraft> {
   const place = placeOf(target, "draft");
-  const { holds, required } = await heldPlace(place);
+  const { holds, required, at } = await heldPlace(place);
   const { entry, version } = await entryAt(caller, place, "draft");
   refuseSaveGoingLive(
     {
@@ -65,6 +66,7 @@ export async function admitRunDraft(
     },
     { ...place }
   );
+  await refuseSharedWhileLive({ ...place, id: entry.id }, at, "draft");
   return Object.freeze({
     entry,
     save: (value: unknown) =>
@@ -127,9 +129,14 @@ async function saveDraft(
  */
 async function heldPlace(
   place: ResultPlace
-): Promise<{ holds: boolean; required: ReadonlySet<string> }> {
+): Promise<{
+  holds: boolean;
+  required: ReadonlySet<string>;
+  at: Awaited<ReturnType<typeof fieldAt>>;
+}> {
   const { field } = place;
-  const { view, declared } = await fieldAt(place, "draft");
+  const at = await fieldAt(place, "draft");
+  const { view, declared } = at;
   if (view.status !== true) {
     refuseSaveGoingLive(
       {
@@ -145,6 +152,7 @@ async function heldPlace(
   return {
     holds: (await schemaDraftSplit(view)).eligible,
     required: new Set(requiredInside(declared, field)),
+    at,
   };
 }
 

@@ -14,7 +14,8 @@
  *
  * And for each field the task read: where it holds another value than it did then, a proposal may
  * tell of one that no read can be asked about any more, so only the person it was made for, who was
- * shown that value, is told of it. A keyed mark of the value is kept for this, never the value.
+ * shown that value, is told of it. A keyed mark of the value is kept for this, never the value. The
+ * same holds of what a run was given beside those fields, its input: no read can be asked who may see it.
  *
  * @module domains/ai/ai-run-suggestions
  */
@@ -25,6 +26,7 @@ import type { ServiceOpts } from "../../plugins/service-opts";
 import { canonicalJson } from "../../shared/lib/canonical-json";
 import { env } from "../../shared/lib/env";
 import { keyedDigest } from "../../shared/lib/keyed-digest";
+import { isPlainObject } from "../../shared/lib/plain-copy";
 import { readDocumentIn } from "../i18n/pipeline/document-access";
 
 import type {
@@ -39,6 +41,7 @@ import {
   noPlace,
   placeOf,
   refusePartsWithEditRules,
+  refuseSharedWhileLive,
 } from "./ai-result-place";
 
 type Fields = Readonly<Record<string, unknown>>;
@@ -46,20 +49,27 @@ type Fields = Readonly<Record<string, unknown>>;
 /** A run's place for its suggestion, once admitted. */
 export type AdmittedSuggestion = Omit<AIRunSuggestionPlace, "propose">;
 
+/** What a run makes its suggestion from: the fields its task reads, and what it was given. */
+export interface SuggestedFrom {
+  readonly reads: readonly string[];
+  readonly input: unknown;
+}
+
 /**
- * Judge the place `target` names for a suggestion made as `caller` by a task that reads `reads`,
- * reading the entry as them.
+ * Judge the place `target` names for a suggestion made as `caller` from `reads` and `input`, reading
+ * the entry as them.
  */
 export async function admitRunSuggestion(
   caller: ServiceOpts,
   target: AIRunTarget | null,
-  reads: readonly string[]
+  { reads, input }: SuggestedFrom
 ): Promise<AdmittedSuggestion> {
   const place = placeOf(target, "suggestion");
   const { collection, field } = place;
-  await fieldAt(place, "suggestion");
+  const at = await fieldAt(place, "suggestion");
   await refusePartsWithEditRules(place, "suggestion");
   const { entry } = await entryAt(caller, place, "suggestion");
+  await refuseSharedWhileLive({ ...place, id: entry.id }, at, "suggestion");
   // A field the person isn't shown is one the model isn't told of.
   const read = reads.filter(name => Object.hasOwn(entry, name));
   const from = [...new Set([field, ...read])];
@@ -81,7 +91,16 @@ export async function admitRunSuggestion(
       mark: markOf({ collection, id: entry.id }, name, entry[name]),
     })
   );
-  return Object.freeze({ entry, reads: Object.freeze(marked) });
+  // What no field's read answers for goes under a mark no value has: it is told to its person alone.
+  const given = isGiven(input) ? [Object.freeze({ field, mark: "" })] : [];
+  return Object.freeze({ entry, reads: Object.freeze([...marked, ...given]) });
+}
+
+/** Whether a run was given anything as its input. */
+function isGiven(input: unknown): boolean {
+  if (input === undefined || input === null || input === "") return false;
+  if (Array.isArray(input)) return input.length > 0;
+  return !isPlainObject(input) || Object.keys(input).length > 0;
 }
 
 /** @experimental A suggestion as asked about: its field, the value it proposes, and what it was made from and for whom. */
@@ -98,8 +117,8 @@ export interface AISuggestionAsked {
  * @experimental Of the suggestions `asked` about one entry, what `identity` is shown: each one's
  * field as it stands now, any waiting draft in place, or null for a suggestion they aren't to be
  * told of. They are shown one where they may change its field, and are shown the whole of that field
- * and of each field it was made from; and where one of those holds another value by now, only as the
- * person it was made for, signed in themselves. Null says no more than that: the answer is the same for an
+ * and of each field it was made from; and where one of those holds another value by now, or its run
+ * was given an input of its own, only as the person it was made for, signed in themselves. Null says no more than that: the answer is the same for an
  * entry that isn't there, one they may not read, and a rule that leaves one part of it out. Nor does
  * the time it takes say that something waits which they aren't told of: an entry they may read is
  * read and one place in it judged, by every rule, whether or not anything was asked about it.

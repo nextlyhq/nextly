@@ -438,7 +438,10 @@ export interface AIRunDraft {
 /** @experimental A field a suggestion was made from. */
 export interface AISuggestionRead {
   readonly field: string;
-  /** Tells whether the field holds the same value still, and nothing of the value itself. */
+  /**
+   * Tells whether the field holds the same value still, and nothing of the value itself. Empty for
+   * what the run was given as its input, which no field holds: it never matches.
+   */
   readonly mark: string;
 }
 
@@ -455,7 +458,8 @@ export interface AIRunSuggestionPlace {
   /**
    * The fields the task reads that the run's person is shown, each with the mark of its value now.
    * Kept with the suggestion as they are: it may tell of any of them, so it is shown to nobody who
-   * isn't shown them whole, and where one changed since, to nobody but the run's person.
+   * isn't shown them whole, and where one changed since, to nobody but the run's person. A run given
+   * an input has one more, under the field it is for, that no value matches.
    */
   readonly reads: readonly AISuggestionRead[];
   /**
