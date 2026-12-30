@@ -516,6 +516,18 @@ export type {
 } from "nextly";
 
 /**
+ * The parts of a plugin that come only where the app lists it.
+ * @experimental `PluginAllowedParts` (`whenAllowed`), one part
+ *   (`PluginAllowedPart`: its own capability, contributions and `init`) and
+ *   what it may contribute (`PluginAllowedPartContributions`).
+ */
+export type {
+  PluginAllowedPart,
+  PluginAllowedPartContributions,
+  PluginAllowedParts,
+} from "nextly";
+
+/**
  * The passes AI apps hold, for a plugin that opens a door for them.
  * @experimental `AiAppPasses` (`ctx.auth.aiAppPasses`, present only for a
  *   plugin declaring `capabilities.auth.aiAppPasses` that the app lists in
@@ -1510,10 +1522,22 @@ export type {
  *   the same of a write: the update gate, the lifecycle gate only where the
  *   status the write names moves the document into or out of published (as
  *   core's update decides it), and each named field's update rule, for an
- *   entry or a Single.
+ *   entry or a Single. A group or a list answers no where the body sends a
+ *   field inside it the person may not set, otherwise than they are shown it.
  */
 export { mayDeleteEntry, mayWriteEntry } from "nextly";
 export type { PluginDeleteCheck, PluginWriteCheck } from "nextly";
+
+/**
+ * @experimental Whether one field of a collection holds a field group, itself
+ *   or at any depth inside it, whose own fields declare a create or update
+ *   rule. The save applies those to each instance by itself, keeping a part
+ *   the person may not set as it is stored, and `mayWriteEntry` does not judge
+ *   them. For a caller that must have a value stored whole. Goes away once a
+ *   write check judges them.
+ */
+export { fieldPartsHaveEditRules } from "nextly";
+export type { FieldPartsCheck } from "nextly";
 
 /**
  * Admin UI contributions (P5, D19–D23) — `contributes.admin` author surface.
@@ -1841,6 +1865,27 @@ export { noticeReaderFor } from "nextly";
  * @public
  */
 export { withRenamedNoticeKind } from "nextly";
+
+/**
+ * @experimental `contributes.connections` — the kinds of connection a plugin
+ * keeps on people's behalf, such as apps they approved, listed and revoked
+ * with the site's own at `/api/ai-access/connected`. Each is a
+ * `PluginConnectionSource`: its `name`, `title`, an optional line `about` it
+ * and its `kinds`, and three functions that take the plugin's `ctx` first.
+ * `list` answers one page of the connections that stand (`ConnectionRow`, with
+ * what each may do as a `ConnectionMay`), `standing` which stand
+ * (`StandingConnection`), and `end` ends exactly the ids it is given. Nextly
+ * decides who may see and end what before it asks, checks every answer,
+ * records each end with who did it, and shows a source that fails as not
+ * loaded without hiding another's. Held experimental until a first-party
+ * plugin uses it in production (see STABILITY.md).
+ */
+export type {
+  ConnectionMay,
+  ConnectionRow,
+  PluginConnectionSource,
+  StandingConnection,
+} from "nextly";
 
 /**
  * @experimental `defineSuperAdminEmail(declaration)` — declare one email the

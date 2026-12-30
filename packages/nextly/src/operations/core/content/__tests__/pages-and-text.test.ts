@@ -86,6 +86,34 @@ describe("a list as text", () => {
     }
   });
 
+  it("says a waiting draft beside the status, and once below the table", () => {
+    const waiting = {
+      items: [
+        { id: "1", status: "published", _draft: "waiting" },
+        { id: "2", status: "published" },
+      ],
+      meta: { limit: 20, next: null, total: 2, truncated: false },
+      _note: "for an agent",
+    };
+    expect(listText(waiting)).toEqual([
+      "id  status",
+      "──  ────────────────────────",
+      "1   published, draft waiting",
+      "2   published",
+      "2 of 2.",
+      "Draft waiting: later changes are saved and not published. Show them with get <id> --draft.",
+    ]);
+    // Where the status wasn't asked for, the mark has a column of its own.
+    expect(
+      listText({ ...waiting, items: [{ title: "A", _draft: "waiting" }] }, [
+        "posts",
+        "list",
+        "--fields",
+        "title",
+      ])[0]
+    ).toBe("title  _draft");
+  });
+
   it("prints a hostile title as one row of words", () => {
     const lines = listText(
       page([
@@ -137,6 +165,16 @@ describe("one entry as text", () => {
       "  Hot.",
     ]);
     expect(get.text).toBeDefined();
+  });
+
+  it("says last, apart from the fields, what is to be known of its draft", () => {
+    expect(
+      itemLines({
+        title: "Spring",
+        _draft: "waiting",
+        _note: "Two\u001b[2J words.",
+      })
+    ).toEqual(["title: Spring", "", "Two [2J words."]);
   });
 
   it("prints a hostile value so that none of it reads as another field", () => {

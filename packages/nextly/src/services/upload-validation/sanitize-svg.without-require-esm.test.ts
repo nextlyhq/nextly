@@ -15,12 +15,16 @@
 import { spawnSync } from "node:child_process";
 import { readdirSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
+import { pathToFileURL } from "node:url";
 
 import { describe, expect, it } from "vitest";
 
 import { sanitizeSvg } from "./sanitize-svg";
 
-const SOURCE = resolve(import.meta.dirname, "sanitize-svg.ts");
+/** As an address: on Windows Node imports no bare path, whose drive it reads as a protocol. */
+const SOURCE = pathToFileURL(
+  resolve(import.meta.dirname, "sanitize-svg.ts")
+).href;
 const FIXTURES = join(import.meta.dirname, "__tests__/fixtures/svg");
 
 const HOSTILE =

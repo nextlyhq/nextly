@@ -114,11 +114,13 @@ async function boot(dialect: TestDialect): Promise<CollectionEntryService> {
     updatedAt: now,
   });
   for (const event of STATUS_EVENTS) {
-    handle.events.on(event, payload => heard.push({ event, payload }));
+    handle.events.on(event, payload => {
+      heard.push({ event, payload });
+    });
   }
-  handle.events.on(`collection.${ARTICLES}.updated`, payload =>
-    heard.push({ event: "updated", payload })
-  );
+  handle.events.on(`collection.${ARTICLES}.updated`, payload => {
+    heard.push({ event: "updated", payload });
+  });
   return (
     handle.getService("collectionsHandler") as CollectionsHandler
   ).getEntryService() as CollectionEntryService;

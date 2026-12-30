@@ -166,6 +166,21 @@ export interface DatabaseCapabilities {
   sharedRowLock?: boolean;
 
   /**
+   * Whether the server keeps a whole JSON value in memory while it sorts the
+   * rows that hold it, so that one very large value fails the statement.
+   *
+   * @remarks
+   * Reported by the MySQL adapter once it has connected and read the server's
+   * version: true on MySQL itself, which does so in the sort buffer. The
+   * MySQL-compatible variants are reported as false: MariaDB keeps JSON as
+   * text, and the others are not spoken for. PostgreSQL and SQLite never do,
+   * so their adapters leave it unset. On MySQL, unset means not known yet.
+   *
+   * @experimental
+   */
+  sortsJsonInMemory?: boolean;
+
+  /**
    * Whether the server can key a unique index on an expression, such as `NULLIF(col, '')`.
    *
    * @remarks

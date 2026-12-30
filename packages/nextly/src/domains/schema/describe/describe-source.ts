@@ -509,16 +509,18 @@ async function described(each: Told, asked: Asked): Promise<DescribedField> {
   };
 }
 
-/** What the registry says of a source beside its fields. */
-async function recordOf({ kind, slug }: SourceEntity) {
-  const record =
-    kind === "collection"
-      ? await getService("collectionRegistryService").getCollectionBySlug(slug)
-      : await getService("singleRegistryService").getSingleBySlug(slug);
-  if (record === null) return undefined;
-  const label = "labels" in record ? record.labels?.plural : record.label;
+/** The registry's record of a source, or null where there is none. */
+const registered = ({ kind, slug }: SourceEntity) =>
+  kind === "collection"
+    ? getService("collectionRegistryService").getCollectionBySlug(slug)
+    : getService("singleRegistryService").getSingleBySlug(slug);
+
+type Registered = NonNullable<Awaited<ReturnType<typeof registered>>>;
+
+/** Whether `record` keeps a change of a published entry as a draft, by the one rule saves ask. */
+async function splitOf(kind: SourceEntity["kind"], record: Registered) {
   const localized = record.localized === true;
-  const split = await schemaDraftSplit({
+  const { eligible } = await schemaDraftSplit({
     status: record.status,
     versions: record.versions,
     fields: record.fields,
@@ -526,6 +528,29 @@ async function recordOf({ kind, slug }: SourceEntity) {
     localized,
     entityKind: kind,
   });
+  return { eligible, localized };
+}
+
+/**
+ * Whether a change of a published entry of `source` is kept as a draft, and whether its content is
+ * kept by language; undefined where there is no such source.
+ */
+export async function draftSplitOf(
+  source: SourceEntity
+): Promise<
+  { readonly eligible: boolean; readonly localized: boolean } | undefined
+> {
+  const record = await registered(source);
+  return record === null ? undefined : splitOf(source.kind, record);
+}
+
+/** What the registry says of a source beside its fields. */
+async function recordOf(source: SourceEntity) {
+  const { kind } = source;
+  const record = await registered(source);
+  if (record === null) return undefined;
+  const label = "labels" in record ? record.labels?.plural : record.label;
+  const { eligible, localized } = await splitOf(kind, record);
   const languages = getService("config").localization;
   const timestamps =
     kind === "single"
@@ -537,7 +562,7 @@ async function recordOf({ kind, slug }: SourceEntity) {
     label,
     localized,
     publishes: record.status === true,
-    keepsDrafts: split.eligible,
+    keepsDrafts: eligible,
     languages:
       languages !== undefined
         ? [

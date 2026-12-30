@@ -86,6 +86,7 @@ import {
   getTableConfig,
   mysqlTable,
   timestamp,
+  type MySqlColumn,
   type MySqlTable,
 } from "drizzle-orm/mysql-core";
 import { drizzle, type MySql2Database } from "drizzle-orm/mysql2";
@@ -105,6 +106,7 @@ import { probeExactCollation } from "./exact-collation";
 import { viewsInServersWords, type ClientView } from "./for-share";
 import { sweepIdleConnections, type SweepablePool } from "./idle-sweep";
 import { boundPoolWait, type QueueingPool } from "./pool-wait";
+import { sortedKeysOf } from "./sort-by-keys";
 import {
   configuredIsolationFrom,
   decideTransactionIsolation,
@@ -517,6 +519,9 @@ export class MySqlAdapter extends DrizzleAdapter {
    */
   private takesSavepoints = true;
 
+  /** Whether the server is MySQL itself, read at connect: none of the variants it recognises. */
+  private isMySql = false;
+
   /**
    * Creates a new MySQL adapter instance.
    *
@@ -634,6 +639,7 @@ export class MySqlAdapter extends DrizzleAdapter {
         this.enforcesCheckConstraints = enforcesCheckConstraints;
         this.serverVersion = serverVersion;
         this.takesSavepoints = variant !== "tidb";
+        this.isMySql = variant === null;
         // Asked of the server rather than read from its version: the
         // variants name their exact collation differently, and one MariaDB
         // release gave MySQL's name to a collation that pads trailing spaces.
@@ -1128,6 +1134,8 @@ export class MySqlAdapter extends DrizzleAdapter {
       maxParamsPerQuery: 65535, // MySQL limit
       maxIdentifierLength: 64, // MySQL limit
       sharedRowLock: this.sharedRowLock, // Known once connected
+      sortsJsonInMemory:
+        this.serverVersion === undefined ? undefined : this.isMySql,
       functionalIndexes: this.functionalIndexes, // Known once connected
       enforcesCheckConstraints: this.enforcesCheckConstraints, // Known once connected
       serverVersion: this.serverVersion, // Known once connected
@@ -1855,6 +1863,26 @@ export class MySqlAdapter extends DrizzleAdapter {
     mapToDriverValue(value: unknown): unknown;
   } {
     return DATE_FIELD_COLUMN;
+  }
+
+  /**
+   * The keys of an ordered read's rows, sorted apart from rows that hold JSON
+   * (`sort-by-keys`). On MySQL alone: MariaDB stores JSON as text, and the other
+   * servers this adapter connects to are not spoken for, so each keeps the read
+   * of the table alone.
+   */
+  protected override sortedApart(
+    tableObj: unknown,
+    projection: Record<string, unknown> | undefined,
+    options: SelectOptions | undefined
+  ): ReturnType<typeof sortedKeysOf> {
+    if (!this.isMySql || !options?.orderBy?.length) return undefined;
+    const table = tableObj as MySqlTable;
+    return sortedKeysOf(
+      table,
+      Object.values(projection ?? getColumns(table)) as MySqlColumn[],
+      options
+    );
   }
 
   /** A table-level `primaryKey({ columns })`, read through the MySQL table config. */

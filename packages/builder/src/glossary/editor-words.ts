@@ -226,6 +226,24 @@ export const SET_HERE_WORDS = {
 } as const;
 
 /**
+ * The top of a block's settings: the header's search and the ⓘ that holds the
+ * block's one-line description, and on Style the row naming the block style
+ * the block wears, whose "Change" opens the block style cards.
+ */
+export const PANEL_TOP_WORDS = {
+  /** The header's search button, named as the field it opens is. */
+  findSetting: "Find a setting",
+  /** The ⓘ beside the block's name, which holds its description. */
+  aboutBlock: "About this block",
+  /** The row's label, before the block style's name. */
+  appliedStyle: "Applied style",
+  /** Opens the block style cards. */
+  change: "Change",
+  /** Change's name: its word first, then what it changes and the style worn. */
+  changeApplied: (style: string): string => `Change applied style: ${style}`,
+} as const;
+
+/**
  * Design's previews of text: the Body row's sample, and what a Default text
  * row that writes nothing says beside the size the canvas measures for it
  * ("16 / 1.5 · site's own"), with its tooltip.

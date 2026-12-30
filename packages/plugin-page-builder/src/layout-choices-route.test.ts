@@ -733,6 +733,74 @@ describe("readLayoutChoices", () => {
     );
   });
 
+  /** Three sets, "l2" with changes, whose one batched changes read fails. */
+  function changesReadFails(error: Error) {
+    const { nextly } = fake({
+      ...store,
+      layouts: [
+        layoutRow("l0", "Main"),
+        layoutRow("l1", "Landing"),
+        layoutRow("l2", "Campaign"),
+      ],
+      drafts: ["l2"],
+      defaultLayout: "l0",
+    });
+    const find = nextly.find.bind(nextly);
+    const failed = vi.fn();
+    nextly.find = async args => {
+      if (Object.hasOwn(args.where ?? {}, "_pendingChange")) {
+        failed();
+        throw error;
+      }
+      return find(args);
+    };
+    return { nextly, failed };
+  }
+
+  it.each([
+    [
+      "an unknown condition",
+      NextlyError.validation({
+        errors: [
+          {
+            path: "where._pendingChange",
+            code: "FILTER_UNKNOWN_FIELD",
+            message: "x",
+          },
+        ],
+      }),
+    ],
+    ["forbidden", NextlyError.forbidden()],
+  ])(
+    "lists every set and marks none when the changes read is refused as %s",
+    async (_kind, refusal) => {
+      const { nextly, failed } = changesReadFails(refusal);
+      const { items } = await readLayoutChoices(
+        context(),
+        nextly,
+        asked(null, DEFAULT_COMPONENT_STORE, { drafts: true })
+      );
+      expect(failed).toHaveBeenCalledTimes(1);
+      expect(items.map(item => [item.id, item.draftChangesNotLive])).toEqual([
+        ["l0", false],
+        ["l1", false],
+        ["l2", false],
+      ]);
+    }
+  );
+
+  it("fails the answer when the changes read fails for another reason", async () => {
+    const fault = new Error("versions table missing");
+    const { nextly } = changesReadFails(fault);
+    await expect(
+      readLayoutChoices(
+        context(),
+        nextly,
+        asked(null, DEFAULT_COMPONENT_STORE, { drafts: true })
+      )
+    ).rejects.toBe(fault);
+  });
+
   it("says whether the caller may create sets", async () => {
     const { nextly } = fake(store);
     const may = await readLayoutChoices(context(), nextly, asked());

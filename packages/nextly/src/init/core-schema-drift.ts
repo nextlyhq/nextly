@@ -8,9 +8,11 @@
  * anything that swallows its own errors — retention, the audit log — simply
  * stops working without saying so.
  *
- * Upgrades are an explicit step (`nextly migrate`), so this does not repair
- * anything. It exists so the operator learns from a startup message rather
- * than from a downstream feature quietly doing nothing.
+ * This compares and words what it finds, so the operator learns from a message
+ * rather than from a downstream feature quietly doing nothing. A development
+ * start and `nextly db:sync` then add it
+ * (`domains/schema/migrate/core-in-development`); on a production database
+ * upgrades are an explicit step (`nextly migrate`).
  *
  * @module init/core-schema-drift
  */
@@ -27,6 +29,34 @@ export interface CoreTableDrift {
   table: string;
   missingColumns: string[];
 }
+
+/** Where the live database is behind the core tables this version declares. */
+export interface MissingCore {
+  tables: string[];
+  columns: CoreTableDrift[];
+  /** Each column whose type changes or that becomes required, in words. */
+  changes: string[];
+}
+
+/**
+ * Each missing table, each missing column as `table.column`, and each change.
+ * Never a table, a colon and its columns: `api_keys: for_agent` reads as a key
+ * and its value, which the logger takes out.
+ */
+export function coreElementNames(missing: MissingCore): string[] {
+  return [
+    ...missing.tables,
+    ...missing.columns.flatMap(columnNames),
+    ...missing.changes,
+  ];
+}
+
+const columnNames = ({ table, missingColumns }: CoreTableDrift): string[] =>
+  missingColumns.map(column => `${table}.${column}`);
+
+/** A project without migration files is refused by `nextly migrate`; a live database is no place for `db:sync`. */
+const HOW_TO_ADD_THEM =
+  "  Run `nextly migrate` to add them. On a development database without migration files, run `nextly db:sync` instead.";
 
 /**
  * A stable fingerprint of the core schema's shape.
@@ -100,9 +130,9 @@ export function formatCoreSchemaDriftWarning(
   const lines = [
     "[nextly] Your database is missing columns this version of Nextly expects.",
     "",
-    ...drift.map(d => `  ${d.table}: ${d.missingColumns.join(", ")}`),
+    ...drift.map(d => `  ${columnNames(d).join(", ")}`),
     "",
-    "  Run `nextly migrate` to bring the database up to date.",
+    HOW_TO_ADD_THEM,
     "  Until then, features using these columns will fail or silently do nothing.",
   ];
   return lines.join("\n");
@@ -112,7 +142,7 @@ export function formatCoreSchemaDriftWarning(
  * Core tables the code expects that the live database does not have at all.
  *
  * A database is set up once, and a core table a later release adds reaches it
- * only through `nextly migrate`. Until then the boot succeeds and whatever
+ * only through an upgrade step. Until then the boot succeeds and whatever
  * reads or writes the table fails far from the cause: a document delete, for
  * one, sweeps tables of this kind and rolls back. Every core table is checked,
  * so a table added later is covered without remembering to be.
@@ -140,8 +170,94 @@ export function formatMissingCoreTablesWarning(
     "",
     ...tables.map(table => `  ${table}`),
     "",
-    "  Run `nextly migrate` to create them.",
+    HOW_TO_ADD_THEM,
     "  Until then, anything that reads or writes these tables fails; deleting a document may be one.",
   ];
   return lines.join("\n");
+}
+
+/** Why the core tables of a database were left as they are. */
+export interface CoreLeftAlone {
+  /** What the database's stamp says, as a clause. */
+  because: string;
+  /** Each change that could break a site running an earlier version, in words. */
+  changes: string[];
+}
+
+/** What is not there yet beside `left`'s own changes, by name. */
+export function missingBeside(
+  { changes }: CoreLeftAlone,
+  missing: MissingCore
+): string[] {
+  return coreElementNames({ ...missing, changes: [] }).filter(
+    name => !changes.some(change => change.startsWith(`${name} `))
+  );
+}
+
+/** The line that says which rows were left as they are, with their counts and never a value. */
+export function formatCoreRowsLeft(
+  because: string,
+  found: readonly string[]
+): string {
+  return [
+    `[nextly] Left as they are, since ${because} and a site running an earlier version may read them: ${found.join("; ")}.`,
+    "  A live site's database gets them brought up to date by `nextly migrate`, with the deploy that brings the new version.",
+    "  If this is your development database, run `nextly db:sync --production-database`.",
+  ].join("\n");
+}
+
+/** The line of a change to the core tables that stands, and could not be written to the ledger. */
+export function formatCoreChangeNotRecorded(reason: string): string {
+  return [
+    "[nextly] Nextly's own tables were brought up to date, but the change could not be recorded in nextly_schema_events, the history of schema changes.",
+    `  Why:  ${reason}`,
+    "  Nothing is left to do: the next start compares the tables themselves.",
+  ].join("\n");
+}
+
+/** The warning of a start that left the core tables as they are, naming each change. */
+export function formatCoreTablesLeftAlone(
+  left: CoreLeftAlone,
+  missing: MissingCore
+): string {
+  const absent = missingBeside(left, missing);
+  return [
+    `[nextly] Nextly's own tables are behind this version, and this start left them as they are: ${left.because}, and a site running an earlier version on it could break.`,
+    "",
+    "  Would change:",
+    ...left.changes.map(change => `  ${change}`),
+    ...(absent.length > 0
+      ? ["", "  Not added either:", ...absent.map(name => `  ${name}`)]
+      : []),
+    "",
+    "  Until then, features using them may fail or silently do nothing; background jobs may be one.",
+    "  A live site's database gets them from `nextly migrate`, with the deploy that brings the new version.",
+    "  If this is your development database, run `nextly db:sync --production-database`.",
+  ].join("\n");
+}
+
+/**
+ * The one warning of a development start that could not bring everything up to
+ * date. With nothing left out, the next start has nothing to notice, so only
+ * `nextly db:sync` helps.
+ */
+export function formatCoreTablesNotUpdated(
+  missing: MissingCore,
+  reason: string
+): string {
+  const left = coreElementNames(missing);
+  const restart = left.length > 0 ? "restart the dev server or " : "";
+  return [
+    `[nextly] Nextly's own tables could not be brought up to date: ${reason}`,
+    ...(left.length > 0
+      ? [
+          "",
+          "  Not up to date:",
+          ...left.map(name => `  ${name}`),
+          "",
+          "  Until then, features using them may fail or silently do nothing; background jobs may be one.",
+        ]
+      : []),
+    `  Fix the cause, then ${restart}run \`nextly db:sync\`.`,
+  ].join("\n");
 }

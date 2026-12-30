@@ -70,6 +70,7 @@ interface PluginContributions {
   settings?: ZodObject; // gives ctx.settings
   settingsPermission?: PermissionSlug; // one of your own permissions; replaces update-settings for writes and the settings page
   audit?: PluginAuditDeclaration; // gives ctx.audit
+  connections?: PluginConnectionSource[]; // @experimental: { name, title, about?, kinds, list, standing, end } — see Connections below
   hookPoints?: PluginHookPointDeclaration[]; // your slug and a dot, never core's prefixes, or boot fails
   dashboard?: DashboardContribution; // @experimental: { widgets?, suggest?, alternatives?, attention? } — see Dashboard widgets below
   admin?: {
@@ -410,6 +411,8 @@ createTestNextly(opts: {
 }): Promise<{ nextly; getService; hooks; events; adapter; basePath; destroy }>;
 
 getConfiguredTestDialects(): TestDialect[];  // sqlite, plus any whose server URL is set
+untilSomeoneWaitsOnALock(t: TestNextly, opts?: { timeoutMs?: number }): Promise<void>;
+  // @experimental; PostgreSQL and MySQL: resolves once another session in the test's database waits on a lock
 ```
 
 `nextly` is the test's own trusted handle, while the code under test is checked: `getNextly()`, `requireNextly()`, a hook's `req.nextly` and `ctx.services` without `as: "system"`; for the checked view in a test, call `t.nextly` with `overrideAccess: false`, or use `requireNextly()`.
@@ -1641,6 +1644,86 @@ reviewed channel, not an enforced boundary: plugins run as trusted code, and
 nothing stops one reading `ctx.config.plugins` itself. `collectDeclarations` is
 the one helper that pairs each declaration with its author, so a reviewer sees
 who declared what rather than holding a value whose author it cannot name.
+
+### Connections (`@experimental`)
+
+A plugin that keeps connections on people's behalf, such as apps they approved,
+declares them in `contributes.connections`. Nextly lists them with the site's
+own command-line sign-ins and agents' API keys, at
+`/api/ai-access/connected`, and revokes them there, one at a time or all at
+once.
+
+```ts
+import type { PluginConnectionSource } from "@nextlyhq/plugin-sdk";
+
+declare const apps: {
+  // Your own storage: newest first, one person's or everybody's.
+  find(ask: {
+    person: string | null;
+    ids?: readonly string[];
+    limit: number;
+    offset: number;
+  }): Promise<{
+    found: { id: string; userId: string; name: string; made: Date }[];
+    total: number;
+  }>;
+  endThese(ids: readonly string[], endedBy: string): Promise<string[]>;
+};
+
+export const connectedApps: PluginConnectionSource = {
+  name: "apps",
+  title: "Connected apps",
+  about: "Apps people approved on your site.",
+  kinds: { app: { one: "app", many: "apps" } },
+  async list(ctx, { person, page, limit }) {
+    const { found, total } = await apps.find({
+      person,
+      limit,
+      offset: (page - 1) * limit,
+    });
+    return {
+      total,
+      rows: found.map(app => ({
+        id: app.id,
+        kind: "app",
+        person: app.userId,
+        name: app.name,
+        address: null,
+        may: { level: "read", collections: null },
+        madeAt: app.made.toISOString(),
+        lastUsedAt: null,
+        endsAt: null,
+      })),
+    };
+  },
+  async standing(ctx, { person, ids, limit }) {
+    const { found, total } = await apps.find({ person, ids, limit, offset: 0 });
+    return {
+      total,
+      rows: found.map(app => ({ id: app.id, person: app.userId, kind: "app" })),
+    };
+  },
+  async end(ctx, { ids, by }) {
+    return { ended: await apps.endThese(ids, by.userId) };
+  },
+};
+```
+
+- **Nextly decides who may see and end what**, before it asks: people who hold
+  **Manage AI access** everybody's, everyone else their own. `person` says whose
+  to answer, and `null` means everybody's.
+- **Say what they are in one line.** `about` is optional, stands under the
+  title, and is at most 200 characters.
+- **Answer only what was asked for.** A row of another person, another shape,
+  an error, or no answer in time shows your part of the list as not loaded; the
+  rest of the list, and of "revoke all", goes on without it.
+- **There is a time limit**: 5 seconds to read, 15 to end. `signal` is aborted
+  when it is over, so your work can stop too.
+- **`end` gets exact ids**, up to 50 in one call. Answer the ones it ended, and
+  leave out one that no longer stands. Nextly records who ended them.
+- **An id** is letters, digits and `. _ : ~ -`, at most 191 characters, and never
+  a secret. Names are cleaned of characters that change how the text around them
+  reads, and cut at 120 characters.
 
 ### Lifecycle
 
