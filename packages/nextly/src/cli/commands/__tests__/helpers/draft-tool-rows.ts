@@ -5,11 +5,14 @@
  *
  * What separates a correct tool from a plausible broken one: one that answers "published" of a
  * draft, or changes the words visitors read; one that loses a refusal's details on the way from a
- * site; one that tells an agent to try again where trying again can't help; and one that names a
- * field its person may not read.
+ * site; one that tells an agent to try again where trying again can't help; one that names a field
+ * its person may not read; and one that gives an address a draft can be seen at without signing in,
+ * a page's preview or a link a person made to share it.
  *
  * @module cli/commands/__tests__/helpers/draft-tool-rows
  */
+import { randomUUID } from "node:crypto";
+
 import type { DrizzleAdapter } from "@nextlyhq/adapter-drizzle";
 import { expect } from "vitest";
 
@@ -45,6 +48,8 @@ export const DRAFT_COLLECTIONS = [
     dbName: "mrt_papers",
     status: true,
     versions: { drafts: true },
+    // Its drafts have a page to be seen on; those of the notes have none.
+    admin: { preview: { url: entry => `/seen-early/${String(entry.id)}` } },
     fields: [
       text({ name: "title", required: true }),
       text({ name: "summary", required: true }),
@@ -167,6 +172,26 @@ function expectMarked(said: string, planted: string): void {
   expect(said.indexOf(planted), said).toBeGreaterThan(sentence);
 }
 
+/** A link to share `paper`'s draft, as Ada made it in the admin; its ID is part of its address. */
+async function sharedByAda(
+  adapter: DrizzleAdapter,
+  paper: string
+): Promise<string> {
+  const id = randomUUID().replaceAll("-", "");
+  const now = new Date();
+  await adapter.insert("nextly_preview_links", {
+    id,
+    documentKind: "entry",
+    documentSlug: "papers",
+    entryId: paper,
+    createdBy: "ada",
+    createdAt: now,
+    expiresAt: new Date(now.getTime() + 86_400_000),
+    generation: 0,
+  });
+  return id;
+}
+
 /** How many links that show a draft without signing in there are. */
 const previewLinks = async (adapter: DrizzleAdapter): Promise<number> =>
   (await adapter.executeQuery("SELECT id FROM nextly_preview_links")).length;
@@ -177,7 +202,10 @@ export async function draftsAsVi(
   ids: Awaited<ReturnType<typeof fillDrafts>>,
   adapter: DrizzleAdapter
 ): Promise<void> {
+  // One paper has such a link already, and the new one has none.
+  const shared = await sharedByAda(adapter, ids.paper);
   const links = await previewLinks(adapter);
+  expect(links).toBeGreaterThan(0);
   const answers: string[] = [];
   const asked: Call = async (name, args) => {
     const answer = await call(name, args);
@@ -233,6 +261,11 @@ export async function draftsAsVi(
     changed: ["body"],
     lost: [],
   });
+  // Its link is Ada's to give: the answer says only that a person makes one.
+  expect(changed.text).toContain(
+    "A link to share a draft is a person's to make"
+  );
+  expect(changed.text).toContain(`/admin/collections/papers/${ids.paper}`);
   expect((await live(paper)).body).toBe(before.body);
   expect((await draft(paper)).body).toBe("## Soup\n\nHot on Monday.");
 
@@ -347,6 +380,18 @@ export async function draftsAsVi(
   ).toMatchObject([{ path: "replaceForGood", code: "UNKNOWN_KEY" }]);
   expect(JSON.stringify(await draft(note))).toContain(PLANTED.words);
 
+  // Where there is no preview at all, a part changed leads to the same: the editor, and a person.
+  const part = await asked("update_draft", {
+    ...note,
+    rev: whole.rev,
+    richText: { body: { edits: [{ find: "Waiting", replace: "Still" }] } },
+  });
+  expect(part.isError, part.text).toBe(false);
+  expect(part.text).toContain(`/admin/collections/notes/${ids.note}`);
+  expect(part.text).toContain(
+    "A link to share a draft is a person's to make"
+  );
+
   // A field she may not read is answered as one that isn't there, whatever is sent for it.
   const unknown = async (name: string) =>
     JSON.stringify(
@@ -364,6 +409,8 @@ export async function draftsAsVi(
   for (const answer of answers) {
     expect(answer).not.toMatch(/\bcost\b|the recipe/);
     expect(answer).not.toMatch(/\/preview|previewUrl|previewLink/i);
+    expect(answer).not.toContain("seen-early");
+    expect(answer).not.toContain(shared);
   }
   expect(await previewLinks(adapter)).toBe(links);
 }
