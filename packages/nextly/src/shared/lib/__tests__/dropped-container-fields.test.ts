@@ -192,6 +192,35 @@ describe("what a write drops", () => {
     // Sent back as it was, it is kept.
     expect(sent({})).toEqual([]);
   });
+
+  it.each([Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY])(
+    "compares a row with no id by a number its JSON form would turn to null as that number (%s)",
+    metadata => {
+      const withMeta = [
+        {
+          name: "sections",
+          type: "repeater",
+          fields: [body, { name: "metadata", type: "json" }],
+        },
+      ];
+      const stored = new Map([
+        ["sections", held([{ body: "locked", metadata: null }])],
+      ]);
+      const sent = (value: unknown) =>
+        droppedFields(
+          { sections: [{ body: "locked", metadata: value }] },
+          withMeta,
+          stored
+        ).map(d => [d.path, d.dropped]);
+      // The write compares the number itself, which is no null: it replaces
+      // the stored row, so the row's locked text is judged dropped.
+      expect(sent(metadata)).toEqual([
+        ["sections[0].body", { readable: true, stored: "locked" }],
+      ]);
+      // Sent back as it was, it is kept.
+      expect(sent(null)).toEqual([]);
+    }
+  );
 });
 
 describe("what a write drops, as its write pairs rows", () => {

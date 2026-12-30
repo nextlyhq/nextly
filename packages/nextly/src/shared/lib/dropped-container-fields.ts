@@ -327,16 +327,6 @@ function heldValues(
 }
 
 /**
- * A copy of `value` as storage keeps it: its JSON form, so what storage
- * leaves out (a function on an object a hook built, a property set to
- * undefined) is left out of the comparison too, rather than failing it.
- */
-function asStored(value: unknown): unknown {
-  const text = JSON.stringify(value);
-  return text === undefined ? undefined : (JSON.parse(text) as unknown);
-}
-
-/**
  * A copy of the containers the write sends, each row and instance given the
  * id its write will store it under (`assignRepeaterRowIds`), so a row is
  * paired with the stored one exactly as the write pairs it: an unchanged row
@@ -390,14 +380,14 @@ function withStoredIdentity(
  * write pairs it. Only a plain record and a list are rebuilt: any other
  * object keeps what the write's comparison reads of it (`sameApartFromIds`),
  * a date its time, so a date sent where `{}` is stored is no stored value. A
- * value that is no object takes its JSON form, as the write's own comparison
- * holds it by then.
+ * value that is no object is kept as it is, as the write's comparison reads
+ * it: a number its JSON form would turn to null (NaN, Infinity) is no null.
  */
 function rawClone(value: unknown): unknown {
   if (typeof value === "function") return value;
   if (Array.isArray(value)) return value.map(rawClone);
   if (value instanceof Date) return new Date(value.getTime());
-  if (!isValues(value)) return asStored(value);
+  if (!isValues(value)) return value;
   if (!isPlainRecord(value)) return value;
   const out: Values = {};
   for (const [key, child] of Object.entries(value)) {
