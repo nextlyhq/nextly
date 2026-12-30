@@ -16,6 +16,7 @@ import { and, asc, eq, inArray, isNull } from "drizzle-orm";
 
 import { normalizeAccountEmail } from "../../auth/credentials/account-email";
 import { getDialectTables } from "../../database/index";
+import { liveColumnNames } from "../../domains/schema/pipeline/diff/introspect-live";
 import {
   rolesConferringSuperAdmin,
   type LastSuperAdminTx,
@@ -95,13 +96,25 @@ export function localPeopleOn(adapter: DrizzleAdapter): LocalPeople {
   const tables = getDialectTables(dialect);
   const db = adapter.getDrizzle<PeopleDb>();
   const { users, roles, userRoles } = tables;
-  const personColumns = {
-    id: users.id,
-    email: users.email,
-    name: users.name,
-    isActive: users.isActive,
-    deactivatedAt: users.deactivatedAt,
-  };
+  // The first command after an upgrade is `nextly migrate`, and it is held to a person before it
+  // has added `deactivated_at`, the one column read here that `users` has gained since the first
+  // releases. Where the table lacks it, no account can have been deactivated through it, so it
+  // is not selected and reads as null. Only its absence is taken so: any other fault of a read
+  // still throws.
+  let columnsRead: Promise<Record<string, unknown>> | undefined;
+  const personColumns = () =>
+    (columnsRead ??= (async () => {
+      const live = await liveColumnNames(db, dialect, ["users"]);
+      return {
+        id: users.id,
+        email: users.email,
+        name: users.name,
+        isActive: users.isActive,
+        ...(live.get("users")?.has("deactivated_at") === false
+          ? {}
+          : { deactivatedAt: users.deactivatedAt }),
+      };
+    })());
   const first = async (read: PromiseLike<Rows>) => {
     const [row] = await read;
     return row === undefined ? undefined : personOf(row);
@@ -127,9 +140,10 @@ export function localPeopleOn(adapter: DrizzleAdapter): LocalPeople {
         tables,
         String(role.id)
       );
+      const columns = await personColumns();
       return first(
         db
-          .select(personColumns)
+          .select(columns)
           .from(userRoles)
           .innerJoin(users, eq(users.id, userRoles.userId))
           .where(
@@ -144,16 +158,18 @@ export function localPeopleOn(adapter: DrizzleAdapter): LocalPeople {
       );
     },
 
-    personById(id) {
+    async personById(id) {
+      const columns = await personColumns();
       return first(
-        db.select(personColumns).from(users).where(eq(users.id, id)).limit(1)
+        db.select(columns).from(users).where(eq(users.id, id)).limit(1)
       );
     },
 
-    personByEmail(email) {
+    async personByEmail(email) {
+      const columns = await personColumns();
       return first(
         db
-          .select(personColumns)
+          .select(columns)
           .from(users)
           .where(eq(users.email, normalizeAccountEmail(email)))
           .limit(1)

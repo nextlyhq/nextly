@@ -80,10 +80,42 @@ export function renewalLockPath(
   return join(settingsFolder, "locks", `sign-in-${name}.lock`);
 }
 
+const pause = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
+
+/** What Windows answers for a file another process is just removing or has open. */
+const HELD_ON_WINDOWS: ReadonlySet<string | undefined> = new Set([
+  "EPERM",
+  "EACCES",
+  "EBUSY",
+]);
+
+/** How long a file may be held so before its answer is taken as one about rights. */
+const HELD_FOR_MS = 2_000;
+
+/**
+ * `use` of a lock's file, tried again while Windows says another process holds
+ * it: commands waiting for one lock meet it as its holder removes it. Where the
+ * answer stays, and on any other system, it is about rights, and is thrown.
+ */
+async function onceLetGo<T>(use: () => Promise<T>): Promise<T> {
+  const until = Date.now() + HELD_FOR_MS;
+  for (;;) {
+    try {
+      return await use();
+    } catch (error) {
+      const isHeld =
+        process.platform === "win32" &&
+        HELD_ON_WINDOWS.has((error as NodeJS.ErrnoException).code);
+      if (!isHeld || Date.now() > until) throw error;
+      await pause(5 + Math.floor(Math.random() * 20));
+    }
+  }
+}
+
 /** Make the lock file holding `holder`, or false when another holds it. */
 async function tryTake(path: string, holder: string): Promise<boolean> {
   try {
-    const handle = await open(path, "wx", 0o600);
+    const handle = await onceLetGo(() => open(path, "wx", 0o600));
     await handle.writeFile(holder);
     await handle.close();
     return true;
@@ -93,8 +125,8 @@ async function tryTake(path: string, holder: string): Promise<boolean> {
   }
 }
 
-/** What the lock at `path` holds, or null when it is gone. */
-async function holderOf(path: string): Promise<string | null> {
+/** One look at what the lock at `path` holds, or null when it is gone. */
+async function lookAt(path: string): Promise<string | null> {
   try {
     return await readFile(path, "utf8");
   } catch (error) {
@@ -102,6 +134,10 @@ async function holderOf(path: string): Promise<string | null> {
     throw error;
   }
 }
+
+/** What the lock at `path` holds, or null when it is gone. */
+const holderOf = (path: string): Promise<string | null> =>
+  onceLetGo(() => lookAt(path));
 
 /** Whether the process `pid` is running: one this user may not signal is. */
 function isRunning(pid: number): boolean {
@@ -116,7 +152,9 @@ function isRunning(pid: number): boolean {
 /**
  * Whether the lock holding `holder` was left by a holder that stopped: its
  * process is gone, or it has gone untouched past the lease, or, with no
- * holder written, it is older than `staleMs`.
+ * holder written, it is older than `staleMs`. A lock gone since `holder` was
+ * read was given back: what stands at its path now, if anything, is another
+ * command's, so it is never taken over.
  */
 async function isAbandoned(
   path: string,
@@ -127,7 +165,7 @@ async function isAbandoned(
   try {
     untouchedMs = Date.now() - (await stat(path)).mtimeMs;
   } catch {
-    return true;
+    return false;
   }
   const pid = /^(\d+) [0-9a-f-]{36}$/.exec(holder)?.[1];
   if (pid === undefined) return untouchedMs > ages.staleMs;
@@ -137,14 +175,20 @@ async function isAbandoned(
 /**
  * Remove the lock at `path` only while it still holds `holder`: how a holder
  * gives back its own lock, which no other command removes while its process
- * runs.
+ * runs, and how a stopped one's is cleared. Looked at again before every try:
+ * a removal refused because another command removes the file just then finds
+ * the next command's lock there a moment later. Whether it was removed.
  */
-async function removeIfHeldBy(
+function removeIfHeldBy(
   path: string,
   holder: string,
   remove: (path: string) => Promise<void>
-): Promise<void> {
-  if ((await holderOf(path)) === holder) await remove(path);
+): Promise<boolean> {
+  return onceLetGo(async () => {
+    if ((await lookAt(path)) !== holder) return false;
+    await remove(path);
+    return true;
+  });
 }
 
 /**
@@ -177,17 +221,15 @@ async function takeOverAbandoned(
   }
   try {
     const holder = await holderOf(path);
-    if (holder !== null && (await isAbandoned(path, holder, ages))) {
-      await remove(path);
-      return true;
-    }
-    return false;
+    return (
+      holder !== null &&
+      (await isAbandoned(path, holder, ages)) &&
+      (await removeIfHeldBy(path, holder, remove))
+    );
   } finally {
     await removeIfHeldBy(guard, own, remove);
   }
 }
-
-const pause = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
 
 /** Run `renew` holding the lock of this site's sign-in. */
 export function withRenewalLock<T>(

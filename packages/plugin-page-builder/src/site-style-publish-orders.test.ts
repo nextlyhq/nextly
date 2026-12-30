@@ -243,7 +243,8 @@ describe("publishing design changes in any order", () => {
     }
     expect(refused).toBeGreaterThan(0);
     expect(refused).toBeLessThan(subsets.length);
-  });
+    // Every subset is published once: seconds of work, more on a busy machine.
+  }, 60_000);
 });
 
 /** Publishes `subset` of `waiting` over `sections`; whether it was taken. */

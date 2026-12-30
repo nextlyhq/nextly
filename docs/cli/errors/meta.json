@@ -296,6 +296,7 @@
     "plugin-option-missing",
     "plugin-package-not-installed",
     "plugin-registration-unknown",
+    "plugin-registry-not-https",
     "plugin-registry-unreachable",
     "plugin-resolution-error",
     "plugin-rollback-module-not-shipped",

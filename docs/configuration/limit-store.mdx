@@ -45,8 +45,9 @@ An app that already passes a store of the earlier `RateLimitStore` contract (`in
 | The REST API, per address, session, API key or person | The selected store | Let through, uncounted |
 | Plugin routes with `rateLimit: "general"` or their own `{ max, windowMs }` | The selected store | Let through, uncounted |
 | Each API key's own limit (`apiKeys.rateLimit`) | The selected store | Let through, uncounted |
+| Plugin routes with `rateLimit: "handler"` | The selected store, through the plugin's `ctx.limits` | The plugin decides; [the MCP endpoint](/docs/plugins/mcp#how-often-an-agent-may-call) refuses calls |
 
-An app's store of the earlier `RateLimitStore` contract, when configured, serves all of these instead.
+An app's store of the earlier `RateLimitStore` contract, when configured, serves the first four of these instead. Plugin routes with `rateLimit: "handler"` count through `ctx.limits`, which such a store can't serve: with it alone, they count in memory, each of your servers on its own. For one shared count, choose `"database"`, or give your store the `LimitStore` contract as well.
 
 - **Keys are keyed hashes in the selected store.** Core's keys hold client addresses, account ids and API key ids. In the memory store, the database store, or an app's own `LimitStore`, each is stored only as a keyed hash. An app's store of the earlier `RateLimitStore` contract receives them as core names them, as it always has: treat what it holds as personal data.
 - **Counts roll.** An attempt counts for one window from when it was made, kept in up to 32 buckets per key, so an entry stays small however many attempts it holds. An attempt can be forgotten up to 1/32 of the window early. An entry expires by the end of its newest attempt's window.

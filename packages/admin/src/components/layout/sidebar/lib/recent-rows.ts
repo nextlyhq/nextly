@@ -4,8 +4,8 @@
  * draw so the menu below never moves as its title arrives.
  *
  * Its room is held before anything has answered, too (`useRecentRoom`): as
- * many rows as this device last drew, at least one where a document is being
- * opened, and that many until the person goes to another page.
+ * many rows as the person's list last held on this device, at least one where a
+ * document is being opened, and that many until the person goes to another page.
  */
 import { useEffect, useState } from "react";
 
@@ -31,7 +31,7 @@ import type { RouteResult } from "@admin/lib/routing";
 /** How many of the person's items the panel lists: its list stays short. */
 const RECENT_IN_PANEL = 3;
 
-/** The name the block's drawn row count is kept under on this device. */
+/** The name the list's row count is kept under on this device. */
 const RECENT_ROWS_PART = "recent-rows";
 
 /** The document the address opens, and what became of it once that is known. */
@@ -115,7 +115,8 @@ export function waitingRows(room: number): RecentRow[] {
 
 /**
  * How many rows to hold for Recent before the person's items are known: as
- * many as this device last drew, and at least one while a document is opened.
+ * many as their list last held on this device, and at least one while a document
+ * is opened.
  */
 export function recentRoom(opensDocument: boolean): number {
   const kept = recallLayout(RECENT_ROWS_PART) ?? 0;
@@ -139,9 +140,12 @@ export function useRecentRoom(waiting: boolean): number {
   return room;
 }
 
-/** Keep how many rows `drawn` shows, once they are known, for the next visit. */
-export function useRememberedRecentRows(drawn: readonly RecentRow[] | null) {
-  const count = drawn?.filter(row => row.kind !== "gone").length;
+/**
+ * Keep how many `rows` the person's list holds, once they are known, for the
+ * next visit: all it would draw, whatever room this page had for them.
+ */
+export function useRememberedRecentRows(rows: readonly RecentRow[] | null) {
+  const count = rows?.filter(row => row.kind !== "gone").length;
   useEffect(() => {
     if (count !== undefined) rememberLayout(RECENT_ROWS_PART, count);
   }, [count]);

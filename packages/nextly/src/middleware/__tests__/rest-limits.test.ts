@@ -220,6 +220,39 @@ describe("REST limit: sessions", () => {
   });
 });
 
+describe("REST limit: a route whose handler counts its own callers", () => {
+  it("counts a session nowhere here, and leaves its budget whole for every other request", async () => {
+    const check = limiter();
+    const caller = { session: "u1", method: "POST" };
+    expect(await admitted(check, caller, 50, "handler")).toBe(50);
+    // The control: the same session's own budget, untouched by the fifty.
+    expect(await admitted(check, caller, 20)).toBe(SESSION_BUDGET_MULTIPLE);
+  });
+
+  it("still holds a key to its own budget, and a failed lookup to its address's", async () => {
+    const check = limiter();
+    expect(
+      await admitted(check, { key: "valid-k1" }, KEY_BUDGET + 2, "handler")
+    ).toBe(KEY_BUDGET);
+    expect(
+      await admitted(
+        check,
+        { key: "bogus", address: "203.0.113.7" },
+        5,
+        "handler"
+      )
+    ).toBe(2);
+  });
+
+  it("still counts a request that names nobody", async () => {
+    // The handler never sees it: authentication refuses it first.
+    const check = limiter();
+    expect(
+      await admitted(check, { address: "203.0.113.7" }, 5, "handler")
+    ).toBe(2);
+  });
+});
+
 describe("REST limit: API keys", () => {
   it("admits a key for exactly its own budget, then refuses it, debiting once per request", async () => {
     const readers = testReaders();

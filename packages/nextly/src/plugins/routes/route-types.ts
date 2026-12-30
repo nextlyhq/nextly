@@ -299,6 +299,13 @@ export interface PluginRoute {
    * - `"general"` uses the app's REST read or write allowance.
    * - `{ max, windowMs }` sets this route's own allowance: at most `max`
    *   requests per `windowMs` milliseconds.
+   * - `"handler"` says that the handler counts its callers itself, with
+   *   `ctx.limits`, because what counts is known only once the request is read.
+   *   Core then counts nothing for a signed-in session, whose REST budget the
+   *   route leaves alone; an API key still spends its own budget, and a request
+   *   that names nobody is still limited. The plugin must declare its rules in
+   *   `contributes.limits`, and the route can be neither `public` nor for a
+   *   `principal`.
    *
    * Each route path has its own bucket per client, so an SSO sign-in
    * spending `authorize` and `callback` costs one request from each route's
@@ -314,7 +321,7 @@ export interface PluginRoute {
    * one visitor cannot close the route to everyone. Without a `limitKey` it
    * is bounded by that ceiling alone, and boot names it.
    */
-  rateLimit?: "general" | "auth" | PluginRouteRateLimit;
+  rateLimit?: "general" | "auth" | "handler" | PluginRouteRateLimit;
   /**
    * @experimental Name the identity a request to a `rateLimit: "auth"` route
    * targets, for the clients whose address cannot be read.

@@ -259,6 +259,7 @@
   "PLUGIN_DOES_NOT_FIT": "The version of a plugin `nextly plugins add` would add does not fit this site: its Nextly versions, its databases, the plugins it requires, or the plugins it can't run beside.",
   "PLUGIN_NOT_ON_REGISTRY": "The package registry has no package by the name `nextly plugins add` was given, or no version of it matching the one asked for.",
   "PLUGIN_REGISTRY_UNREACHABLE": "`nextly plugins add` could not read the plugin from the package registry, so it could not check that the plugin fits before installing it.",
+  "PLUGIN_REGISTRY_NOT_HTTPS": "The package registry's address is plain http to another machine, and your settings hold credentials for it, which are sent only over https or to a registry on this machine. It was not asked.",
   "PLUGIN_ADD_ON_SITE": "`nextly plugins add` was aimed at a saved site with `--site`. Plugins are added in code, on your machine, and reach a site when it is deployed.",
   "PLUGIN_ADD_JSON_NEEDS_PLAN": "`nextly plugins add` was run with `--json` without `--plan` or `--dry-run`. With `--json` it gives the plan as one document and changes nothing.",
   "PLUGIN_ADD_NEEDS_APPROVAL": "`nextly plugins add` was run with no one at a terminal to approve the plan, or with `--json`, and without `--yes`, so it changed nothing.",
