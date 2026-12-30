@@ -31,7 +31,7 @@ import {
 } from "./site";
 
 /** What stands for the page itself among what has custom CSS. */
-export const THE_PAGE = "page";
+const THE_PAGE = "page";
 
 const hasText = (value: unknown): boolean =>
   typeof value === "string" && value !== "";

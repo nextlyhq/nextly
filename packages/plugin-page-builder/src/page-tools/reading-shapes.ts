@@ -18,7 +18,7 @@ export const LOCALE: z.ZodOptional<z.ZodString> = z
   .describe("One language, by its code");
 
 /** The most items one page of a list holds, and how many it holds unless told. */
-export const PAGE_MOST = 100;
+const PAGE_MOST = 100;
 export const PAGE_DEFAULT = 20;
 
 /** Named values whose names a block or the site decides. */

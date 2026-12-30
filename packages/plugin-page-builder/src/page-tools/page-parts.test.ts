@@ -83,8 +83,12 @@ describe("a page in parts", () => {
     expect(
       idsIn(nodes).length + leftOut.reduce((sum, { blocks }) => sum + blocks, 0)
     ).toBe(total);
-    const [inner] = leftOut;
-    expect(inner).toMatchObject({ in: "s0", slot: "children" });
+    expect(leftOut).toContainEqual(
+      expect.objectContaining({ in: "s0", slot: "children" })
+    );
+    expect(leftOut).toContainEqual(
+      expect.objectContaining({ in: null, from: "s1" })
+    );
     const empty = (each: readonly BlockNode[]): boolean =>
       each.some(node =>
         Object.values(node.slots ?? {}).some(

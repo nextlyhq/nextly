@@ -1,8 +1,8 @@
 /**
  * Asks the fields themselves of the values in some input, required ones among them, as the save
- * asks them of the entry and of each item of a field group. The type a plugin brings is told which
- * entry is written and by whom, as the save tells it, so what only some may change, or what is wrong
- * for the rows around it, is said here too.
+ * asks them of the entry and of each item of a field group. The type a plugin brings is told of no
+ * write, and so refuses whatever only some may change, unless the check is asked to tell it as the
+ * save does: which entry is written and by whom.
  *
  * @module domains/schema/describe/input-values
  */
@@ -78,15 +78,18 @@ export async function askTheFields(
 }
 
 /**
- * The write the values of `entity` are judged as: the change of the entry by whoever makes it, as
- * the save tells a field's type, which reads what is stored and writes nothing. An item of a field
- * group is judged by the save as it writes it, so its types are told of no write here.
+ * The write the values of `entity` are judged as. Where the check is asked to tell a field's type
+ * what the save does (`typesToldOfSave`), it is the change of the entry by whoever makes it, which
+ * reads what is stored and writes nothing; and no write otherwise. An item of a field group is
+ * judged by the save as it writes it, so its types are told of none here.
  */
 function writeOf(
   entity: Entity,
   judging: Judging
 ): JudgedEntryWrite | NotAnEntryWrite {
-  if (entity.kind === "fieldGroup") return NOT_AN_ENTRY_WRITE;
+  if (entity.kind === "fieldGroup" || !judging.typesToldOfSave) {
+    return NOT_AN_ENTRY_WRITE;
+  }
   const {
     entry,
     locale,
@@ -129,13 +132,15 @@ function issuesOf(
   componentFields: Awaited<ReturnType<typeof containedComponentResolver>>,
   judging: Judging
 ): Promise<Issue[]> {
-  const { top, keepsDraft, requiresTexts, asked } = judging;
+  const { top, keepsDraft, requiresTexts, asked, typesToldOfSave } = judging;
   // An item with a table of its own is a row there, which waits for no publishing.
   const isRow = entity.kind === "fieldGroup";
   // A field's own `validate` is run by the save alone, once.
   return validateEntryData(values, entity.fields as ValidatableField[], {
     mode: isNew ? "create" : "update",
-    req: asked.caller === undefined ? {} : { user: { ...asked.caller.user } },
+    ...(typesToldOfSave && asked.caller !== undefined
+      ? { req: { user: { ...asked.caller.user } } }
+      : {}),
     draft: !isRow && keepsDraft,
     localizedFieldNames: new Set(isRow ? [] : top.translates.texts),
     enforceLocalizedRequired: requiresTexts,

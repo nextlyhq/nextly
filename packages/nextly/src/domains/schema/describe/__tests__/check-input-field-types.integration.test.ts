@@ -1,6 +1,7 @@
 /**
- * `nextly.fields.check` over a field whose type a plugin brings: the type's own rules are asked
- * before anything is saved, told of the change as the save tells them, so that both say the same.
+ * `nextly.fields.check` over a field whose type a plugin brings, asked to tell the type of the change
+ * as the save does (`typesToldOfSave`): then both say the same. Not asked, it tells it of no write,
+ * so that a type which lets only some change a value lets nobody do it that way.
  *
  * The type here lets a stamp be changed only by who may publish, and only from the one stored. What
  * separates a correct check from a plausible broken one: one that tells the type of no write lets
@@ -115,7 +116,12 @@ describe.each(getConfiguredTestDialects())(
     async function both(who: ConstructorParameters<typeof Nextly>[0], stamp: object) {
       const nextly = new Nextly(who);
       const data = { title: "One", stamp };
-      const checked = await nextly.fields.check({ collection: NOTES, id, data });
+      const checked = await nextly.fields.check({
+        collection: NOTES,
+        id,
+        data,
+        typesToldOfSave: true,
+      });
       const told = (problems: readonly { path: string; message: string }[]) =>
         problems.map(({ path, message }) => ({ path, message }));
       const saved = await nextly
@@ -166,6 +172,18 @@ describe.each(getConfiguredTestDialects())(
         saved: [],
       });
       expect(writes).not.toContain(undefined);
+    });
+
+    it("tells the type of no write unless it is asked to", async () => {
+      const checked = await new Nextly({ user: { id: "pia" } }).fields.check({
+        collection: NOTES,
+        id,
+        data: { stamp: { by: "Pia" } },
+      });
+      expect(checked).toMatchObject({
+        kind: "checked",
+        problems: [{ path: "stamp", message: "Nobody says who stamps this." }],
+      });
     });
 
     it("judges a key by what the key may do, and not by what its owner may", async () => {

@@ -119,7 +119,7 @@ describe.each(getConfiguredTestDialects())(
         mine.flatMap(page => page.items).map(({ name }) => name)
       ).toEqual(names.filter(name => name.includes("/")));
 
-      const found = await listedAll(author, { search: "prices" });
+      const found = await listedAll(author, { search: "Prices" });
       expect(
         found.flatMap(page => page.items).map(({ name }) => name)
       ).toContain(shown);

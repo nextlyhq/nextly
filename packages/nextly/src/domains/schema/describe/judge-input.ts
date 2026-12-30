@@ -46,6 +46,8 @@ export interface InputToJudge {
   readonly keepsDraft: boolean;
   /** Whether the language saved is the site's own, or the site has one alone. */
   readonly inOwnLanguage: boolean;
+  /** Whether the type a plugin brings is told who writes and what, as the save tells it. */
+  readonly typesToldOfSave?: boolean;
   /** The entry that is changed; absent for a new one. */
   readonly entry?: EntryChanged;
 }
@@ -68,6 +70,7 @@ export async function judgeInput(input: InputToJudge): Promise<JudgedInput> {
     keepsDraft: input.keepsDraft,
     waits: entry?.live !== undefined,
     requiresTexts: input.inOwnLanguage,
+    typesToldOfSave: input.typesToldOfSave === true,
     remove: new Set(input.removeRows),
     removed: new Set(),
     named: new Map(),

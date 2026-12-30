@@ -11,7 +11,7 @@
 import type { BlockNode } from "@nextlyhq/blocks-engine";
 
 /** The most characters, as JSON, the blocks of one answer take. */
-export const ROOM_FOR_BLOCKS = 40_000;
+const ROOM_FOR_BLOCKS = 40_000;
 
 /** How much of a text too long for an answer is shown. */
 const START_SHOWN = 1_000;

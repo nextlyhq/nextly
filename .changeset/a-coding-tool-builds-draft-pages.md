@@ -33,4 +33,4 @@ A coding tool can build pages for you: in a project with the Page Builder, `next
 
 The same six are commands under `nextly page-builder`.
 
-For plugin authors: an operation in `contributes.operations` may say `savesDraftsOnly`. Its saves are then held to drafts, and it is handed `context.drafts`, which opens, plans and saves a change of an entry's draft with every check `nextly content update` makes. And `nextly.fields.check` asks a plugin's field type to judge a value as a save does, told which entry is changed and by whom.
+For plugin authors: an operation in `contributes.operations` may say `savesDraftsOnly`. Its saves are then held to drafts, and it is handed `context.drafts`, which opens, plans and saves a change of an entry's draft with every check `nextly content update` makes. And `nextly.fields.check` takes `typesToldOfSave: true`, for the type a plugin brings to a field to judge its value as a save has it do, told which entry is changed and by whom.

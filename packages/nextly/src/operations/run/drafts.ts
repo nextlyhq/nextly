@@ -76,6 +76,9 @@ export function draftsFor(
   return drafts;
 }
 
+/** The values are of the plugin's own types, which judge them as they do in a save. */
+const BY_ITS_OWN_TYPES = { typesToldOfSave: true } as const;
+
 /** What `content.update` is given for a change of `target`. */
 const inputOf = ({
   collection,
@@ -108,10 +111,11 @@ export function heldDrafts(
     open: async (target: OperationDraftTarget) =>
       (await asked(target)).openDraft(context, inputOf(target)),
     plan: async (change: OperationDraftChange) =>
-      (await asked(change)).planSave(context, {
-        ...inputOf(change),
-        fields: change.fields,
-      }),
+      (await asked(change)).planSave(
+        context,
+        { ...inputOf(change), fields: change.fields },
+        BY_ITS_OWN_TYPES
+      ),
     save: async (change: OperationDraftChange) => {
       if (phase === "plan") {
         throw NextlyError.internal({
@@ -122,7 +126,8 @@ export function heldDrafts(
         await asked(change)
       ).saveContent(
         { ...context, plan: "plan" in context ? context.plan : null },
-        { ...inputOf(change), fields: change.fields }
+        { ...inputOf(change), fields: change.fields },
+        BY_ITS_OWN_TYPES
       );
       const { _rev, goesLiveAt, changed, adminPath } = saved;
       return {

@@ -34,7 +34,7 @@ const PLACE = z.strictObject({
 });
 
 /** The parts of a block besides its props that a change can write, each as a whole. */
-export const BLOCK_PARTS = [
+const BLOCK_PARTS = [
   "bindings",
   "styles",
   "classes",
@@ -46,7 +46,7 @@ export const BLOCK_PARTS = [
   "nosnippet",
 ] as const;
 
-export type BlockPart = (typeof BLOCK_PARTS)[number];
+type BlockPart = (typeof BLOCK_PARTS)[number];
 
 /** One change of a page's blocks. */
 export type ChangeInput =

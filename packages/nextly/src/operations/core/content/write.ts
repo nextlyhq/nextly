@@ -609,8 +609,22 @@ export async function openDraft(
   return before;
 }
 
+/**
+ * Who asks for a change of a draft, where it isn't this module's own operations: an operation of a
+ * plugin's (`context.drafts`), whose values are of the plugin's own field types. Those are then told
+ * of the change as the save tells them, where a change made by field names is held to less: it may
+ * give a type no value that only some may change.
+ */
+export interface ChangeOfAPlugins {
+  readonly typesToldOfSave: true;
+}
+
 /** Looks at what is there, and has the input checked against it: nothing is changed. */
-async function look(context: OperationContext, input: Input): Promise<Looked> {
+async function look(
+  context: OperationContext,
+  input: Input,
+  asked?: ChangeOfAPlugins
+): Promise<Looked> {
   assertMayAskForGood(context, input);
   const opened = await openedFor(context, input);
   const { nextly, named, names, locale, before } = opened;
@@ -630,6 +644,7 @@ async function look(context: OperationContext, input: Input): Promise<Looked> {
     data: input.fields ?? {},
     ...(richText === undefined ? {} : { richText }),
     ...(removeRows === undefined ? {} : { removeRows }),
+    ...asked,
   } as Parameters<Content["fields"]["check"]>[0]);
   if (checked.kind === "not-allowed") {
     throw refusal(
@@ -688,9 +703,10 @@ function whatIsSaved({ named, names, before, locale }: Looked): string {
 /** What the save would do, from the same look the save itself makes first. */
 export async function planSave(
   context: OperationContext,
-  input: Input
+  input: Input,
+  asked?: ChangeOfAPlugins
 ): Promise<OperationPlanDraft> {
-  const looked = await look(context, input);
+  const looked = await look(context, input, asked);
   const { named, names, before, forGood } = looked;
   const { slug } = names.source;
   const rev = revOf(before);
@@ -862,9 +878,10 @@ function answerOf(
 /** Creates or changes an entry, or a Single, as a draft. */
 export async function saveContent(
   context: OperationRunContext,
-  input: Input
+  input: Input,
+  asked?: ChangeOfAPlugins
 ): Promise<SavedOutput> {
-  const looked = await look(context, input);
+  const looked = await look(context, input, asked);
   assertMayReplace(input, looked, context.plan);
   const { nextly, named, names, locale, before, checked } = looked;
   if (!checked.isChanged) {

@@ -6,8 +6,7 @@
  * person, of the site's users, is judged by its shape alone, as the save judges it.
  *
  * The save's own gates are asked, in its order: the language, who may create or change this entry,
- * the names, the field rules, and the values, required ones as this save asks for them and those of
- * a plugin's field type by its own rules, told of the change as the save tells them. Left to
+ * the names, the field rules, and the values, required ones as this save asks for them. Left to
  * the save alone are the revision, an address or another unique value that is taken, a hook, a
  * field's own `validate`, a workflow's steps, and whether a value every language shares can wait
  * while another language is published.
@@ -90,6 +89,8 @@ export interface InputToCheck {
   readonly id?: string;
   readonly locale?: string;
   readonly removeRows?: readonly string[];
+  /** Whether the type a plugin brings is told who writes and what, as the save tells it. */
+  readonly typesToldOfSave?: boolean;
   /** Changes of rich texts, by the path of each. */
   readonly richText?: Readonly<Record<string, RichTextToChange>>;
 }
@@ -286,6 +287,7 @@ export async function checkInput(input: InputToCheck): Promise<CheckedInput> {
       given: read.fields,
       locale,
       removeRows: input.removeRows ?? [],
+      ...(input.typesToldOfSave === true ? { typesToldOfSave: true } : {}),
       keepsDraft,
       inOwnLanguage:
         languages === undefined ||

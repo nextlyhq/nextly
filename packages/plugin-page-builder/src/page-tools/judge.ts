@@ -332,6 +332,8 @@ async function problemsOfTheSave(
     id,
     ...languageOf(def, locale),
     data: { [PAGES_CONTENT_FIELD]: document },
+    // As a save has them judged: who may change what, and what the page has already.
+    typesToldOfSave: true,
   });
   switch (checked.kind) {
     case "checked":

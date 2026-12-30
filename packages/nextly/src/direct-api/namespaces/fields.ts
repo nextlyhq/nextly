@@ -56,6 +56,13 @@ export type CheckFieldsArgs = DirectAPIConfig &
      * list, a path counts its rows.
      */
     richText?: Readonly<Record<string, RichTextToChange>>;
+    /**
+     * Have the type a plugin brings to a field judge its value as the save has it do, told which
+     * entry is changed and by whom. Unless `true` it is told of no write, and refuses what only
+     * some may change, whoever asks and whether it changed or not. For a plugin that checks a value
+     * of its own type before it saves it.
+     */
+    typesToldOfSave?: boolean;
   };
 
 /** @experimental */
@@ -78,9 +85,8 @@ export interface FieldsNamespace {
    * A field is judged against what `describe` tells the caller of, so one kept from them is
    * answered as one that isn't there. What a change of a rich text doesn't touch stays as it is
    * stored, and `texts` in the answer names the looks a text lost. Somebody who may read the entry and not save it is answered
-   * `not-allowed`. The type a plugin brings to a field judges its value here as the save has it do,
-   * told who makes the change and of which entry. The save has the last word: hooks, a field's own
-   * `validate`, a value that is taken already, the revision, a workflow's steps, and whether a value every language shares can
+   * `not-allowed`. The save has the last word: hooks, a field's own `validate`, a value that is
+   * taken already, the revision, a workflow's steps, and whether a value every language shares can
    * wait while another language is published, are asked there alone.
    *
    * @experimental
@@ -145,7 +151,7 @@ export function createFieldsNamespace(ctx: NextlyContext): FieldsNamespace {
       const source = namedSource(args);
       const caller = callerOf(args);
       if (caller === null) return { kind: "no-such-source" };
-      const { id, data, removeRows, richText } = args;
+      const { id, data, removeRows, richText, typesToldOfSave } = args;
       const { locale } = mergeConfig(ctx.defaultConfig, args);
       const { checkInput } = await import(
         "../../domains/schema/describe/check-input"
@@ -158,6 +164,7 @@ export function createFieldsNamespace(ctx: NextlyContext): FieldsNamespace {
         ...(typeof locale === "string" ? { locale } : {}),
         ...(removeRows === undefined ? {} : { removeRows }),
         ...(richText === undefined ? {} : { richText }),
+        ...(typesToldOfSave === true ? { typesToldOfSave } : {}),
       });
     },
   };
