@@ -28,7 +28,7 @@ import {
   RETIRED_MANAGE_PLAIN_ACTIONS,
   isRetiredManage,
 } from "../../auth/access/retired-manage-permissions";
-import type { RequestActor } from "../../auth/request-actor";
+import type { PersonBehind } from "../../auth/authenticated-scope";
 import {
   comparesIdsWithoutCase,
   rowsByRequestedId,
@@ -347,7 +347,7 @@ export async function holdersOf(
         kind: "key";
         userId: string;
         scope: { roles?: readonly string[] };
-        person?: RequestActor;
+        person?: PersonBehind;
       }
 ): Promise<ReviewAssignee[]> {
   if (caller.kind === "key") {

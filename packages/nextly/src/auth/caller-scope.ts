@@ -394,7 +394,7 @@ export function actorOfKey(
   scope: AuthenticatedScope | undefined
 ): RequestActor | undefined {
   const person = personOfScope(scope);
-  if (person !== undefined) return person;
+  if (person !== undefined) return person.actor;
   const id = keyOfScope(scope)?.keyId;
   if (id === undefined) return undefined;
   const requests = currentRouteActor()?.actor ?? currentRequestCaller()?.actor;

@@ -182,24 +182,34 @@ export function keyOfScope(
   return scope === undefined ? undefined : SCOPE_KEYS.get(scope);
 }
 
+/** The person a scope holds to less than they may do, for a credential of theirs. */
+export interface PersonBehind {
+  /** Who acts, with the app and the pass behind them: what a change records. */
+  readonly actor: RequestActor;
+  /**
+   * Whether the credential may still make a change, asked by a write just
+   * before its transaction opens: it returns, or throws the refusal.
+   */
+  readonly mayStillChange: () => Promise<void>;
+}
+
 /**
  * The person each scope stands for, for every scope made to hold a person to
- * less than they may do ({@link personScope}): who acts, with the app and the
- * pass behind them. Kept here for the reason the key's id above is.
+ * less than they may do ({@link personScope}). Kept here for the reason the
+ * key's id above is.
  */
 const SCOPE_PERSONS = sharedAcrossCopies(
   "nextly.scopePersons",
-  () => new WeakMap<AuthenticatedScope, RequestActor>()
+  () => new WeakMap<AuthenticatedScope, PersonBehind>()
 );
 
 /**
- * The person `scope` holds to less than they may do, as what they do under it
- * is recorded, or `undefined` for any other scope. A narrowed copy still
- * stands for them.
+ * The person `scope` holds to less than they may do, or `undefined` for any
+ * other scope. A narrowed copy still stands for them.
  */
 export function personOfScope(
   scope: AuthenticatedScope | undefined
-): RequestActor | undefined {
+): PersonBehind | undefined {
   return scope === undefined ? undefined : SCOPE_PERSONS.get(scope);
 }
 
@@ -213,7 +223,7 @@ export function personOfScope(
  * it is recorded as `person`'s, never as a key's.
  */
 export function personScope(
-  person: RequestActor,
+  person: PersonBehind,
   grants: readonly GrantedPermission[],
   roles: readonly string[]
 ): AuthenticatedScope {

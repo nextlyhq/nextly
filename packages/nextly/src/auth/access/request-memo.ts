@@ -128,7 +128,16 @@ export const JUDGED_OTHERWISE = "judged-otherwise";
  * so a route reached inside another request's handling shares its lookups.
  */
 export function runWithAccessMemo<T>(operation: () => T): T {
-  if (lookups.getStore()) return operation();
+  return lookups.getStore() ? operation() : runWithFreshAccessMemo(operation);
+}
+
+/**
+ * Runs `operation` with a memo of its own, whatever memo is open: for one of
+ * several things a request does that are each judged by what holds when they
+ * begin, as an AI app's calls are. Nothing the request looked up or a rule
+ * answered before is given again inside it.
+ */
+export function runWithFreshAccessMemo<T>(operation: () => T): T {
   return lookups.run(new Map(), () =>
     ruleOutcomes.run(new Map(), () => routeVerdicts.run(new Map(), operation))
   );

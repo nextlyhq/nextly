@@ -113,21 +113,21 @@ export async function appAtDoor(
       import("../../domains/agent-access/caller/ai-app-agent"),
       import("../../di/container"),
     ]);
+  const database = () => container.get<SiteDatabase>("adapter");
   const agent = aiAppAgent(pass, {
     ask,
+    database: () => database().getDrizzle(),
     level: async () => {
       const read = ctx.auth.aiAccess;
       if (read === undefined) throw notForNow("ai-access-without-site");
       return (await read()).level;
     },
     account: async userId => {
-      const [row] = await container
-        .get<AccountReader>("adapter")
-        .select("users", {
-          columns: ["name", "email"],
-          where: { and: [{ column: "id", op: "=", value: userId }] },
-          limit: 1,
-        });
+      const [row] = await database().select("users", {
+        columns: ["name", "email"],
+        where: { and: [{ column: "id", op: "=", value: userId }] },
+        limit: 1,
+      });
       if (row === undefined) return null;
       return {
         name: typeof row.name === "string" ? row.name : null,
@@ -138,8 +138,9 @@ export async function appAtDoor(
   return { agent, serving: serve => servingAiApp(agent, serve) };
 }
 
-/** The one read of an account the agent makes, as the adapter answers it. */
-interface AccountReader {
+/** What an agent reads of the site's database, as the adapter answers it. */
+interface SiteDatabase {
+  getDrizzle(): unknown;
   select(
     table: "users",
     options: {

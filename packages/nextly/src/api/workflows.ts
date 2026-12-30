@@ -14,7 +14,10 @@
 import type { DrizzleAdapter } from "@nextlyhq/adapter-drizzle";
 import { z } from "zod";
 
-import type { AuthenticatedScope } from "../auth/authenticated-scope";
+import type {
+  AuthenticatedScope,
+  PersonBehind,
+} from "../auth/authenticated-scope";
 import { canReadEntity, readAccessCaller } from "../auth/entity-read-access";
 import {
   authorizeCaller,
@@ -314,7 +317,7 @@ export async function workflowAskerOf(
   auth: AuthContext,
   apiKeyId: string | undefined,
   person?: UserContext,
-  behind?: RequestActor
+  behind?: PersonBehind
 ): Promise<NonNullable<WorkflowAsker>> {
   const read = await readCaller(auth);
   const user = person ?? read.user;
@@ -327,7 +330,7 @@ export async function workflowAskerOf(
       auth,
     };
   }
-  const keyId = behind?.attribution?.credentialId ?? apiKeyId;
+  const keyId = behind?.actor.attribution?.credentialId ?? apiKeyId;
   if (!keyId) {
     throw NextlyError.validation({
       errors: [

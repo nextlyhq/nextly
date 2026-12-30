@@ -1,13 +1,23 @@
 /**
  * What one call of an AI app may do, worked out from what the person may do,
  * what they allowed and the site's setting; that all three are read again for
- * each call; and that an agent does nothing outside its own request.
+ * each call, from the database and never from what was kept; that a request's
+ * calls are made one after another; and that an agent does nothing outside its
+ * own request.
  *
  * The roles and permissions are given here; the integration files read them
  * from a database, through the endpoint that serves apps.
  */
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+import {
+  isClosedToSuperAdmin,
+  refreshStoredClosedMarks,
+} from "../../../../auth/access/closed-to-super-admin";
+import {
+  rememberRuleOutcome,
+  runWithAccessMemo,
+} from "../../../../auth/access/request-memo";
 import {
   narrowScope,
   personOfScope,
@@ -18,9 +28,10 @@ import { actorOfKey, currentCallerScope } from "../../../../auth/caller-scope";
 import type { CheckedAiAppPass } from "../../../../auth/cli-credentials/ai-app-passes";
 import { NextlyError } from "../../../../errors/nextly-error";
 import {
-  isSuperAdminOrRefuse,
+  isSuperAdminOrThrow,
   listEffectiveGrants,
   listEveryGrant,
+  listRoleSlugsForUserOrRefuse,
 } from "../../../../services/lib/permissions";
 import type { AIAccessLevel } from "../../../ai/ai-contract";
 import {
@@ -31,13 +42,14 @@ import {
 } from "../ai-app-agent";
 
 vi.mock("../../../../services/lib/permissions", () => ({
-  isSuperAdminOrRefuse: vi.fn(),
+  isSuperAdminOrThrow: vi.fn(),
   listEffectiveGrants: vi.fn(),
   listEveryGrant: vi.fn(),
   listRoleSlugsForUserOrRefuse: vi.fn(async () => ["editor"]),
 }));
-vi.mock("../../../../services/lib/rbac-epoch", () => ({
-  refreshEpoch: vi.fn(async () => "1"),
+vi.mock("../../../../auth/access/closed-to-super-admin", () => ({
+  isClosedToSuperAdmin: vi.fn(() => false),
+  refreshStoredClosedMarks: vi.fn(async () => undefined),
 }));
 
 const PASS: CheckedAiAppPass = {
@@ -76,6 +88,11 @@ const EVERYTHING = [
   grant("update", "settings"),
 ];
 
+/** The database a lookup is handed, told apart from none. */
+const DATABASE = { is: "the database" };
+const READ = { changes: false };
+const CHANGE = { changes: true };
+
 const ask = vi.fn<AiAppAgentDeps["ask"]>();
 let site: AIAccessLevel;
 
@@ -84,13 +101,14 @@ function agent() {
     ask,
     level: async () => site,
     account: async () => ({ name: "Pat", email: "pat@example.com" }),
+    database: () => DATABASE,
   });
 }
 
 /** What one call is held to, on a request of the app's. */
 async function heldNow(): Promise<HeldPerson> {
   const one = agent();
-  return servingAiApp(one, () => one.asPerson(async held => held));
+  return servingAiApp(one, () => one.asPerson(async held => held, READ));
 }
 const held = async () => [
   ...(await heldNow()).authenticatedScope.permissions,
@@ -100,7 +118,9 @@ beforeEach(() => {
   vi.clearAllMocks();
   site = "full";
   ask.mockResolvedValue(PASS);
-  vi.mocked(isSuperAdminOrRefuse).mockResolvedValue(false);
+  vi.mocked(isSuperAdminOrThrow).mockResolvedValue(false);
+  vi.mocked(isClosedToSuperAdmin).mockReturnValue(false);
+  vi.mocked(refreshStoredClosedMarks).mockResolvedValue(undefined);
   vi.mocked(listEffectiveGrants).mockResolvedValue(EVERYTHING);
   vi.mocked(listEveryGrant).mockResolvedValue(EVERYTHING);
 });
@@ -137,11 +157,67 @@ describe("what one call of an AI app may do", () => {
   });
 
   it("is the listed permissions for a super-admin, never their authority", async () => {
-    vi.mocked(isSuperAdminOrRefuse).mockResolvedValue(true);
+    vi.mocked(isSuperAdminOrThrow).mockResolvedValue(true);
     vi.mocked(listEffectiveGrants).mockResolvedValue([]);
     const { authenticatedScope } = await heldNow();
     expect(authenticatedScope.permissions).toEqual(DRAFTS);
     expect(scopeHoldsSuperAdmin(authenticatedScope)).toBe(false);
+  });
+
+  it("leaves out what is closed to a super-admin, by marks read again whatever this server knew", async () => {
+    vi.mocked(isSuperAdminOrThrow).mockResolvedValue(true);
+    ask.mockResolvedValue({ ...PASS, ceiling: { level: "read" } });
+    // Closed on another server: known here only once the marks are read again.
+    vi.mocked(refreshStoredClosedMarks).mockImplementation(async options => {
+      if (options?.now !== Number.POSITIVE_INFINITY) return;
+      vi.mocked(isClosedToSuperAdmin).mockImplementation(
+        slug => slug === "posts"
+      );
+    });
+    expect(await held()).toEqual(["read-pages"]);
+    // Marks that can't be read let nothing through.
+    vi.mocked(refreshStoredClosedMarks).mockRejectedValue(new Error("down"));
+    await expect(held()).rejects.toThrow("down");
+  });
+
+  it("is read from the database for each call, and nothing where that fails", async () => {
+    await held();
+    expect(isSuperAdminOrThrow).toHaveBeenCalledWith("person-1", DATABASE);
+    expect(listEffectiveGrants).toHaveBeenCalledWith("person-1", DATABASE);
+    expect(listRoleSlugsForUserOrRefuse).toHaveBeenCalledWith(
+      "person-1",
+      DATABASE
+    );
+    const work = vi.fn(async () => "done");
+    for (const lookup of [
+      isSuperAdminOrThrow,
+      listEffectiveGrants,
+      listRoleSlugsForUserOrRefuse,
+    ]) {
+      vi.mocked(lookup).mockRejectedValueOnce(new Error("down"));
+      const one = agent();
+      await expect(
+        servingAiApp(one, () => one.asPerson(work, READ))
+      ).rejects.toThrow("down");
+    }
+    expect(work).not.toHaveBeenCalled();
+  });
+
+  it("is no change where the app may only read, whatever permission the change asks for", async () => {
+    const work = vi.fn(async () => "changed");
+    const change = () => {
+      const one = agent();
+      return servingAiApp(one, () => one.asPerson(work, CHANGE));
+    };
+    site = "read-only";
+    await expect(change()).rejects.toMatchObject({ code: "FORBIDDEN" });
+    site = "full";
+    ask.mockResolvedValue({ ...PASS, ceiling: { level: "read" } });
+    await expect(change()).rejects.toMatchObject({ code: "FORBIDDEN" });
+    expect(work).not.toHaveBeenCalled();
+    // The control: the same change where both allow drafts.
+    ask.mockResolvedValue(PASS);
+    expect(await change()).toBe("changed");
   });
 
   it("is nothing while AI access is off, and the work isn't begun", async () => {
@@ -149,7 +225,7 @@ describe("what one call of an AI app may do", () => {
     const work = vi.fn(async () => "done");
     const one = agent();
     await expect(
-      servingAiApp(one, () => one.asPerson(work))
+      servingAiApp(one, () => one.asPerson(work, READ))
     ).rejects.toMatchObject({ code: "SERVICE_UNAVAILABLE" });
     expect(work).not.toHaveBeenCalled();
   });
@@ -168,7 +244,7 @@ describe("what one call of an AI app may do", () => {
     };
     expect(actorOfKey(authenticatedScope)).toEqual(person);
     const fewer = narrowScope(authenticatedScope, () => false);
-    expect(personOfScope(fewer)).toEqual(person);
+    expect(personOfScope(fewer)?.actor).toEqual(person);
     // The control: a scope copied by hand stands for nobody.
     expect(personOfScope({ ...authenticatedScope })).toBeUndefined();
   });
@@ -179,14 +255,14 @@ describe("an AI app's agent", () => {
     const one = agent();
     const work = vi.fn(async () => currentCallerScope()?.permissions);
     await servingAiApp(one, async () => {
-      expect(await one.asPerson(work)).toEqual(DRAFTS);
+      expect(await one.asPerson(work, READ)).toEqual(DRAFTS);
       // What the person may do is read again too, not kept from the first.
       vi.mocked(listEffectiveGrants).mockResolvedValue([
         grant("read", "posts"),
       ]);
-      expect(await one.asPerson(work)).toEqual(["read-posts"]);
+      expect(await one.asPerson(work, READ)).toEqual(["read-posts"]);
       ask.mockRejectedValue(NextlyError.authRequired());
-      await expect(one.asPerson(work)).rejects.toMatchObject({
+      await expect(one.asPerson(work, READ)).rejects.toMatchObject({
         code: "AUTH_REQUIRED",
       });
     });
@@ -194,15 +270,120 @@ describe("an AI app's agent", () => {
     expect(work).toHaveBeenCalledTimes(2);
   });
 
+  it("does what a request asks one after another, so what waits when the pass ends is never begun", async () => {
+    const one = agent();
+    const order: string[] = [];
+    let working = 0;
+    const work = (name: string) => async () => {
+      working += 1;
+      expect(working, name).toBe(1);
+      order.push(name);
+      await new Promise(resolve => setTimeout(resolve, 1));
+      // The pass ends while the second is at work, and that one is finished.
+      if (name === "second") ask.mockRejectedValue(NextlyError.authRequired());
+      working -= 1;
+      return name;
+    };
+    const ends = await servingAiApp(one, () =>
+      Promise.allSettled(
+        ["first", "second", "third", "fourth"].map(name =>
+          one.asPerson(work(name), READ)
+        )
+      )
+    );
+    expect(ends.map(({ status }) => status)).toEqual([
+      "fulfilled",
+      "fulfilled",
+      "rejected",
+      "rejected",
+    ]);
+    expect(order).toEqual(["first", "second"]);
+  });
+
+  it("goes on after one that failed", async () => {
+    const one = agent();
+    await servingAiApp(one, async () => {
+      const failed = one.asPerson(async () => {
+        throw new Error("its own");
+      }, READ);
+      const next = one.asPerson(async () => "served", READ);
+      await expect(failed).rejects.toThrow("its own");
+      expect(await next).toBe("served");
+    });
+  });
+
+  it("asks a rule again for each, and nothing it was told for the one before", async () => {
+    const one = agent();
+    const rule = vi.fn(async () => true);
+    const work = () => rememberRuleOutcome("may read posts", rule);
+    await runWithAccessMemo(() =>
+      servingAiApp(one, async () => {
+        await one.asPerson(work, READ);
+        await one.asPerson(work, READ);
+        expect(rule).toHaveBeenCalledTimes(2);
+        // The control: a request's own memo asks once.
+        await work();
+        await work();
+        expect(rule).toHaveBeenCalledTimes(3);
+      })
+    );
+  });
+
+  it("answers what a slow read found only if the pass still stands, and what a change did always", async () => {
+    const took = (ms: number) =>
+      vi
+        .spyOn(performance, "now")
+        .mockReturnValueOnce(0)
+        .mockReturnValueOnce(ms);
+    const ends = (kind: typeof READ) => {
+      const one = agent();
+      return servingAiApp(one, () =>
+        one.asPerson(async () => {
+          ask.mockRejectedValue(NextlyError.authRequired());
+          return "found";
+        }, kind)
+      );
+    };
+    took(2_001);
+    await expect(ends(READ)).rejects.toMatchObject({ code: "AUTH_REQUIRED" });
+    ask.mockResolvedValue(PASS);
+    took(2_000);
+    expect(await ends(READ)).toBe("found");
+    ask.mockResolvedValue(PASS);
+    took(60_000);
+    expect(await ends(CHANGE)).toBe("found");
+    vi.restoreAllMocks();
+  });
+
+  it("lets a change ask once more whether it may still be made", async () => {
+    const { authenticatedScope } = await heldNow();
+    const still = () => personOfScope(authenticatedScope)?.mayStillChange();
+    await expect(still()).resolves.toBeUndefined();
+    site = "read-only";
+    await expect(still()).rejects.toMatchObject({ code: "FORBIDDEN" });
+    site = "drafts";
+    ask.mockRejectedValue(NextlyError.authRequired());
+    await expect(still()).rejects.toMatchObject({ code: "AUTH_REQUIRED" });
+  });
+
+  it("refuses work from inside its own work, rather than wait for itself", async () => {
+    const one = agent();
+    await expect(
+      servingAiApp(one, () =>
+        one.asPerson(() => one.asPerson(async () => "never", READ), READ)
+      )
+    ).rejects.toMatchObject({ code: "FORBIDDEN" });
+  });
+
   it("does nothing outside its own request, nor inside another's", async () => {
     const one = agent();
     const other = agent();
     const work = vi.fn(async () => "done");
-    await expect(one.asPerson(work)).rejects.toMatchObject({
+    await expect(one.asPerson(work, READ)).rejects.toMatchObject({
       code: "FORBIDDEN",
     });
     await expect(
-      servingAiApp(other, () => one.asPerson(work))
+      servingAiApp(other, () => one.asPerson(work, READ))
     ).rejects.toMatchObject({ code: "FORBIDDEN" });
     expect(ask).not.toHaveBeenCalled();
     expect(work).not.toHaveBeenCalled();

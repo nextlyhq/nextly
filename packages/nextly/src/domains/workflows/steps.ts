@@ -61,8 +61,10 @@ import {
   actorForScope,
   actorForUser,
 } from "../../auth/access/resolve-actor";
-import type { AuthenticatedScope } from "../../auth/authenticated-scope";
-import type { RequestActor } from "../../auth/request-actor";
+import type {
+  AuthenticatedScope,
+  PersonBehind,
+} from "../../auth/authenticated-scope";
 import { isUniqueViolation } from "../../database/errors";
 import { NextlyError } from "../../errors";
 import type { WorkflowRefusalPublicData } from "../../errors/public-data";
@@ -161,10 +163,11 @@ export type WorkflowCaller =
       scope: AuthenticatedScope;
       /**
        * Set where the scope holds a person to less than they may do, as an AI
-       * app's pass does: who the move is recorded as. Judged as a key all the
-       * same, so a step only a person takes is refused.
+       * app's pass does: who the move is recorded as, and what is asked once
+       * more before it is made. Judged as a key all the same, so a step only a
+       * person takes is refused.
        */
-      person?: RequestActor;
+      person?: PersonBehind;
     }
   | { kind: "system" };
 
@@ -489,7 +492,7 @@ async function resolveCaller(
           person === undefined
             ? { kind: "apiKey", id: caller.keyId, name: null }
             : contentEventActor(
-                person,
+                person.actor,
                 (await readPerson(adapter, caller.userId))?.name ?? null
               ),
         ownerId: person === undefined ? caller.userId : null,
@@ -1776,6 +1779,9 @@ export async function takeWorkflowStep(
   const step = findStep(registered.workflow, input.step);
   const context = await prepareStep(adapter, input, registered, step);
   ensureWorkflowContentEventKinds();
+  // Everything read so far took time, in which the credential that acts for a
+  // person may have ended. Once the transaction has begun, the move is made.
+  if (input.caller.kind === "key") await input.caller.person?.mayStillChange();
   const outcome = await adapter.transaction(tx => runStep(tx, context));
   if (!("taken" in outcome)) {
     throw await hiddenFieldsForbidden(adapter, context, outcome.hidden);
