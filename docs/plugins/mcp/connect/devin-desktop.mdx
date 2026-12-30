@@ -1,0 +1,65 @@
+---
+title: Devin Desktop (formerly Windsurf)
+description: Connect Devin Desktop, formerly Windsurf, to your Nextly project on your own computer, and to your live site with an API key.
+---
+
+Windsurf has been called Devin Desktop since 2 June 2026. These steps are for its local agent, Devin Local. The Devin command line reads the same files.
+
+## Your project, on your computer
+
+`nextly agents setup` doesn't write Devin's file, so add it by hand.
+
+1. In your project's folder, see which version of Nextly it has:
+
+   ```bash
+   npx --no nextly --version
+   ```
+
+2. Install the MCP package at exactly that version:
+
+   ```bash
+   npm install -D --save-exact @nextlyhq/plugin-mcp@<version>
+   ```
+
+3. Make the file `.devin/mcp_config.json` in the project, with the same version:
+
+   ```json
+   {
+     "mcpServers": {
+       "nextly": {
+         "command": "npx",
+         "args": ["--no", "nextly@<version>", "mcp"]
+       }
+     }
+   }
+   ```
+
+4. In Devin Desktop, open **Customize** in the agent sidebar, then **MCPs**, and choose **This computer**: `nextly` is in the list.
+
+Change the version in both places when you upgrade Nextly. To check it, ask:
+
+> Use nextly to list the newest posts.
+
+## Your live site
+
+1. [Make a key](/docs/plugins/mcp/connection-keys).
+2. Make the file `.devin/mcp_config.local.json` in your project. Devin keeps this one out of git, since it holds the key itself:
+
+   ```json
+   {
+     "mcpServers": {
+       "my-site": {
+         "url": "https://cms.example.com/admin/api/mcp",
+         "headers": { "Authorization": "Bearer <the key>" }
+       }
+     }
+   }
+   ```
+
+3. Refresh the list under **Customize > MCPs**: `my-site` is in it.
+
+Before you commit, run `git status` and see that the file isn't listed. To have your site in every project, put the same text in `~/.config/devin/mcp_config.json` instead.
+
+## If it doesn't connect
+
+Look up the status Devin shows in [Troubleshooting](/docs/plugins/mcp/troubleshooting).
