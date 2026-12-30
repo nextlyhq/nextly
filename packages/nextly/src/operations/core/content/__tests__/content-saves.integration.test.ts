@@ -519,6 +519,38 @@ describe.each(getConfiguredTestDialects())("saving content (%s)", dialect => {
     expect((await stored(PAPERS, id)).title).toBe("Spring");
   });
 
+  it("takes no status, so no input makes an entry live or takes one down", async () => {
+    const before = await live(PAPERS, id);
+    const { _rev: rev } = await draftOf(ed, target);
+    const count = async () =>
+      (await site.t.nextly.find({ collection: PAPERS, status: "all", ...all }))
+        .meta.total;
+    const entries = await count();
+    for (const [, reader] of doors) {
+      for (const status of ["published", "draft"]) {
+        for (const outcome of [
+          await site.run(reader, "content.create", {
+            collection: PAPERS,
+            fields: { title: "Live", status },
+          }),
+          await site.run(reader, "content.update", {
+            ...target,
+            rev,
+            fields: { title: "Live", status },
+          }),
+        ]) {
+          expect(outcome).toMatchObject({ status: "failed", exitCode: 1 });
+          expect(problemsOf(outcome)).toEqual([
+            ["fields.status", "FIELD_NOT_SET_HERE"],
+          ]);
+        }
+      }
+    }
+    expect(await count()).toBe(entries);
+    expect(await live(PAPERS, id)).toBe(before);
+    expect((await draftOf(ed, target))._rev).toBe(rev);
+  });
+
   it("answers an entry that isn't there and one she may not read alike", async () => {
     const adas = await made(site, OWN, { title: "T", author: "ada" });
     const missing = "00000000-0000-4000-8000-000000000000";

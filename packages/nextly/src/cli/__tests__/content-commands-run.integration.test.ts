@@ -13,6 +13,8 @@
  * - an entry is created and changed as a draft, and each way a change ends has its exit code: 0 for
  *   one that is saved or only planned, 1 for wrong values, 2 for one that something named would
  *   put right;
+ * - a field given as a flag and a rich text given as a Markdown file are saved as those in `--data`
+ *   are;
  * - a person at the terminal is shown which text would go for good, and asked: only a yes writes, and
  *   `--yes` is none;
  * - a read changes nothing at its start either: with a collection newly in the configuration and
@@ -23,7 +25,7 @@
  * next-page line that names another command than the one typed, and a start that applies the
  * configuration.
  */
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -577,6 +579,70 @@ describe.each(getConfiguredTestDialects())(
       );
     });
 
+    it("saves a field given as a flag, and a rich text from a Markdown file", async () => {
+      const file = join(state.home, "soup.md");
+      writeFileSync(
+        file,
+        "## Soup\n\n- hot\n- [the menu](https://example.com/menu)\n"
+      );
+      const typed = (...words: string[]) =>
+        nextly(["papers", ...words, "--json"]);
+      const made = await typed(
+        "create",
+        "--title",
+        "From flags",
+        "--body-file",
+        file
+      );
+      expect(made.code, made.errors).toBe(0);
+      const { id, _rev: rev } = made.document?.result as {
+        id: string;
+        _rev: string;
+      };
+      const read = async () =>
+        (await typed("get", id, "--draft", "--rich-text", "markdown")).document
+          ?.result as { title: string; body: string; status: string };
+      const first = await read();
+      expect(first).toMatchObject({ title: "From flags", status: "draft" });
+      expect(first.body).toContain("## Soup");
+      expect(first.body).toContain("[the menu](https://example.com/menu)");
+
+      // The same flag is the same field in a change, which leaves the rest as it was.
+      const changed = await typed("update", id, "--rev", rev, "--title", "Two");
+      expect(changed.code, changed.errors).toBe(0);
+      expect(changed.document?.result).toMatchObject({
+        saved: "draft",
+        changed: ["title"],
+      });
+      expect(await read()).toEqual({
+        ...first,
+        title: "Two",
+        _rev: (changed.document?.result as { _rev: string })._rev,
+        updatedAt: expect.anything() as unknown,
+      });
+
+      // A status is no field: nothing is saved, as a draft or otherwise.
+      const live = await typed(
+        "create",
+        "--title",
+        "Live",
+        "--data",
+        '{"fields":{"status":"published"}}'
+      );
+      expect(live.code).toBe(1);
+      expect(live.document?.errors).toMatchObject([
+        {
+          code: "CONTENT_INPUT_NOT_VALID",
+          problems: [{ path: "fields.status" }],
+        },
+      ]);
+      const titled = await typed(
+        ...["list", "--status", "all", "--where"],
+        '{"title":{"equals":"Live"}}'
+      );
+      expect(titled.document?.page).toMatchObject({ total: 0 });
+    });
+
     it("shows a person at the terminal which text would go for good, and asks", async () => {
       const get = async () =>
         (await nextly(["notes", "get", ids.Note, "--draft", "--json"], true))
@@ -602,7 +668,11 @@ describe.each(getConfiguredTestDialects())(
       expect(dry.document?.plan?.steps.join("\n")).toMatch(OLD);
       // `--yes` answers no question here, this one least of all: the run ends before it.
       state.types = "y";
-      expect((await nextly([...whole, "--yes"], true)).code).toBe(2);
+      const ended = await nextly([...whole, "--yes"], true);
+      expect(ended.code).toBe(2);
+      expect(JSON.stringify(ended.document?.errors)).toContain(
+        "only a person at the terminal answers, never --yes"
+      );
       expect(state.asked).toEqual([]);
 
       for (const [types, code, codes] of [
@@ -613,8 +683,9 @@ describe.each(getConfiguredTestDialects())(
       ] as const) {
         state.types = types;
         state.asked = [];
-        const { code: ended, document, errors } = await nextly(whole, true);
-        expect(ended, String(types)).toBe(code);
+        const answered = await nextly(whole, true);
+        const { document, errors } = answered;
+        expect(answered.code, String(types)).toBe(code);
         expect(document?.errors.map(error => error.code)).toEqual(codes);
         expect(document?.declined).toBe(code === 2);
         expect(state.asked).toEqual(["Write over this text for good? [y/N]"]);

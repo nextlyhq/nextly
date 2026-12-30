@@ -29,6 +29,6 @@
 "@nextlyhq/module-specifiers": patch
 ---
 
-`nextly content create` and `nextly content update` save an entry or a Single as a draft, on your machine or on a saved site, and never publish (experimental). Every collection has them under its own name too, such as `nextly posts create`. An update names the revision it was made from (`--rev`), and is refused where somebody changed the entry since or has it open in the admin. Rich text is given as Markdown, whole or as single edits.
+`nextly content create` and `nextly content update` save an entry or a Single as a draft, on your machine or on a saved site, and never publish (experimental). Every collection has them under its own name too, such as `nextly posts create`. An update names the revision it was made from (`--rev`), and is refused where somebody changed the entry since or has it open in the admin. Rich text is given as Markdown, whole or as single edits. Under a collection's own name, each plain field has a flag, the same on both commands, and a rich text takes a Markdown file: `nextly posts create --title "Spring menu" --body-file spring.md`.
 
 `updateSingle` takes `_rev: "new"` to make a Single's first document, and is refused where there is one already.

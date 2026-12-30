@@ -14,7 +14,7 @@ description: Read your entries and Singles from the terminal, see which fields t
 nextly posts list
 nextly posts get <id>
 nextly posts describe
-nextly posts create --data '{"fields":{"title":"Spring menu"}}'
+nextly posts create --title "Spring menu" --body-file spring.md
 nextly site-settings get
 ```
 
@@ -104,10 +104,13 @@ Labels and help texts are shown as they are written, so put nothing confidential
 A new entry, saved as a draft: visitors don't see it until a person publishes it.
 
 ```bash
+nextly posts create --title "Spring menu" --body-file spring.md
 nextly posts create --data '{"fields":{"title":"Spring menu","body":"## Starters\n\nPea soup."}}'
 ```
 
-`fields` takes the values by name: rich text as Markdown, a link as the ID of the entry it leads to, a group as an object, a list as an array. `nextly posts describe` says what each field takes. `--locale <code>` saves one language.
+A collection's or Single's own command has [a flag for each plain field](#a-flag-for-each-field). In `--data`, `fields` takes any field's value by its name: rich text as Markdown or as it is stored, a link as the ID of the entry it leads to, a group as an object, a list as an array. `nextly posts describe` says what each field takes. `--locale <code>` saves one language.
+
+A `status` is refused, whatever it says: an entry made here is a draft, and publishing is a step of its own.
 
 Everything wrong with the values is told at once, each with its path and what is needed there, and nothing is saved then. The answer gives the new entry's ID, its revision, the required fields that still have no value, and where to open it in the admin.
 
@@ -119,7 +122,7 @@ A change of an entry or a Single, saved as a draft. What is published stays as i
 
 ```bash
 nextly posts get <id> --draft --json
-nextly posts update <id> --rev <_rev> --data '{"fields":{"title":"Summer menu"}}'
+nextly posts update <id> --rev <_rev> --title "Summer menu"
 nextly site-settings update --rev <_rev> --data '{"fields":{"tagline":"Open all summer"}}'
 ```
 
@@ -144,6 +147,23 @@ Each `find` is Markdown that stands in the text exactly once, and the edits are 
 
 `--dry-run` checks a change and saves nothing. With `--json`, its `result` is what the run would answer: `changed`, `missing`, `lost`, `removed` and `forGood`, with `saved` as `not yet`.
 
+### A flag for each field
+
+`create` and `update` under a collection's or Single's own name take these flags, the same on both:
+
+| Field                                              | Flag                                                              |
+| -------------------------------------------------- | ----------------------------------------------------------------- |
+| Text, code, email, icon, date, number, one choice  | `--<field> <value>`                                               |
+| A link or an upload to one entry of one collection | `--<field> <id>`                                                  |
+| Checkbox                                           | `--<field>` for yes; `false` is given in `--data`                 |
+| Rich text                                          | `--<field>-file <path>`: a Markdown file, which is the whole text |
+
+`servedOn` is `--served-on`. `nextly posts create --help` lists them. Flags and `--data` go together, each field given once. In `--data` alone are:
+
+- lists, groups and links to several collections;
+- a field that isn't shown to every reader, or whose name has an underscore;
+- a field whose flag means something else on one of the two, such as `rev` or `locale`.
+
 ### A text that couldn't be had back
 
 Before a whole text is written over, the command looks whether what it says now stands anywhere else: in the live entry, or in a version that stays after the save. Where it doesn't, the change is refused:
@@ -155,7 +175,7 @@ The message names the text. Add `--replace-for-good` to write over it all the sa
 
 Only a person at a terminal may give that flag, on the machine the site's database is on. An agent, an API key, a script and every run with `--site` are refused, whatever the approval rules allow: they change parts of the text with `edits`, or a person does it in the admin.
 
-Before anything is saved, the command shows each text that would go: its field, and the start of what it says now. Then it asks, and only `y` goes ahead. `--yes` never answers this question; a dry run shows the same without asking. Such a run counts as one that removes data for good, so a database stamped as production needs [`--production-database`](/docs/environments) too.
+Before anything is saved, the command shows each text that would go: its field, and the start of what it says now. Then it asks, and only `y` goes ahead. `--yes` never answers this question: a run given it here ends before anything is read, and says so. A dry run shows the same without asking. Such a run counts as one that removes data for good, so a database stamped as production needs [`--production-database`](/docs/environments) too.
 
 <Callout type="warn">
   Nextly doesn't guess who is typing. An agent that you give a terminal of its
@@ -173,7 +193,7 @@ Nothing is saved, and the message says why:
 - **Somebody has it open in the admin.** The message names them.
 - **It has changed since your read.** The message gives its revision now, and who changed it where you may know.
 - **A text couldn't be had back.** See [above](#a-text-that-couldnt-be-had-back), which also says who may write over it.
-- **You may not.** Each needs your own create or update permission.
+- **You may not.** Each needs your own create or update permission. Where a collection's update rule allows only some entries, such as a person's own, or only some languages, `update` is refused for all of it: make that change in the admin.
 - **A value can't be saved as it is**, or its field's rule keeps it from you. Each one is named by its path.
 
 The last ends with code 1, and the others with code 2, since something named puts them right. An approval doesn't change that: neither command ever publishes.

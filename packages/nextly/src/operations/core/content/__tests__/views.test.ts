@@ -4,18 +4,42 @@
  *
  * Deleting and publishing are fixtures: the generator makes a command for whichever content
  * operations it is handed, so it is shown on all eight here.
+ *
+ * A command that saves takes a flag for each plain field. What separates a correct one from a
+ * plausible broken one: a flag that is the field on `create` and something else on `update`; a
+ * help text that names a field kept from its reader; a value that never reaches the input; and one
+ * of two values given for a field, taken without a word.
  */
-import { describe, expect, it } from "vitest";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+import { afterAll, describe, expect, it } from "vitest";
 import { z } from "zod";
 
 import { commandInput } from "../../../../cli/render/input-flags";
 import { addOperationCommands } from "../../../../cli/render/build";
 import { CORE_GROUP_SINGULARS } from "../../../../cli/render/names";
 import {
+  checkbox,
+  code,
+  date,
   defineCollection,
   defineSingle,
+  email,
+  group,
+  json,
+  number,
+  option,
   password,
+  radio,
+  relationship,
+  repeater,
+  richText,
+  select,
   text,
+  textarea,
+  upload,
 } from "../../../../config";
 import { Command } from "commander";
 import { readOperation, writeOperation } from "../../../__tests__/fixtures";
@@ -414,5 +438,208 @@ describe("a collection's own command", () => {
       "list",
     ]);
     expect(seen.pop()).toEqual({ collection: "list" });
+  });
+});
+
+describe("the flags for a collection's own fields", () => {
+  const folder = mkdtempSync(join(tmpdir(), "nextly-field-flags-"));
+  afterAll(() => rmSync(folder, { recursive: true, force: true }));
+
+  const [meals, kitchen] = contentEntities({
+    collections: [
+      defineCollection({
+        slug: "meals",
+        status: true,
+        fields: [
+          text({ name: "title" }),
+          textarea({ name: "summary" }),
+          email({ name: "contact" }),
+          code({ name: "snippet" }),
+          number({ name: "price" }),
+          checkbox({ name: "featured" }),
+          date({ name: "servedOn" }),
+          select({ name: "kind", options: [option("Soup", "soup")] }),
+          radio({ name: "size", options: [option("Small", "s")] }),
+          relationship({ name: "chef", relationTo: "people" }),
+          upload({ name: "photo", relationTo: "media" }),
+          richText({ name: "body" }),
+          { type: "group", fields: [text({ name: "porch" })] },
+          // A list, what holds fields of its own, and what is one of several kinds: JSON alone.
+          text({ name: "tags", hasMany: true }),
+          relationship({ name: "guests", relationTo: "people", hasMany: true }),
+          relationship({ name: "about", relationTo: ["people", "meals"] }),
+          group({ name: "seo", fields: [text({ name: "line" })] }),
+          repeater({ name: "rows", fields: [text({ name: "word" })] }),
+          json({ name: "raw" }),
+          // Named in no help.
+          password({ name: "pin" }),
+          text({ name: "margin", admin: { hidden: true } }),
+          text({ name: "salary", access: { read: () => false } }),
+          // Spelled as no flag can be, and as flags that mean something else on some command.
+          text({ name: "cover_note" }),
+          text({ name: "rev" }),
+          text({ name: "reveal" }),
+          text({ name: "locale" }),
+          text({ name: "productionDatabase" }),
+        ],
+      }),
+    ],
+    singles: [
+      defineSingle({ slug: "kitchen", fields: [text({ name: "motto" })] }),
+    ],
+  });
+  const views = contentViews(
+    [meals, kitchen],
+    CORE_OPERATIONS,
+    takenNouns(CORE_OPERATIONS)
+  );
+
+  /** The program with the commands, and the input of the last run made with it. */
+  function program() {
+    const root = new Command("nextly").exitOverride();
+    root.configureOutput({ writeErr: () => {}, writeOut: () => {} });
+    const seen: unknown[] = [];
+    addOperationCommands(root, views, () =>
+      Promise.resolve((_operation, command) => {
+        seen.push(commandInput(command));
+      })
+    );
+    return {
+      root,
+      run: async (...words: string[]) => {
+        await root.parseAsync(["node", "nextly", ...words]);
+        return seen.pop();
+      },
+    };
+  }
+
+  /** The flags of `nextly <words>` that give a field, each with its help line. */
+  function fieldFlags(...words: string[]) {
+    let at: Command | undefined = program().root;
+    for (const word of words) {
+      at = at?.commands.find(command => command.name() === word);
+    }
+    return (at?.options ?? [])
+      .filter(({ description }) => description.startsWith("Give the field"))
+      .map(({ flags, description }) => `${flags}: ${description}`);
+  }
+
+  it("are the same on create and update, one for each plain field", () => {
+    const names = (flags: readonly string[]) =>
+      flags.map(flag => flag.split(/[ :]/)[0]);
+    const flags = fieldFlags("meals", "create");
+    expect(names(flags)).toEqual([
+      // Every collection has one of its own.
+      "--slug",
+      "--title",
+      "--summary",
+      "--contact",
+      "--snippet",
+      "--price",
+      "--featured",
+      "--served-on",
+      "--kind",
+      "--size",
+      "--chef",
+      "--photo",
+      "--body-file",
+      "--porch",
+    ]);
+    expect(fieldFlags("meals", "update")).toEqual(flags);
+    expect(fieldFlags("content", "meals", "update")).toEqual(flags);
+    expect(names(fieldFlags("kitchen", "update"))).toEqual([
+      "--title",
+      "--slug",
+      "--motto",
+    ]);
+    // A command that saves nothing has none.
+    expect(fieldFlags("meals", "get")).toEqual([]);
+    expect(fieldFlags("meals", "list")).toEqual([]);
+  });
+
+  it("put each value among the input's fields, beside those in --data", async () => {
+    const body = join(folder, "soup.md");
+    writeFileSync(body, "\uFEFF## Soup\n\nHot on *Monday*.\n");
+    const { run } = program();
+    expect(
+      await run(
+        "meals",
+        "create",
+        "--title",
+        "Soup",
+        "--price",
+        "7.5",
+        "--featured",
+        "--served-on",
+        "2027-01-04",
+        "--body-file",
+        body,
+        "--locale",
+        "de",
+        "--data",
+        '{"fields":{"tags":["hot"],"featured_note":null}}'
+      )
+    ).toEqual({
+      collection: "meals",
+      locale: "de",
+      fields: {
+        tags: ["hot"],
+        featured_note: null,
+        title: "Soup",
+        price: 7.5,
+        featured: true,
+        servedOn: "2027-01-04",
+        body: "## Soup\n\nHot on *Monday*.\n",
+      },
+    });
+    const { run: again } = program();
+    expect(
+      await again("meals", "update", "7", "--rev", "3", "--title", "Stew")
+    ).toEqual({
+      collection: "meals",
+      id: "7",
+      rev: "3",
+      fields: { title: "Stew" },
+    });
+    // Nothing given of a field: the input says nothing of fields either.
+    const { run: third } = program();
+    expect(
+      await third("kitchen", "update", "--rev", "new", "--motto", "Slow")
+    ).toEqual({ single: "kitchen", rev: "new", fields: { motto: "Slow" } });
+    const { run: none } = program();
+    expect(await none("meals", "update", "7")).toEqual({
+      collection: "meals",
+      id: "7",
+    });
+  });
+
+  it.each([
+    [
+      "a field given both ways",
+      ["--title", "Soup", "--data", '{"fields":{"title":"Stew"}}'],
+      /"title" is given both in --data and as a flag/,
+    ],
+    [
+      "fields in --data that are no object",
+      ["--title", "Soup", "--data", '{"fields":["title"]}'],
+      /"fields" in --data must be an object/,
+    ],
+    [
+      "a file that isn't there",
+      ["--body-file", join(folder, "nowhere.md")],
+      /--body-file names .*nowhere\.md, which doesn't exist/,
+    ],
+    [
+      "a folder",
+      ["--body-file", folder],
+      /--body-file names .*, which is a folder/,
+    ],
+  ])("refuse %s", async (_, words, says) => {
+    await expect(
+      program().run("meals", "create", ...words)
+    ).rejects.toMatchObject({
+      code: "INVALID_INPUT",
+      publicMessage: expect.stringMatching(says) as unknown,
+    });
   });
 });

@@ -519,14 +519,14 @@ export function productionDatabaseOnSite(
 
 /**
  * `command` was given `--yes` with no saved site to run on: `--yes` answers only the question a
- * live site's run asks before it is sent, and a run on this machine asks none, so the flag would
- * be taken and change nothing. Nothing was run.
+ * live site's run asks before it is sent. A run on this machine asks none such, and what one does
+ * ask, before a text is written over for good, is a person's to answer. Nothing was run.
  */
 export function yesWithoutSite(command: readonly string[]): CliError {
   return new CliError("INPUT_REFUSED", {
     what: `\`${commandLine(command)}\` was given --yes with no site to run on, and --yes answers only a live site's question. Nothing was run.`,
-    why: "--yes answers the question a change on a live site asks before it is sent, named with --site or NEXTLY_SITE. A run on this machine asks no such question, so the flag would change nothing.",
-    next: `Run it on this machine without --yes, or on a saved site with --site <name> --yes.`,
+    why: "--yes answers the question a change on a live site asks before it is sent, named with --site or NEXTLY_SITE. A run on this machine asks no such question. The one it may ask, before it writes over something for good, only a person at the terminal answers, never --yes.",
+    next: `Run it on this machine without --yes, and answer what it asks, or on a saved site with --site <name> --yes.`,
   });
 }
 
