@@ -110,7 +110,7 @@ draft?.versionNo;
 
 A run is refused before anything is sent to a model where it names no person, no entry or no field, where the entry's collection has Draft/Published off or a published entry's keeps no drafts, where the field is a password or the site [holds it, or something in it, back from AI](/docs/ai/runs#what-is-never-sent), and where the field holds a field group whose own fields have edit rules. It writes the site's default language only, to a collection's entry and not to a Single, and can't be streamed.
 
-The entry's history shows the draft as the person's own save. The activity log has a line of its own beside it, which names the task, the entry and the field, never the text. The AI package records what made the version, its task, model and person among them: see [What AI made](/docs/ai/versions). It saves the draft and the record in one database transaction, which the site's hooks for that save run inside, those before it too, so a hook that waits for another service holds the transaction open meanwhile.
+The entry's history shows the draft as the person's own save. The activity log has a line of its own beside it, which names what made it (`AI (summary, gpt-5-mini)`, or the agent that acted for the person), the task, the entry and the field, never the text. The AI package records what made the version, its task, model and person among them: see [What AI made](/docs/ai/versions). It saves the draft and the record in one database transaction, which the site's hooks for that save run inside, those before it too, so a hook that waits for another service holds the transaction open meanwhile.
 
 ## Test a task
 

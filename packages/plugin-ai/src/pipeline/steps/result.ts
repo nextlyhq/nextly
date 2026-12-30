@@ -93,7 +93,7 @@ export async function handResult(
   }
   if (task.resultGoesTo === "draft" && request.draft !== undefined) {
     const kept = await keepRunDraft(run, checked, answeredBy, deps.runtime);
-    await deps.site.draftSaved(run).catch(() => undefined);
+    await deps.site.draftSaved(run, answeredBy).catch(() => undefined);
     return kept;
   }
   return undefined;

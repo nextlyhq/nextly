@@ -144,19 +144,26 @@ describe.each(getConfiguredTestDialects())(
         target: { collection: "posts", id: post, field },
         ...over,
       } as never) as Promise<{ suggestion?: { id: string } }>;
-    /** The newest activity line of a kind of the package's, its facts read. */
-    const lineOf = async (kind: string) => {
-      const rows = await site.adapter.select<Doc>("audit_log", {});
-      const line = rows.findLast(
-        row => row["kind"] === `nextlyhq-plugin-ai.${kind}`
+    /** The activity lines of a kind of the package's, their facts read. */
+    const linesOf = async (kind: string) =>
+      (await site.adapter.select<Doc>("audit_log", {}))
+        .filter(row => row["kind"] === `nextlyhq-plugin-ai.${kind}`)
+        .map(line => {
+          const metadata = line["metadata"];
+          return {
+            ...line,
+            metadata: (typeof metadata === "string"
+              ? JSON.parse(metadata)
+              : metadata) as Doc,
+          } as Doc & { metadata: Doc };
+        });
+    /** The one activity line of a kind about a suggestion. */
+    const lineOf = async (kind: string, id: string | undefined) => {
+      const lines = (await linesOf(kind)).filter(
+        ({ metadata }) => metadata["suggestionId"] === id
       );
-      const metadata = line?.["metadata"];
-      return {
-        ...line,
-        metadata: (typeof metadata === "string"
-          ? JSON.parse(metadata)
-          : metadata) as Doc,
-      };
+      expect(lines).toHaveLength(1);
+      return lines[0] as (typeof lines)[number];
     };
     const edit = (data: Doc) =>
       site.nextly.update({
@@ -383,7 +390,7 @@ describe.each(getConfiguredTestDialects())(
           overrideAccess: true,
         } as never);
         expect(entry).toMatchObject({ summary: "Before" });
-        const line = await lineOf("suggestion-made");
+        const line = await lineOf("suggestion-made", suggestion?.id);
         expect(line).toMatchObject({ actorUserId: ids["editor"] });
         expect(line.metadata).toMatchObject({
           madeBy: "Docs Agent, using the site's AI",
@@ -503,7 +510,7 @@ describe.each(getConfiguredTestDialects())(
         expect(first.status).toBe(200);
         expect(await kept()).toEqual([]);
         expect(await results()).toEqual(["discarded"]);
-        const line = await lineOf("suggestion-dismissed");
+        const line = await lineOf("suggestion-dismissed", id);
         expect(line).toMatchObject({ actorUserId: ids["narrow"] });
         expect(line.metadata).toMatchObject({
           madeBy: "AI (suggest, small)",
@@ -590,7 +597,7 @@ describe.each(getConfiguredTestDialects())(
           expect(JSON.stringify(body)).not.toContain("From AI");
           expect(await results()).toEqual(["kept"]);
           expect(await listed(who["editor"] ?? null)).toEqual([]);
-          const line = await lineOf("suggestion-accepted");
+          const line = await lineOf("suggestion-accepted", id);
           expect(line).toMatchObject({ actorUserId: ids["narrow"] });
           expect(line.metadata).toMatchObject({ suggestionId: id });
           // Its field is free for another.
@@ -710,6 +717,17 @@ describe.each(getConfiguredTestDialects())(
           await run("fill", { agent: { id: "agent-1", name: "Docs Agent" } });
           await edit({ summary: "By a person" });
           await run("fill");
+          const lines = (await linesOf("draft-saved")).filter(
+            ({ metadata }) => metadata["entryId"] === post
+          );
+          const makers = lines.map(({ metadata }) => metadata["madeBy"]);
+          expect(makers.sort()).toEqual([
+            "AI (fill, small)",
+            "Docs Agent, using the site's AI",
+          ]);
+          for (const line of lines) {
+            expect(line["actorUserId"]).toBe(ids["editor"]);
+          }
           const as = who["editor"] ?? null;
           const { body } = await versions(as);
           expect(body["meta"]).toMatchObject({ total: 2, totalPages: 1 });
