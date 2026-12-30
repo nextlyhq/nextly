@@ -103,11 +103,18 @@ async function workspaceListing(
 
 /**
  * The workspace `dir` declares to the manager that installs it, and the
- * member globs it lists. That manager is the one `dir` names (its lockfile,
- * then its `packageManager` field); else pnpm, where its `pnpm-workspace.yaml`
- * has a `packages` list, which is pnpm's whatever started the run; else
+ * member globs it lists. That manager is one `dir` names (its lockfiles, then
+ * its `packageManager` field); else pnpm, where its `pnpm-workspace.yaml` has
+ * a `packages` list, which is pnpm's whatever started the run; else
  * `runManager`, the one this run installs with (`--package-manager`, else the
  * command that launched it).
+ *
+ * Where `dir` names more than one, the first, in that order, whose list it
+ * has decides: a project under that list is inside the workspace, and the run,
+ * finding the managers mixed, refuses rather than add another. Reading only
+ * the first named would miss the list a `packageManager` field Corepack
+ * enforces makes, and scaffold under a workspace that then refuses the
+ * install.
  *
  * pnpm reads members from `pnpm-workspace.yaml`'s `packages` alone, and npm,
  * Bun and Yarn from `package.json`'s `workspaces` alone (an array, or Yarn 1's
@@ -120,11 +127,42 @@ async function workspaceListing(
 async function workspaceManifest(
   dir: string,
   runManager: PackageManager | undefined
-): Promise<
-  { file: EnclosingWorkspace["file"]; globs: string[] | undefined } | undefined
-> {
+): Promise<WorkspaceManifest | undefined> {
+  const lists = await declaredLists(dir);
+  if (lists === undefined) return undefined;
+  const managers = await installingManagers(
+    dir,
+    lists.yaml !== undefined,
+    runManager
+  );
+  for (const manager of managers) {
+    const list = listReadBy(manager, lists);
+    if (list !== undefined) return list;
+  }
+  return undefined;
+}
+
+/** A member list a workspace declares, and the file it is declared in. */
+interface WorkspaceManifest {
+  file: EnclosingWorkspace["file"];
+  globs: string[] | undefined;
+}
+
+/** The member lists one directory declares, pnpm's and package.json's. */
+interface DeclaredLists {
+  yaml: string[] | undefined;
+  json: { globs: string[] | undefined } | undefined;
+}
+
+/**
+ * The member lists `dir` declares, each read on its own: its
+ * `pnpm-workspace.yaml`'s `packages`, and its `package.json`'s `workspaces`
+ * (any value declares one; whether it lists a folder is read later).
+ * Undefined where it declares neither.
+ */
+async function declaredLists(dir: string): Promise<DeclaredLists | undefined> {
   const yamlFile = path.join(dir, "pnpm-workspace.yaml");
-  const yamlGlobs = (await fs.pathExists(yamlFile))
+  const yaml = (await fs.pathExists(yamlFile))
     ? globsIn(await fs.readFile(yamlFile, "utf-8"), "pnpm-workspace.yaml")
     : undefined;
   const pkgFile = path.join(dir, "package.json");
@@ -132,21 +170,49 @@ async function workspaceManifest(
   const pkg: unknown = (await fs.pathExists(pkgFile))
     ? await fs.readJson(pkgFile).catch(() => undefined)
     : undefined;
-  // Any `workspaces` value declares one; whether it lists a folder is read below.
-  const declaresWorkspaces = isObject(pkg) && pkg.workspaces !== undefined;
-  if (yamlGlobs === undefined && !declaresWorkspaces) return undefined;
-  const manager =
-    (await lockfileManager(dir)) ??
-    (await declaredAppPackageManager(dir)) ??
-    (yamlGlobs !== undefined ? "pnpm" : (runManager ?? launchingManager()));
+  const json =
+    isObject(pkg) && pkg.workspaces !== undefined
+      ? { globs: workspacesGlobs(pkg) }
+      : undefined;
+  return yaml === undefined && json === undefined ? undefined : { yaml, json };
+}
+
+/**
+ * The managers that may install `dir`, in the order they decide: each
+ * lockfile in it, then its `packageManager` field. Where it names none: pnpm
+ * for a `pnpm-workspace.yaml` with a `packages` list, else `runManager`, else
+ * the command that launched this one.
+ */
+async function installingManagers(
+  dir: string,
+  pnpmList: boolean,
+  runManager: PackageManager | undefined
+): Promise<PackageManager[]> {
+  const declared = await declaredAppPackageManager(dir);
+  const named = [
+    ...(await lockfileManagers(dir)),
+    ...(declared === undefined ? [] : [declared]),
+  ];
+  if (named.length > 0) return named;
+  return [pnpmList ? "pnpm" : (runManager ?? launchingManager())];
+}
+
+/**
+ * The list `manager` reads among those a directory declares: pnpm its
+ * `pnpm-workspace.yaml`'s alone, npm, Bun and Yarn its `package.json`'s alone.
+ */
+function listReadBy(
+  manager: PackageManager,
+  lists: DeclaredLists
+): WorkspaceManifest | undefined {
   if (manager === "pnpm") {
-    return yamlGlobs === undefined
+    return lists.yaml === undefined
       ? undefined
-      : { file: "pnpm-workspace.yaml", globs: yamlGlobs };
+      : { file: "pnpm-workspace.yaml", globs: lists.yaml };
   }
-  return declaresWorkspaces
-    ? { file: "package.json", globs: workspacesGlobs(pkg) }
-    : undefined;
+  return lists.json === undefined
+    ? undefined
+    : { file: "package.json", globs: lists.json.globs };
 }
 
 /**
