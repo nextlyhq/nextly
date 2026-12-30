@@ -530,11 +530,15 @@ export function decodeJsonFieldValues(
   locale?: string
 ): void {
   // The fields whose columns the row holds, those inside a group with no name among them
-  // (`fieldsStoredOnRow`). One reached through such a group is on the main row whatever it says
-  // of translation, as the declared list classifies it, so it is never read as a language map.
+  // (`fieldsStoredOnRow`). A shared one reached through such a group stands on the row as the
+  // entity's own, so it is never read as a language map; a translated one keeps its own
+  // classification, and its values read per language as any translated field's do.
   const topLevel = new Set(fields);
   const stored = (addressableFields(fields) as unknown as typeof fields).map(
-    field => (topLevel.has(field) ? field : { ...field, localized: false })
+    field =>
+      topLevel.has(field) || isFieldLocalized(field, true)
+        ? field
+        : { ...field, localized: false }
   );
   for (const entry of entries) {
     for (const field of stored) {

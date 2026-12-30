@@ -64,4 +64,36 @@ describe("decodeJsonFieldValues", () => {
     );
     expect(rows[0].body).toEqual({ en: '{"root":{}}' });
   });
+
+  it("decodes each locale of a translated field inside a group with no name", () => {
+    // A group with no name is layout only: its translated field's values live per language like
+    // any translated field's, so its locale map decodes the same way. Read as shared, the map
+    // would reach the caller encoded.
+    const rows = [{ body: { en: '{"root":{}}', fr: '{"root":{}}' } }];
+    decodeJsonFieldValues(
+      rows,
+      [
+        { type: "group", fields: [{ name: "body", type: "richText" }] },
+      ] as never,
+      "all"
+    );
+    expect(rows[0].body).toEqual({ en: { root: {} }, fr: { root: {} } });
+  });
+
+  it("leaves a shared JSON field inside a group with no name alone under locale=all", () => {
+    // The shared field stands on the row as the entity's own: its value is its object, not a
+    // locale map, whatever the group it is laid out in.
+    const rows = [{ config: { mode: "true", retries: "3" } }];
+    decodeJsonFieldValues(
+      rows,
+      [
+        {
+          type: "group",
+          fields: [{ name: "config", type: "json", localized: false }],
+        },
+      ] as never,
+      "all"
+    );
+    expect(rows[0].config).toEqual({ mode: "true", retries: "3" });
+  });
 });
