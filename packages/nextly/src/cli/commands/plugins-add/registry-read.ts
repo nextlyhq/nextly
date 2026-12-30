@@ -238,12 +238,25 @@ function withHostInLowerCase(address: string): string {
 /** The credential settings npm reads per registry, by the end of their key. */
 const CREDENTIAL_KEYS = ["_authtoken", "_auth", "username", "_password"];
 
+/** The `Authorization` header one registry prefix's credentials make, or undefined where they are not whole. */
+function headerFrom(found: Record<string, string>): string | undefined {
+  if (found._authtoken) return `Bearer ${found._authtoken}`;
+  if (found._auth) return `Basic ${found._auth}`;
+  if (found.username && found._password) {
+    const password = Buffer.from(found._password, "base64").toString("utf8");
+    const pair = `${found.username}:${password}`;
+    return `Basic ${Buffer.from(pair).toString("base64")}`;
+  }
+  return undefined;
+}
+
 /**
  * The `Authorization` header for `registry`, from the credentials the
  * settings scope to it (`//host/path/:<key>`), as npm sends them: a token as
  * Bearer, `_auth` (base64 of `user:pass`) as Basic, and `username` with
- * `_password` (base64) as Basic. The longest matching prefix wins, so a
- * credential is sent to its own registry and to no other. The address is
+ * `_password` (base64) as Basic. The longest matching prefix with whole
+ * credentials wins, so a credential is sent to its own registry and to no
+ * other, and a path's half-given one hides none of its host's. The address is
  * matched as it is written and as npm reads it, without a port that is its
  * scheme's own: `https://host:443/` is the registry `//host/` names.
  */
@@ -268,19 +281,11 @@ function authorizationFor(
     const prefix = withSlash(withHostInLowerCase(key.slice(0, at)));
     byPrefix.set(prefix, { ...byPrefix.get(prefix), [name]: value });
   }
-  const prefix = [...byPrefix.keys()]
-    .filter(each => spellings.some(address => address.startsWith(each)))
-    .sort((a, b) => b.length - a.length)[0];
-  const found = prefix === undefined ? undefined : byPrefix.get(prefix);
-  if (found === undefined) return undefined;
-  if (found._authtoken) return `Bearer ${found._authtoken}`;
-  if (found._auth) return `Basic ${found._auth}`;
-  if (found.username && found._password) {
-    const password = Buffer.from(found._password, "base64").toString("utf8");
-    const pair = `${found.username}:${password}`;
-    return `Basic ${Buffer.from(pair).toString("base64")}`;
-  }
-  return undefined;
+  return [...byPrefix]
+    .filter(([prefix]) => spellings.some(address => address.startsWith(prefix)))
+    .sort(([a], [b]) => b.length - a.length)
+    .map(([, found]) => headerFrom(found))
+    .find(header => header !== undefined);
 }
 
 /** A web address, as a dependency's archive may be given by. */

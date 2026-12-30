@@ -243,6 +243,21 @@ describe("pluginRegistry", () => {
       });
     });
 
+    it("are the host's where its path's own are half given", async () => {
+      const settings = [
+        `//npm.acme.example/:_authToken=${TOKEN}`,
+        "//npm.acme.example/private/:username=sam",
+      ];
+      expect(
+        await read("http://npm.acme.example/private/", ...settings)
+      ).toEqual({ kind: "not-https", sent: [] });
+      const { sent } = await read(
+        "https://npm.acme.example/private/",
+        ...settings
+      );
+      expect(sent.map(each => each === `Bearer ${TOKEN}`)).toEqual([true]);
+    });
+
     it("leave a plain http registry with none, or with another's, to be read", async () => {
       expect(await read("http://npm.acme.example/")).toEqual({
         kind: "found",
