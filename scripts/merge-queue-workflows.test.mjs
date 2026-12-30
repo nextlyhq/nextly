@@ -447,6 +447,61 @@ describe("a draft pull request, and the advisory checks", () => {
     });
   }
 
+  describe("the advisory jobs behind the main job", () => {
+    /** Every job that waits for `ci` and is skipped when `ci` is: read from the workflow, so a new one is held too. */
+    const behind = Object.entries(ci.jobs)
+      .filter(([id, job]) => [job.needs].flat().includes("ci") && !["gate", "main-red", "e2e-cache-components-off"].includes(id))
+      .map(([id]) => id);
+    /** Whether the job runs, with the `success()` GitHub adds where a condition calls no status function. */
+    const runs = (id, known) => {
+      const condition = String(ci.jobs[id].if ?? "true");
+      if (/\b(?:success|failure|cancelled|always)\(\)/.test(condition)) return decide(condition, known);
+      return String(!known["cancelled()"] && known["needs.ci.result"] === "success" && (condition === "true" || decide(condition, known) === "true"));
+    };
+
+    it("are the five this rule was written for", () => {
+      expect(behind.sort()).toEqual(["cache-components", "dev-reload", "dev-script-smoke", "e2e-production", "scaffold-smoke"]);
+    });
+
+    it("run in a run started by hand whether the main job passed or not", () => {
+      for (const id of behind) {
+        for (const result of ["success", "failure", "cancelled"]) {
+          expect(runs(id, other("workflow_dispatch", "refs/heads/dev", { "needs.ci.result": result })), `${id}, ${result}`).toBe("true");
+        }
+      }
+    });
+
+    it("wait for the main job to pass on every other event", () => {
+      const events = [
+        ["push", other("push", "refs/heads/dev")],
+        ["a pull request", pull({ draft: false })],
+        ["the merge queue", other("merge_group", "refs/heads/gh-readonly-queue/main/pr-1-s1")],
+        ["the nightly", other("schedule", "refs/heads/dev")],
+      ];
+      for (const id of behind) {
+        for (const [event, known] of events) {
+          for (const result of ["failure", "cancelled", "skipped"]) {
+            expect(runs(id, { ...known, "needs.ci.result": result }), `${id}, ${event}, ${result}`).toBe("false");
+          }
+        }
+        expect(runs(id, other("push", "refs/heads/dev")), id).toBe("true");
+        expect(runs(id, pull({ draft: false })), id).toBe("true");
+      }
+    });
+
+    it("are skipped with the main job, by hand too, so an inert commit or an undecided scope runs none", () => {
+      for (const id of behind) {
+        expect(runs(id, other("workflow_dispatch", "refs/heads/dev", { "needs.ci.result": "skipped" })), id).toBe("false");
+      }
+    });
+
+    it("are skipped in a run that was cancelled", () => {
+      for (const id of behind) {
+        expect(runs(id, other("workflow_dispatch", "refs/heads/dev", { "cancelled()": true })), id).toBe("false");
+      }
+    });
+  });
+
   it("still reports every required check on a draft", () => {
     // The Integration legs report `skipped`; `CI gate` and the comment check run.
     for (const name of ["Integration (postgres)", "Integration (mysql)", "Integration (sqlite)"]) {
@@ -2391,6 +2446,8 @@ describe("the production browser tests before merge", () => {
     "github.event.pull_request.labels.*.name":
       event === "pull_request" ? labels : null,
     "steps.decide.outputs.inert": inert,
+    "needs.ci.result": "success",
+    "cancelled()": false,
   });
 
   it("runs on every push, on a dispatched run, and on a pull request once it is out of draft", () => {
