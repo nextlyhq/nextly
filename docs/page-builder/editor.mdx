@@ -612,7 +612,10 @@ A tab with nothing in it for the selected block isn't shown: a Spacer or a Secti
 which say nothing themselves, have only Style and Advanced. The tab you choose stays
 chosen as you select other blocks. A block without it opens on its first tab, and the
 next block that has it opens on yours again. If the editor opens with a state such as
-Hover already chosen, it opens on Style.
+Hover already chosen, it opens on Style. A state is the block's: selecting another block
+goes back to Normal (adding a block to the selection with Shift doesn't). While Tablet or
+Phone is chosen, **Content** says "Content settings apply on every screen size.": only
+**Style** keeps values per screen size.
 
 Every setting is drawn in one of three rows, alike in every block:
 
@@ -685,17 +688,18 @@ The line at the top of **Style** says what a change will affect:
   bar; hover the chip to see which devices a change reaches;
 - the state, **Normal** or another such as **Hover** (amber).
 
-Open the first chip to choose between this block and each shared style it uses, to
-**Detach** or **Remove** one, or to **Apply a shared style…** or **Save as shared
-style…**. These items are always there, in the same order: one you can't use yet is
-greyed out with the reason under it. While a shared style is chosen, a line under the
-chips says how widely it's used, "used on 12 blocks on 4 pages and 1 component", and
-that changes there change all of them. The open page is counted as you see it, unsaved
+Open the first chip to choose between this block and each shared style it uses
+(**Edit Card style**), to **Detach** or **Remove** one, or to **Apply a shared style…**
+or **Save as shared style…**. These items are always there, in the same order: one you
+can't use yet is greyed out with the reason under it. While a shared style is chosen,
+the bar says "Editing shared style: Card" and how widely it's used, "Used on 12 blocks
+on 4 pages and 1 component": a change there changes all of them. **Back to this block**
+(or Esc) goes back to editing the block. The open page is counted as you see it, unsaved
 changes included. Until every page has been counted (right after an upgrade, say), the
 numbers read "at least", and "Counting where it's used…" shows before the first answer.
-While a state
-other than Normal is chosen, the settings below are tinted and say which look you're
-editing. This line stays in view, under the tabs, as you scroll the panel.
+While a state other than Normal is chosen, the settings below are tinted and the bar
+says "Editing Hover · Back to Normal"; **Back to Normal** returns to the normal look.
+The bar stays in view, under the tabs, as you scroll the panel.
 
 A Divider's **Border** section names its line as a line: **Line color**,
 **Thickness** and **Line style**, since the line is the divider's top border.
