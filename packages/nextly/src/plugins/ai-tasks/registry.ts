@@ -186,7 +186,7 @@ function checkedForProvider(owner: string, task: AITaskDeclaration): void {
   if (!Object.hasOwn(RESULT_TARGETS, task.resultGoesTo)) {
     throw resolutionError(
       "ai-task-bad-result-target",
-      `Plugin "${owner}" declares the AI task "${task.name}" with a result that goes nowhere a task's may (one of ${Object.keys(RESULT_TARGETS).join(", ")}).`,
+      `Plugin "${owner}" declares the AI task "${task.name}" with a result that goes to "${String(task.resultGoesTo)}", where no task's may (only to one of ${Object.keys(RESULT_TARGETS).join(", ")}).`,
       named
     );
   }
