@@ -7,6 +7,9 @@
  * JSON the editor saves (taken from Lexical 0.54, which hands these documents
  * back unchanged).
  */
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+
 import type { RichTextNode } from "@nextlyhq/blocks-engine";
 import { describe, expect, it } from "vitest";
 
@@ -1037,6 +1040,25 @@ describe("a text at full size is read or refused in time", () => {
     });
     // One a person might write is read.
     expect((await stepsOf(text(2_000))).reading.ok).toBe(true);
+  });
+
+  // The bound is far from what a person writes. Lowering it, or making a step dearer, is seen here.
+  it("reads a page of the documentation, ten times over, for less than a tenth of the bound", async () => {
+    const page = readFileSync(
+      fileURLToPath(new URL("./a-docs-page.md", import.meta.url)),
+      "utf8"
+    );
+    const times = Math.floor(SIZE / (page.length + 1));
+    const text = `${page}\n`.repeat(times);
+    expect(text.length).toBeGreaterThan(SIZE * 0.9);
+    const once = await stepsOf(page);
+    const whole = await stepsOf(text);
+    if (!once.reading.ok || !whole.reading.ok) throw new Error("not read");
+    expect(whole.reading.value.root.children).toHaveLength(
+      once.reading.value.root.children.length * times
+    );
+    expect(whole.steps).toBeGreaterThan(SIZE * 5);
+    expect(whole.steps).toBeLessThan(MARKDOWN_LIMITS.steps / 10);
   });
 
   it.each(READ_WHOLE)(
