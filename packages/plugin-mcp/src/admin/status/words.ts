@@ -19,8 +19,8 @@ export const ABOUT_CONNECTING =
 
 /** Beside the button and in its dialog, while no app could get in. */
 export const WAITS: Readonly<Partial<Record<AppsMay, string>>> = {
-  nothing: "Connecting will wait until an owner turns AI access on.",
-  paused: "Connecting will wait until an owner lets agents go on.",
+  nothing: "Connecting will wait until someone who manages AI access turns it on.",
+  paused: "Connecting will wait until someone who manages AI access lets agents go on.",
 };
 export const ROLE_MAY_NOT =
   "Your role can’t connect AI apps by signing in. Ask someone who manages AI access.";
@@ -92,13 +92,27 @@ export const mayDo = ({
   may === "read" || may === "draft"
     ? `${levelWords(may, tools).name}.`
     : NO_LEVEL[may];
-/** In place of a level that leaves an agent's key what it holds. */
+/** In place of a level, where every app brings a key and the level leaves it be. */
 export const AS_THE_KEY = "What the app’s key allows.";
+/**
+ * What the level is for an app that brings a key. Off shuts an agent's key out
+ * everywhere. At Read only it is the endpoint alone that takes no change from
+ * one, and above that nothing holds any key back but its own permissions.
+ */
+export const WITH_A_KEY_AT: Readonly<
+  Record<Exclude<AppsMay, "unread">, string>
+> = {
+  read: "At the address apps connect to, a key marked as an agent’s can change nothing. Elsewhere on this site, such as in its REST API, that key keeps its own permissions. A key that isn’t marked keeps them everywhere.",
+  draft:
+    "This is for apps that sign in. An app with a key can do what its key allows.",
+  nothing:
+    "A key marked as an agent’s is refused everywhere on this site. A key that isn’t marked keeps its own permissions.",
+  paused:
+    "A key marked as an agent’s is refused everywhere on this site. A key that isn’t marked keeps its own permissions.",
+};
+/** Under {@link AS_THE_KEY}. */
 export const ABOUT_THE_KEY =
-  "An agent’s key keeps its own permissions at this level. At Read only an app can change nothing with it, and it is refused while AI access is Off or agents are paused.";
-/** Under a level that the setting holds agents' keys to, and no other key. */
-export const OTHER_KEYS =
-  "This holds for apps that sign in and for keys marked as an agent’s. Any other key keeps its own permissions.";
+  "At this level every key keeps its own permissions.";
 
 export const CONNECTED_APPS = "Connected AI apps";
 export const COUNT_UNREAD = "Connected AI apps can’t be counted right now.";

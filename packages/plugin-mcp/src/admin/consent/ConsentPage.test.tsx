@@ -333,7 +333,7 @@ describe("what it may do", () => {
       true
     );
     expect(
-      levels.getByRole("radio", { name: /^Read and write drafts/ })
+      levels.getByRole("radio", { name: /^Read, write drafts and submit for review/ })
     ).toHaveProperty("checked", false);
   });
 
@@ -372,7 +372,7 @@ describe("what it may do", () => {
     await open(asks({ asked: { level: "read" }, aboveAsked: ["draft"] }));
     expect(
       screen
-        .getByRole("radio", { name: /^Read and write drafts/ })
+        .getByRole("radio", { name: /^Read, write drafts and submit for review/ })
         .closest("label")
     ).toHaveTextContent("Claude asked only to read.");
     expect(
@@ -383,11 +383,11 @@ describe("what it may do", () => {
   it.each([
     [
       "site",
-      "Claude asked to write drafts too. On this site AI apps can only read for now; an owner can change that in Settings › AI › Access.",
+      "Claude asked to write drafts and submit for review too. On this site AI apps can only read for now; someone who manages AI access can change that in Settings › AI › Access.",
     ],
     [
       "role",
-      "Claude asked to write drafts too. Your role can’t create drafts, so it can only read.",
+      "Claude asked to write drafts and submit for review too. Your role can’t create drafts, so it can only read.",
     ],
   ] as const)(
     "is Read only, fixed, where the %s has no drafts, with the reason only if the app asked for them",
@@ -432,7 +432,7 @@ describe("what it can see", () => {
     fireEvent.click(screen.getByRole("checkbox", { name: "Pages" }));
     expect(page()).toContain("2 of 3 collections and Singles");
     fireEvent.click(
-      screen.getByRole("radio", { name: /^Read and write drafts/ })
+      screen.getByRole("radio", { name: /^Read, write drafts and submit for review/ })
     );
     fireEvent.click(button("Allow"));
 
@@ -818,7 +818,7 @@ describe("how it went", () => {
         fireEvent.click(button("Choose"));
         fireEvent.click(screen.getByRole("checkbox", { name: "Pages" }));
       },
-      "It can read and write drafts in 2 of 3 collections and Singles on Harbor Café, as you.",
+      "It can read, write drafts and submit for review in 2 of 3 collections and Singles on Harbor Café, as you.",
     ],
   ])("is said after Allow: %s", async (_what, choose, granted) => {
     await answer("Allow", choose);
@@ -939,13 +939,13 @@ describe("a request that can't go on", () => {
       CLOSED,
       { reason: "off", mayChange: false },
       "AI apps can’t connect to Harbor Café",
-      "An owner can turn it on in Settings › AI › Access. You can close this tab.",
+      "Someone with “Manage AI access” can turn it on in Settings › AI › Access. You can close this tab.",
     ],
     [
       CLOSED,
       { reason: "paused", mayChange: false },
       "AI apps can’t connect right now",
-      "Connecting works again once an owner resumes them.",
+      "Connecting works again once someone with “Manage AI access” resumes them.",
     ],
   ])(
     "says so for %s %o, with nothing to press and nobody sent on",

@@ -163,12 +163,12 @@ describe("what AI apps may do", () => {
     [
       "nothing",
       "Nothing. AI access is Off.",
-      "Connecting will wait until an owner turns AI access on.",
+      "Connecting will wait until someone who manages AI access turns it on.",
     ],
     [
       "paused",
       "Nothing while agents are paused.",
-      "Connecting will wait until an owner lets agents go on.",
+      "Connecting will wait until someone who manages AI access lets agents go on.",
     ],
     ["unread", "The site’s AI access can’t be read right now.", undefined],
   ] as const)("at %s is said in plain words: %s", (may, line, waits) => {
@@ -196,29 +196,50 @@ describe("what AI apps may do", () => {
     );
   });
 
-  it("names drafts once the endpoint has tools that write them", () => {
+  it("names drafts once the endpoint has tools that write them, beside what it had", () => {
     open(on({ tools: { ...TOOLS, writeDrafts: true } }));
-    expect(inSettings("Read and write drafts.")).toBeVisible();
-    expect(said()).not.toContain("submit for review");
+    expect(
+      inSettings("Read, write drafts and submit for review.")
+    ).toBeVisible();
   });
 
   it("is up to the key while signing in is off, where the level leaves a key what it holds", () => {
     open(off({ may: "draft" }));
     expect(inSettings("What the app’s key allows.")).toBeVisible();
+    expect(
+      inSettings("At this level every key keeps its own permissions.")
+    ).toBeVisible();
     expect(said()).not.toContain("Read, and submit for review.");
   });
 
+  it("is said for apps that sign in alone at Drafts and Full, which hold no key", () => {
+    open(on({ may: "draft" }));
+    expect(
+      inSettings(
+        "This is for apps that sign in. An app with a key can do what its key allows."
+      )
+    ).toBeVisible();
+  });
+
+  // Off refuses an agent's key wherever it is used. At Read only the endpoint
+  // alone takes no change from one: the rest of the site asks its permissions.
+  const REFUSED =
+    "A key marked as an agent’s is refused everywhere on this site. A key that isn’t marked keeps its own permissions.";
   it.each([
-    ["read", "Read only."],
-    ["nothing", "Nothing. AI access is Off."],
-    ["paused", "Nothing while agents are paused."],
+    [
+      "read",
+      "Read only.",
+      "At the address apps connect to, a key marked as an agent’s can change nothing. Elsewhere on this site, such as in its REST API, that key keeps its own permissions. A key that isn’t marked keeps them everywhere.",
+    ],
+    ["nothing", "Nothing. AI access is Off.", REFUSED],
+    ["paused", "Nothing while agents are paused.", REFUSED],
   ] as const)(
-    "is the level's with a key too, at %s, which holds agents' keys and no others",
-    (may, line) => {
+    "is said at %s with where that holds for a key, and for which",
+    (may, line, key) => {
       for (const facts of [off({ may }), on({ may })]) {
         const { unmount } = open(facts);
         expect(inSettings(line)).toBeVisible();
-        expect(inSettings(words.OTHER_KEYS)).toBeVisible();
+        expect(inSettings(key)).toBeVisible();
         expect(said()).not.toContain(words.AS_THE_KEY);
         unmount();
       }

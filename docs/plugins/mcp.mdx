@@ -79,8 +79,11 @@ there whether or not your site lists the plugin in `auth.aiAppPassPlugins`:
   can't connect to your site as it is set up says why. The address is the one in
   `NEXT_PUBLIC_APP_URL`; without it, the page says to set it.
 - **What AI apps may do** follows the level set in [Settings › AI › Access](/docs/ai/settings#access),
-  in the words of [the tools](#the-tools) the endpoint serves. It holds for apps that sign in and for
-  keys marked as an agent's. Any other API key keeps its own permissions.
+  in the words of [the tools](#the-tools) the endpoint serves. It is what an app that signs in may do
+  at most. An app with an API key does what its key allows, with two exceptions for a key marked as an
+  agent's: at Off it is refused everywhere on your site, and at Read only the endpoint takes no change
+  from it, while it keeps its own permissions elsewhere, such as in the REST API. At Drafts and Full
+  every key keeps its own permissions.
 - **Connected AI apps** counts them: everybody's for people who hold **Manage AI access**, their own
   for anyone else. They are listed, and revoked, in Access.
 - **Add an app by hand** is for people who hold **Manage AI access**. The apps added so are listed under

@@ -40,6 +40,24 @@ function said(names: ReadonlySet<string>): string {
     .join("\n");
 }
 
+/** The tools that change something: those served, and the draft tools to come. */
+const CHANGES: ReadonlySet<string> = new Set([
+  ...CHANGING_TOOLS,
+  "create_draft",
+  "update_draft",
+  "upload_media",
+]);
+
+/** The tools of `names` that change something `words` don't say. */
+const unsaid = (names: ReadonlySet<string>, words: string): string[] =>
+  [...names].filter(
+    name =>
+      CHANGES.has(name) &&
+      !PROMISES.some(
+        ([promise, tools]) => tools.includes(name) && promise.test(words)
+      )
+  );
+
 /** The tools the words need and the endpoint doesn't serve. */
 const missing = (names: ReadonlySet<string>): string[] => {
   const words = said(names);
@@ -64,11 +82,31 @@ describe("the words of an app's levels", () => {
     expect(levelWords("draft", tools).name).toBe("Read, and submit for review");
   });
 
-  it("leave out no tool that changes something", () => {
-    const named = new Set(PROMISES.flatMap(([, tools]) => tools));
-    const changing = [...SERVED].filter(name => CHANGING_TOOLS.has(name));
-    expect(changing.length).toBeGreaterThan(0);
-    expect(changing.filter(name => !named.has(name))).toEqual([]);
+  it.each([
+    ["those served", []],
+    ["with drafts", ["create_draft", "update_draft"]],
+    ["with uploads", ["upload_media"]],
+    ["with both", ["create_draft", "update_draft", "upload_media"]],
+  ])("leave out no tool that changes something: %s", (_what, more) => {
+    const names = new Set([...SERVED, ...more]);
+    const { name, does, can } = levelWords("draft", toolsDo(names));
+    // Each by itself: a page shows one of them without the others.
+    expect(unsaid(names, does)).toEqual([]);
+    // Beside drafts, an upload is said under the name and not in it.
+    const inShort = new Set(names);
+    if (more.includes("create_draft")) inShort.delete("upload_media");
+    expect(unsaid(inShort, name)).toEqual([]);
+    expect(unsaid(inShort, can)).toEqual([]);
+    for (const by of ["site", "role"] as const) {
+      const why = withheldWords("The app", by, toolsDo(names));
+      expect(unsaid(inShort, why)).toEqual([]);
+    }
+  });
+
+  it("are told to leave one out where they do", () => {
+    expect(unsaid(SERVED, "Read and write drafts")).toEqual([
+      "submit_for_review",
+    ]);
   });
 
   it("promise no tool that is missing, whichever that is", () => {
@@ -94,8 +132,18 @@ describe("the words of an app's levels", () => {
       "Find and read your content and media. Change nothing."
     );
     expect(levelWords("draft", toolsDo(every))).toMatchObject({
+      name: "Read, write drafts and submit for review",
+      does: "Also create and edit drafts, upload media and submit work for a person to review. It can’t publish or delete.",
+      can: "read, write drafts and submit for review in",
+    });
+  });
+
+  it("are the shorter ones where only drafts are written", () => {
+    const drafts = new Set(["create_draft", "update_draft", "upload_media"]);
+    expect(levelWords("draft", toolsDo(drafts))).toEqual({
       name: "Read and write drafts",
       does: "Also create and edit drafts and upload media. It can’t publish or delete.",
+      can: "read and write drafts in",
     });
   });
 });

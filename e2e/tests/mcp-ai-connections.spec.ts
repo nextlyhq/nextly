@@ -177,7 +177,7 @@ test("says that nothing gets in while AI access is Off, and what connecting wait
   await openPage(page);
   await expect(page.getByText("Nothing. AI access is Off.")).toBeVisible();
   await expect(connect(page)).toHaveAccessibleDescription(
-    "Connecting will wait until an owner turns AI access on."
+    "Connecting will wait until someone who manages AI access turns it on."
   );
 });
 

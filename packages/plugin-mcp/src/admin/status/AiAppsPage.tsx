@@ -51,11 +51,10 @@ function ConnectSection({ facts }: { facts: AiAppsFacts }): JSX.Element {
 function mayDoNow(facts: AiAppsFacts): { what: string; note: string | null } {
   const what = words.mayDo(facts);
   if (facts.may === "unread") return { what, note: null };
-  if (facts.may !== "draft") return { what, note: words.OTHER_KEYS };
   // Where no app signs in, only its key says what it may do at this level.
-  return facts.signIn === "off"
+  return facts.may === "draft" && facts.signIn === "off"
     ? { what: words.AS_THE_KEY, note: words.ABOUT_THE_KEY }
-    : { what, note: null };
+    : { what, note: words.WITH_A_KEY_AT[facts.may] };
 }
 
 function SettingsSection({ facts }: { facts: AiAppsFacts }): JSX.Element {
