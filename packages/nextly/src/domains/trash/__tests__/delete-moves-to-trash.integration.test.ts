@@ -16,6 +16,7 @@ process.env.NEXTLY_SECRET =
 
 import { afterEach, describe, expect, it } from "vitest";
 
+import { keptSnapshot } from "../../../__tests__/helpers/kept-snapshot";
 import { perLanguageStorageSuite } from "../../../__tests__/storage-layout";
 import {
   defineCollection,
@@ -286,7 +287,7 @@ describe.each(getConfiguredTestDialects())("on %s", dialect => {
         entryId: id,
         overrideAccess: true,
       });
-    });
+    }, keptSnapshot(dialect));
     await firstRead;
     if (between) await save();
     savedNow();

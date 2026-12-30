@@ -75,7 +75,7 @@ export default defineConfig({
 });
 ```
 
-Run `nextly migrate` to create the package's tables, and `nextly migrate:create --name ai_instructions` then `nextly migrate` for the table of the collection your [instructions for AI](/docs/ai/instructions) are kept in, which comes with your app's own migration. Only one package may provide AI to a site: a second one stops the start, naming both.
+Run `nextly migrate:create --name ai_instructions`, then `nextly migrate`. The first writes your app's migration for the table of the collection your [instructions for AI](/docs/ai/instructions) are kept in; the second applies it along with the package's own tables. Run on its own, `nextly migrate` stops while that table has no migration, and changes nothing. Only one package may provide AI to a site: a second one stops the start, naming both.
 
 ### Added but not set up
 
@@ -224,7 +224,7 @@ If your site has a collection of its own with the slug `ai`, "Use AI" shares tha
 
 ## Turn AI off
 
-Set `NEXTLY_AI=off` where the site is deployed, or `ai: "off"` in your Nextly config. While AI is off, a site whose `plugins` include `@nextlyhq/plugin-ai` still starts, and the package stays quiet: none of its start-up or request code runs, so it makes no request, and its settings and tables are kept for when you turn AI back on. See [Environment variables](/docs/configuration/environment) and [`nextly.config.ts`](/docs/configuration/nextly-config).
+Set `NEXTLY_AI=off` where the site is deployed, or `ai: "off"` in your Nextly config. While AI is off, a site whose `plugins` include `@nextlyhq/plugin-ai` still starts, and the package stays quiet: none of its start-up or request code runs, so it makes no request, and its settings and tables are kept for when you turn AI back on. The build script stays the same: `nextly migrate` and `nextly plugins install @nextlyhq/plugin-ai` run with AI off too, and keep those tables up to date. See [Environment variables](/docs/configuration/environment) and [`nextly.config.ts`](/docs/configuration/nextly-config).
 
 ## Remove the package
 

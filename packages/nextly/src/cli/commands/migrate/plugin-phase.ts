@@ -68,6 +68,7 @@ export async function assertPluginHistoriesHold(
       deps.appliedPluginModulesFn ?? (() => appliedPluginModules(deps))
     )(),
     declaredPlugins: declared,
+    leftOutModules: deps.leftOutModules,
   });
 }
 
@@ -179,6 +180,7 @@ export async function runPluginPhase(
     dialect: deps.dialect,
     appliedShas,
     declaredPlugins: deps.declaredPlugins,
+    leftOutModules: deps.leftOutModules,
     // The server about to run the modules judges their snapshots: a check it
     // ignores or an expression index it cannot build is refused before any
     // module applies one.

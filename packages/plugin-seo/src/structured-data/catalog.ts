@@ -172,6 +172,17 @@ export const ENTRY_DATE_DETAILS: ReadonlySet<StructuredDataDetail> = new Set([
   "uploadDate",
 ]);
 
+/** The details stated from an entry the page links to. */
+export const NAMED_FROM_ENTRIES: ReadonlySet<StructuredDataDetail> = new Set([
+  "author",
+  "person",
+  "itemReviewed",
+  "location",
+  "keywords",
+  "articleSection",
+  "programmingLanguage",
+]);
+
 /** One structured data type a page can be described as. */
 export interface StructuredDataType {
   /** The type as a person picks it. */

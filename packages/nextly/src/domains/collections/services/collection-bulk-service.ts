@@ -2343,9 +2343,9 @@ export class CollectionBulkService extends BaseService {
    * Useful when bulk updates need to be part of a larger transaction.
    *
    * The caller's transaction decides what each entry is read as once it is
-   * locked. On MySQL, opened at its default REPEATABLE READ, a later entry's
-   * components and relationships are read as they stood at the
-   * transaction's first read, not as committed when its lock is taken; open
+   * locked. On MySQL at REPEATABLE READ, which a site or its server may keep,
+   * a later entry's components and relationships are read as they stood at
+   * the transaction's first read, not as committed when its lock is taken; open
    * it with `{ isolationLevel: "read committed" }`, as updateEntries does,
    * to judge each entry on what is stored.
    *
@@ -3082,20 +3082,27 @@ async function assertCallerFilterReadable(
   // decisions a read makes: the collection's read gate, then the releases'.
   // A new reserved key that discloses another table needs its judgement there.
   await queryService.assertWorkflowFilterReadable(params);
+  // Passwords are judged on their own, by type.
+  await queryService.assertNoPasswordQueried(params);
+  const opts = {
+    overrideAccess: params.overrideAccess,
+    // The field rules are asked of the caller, as a read asks them.
+    caller: {
+      user: params.user as Record<string, unknown> | undefined,
+      authenticatedScope: params.authenticatedScope,
+      // A visitor's Public grants, read where the write's gate reads them.
+      visitor: queryService.fieldRuleVisitor,
+    },
+  };
   await assertFilterableFields(
     "collection",
     params.collectionName,
     params.where,
-    {
-      overrideAccess: params.overrideAccess,
-      // The field rules are asked of the caller, as a read asks them.
-      caller: {
-        user: params.user as Record<string, unknown> | undefined,
-        authenticatedScope: params.authenticatedScope,
-        // A visitor's Public grants, read where the write's gate reads them.
-        visitor: queryService.fieldRuleVisitor,
-      },
-    }
+    opts
+  );
+  await queryService.assertFieldGroupsReadable(
+    { collectionName: params.collectionName, where: params.where },
+    opts
   );
 }
 

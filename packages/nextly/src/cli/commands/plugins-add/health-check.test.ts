@@ -161,6 +161,31 @@ describe("runHealthCheck", () => {
     expect(outcomes(result)["recorded-installed"]).toBe("failed");
   });
 
+  it("passes a plugin that is switched off and not installed yet, with a warning", async () => {
+    await writeFile(
+      join(cwd, "nextly.config.ts"),
+      configOf(BASE, { ...NOTES, enabled: false })
+    );
+    const readDatabase = (pending: string[]) => async () => ({
+      pending,
+      installed: false,
+    });
+    const result = await check({ readDatabase: readDatabase([]) });
+    expect(result.passed).toBe(true);
+    expect(
+      result.checks.find(each => each.check === "recorded-installed")
+    ).toEqual({
+      check: "recorded-installed",
+      outcome: "warned",
+      detail: "@acme/notes is switched off, so its install is not finished.",
+    });
+    // Its tables are made whether it is on or off, so a migration left over still fails.
+    const owed = await check({
+      readDatabase: readDatabase(["plugin:@acme/notes/001_notes"]),
+    });
+    expect(owed.passed).toBe(false);
+  });
+
   it("publishes the workflows' names before it makes the types it compares", async () => {
     await writeFile(join(cwd, "nextly.config.ts"), configOf(BASE, NOTES));
     await writeFile(join(cwd, "nextly-types.ts"), "with the workflows\n");

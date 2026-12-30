@@ -11,8 +11,10 @@ import { describe, expect, it } from "vitest";
 import type { FieldConfig } from "../../../collections/fields/types";
 import {
   NO_FIELD_GROUPS,
+  passwordFieldsIn,
   stripPasswordFieldValues,
 } from "../../../shared/lib/password-fields";
+import { UNPLACED } from "../../i18n/shared-structure";
 import {
   expandComponentFields,
   stripPasswordsThroughComponents,
@@ -385,6 +387,81 @@ describe("stripPasswordsThroughComponents", () => {
 
     expect((entry.zone as Record<string, unknown>[])[0]).not.toMatchObject({
       token: "unknown",
+    });
+  });
+
+  describe("over a language's held text", () => {
+    const X = "1f0c2b5e-0000-4000-8000-0000000000aa";
+    const Y = "1f0c2b5e-0000-4000-8000-0000000000bb";
+    const fields = [
+      f({ name: "zone", type: "dynamic-zone", components: ["auth", "embed"] }),
+    ];
+    const map = new Map<string, FieldConfig[]>([
+      ["auth", [f({ name: "token", type: "password" })]],
+      ["embed", [f({ name: "token", type: "text" })]],
+    ]);
+    const every = passwordFieldsIn([
+      f({ name: "token", type: "password" }),
+      f({
+        name: "more",
+        type: "group",
+        fields: [f({ name: "text", type: "password" })],
+      }),
+    ]);
+    const stripped = (zone: unknown, known?: typeof every) => {
+      const entry = { zone };
+      stripPasswordsThroughComponents(entry, fields, map, undefined, known);
+      return entry.zone;
+    };
+
+    it("strips each text kept by its row's id by the field group it names", () => {
+      expect(
+        stripped({
+          [X]: { _componentType: "auth", token: "secret", words: "w" },
+          [Y]: { _componentType: "embed", token: "public" },
+        })
+      ).toEqual({
+        [X]: { _componentType: "auth", words: "w" },
+        [Y]: { _componentType: "embed", token: "public" },
+      });
+    });
+
+    it("strips what is laid on nothing by every password there is, at any depth", () => {
+      // Made anew each time: what is stripped is changed in place.
+      const body = () => ({
+        root: { type: "root", children: [{ type: "text", text: "said" }] },
+      });
+      const row = (kept: Record<string, unknown>) => ({
+        _componentType: "embed",
+        token: "public",
+        [UNPLACED]: kept,
+      });
+      const held = () => ({
+        token: "secret",
+        more: { text: "s" },
+        body: body(),
+        words: "w",
+      });
+      const left = { more: {}, body: body(), words: "w" };
+      expect(stripped({ [X]: row(held()) }, every)).toEqual({ [X]: row(left) });
+      expect(stripped([row(held())], every)).toEqual([row(left)]);
+    });
+
+    it("strips a text whose field group isn't known by every password there is", () => {
+      expect(
+        stripped(
+          { [X]: { _componentType: "gone", token: "secret", words: "w" } },
+          every
+        )
+      ).toEqual({ [X]: { _componentType: "gone", words: "w" } });
+    });
+
+    it("keeps none of what is laid on nothing where the passwords there are aren't given", () => {
+      expect(
+        stripped({
+          [X]: { _componentType: "embed", [UNPLACED]: { words: "w" } },
+        })
+      ).toEqual({ [X]: { _componentType: "embed" } });
     });
   });
 });

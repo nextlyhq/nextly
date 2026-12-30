@@ -5,6 +5,7 @@
 import { describe, expect, it } from "vitest";
 
 import { contentReadAccess } from "../registrations/register-releases";
+import { grantsNamed } from "../../auth/__tests__/helpers/grants-named";
 
 describe("reading a release target as its caller", () => {
   it("states `actor` even when the caller has no key, so no default key fills it", () => {
@@ -18,7 +19,11 @@ describe("reading a release target as its caller", () => {
   });
 
   it("carries the caller's key and roles", () => {
-    const scope = { actorType: "apiKey" as const, permissions: ["read-posts"] };
+    const scope = {
+      actorType: "apiKey" as const,
+      permissions: ["read-posts"],
+      grants: grantsNamed(["read-posts"]),
+    };
     expect(
       contentReadAccess({
         userId: "u1",

@@ -451,6 +451,18 @@ async function seedHistory(
     entryId: kind === "collection" ? entryId : "",
     pinnedAt: now,
   });
+  // A collection's own pin in the Content panel, beside its entry's: it
+  // follows the rename too, read by its kind after the rename.
+  if (kind === "collection") {
+    await adapter.insert("nextly_dashboard_pins", {
+      id: randomUUID(),
+      userId: ANA.id,
+      targetType: "collection-list",
+      targetSlug: slug,
+      entryId: "",
+      pinnedAt: now,
+    });
+  }
   // A person's record of having opened the document: an entry's is kind
   // "entry", a Single's names its slug alone.
   await adapter.insert("nextly_recent_items", {
@@ -600,6 +612,15 @@ async function expectMoved(
     expect(activity.filter(row => row.subjectKind === null)).toEqual([
       expect.objectContaining({ collection: names.to }),
     ]);
+    // The collection's own pin in the Content panel is under the new name,
+    // read by its kind rather than through the declarations: a kind they
+    // leave out is counted under neither name.
+    const panelPins = (await rowsOf("nextly_dashboard_pins")).filter(
+      row =>
+        row.targetType === "collection-list" &&
+        (row.targetSlug === names.from || row.targetSlug === names.to)
+    );
+    expect(panelPins.map(row => row.targetSlug)).toEqual([names.to]);
   }
 
   // Versions read under the new name, and the working draft's key is the one
@@ -1666,6 +1687,43 @@ describe.each(getConfiguredTestDialects())(
         name: "Read the notebook",
         description: spelled.description,
       });
+    }, 120_000);
+
+    it("moves permissions whose new slug another one of the entity's still holds", async () => {
+      await boot(dialect);
+      // Three steps' permissions, each spelled for `legal-notes` as the next is
+      // for `notes`, stored in neither the order that works nor its reverse.
+      const actions = ["approve-legal", "approve", "approve-legal-legal"];
+      const now = new Date();
+      for (const action of actions) {
+        await t().adapter.insert("permissions", {
+          id: `perm-${action}`,
+          ...entityPermissionSpelling(action, "notes"),
+          action,
+          resource: "notes",
+          owner: null,
+          createdAt: now,
+          updatedAt: now,
+        });
+      }
+
+      await rename("collection", "notes", "legal-notes");
+
+      const moved = (await rowsOf("permissions")).filter(row =>
+        String(row.id).startsWith("perm-")
+      );
+      expect(
+        moved.map(row => [row.id, row.action, row.resource, row.slug]).sort()
+      ).toEqual(
+        actions
+          .map(action => [
+            `perm-${action}`,
+            action,
+            "legal-notes",
+            `${action}-legal-notes`,
+          ])
+          .sort()
+      );
     }, 120_000);
 
     it("ignores deleted webhook endpoints, neither refusing on their filters nor rewriting them", async () => {

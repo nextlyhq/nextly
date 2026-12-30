@@ -296,3 +296,42 @@ describe("the target chip's menu", () => {
     expect(onTargetChange).toHaveBeenCalledWith(null);
   });
 });
+
+describe("the room the bar takes in the panel", () => {
+  // jsdom lays nothing out and observes no size: a box 40px high, and an
+  // observer that reports once as it starts watching.
+  const height = Object.getOwnPropertyDescriptor(
+    HTMLElement.prototype,
+    "offsetHeight"
+  );
+  afterEach(() => {
+    if (height !== undefined) {
+      Object.defineProperty(HTMLElement.prototype, "offsetHeight", height);
+    }
+    vi.unstubAllGlobals();
+  });
+
+  it("keeps its height on the panel while drawn, for the panel's scroll offset", () => {
+    Object.defineProperty(HTMLElement.prototype, "offsetHeight", {
+      configurable: true,
+      get: () => 40,
+    });
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        constructor(private readonly report: () => void) {}
+        observe(): void {
+          this.report();
+        }
+        disconnect(): void {}
+      }
+    );
+    const { unmount, container } = render(
+      <div className="nx-inspector">{bar()}</div>
+    );
+    const panel = container.querySelector<HTMLElement>(".nx-inspector");
+    expect(panel?.style.getPropertyValue("--nx-editing-bar-size")).toBe("40px");
+    unmount();
+    expect(panel?.style.getPropertyValue("--nx-editing-bar-size")).toBe("");
+  });
+});

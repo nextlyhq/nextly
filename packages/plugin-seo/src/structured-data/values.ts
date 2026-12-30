@@ -3,16 +3,19 @@
  * to each detail, or else the first field named like it, each value taken as
  * the kind of fact the detail is (text, a date, a number, a person).
  *
- * Only what the route read for the page is used, so structured data states
- * nothing the page could not show: a relationship is named only where the
- * route read the entry it holds, never read again here, so the route's own
- * access, language and cache tags govern it as they govern the page.
+ * Only what was read for the page is used, so structured data states nothing
+ * a visitor could not be shown: a relationship is named only where the entry
+ * it holds was read, by the route, or by core as a visitor where the route
+ * left its id (`related`). Nothing is read again here, so the access, the
+ * language and the cache tags of those reads govern what is stated.
  *
  * @module structured-data/values
  */
 import {
   addressableFields,
+  extractFieldGroupReferences,
   NextlyError,
+  getCachedNextly,
   type PageMetadataImage,
   type PageMetadataInput,
   type PluginContext,
@@ -21,7 +24,11 @@ import {
 import { addressOf, imageOf } from "../resolver/page-levels";
 import { valueAtPath } from "../value-path";
 
-import { DETAIL_GUESSES, type StructuredDataDetail } from "./catalog";
+import {
+  DETAIL_GUESSES,
+  NAMED_FROM_ENTRIES,
+  type StructuredDataDetail,
+} from "./catalog";
 import type { DetailSource } from "./rules";
 
 export const isRecord = (value: unknown): value is Record<string, unknown> =>
@@ -76,32 +83,58 @@ const DAY_PICKERS: readonly unknown[] = ["dayOnly", "monthOnly", undefined];
  * alone, among the fields its content type declares. A field it does not
  * declare, such as an entry's own save stamp, keeps its time.
  */
-export function keepsDayAlone(
+export async function keepsDayAlone(
   fields: unknown,
   path: string | undefined
-): boolean {
+): Promise<boolean> {
   if (path === undefined) return false;
-  const field = fieldAt(fields, path);
+  const field = await fieldAt(fields, path);
   if (field?.type !== "date") return false;
   const admin = isRecord(field.admin) ? field.admin : {};
   const picker = isRecord(admin.date) ? admin.date.pickerAppearance : undefined;
   return DAY_PICKERS.includes(picker);
 }
 
-/** The field declared at a dotted path, groups' children included. */
-function fieldAt(
+/** A link that doesn't say what it links to: text it holds may be an id, which names nobody. */
+const SOME_LINK: Record<string, unknown> = { type: "relationship" };
+
+/**
+ * The fields below a field: a group's own, or those of the field group it places, read from the
+ * registry. Nothing where they can't be told: a field group that isn't registered, and a field that
+ * holds a list of them, repeated or chosen among several, where no path names one value.
+ */
+async function fieldsBelow(field: Record<string, unknown>): Promise<unknown> {
+  if (field.fields !== undefined) return field.fields;
+  const { single, many } = extractFieldGroupReferences(field);
+  if (single === undefined) return many === undefined ? [] : undefined;
+  if (field.repeatable === true) return undefined;
+  const nextly = await getCachedNextly();
+  const group: unknown = await nextly.fieldGroups.findBySlug({
+    slug: single,
+    overrideAccess: true,
+    disableErrors: true,
+  });
+  return isRecord(group) ? group.fields : undefined;
+}
+
+/**
+ * The field declared at a dotted path, groups' and field groups' children included. Only the field
+ * groups on the path are read.
+ */
+async function fieldAt(
   fields: unknown,
   path: string
-): Record<string, unknown> | undefined {
+): Promise<Record<string, unknown> | undefined> {
   let level: unknown = fields;
   let found: Record<string, unknown> | undefined;
   for (const part of path.split(".")) {
+    if (found !== undefined) level = await fieldsBelow(found);
+    if (found !== undefined && level === undefined) return SOME_LINK;
     const field: unknown = addressableFields(level).find(
       candidate => isRecord(candidate) && candidate.name === part
     );
     if (!isRecord(field)) return undefined;
     found = field;
-    level = field.fields;
   }
   return found;
 }
@@ -173,14 +206,30 @@ export interface Named {
   jobTitle?: string;
 }
 
+/** The fields an entry or a group is named by: the first that holds text. */
+const NAME_FIELDS = ["name", "title", "fullName", "displayName"] as const;
+
 /** The name an entry or a group is known by. */
 function nameIn(record: Record<string, unknown>): string | undefined {
-  return (
-    textOf(record.name) ??
-    textOf(record.title) ??
-    textOf(record.fullName) ??
-    textOf(record.displayName)
+  for (const field of NAME_FIELDS) {
+    const name = textOf(record[field]);
+    if (name !== undefined) return name;
+  }
+  return undefined;
+}
+
+/** The fields a collection declares. */
+async function collectionFields(
+  ctx: PluginContext,
+  slug: string
+): Promise<unknown> {
+  const collection: unknown = await ctx.services.collections.getCollection(
+    slug,
+    {}
   );
+  return isRecord(collection)
+    ? valueAtPath(collection, "schemaDefinition.fields")
+    : undefined;
 }
 
 /** The fields the page's content type declares, or none where it is gone. */
@@ -191,13 +240,7 @@ export async function declaredFields(
   const { source } = input;
   try {
     if (source.kind === "entry") {
-      const collection: unknown = await ctx.services.collections.getCollection(
-        source.collection,
-        {}
-      );
-      return isRecord(collection)
-        ? valueAtPath(collection, "schemaDefinition.fields")
-        : undefined;
+      return await collectionFields(ctx, source.collection);
     }
     const singles = await ctx.services.singles.list({
       slugAllowlist: [source.slug],
@@ -211,22 +254,26 @@ export async function declaredFields(
 
 /** A relationship field as declared, and the one collection it targets. */
 interface Relation {
+  /** Whether it links entries, or files of the media library. */
+  type: "relationship" | "upload";
   /** The collection it holds entries of, where it targets only one. */
   target?: string;
 }
 
 /**
  * The relationship a field at a dotted path is, where it is one: each step
- * read among the fields its level stores, groups' children included.
+ * read among the fields its level stores, groups' and field groups' children included.
  */
-function relationAt(fields: unknown, path: string): Relation | undefined {
-  const field = fieldAt(fields, path);
-  if (field?.type !== "relationship" && field?.type !== "upload") {
-    return undefined;
-  }
-  return typeof field.relationTo === "string"
-    ? { target: field.relationTo }
-    : {};
+export async function relationAt(
+  fields: unknown,
+  path: string
+): Promise<Relation | undefined> {
+  const field = await fieldAt(fields, path);
+  const type = field?.type;
+  if (type !== "relationship" && type !== "upload") return undefined;
+  return typeof field?.relationTo === "string"
+    ? { type, target: field.relationTo }
+    : { type };
 }
 
 /** The relationship the page's field holding a detail is, where it is one. */
@@ -239,6 +286,61 @@ async function relationOf(
   return relationAt(await declaredFields(ctx, input), field);
 }
 
+/** The entry an item of a relationship holds, where its entry was read. */
+function entryIn(
+  item: unknown,
+  relation: Relation | undefined
+): { collection: string; entry: Record<string, unknown> } | undefined {
+  if (!isRecord(item)) return undefined;
+  // A relationship to several collections holds `{ relationTo, value }`.
+  if (typeof item.relationTo === "string" && item.value !== undefined) {
+    return isRecord(item.value)
+      ? { collection: item.relationTo, entry: item.value }
+      : undefined;
+  }
+  return relation?.target === undefined
+    ? undefined
+    : { collection: relation.target, entry: item };
+}
+
+/**
+ * Whether an entry goes unnamed because its reader may not see its name. One
+ * whose `name` was read is named by it. Otherwise a name field its collection
+ * declares is looked for: a read gives every declared field, empty ones as
+ * null, so one left out is one the reader may not see. What is declared is
+ * looked up only then.
+ */
+async function nameWithheld(
+  ctx: PluginContext,
+  { collection, entry }: NonNullable<ReturnType<typeof entryIn>>
+): Promise<boolean> {
+  if (textOf(entry.name) !== undefined) return false;
+  const left = NAME_FIELDS.filter(field => entry[field] === undefined);
+  if (left.length === 0) return false;
+  try {
+    const declared = await collectionFields(ctx, collection);
+    const names = await Promise.all(
+      left.map(field => fieldAt(declared, field))
+    );
+    return names.some(field => field !== undefined);
+  } catch (error) {
+    if (NextlyError.isCode(error, "NOT_FOUND")) return false;
+    throw error;
+  }
+}
+
+/** Whether the first entry a detail holds goes unnamed (`nameWithheld`). */
+export async function holdsUnnamed(
+  ctx: PluginContext,
+  input: PageMetadataInput,
+  read: DetailRead
+): Promise<boolean> {
+  const value = firstOf(read);
+  if (!isRecord(value)) return false;
+  const held = entryIn(value, await relationOf(ctx, input, read.field));
+  return held !== undefined && (await nameWithheld(ctx, held));
+}
+
 /** An entry of `collection` with its own public address, where it has one. */
 async function namedEntry(
   ctx: PluginContext,
@@ -248,7 +350,9 @@ async function namedEntry(
   origin: string
 ): Promise<Named | undefined> {
   const name = nameIn(entry);
-  if (name === undefined) return undefined;
+  if (name === undefined || (await nameWithheld(ctx, { collection, entry }))) {
+    return undefined;
+  }
   // The entry's address in the page's language, as the page's own canonical
   // is formed: the language's prefix or its own domain included.
   const address = await addressOf(
@@ -282,8 +386,8 @@ function firstOf(read: DetailRead): unknown {
 
 /**
  * The person or thing a detail names: text as the name, and an entry or a
- * group by its name, an entry linked to its own page. A relationship the
- * route read without the entry it holds names nobody: its id is not a name.
+ * group by its name, an entry linked to its own page. A relationship whose
+ * entry was not read names nobody: its id is not a name.
  */
 export async function namedOf(
   ctx: PluginContext,
@@ -316,27 +420,45 @@ export async function namedOf(
     : undefined;
 }
 
+/** Whether a detail's value is an id alone, its entry not read. */
+function idAlone(value: unknown): boolean {
+  return (
+    (typeof value === "string" ||
+      typeof value === "number" ||
+      (isRecord(value) &&
+        typeof value.relationTo === "string" &&
+        !isRecord(value.value))) &&
+    String(isRecord(value) ? value.value : value).trim() !== ""
+  );
+}
+
 /**
- * Whether a detail is held by a relationship the route read without the
- * entry it names: the page has it, but not in a form that can be stated.
+ * Where a detail the page holds but cannot state is fixed: `route` for an id
+ * only the route can read, a file's or one whose collection the field does not
+ * say, `field` for a link in a field no visitor may read, `access` for one
+ * whose entry, or its name, none may read, and `retry` where core could not
+ * tell.
  */
 export async function heldUnread(
   ctx: PluginContext,
   input: PageMetadataInput,
+  detail: StructuredDataDetail,
   read: DetailRead
-): Promise<boolean> {
+): Promise<"route" | "field" | "access" | "retry" | undefined> {
   const value = firstOf(read);
-  const unread =
-    typeof value === "string" ||
-    typeof value === "number" ||
-    (isRecord(value) &&
-      typeof value.relationTo === "string" &&
-      !isRecord(value.value));
-  return (
-    unread &&
-    String(isRecord(value) ? value.value : value).trim() !== "" &&
-    (await relationOf(ctx, input, read.field)) !== undefined
-  );
+  const unread = idAlone(value);
+  if (!unread && !(await holdsUnnamed(ctx, input, read))) return undefined;
+  const relation = await relationOf(ctx, input, read.field);
+  if (relation?.type !== "relationship") return relation && "route";
+  if (!isRecord(value) && relation.target === undefined) return "route";
+  // Core was asked for the entry (`relatedRequestsOf`), so what it left out
+  // says why (`PageMetadataInput.related`).
+  if (!unread || !NAMED_FROM_ENTRIES.has(detail)) return "access";
+  if (input.related === undefined) return "retry";
+  const linked = input.related[read.field ?? ""];
+  if (linked === undefined) return "field";
+  const collection = isRecord(value) ? value.relationTo : relation.target;
+  return linked[String(collection)] === undefined ? "retry" : "access";
 }
 
 /** The image a detail names: a media value read as the share image is. */
@@ -348,17 +470,20 @@ export async function pictureOf(
 }
 
 /** The name one listed item goes by: text, or an entry or group's name. */
-function itemName(item: unknown, relation: Relation | undefined): string[] {
-  if (isRecord(item)) {
-    // A relationship to several collections holds `{ relationTo, value }`.
-    const inner = isRecord(item.value) ? item.value : item;
-    const name = nameIn(inner);
-    return name === undefined ? [] : [name];
+async function itemName(
+  ctx: PluginContext,
+  item: unknown,
+  relation: Relation | undefined
+): Promise<string | undefined> {
+  if (!isRecord(item)) {
+    // Text in a relationship field is an entry's id, which is not a name.
+    return relation === undefined && typeof item === "string"
+      ? textOf(item)
+      : undefined;
   }
-  // Text in a relationship field is an entry's id, which is not a name.
-  if (relation !== undefined || typeof item !== "string") return [];
-  const text = textOf(item);
-  return text === undefined ? [] : [text];
+  const held = entryIn(item, relation);
+  if (held !== undefined && (await nameWithheld(ctx, held))) return undefined;
+  return nameIn(held?.entry ?? (isRecord(item.value) ? item.value : item));
 }
 
 /**
@@ -372,10 +497,15 @@ export async function namesOf(
   read: DetailRead
 ): Promise<string[]> {
   const items = Array.isArray(read.value) ? read.value : [read.value];
-  const relation = items.some(item => typeof item === "string")
+  const relation = items.some(
+    item => typeof item === "string" || isRecord(item)
+  )
     ? await relationOf(ctx, input, read.field)
     : undefined;
-  return [...new Set(items.flatMap(item => itemName(item, relation)))];
+  const names = await Promise.all(
+    items.map(item => itemName(ctx, item, relation))
+  );
+  return [...new Set(names.filter(name => name !== undefined))];
 }
 
 /** Rich text's kinds of node that run on inside a line rather than start one. */

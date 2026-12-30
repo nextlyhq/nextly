@@ -17,6 +17,7 @@ import {
   NextlyError,
   type ExtensionSwitch,
   type FieldConfig,
+  type PageMetadataInput,
   type PageMetadataResolver,
   type PluginContext,
   type PluginContributions,
@@ -191,7 +192,9 @@ import { shareCardRoute } from "./social/card-route";
 import { shareImageRoute } from "./social/route";
 import { decideStanding, stagingGuard } from "./staging/guard";
 import { keepStartWork, lastStartWork } from "./start-work";
+import { warnOfLeftOut } from "./structured-data/left-out";
 import { withStructuredData } from "./structured-data/provider";
+import { relatedRequestsOf } from "./structured-data/related";
 import {
   checkedTypeRules,
   rulesFromOptions,
@@ -1066,7 +1069,11 @@ export function seoPlugin(options: SeoPluginOptions = {}): PluginDefinition {
   // A page of a type whose SEO is switched off is answered nothing, so its
   // route serves only what its own code sets. The verification codes are
   // the site's, not the type's, so the home page keeps them either way.
-  const pageMetadata = (ctx: PluginContext): PageMetadataResolver =>
+  // `told` hears what structured data was built for a page being served.
+  const pageMetadata = (
+    ctx: PluginContext,
+    told?: Parameters<typeof withStructuredData>[4]
+  ): PageMetadataResolver =>
     withVerification(
       withSeoOff(
         ctx,
@@ -1086,7 +1093,8 @@ export function seoPlugin(options: SeoPluginOptions = {}): PluginDefinition {
                 readSocialCardRules
               ),
               structuredDataFromSettings(readStructuredDataRules),
-              siteNodes
+              siteNodes,
+              told
             ),
             plainCopies
           ),
@@ -1184,11 +1192,28 @@ export function seoPlugin(options: SeoPluginOptions = {}): PluginDefinition {
     // recorded as connected as its route asks for its head, and what each
     // entry's or Single's route supplies in code kept for the admin.
     services: {
-      pageMetadata: ctx =>
-        withCodePageConnections(
+      pageMetadata: ctx => ({
+        ...withCodePageConnections(
           ctx,
-          withRouteValues(ctx, pageMetadata(ctx), types)
+          withRouteValues(
+            ctx,
+            pageMetadata(ctx, (built, input) =>
+              warnOfLeftOut(ctx, built, input)
+            ),
+            types
+          )
         ),
+        // The entries a page names that its route read only the ids of.
+        related: async (input: PageMetadataInput) =>
+          relatedRequestsOf(
+            ctx,
+            input,
+            await problemChecks.readers.readStructuredDataRules(
+              ctx,
+              input.locale
+            )
+          ),
+      }),
       // Which types' SEO the settings switch off: the admin then draws no
       // SEO tab or group on their pages, and nothing else changes.
       [EXTENSION_SWITCH_SERVICE]: (ctx): ExtensionSwitch => ({
@@ -1412,7 +1437,7 @@ export function seoPlugin(options: SeoPluginOptions = {}): PluginDefinition {
       },
       ...(options.baseUrl === undefined ? {} : { baseUrl: options.baseUrl }),
       readRules,
-      pageMetadata,
+      pageMetadata: ctx => pageMetadata(ctx),
       structuredDataReaders: problemChecks.readers,
       aiCrawlers: options.aiCrawlers,
     }),

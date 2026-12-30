@@ -39,6 +39,8 @@ export {
   anyFieldGroupHasAccessRule,
   attachFieldValidators,
   clearFieldFunctions,
+  fieldGroupMayRefuseWrite,
+  fieldGroupsWithReadRules,
   getFieldFunctions,
   hasFieldAccessRule,
   hasFieldHook,
@@ -64,7 +66,10 @@ export {
   fieldRuleTarget,
   readableWithoutEntry,
 } from "./field-level-registry/field-rules";
-export { applyFieldWriteAccess } from "./field-level-registry/write-access";
+export {
+  applyFieldWriteAccess,
+  fieldWritesRefused,
+} from "./field-level-registry/write-access";
 export { applyFieldReadAccess } from "./field-level-registry/read-access";
 export type { ReadAccessRedactions } from "./field-level-registry/read-access";
 export { runFieldHooks } from "./field-level-registry/field-hooks";

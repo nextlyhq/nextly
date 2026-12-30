@@ -269,6 +269,7 @@ import {
   localizationNow,
 } from "../../i18n/localization-source";
 import {
+  hasOneLanguage,
   keepsContentPerLanguage,
   keepsStatusPerLanguageIn,
   reachesLocalizedFieldGroup,
@@ -508,6 +509,10 @@ import {
   VersionsRepository,
   type VersionRef,
 } from "../../versions/versions-repository";
+import {
+  keepsWaitingChangeOffline,
+  leavesChangesWaiting,
+} from "../../versions/waiting-change-offline";
 import { workingDraftLocale } from "../../versions/working-draft-locale";
 import { expandComponentFields } from "../../webhooks/expand-component-fields";
 import {
@@ -1968,7 +1973,11 @@ export class SingleMutationService extends BaseService {
       const refused = await this.staleRefusalAfterRollback(params, stale);
       if (refused) {
         return {
-          ...buildSingleErrorResult(refused, "Failed to take the live values"),
+          ...buildSingleErrorResult(
+            refused,
+            "Failed to take the live values",
+            this.adapter.dialect
+          ),
           data: undefined,
         };
       }
@@ -1981,7 +1990,8 @@ export class SingleMutationService extends BaseService {
               trusted: fieldTrustOf(params),
             })
           ),
-          "Failed to take the live values"
+          "Failed to take the live values",
+          this.adapter.dialect
         ),
         data: undefined,
       };
@@ -2332,7 +2342,8 @@ export class SingleMutationService extends BaseService {
         return {
           ...buildSingleErrorResult(
             refused,
-            "Failed to discard the shared changes"
+            "Failed to discard the shared changes",
+            this.adapter.dialect
           ),
           data: undefined,
         };
@@ -2346,7 +2357,8 @@ export class SingleMutationService extends BaseService {
               trusted: fieldTrustOf(params),
             })
           ),
-          "Failed to discard the shared changes"
+          "Failed to discard the shared changes",
+          this.adapter.dialect
         ),
         data: undefined,
       };
@@ -3317,7 +3329,10 @@ export class SingleMutationService extends BaseService {
    * tables hold, for `nextly media reindex-usage`. Returns whether the Single
    * has a document to read: one that has never been saved has none.
    */
-  async rebuildMediaUsage(slug: string): Promise<boolean> {
+  async rebuildMediaUsage(
+    slug: string,
+    heldLanguages: readonly string[]
+  ): Promise<boolean> {
     const singleMeta = await resolveSingleForRequest(
       this.adapter,
       this.singleRegistryService,
@@ -3355,6 +3370,7 @@ export class SingleMutationService extends BaseService {
         tableName: singleMeta.tableName,
         fields: singleMeta.fields ?? [],
         companion,
+        heldLanguages,
       });
     });
     return true;
@@ -3731,7 +3747,11 @@ export class SingleMutationService extends BaseService {
             : (rawOptions.locale ?? this.localization?.defaultLocale ?? null),
       });
     } catch (error) {
-      return buildSingleErrorResult(error, "Failed to update Single document");
+      return buildSingleErrorResult(
+        error,
+        "Failed to update Single document",
+        this.adapter.dialect
+      );
     }
     // An accepted suggestion's claims are server code's own, over the body's.
     const provenanceClaims = rawOptions.acceptance
@@ -4140,7 +4160,8 @@ export class SingleMutationService extends BaseService {
               },
             },
           }),
-          "Failed to update Single document"
+          "Failed to update Single document",
+          this.adapter.dialect
         );
       }
 
@@ -4770,6 +4791,9 @@ export class SingleMutationService extends BaseService {
         undefined,
         singleComponentSchemas
       );
+      // Whether another language could show what this save changes, read once here too, so every
+      // attempt of its transaction is judged by one list.
+      const oneLanguage = hasOneLanguage(this.localization);
       // One status for every language on content that differs by language: a status this write
       // moves is every language's, so its rule is asked once in each language, told that one and
       // all of them, and any refusal refuses the write, whether or not the save's own gate
@@ -5435,9 +5459,14 @@ export class SingleMutationService extends BaseService {
           lockedDocumentId = existingDoc.id;
           // The main row's version, read under the lock as it is now: a save
           // committed since the caller read leaves it out of date. Kept for an
-          // overwrite, whose history names whom it replaced from this read.
+          // overwrite, whose history names whom it replaced from this read. Its
+          // languages, and the version an overwrite is compared with below, are
+          // read as committed now too (`lockingReads`): at REPEATABLE READ a
+          // plain read answers from the transaction's first snapshot, where a
+          // save committed since is not yet made.
+          const current = lockingReads(tx, this.adapter.dialect);
           const mainBefore = await refuseIfMainMoved(
-            tx,
+            current,
             this.adapter.dialect,
             versionCheck,
             {
@@ -5464,7 +5493,7 @@ export class SingleMutationService extends BaseService {
               // here where `_rev` named none for the read above.
               overwriteLanguages === judgedLanguages
                 ? mainBefore
-                : await readDocumentRevision(tx, {
+                : await readDocumentRevision(current, {
                     dialect: this.adapter.dialect,
                     table: singleMeta.tableName,
                     id: existingDoc.id,
@@ -5659,8 +5688,16 @@ export class SingleMutationService extends BaseService {
           // collection path states: a draft save serialises on this same row,
           // so a check that ran before the transaction can be overtaken by
           // one that commits first, and the release would proceed over work
-          // it never saw.
-          if (sweepAllLocales) {
+          // it never saw. A take-down that leaves every change waiting decides
+          // nothing about one.
+          if (
+            sweepAllLocales &&
+            !leavesChangesWaiting(
+              "single",
+              slug,
+              (updatePayload as Record<string, unknown>).status
+            )
+          ) {
             const heldBy = await this.languagesHoldingDrafts(
               new VersionsRepository(tx),
               singleMeta,
@@ -6025,6 +6062,7 @@ export class SingleMutationService extends BaseService {
             draftLocale: singleDraftLocale,
             eligible: singleDraftsEligible,
             refusesSharedEdit,
+            sharedEditIsItsOwn,
           } = resolveDraftHold({
             collectionHasStatus:
               (singleMeta as { status?: boolean }).status === true,
@@ -6032,6 +6070,7 @@ export class SingleMutationService extends BaseService {
               singleMeta.versions?.drafts?.enabled === true,
             documentLocalized: singleMeta.localized === true,
             keepsContentPerLanguage: keepsPerLanguage,
+            oneLanguage,
             entityKind: "single",
             fields: fieldConfigs,
             componentSchemas: singleComponentSchemas,
@@ -6041,7 +6080,8 @@ export class SingleMutationService extends BaseService {
             // A language that holds a working draft already keeps the saves that do not publish
             // it in that draft, its translated values too.
             continuesHeldDraft:
-              singleMeta.localized === true &&
+              (singleMeta.localized === true ||
+                keepsWaitingChangeOffline("single", slug)) &&
               !takesLanguageDown &&
               !takesEveryLanguageDown &&
               namedSingleStatus !== "published" &&
@@ -6073,11 +6113,14 @@ export class SingleMutationService extends BaseService {
             (updatePayload as Record<string, unknown>).status === "published";
           // A publish of one language that carries a shared change, in what it sends or in the
           // held change it promotes, is judged as a publish of the shared part too. The default
-          // language is asked so only while another language is live.
+          // language is asked so only while another language is live. Not where no other language
+          // could show the change and no draft could keep it: a save of a live Single stays an
+          // update.
           const writesDefaultLanguage =
             singleLanguageWritten === this.localization?.defaultLocale;
           if (
             sharedPublishRefusal &&
+            !sharedEditIsItsOwn &&
             (!writesDefaultLanguage ||
               liveElsewhere ||
               // One status for every language: every language shows the Single while it is live.
@@ -6091,6 +6134,11 @@ export class SingleMutationService extends BaseService {
           }
           // Set on every attempt, so the one that commits decides.
           heldEditCommitted = holdEdit;
+          // A held save is built on the row as read under the lock: the live
+          // document its draft is laid over, and what it answers and tells.
+          if (holdEdit && preRow?.id === existingDoc.id) {
+            existingDoc = preRow as SingleDocument;
+          }
           // A held change keeps no junction links, so one that changes them is refused rather
           // than kept without them: a publish of it would never put them live.
           if (holdEdit) {
@@ -7764,6 +7812,8 @@ export class SingleMutationService extends BaseService {
               draft: pending,
               replaces,
               names: [...suppliedFieldNames],
+              // Each instance told by its field, as the publish's save judges it.
+              definitions: shapeDefinitionsIn(fieldConfigs, componentResolver),
               putBack: existingDraft && {
                 live: storedForAccess,
                 paths: storedPaths,
@@ -9181,7 +9231,8 @@ export class SingleMutationService extends BaseService {
               },
             },
           }),
-          "Failed to update Single document"
+          "Failed to update Single document",
+          this.adapter.dialect
         );
       }
       // A translation table dropped after its `ready` verdict was remembered,
@@ -9194,7 +9245,8 @@ export class SingleMutationService extends BaseService {
       if (translationsGone) {
         return buildSingleErrorResult(
           translationsGone,
-          "Failed to update Single document"
+          "Failed to update Single document",
+          this.adapter.dialect
         );
       }
       this.logger.error("Failed to update Single document", { slug, error });
@@ -9211,7 +9263,9 @@ export class SingleMutationService extends BaseService {
             }),
             { written: committedWrite }
           ),
-          "Failed to update Single document"
+          "Failed to update Single document",
+          this.adapter.dialect,
+          { written: committedWrite }
         ),
         eventRecorded,
         revalidationIntent,
@@ -10914,7 +10968,8 @@ export class SingleMutationService extends BaseService {
               authenticatedScope: call.authenticatedScope,
             },
           }),
-          "Failed to rewrite the field"
+          "Failed to rewrite the field",
+          this.adapter.dialect
         );
         return { ...refused, data: undefined };
       }
@@ -10931,7 +10986,9 @@ export class SingleMutationService extends BaseService {
             }),
             { written: committed }
           ),
-          "Failed to rewrite the field"
+          "Failed to rewrite the field",
+          this.adapter.dialect,
+          { written: committed }
         ),
         data: undefined,
         committed,

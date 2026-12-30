@@ -13,6 +13,7 @@
 import { randomUUID } from "node:crypto";
 import type { Readable, Writable } from "node:stream";
 
+import { NEXTLY_ERROR_STATUS } from "../../errors/error-codes";
 import { NextlyError } from "../../errors/nextly-error";
 import type { ListedOperation } from "../../operations/list";
 import type { OperationJob } from "../../operations/long/job";
@@ -23,6 +24,7 @@ import {
 } from "../../operations/run/activity";
 import type { OperationRunPage } from "../../operations/run/request";
 import { toolNameMap } from "../../operations/tool-names";
+import { CliError } from "../errors/cli-error";
 
 import { terminalText } from "./login-site";
 
@@ -148,6 +150,47 @@ export function mcpPageOf(page: OperationRunPage): McpPage {
     ...(page.total === null ? {} : { total: page.total }),
     truncated: page.truncated,
   };
+}
+
+/**
+ * The status of the command line's refusals that say more exactly than "you may not" what is wrong:
+ * that of the code a request is refused with for the same reason.
+ */
+const REFUSAL_STATUS: Readonly<Record<string, number>> = Object.freeze({
+  INPUT_REFUSED: NEXTLY_ERROR_STATUS.VALIDATION_ERROR,
+  SITE_NOT_SIGNED_IN: NEXTLY_ERROR_STATUS.AUTH_REQUIRED,
+});
+
+/**
+ * A run's refusal as the adapter reads one, which advises the agent by its status: fix the input,
+ * ask for the permission, check the name, or try again later. The command line's own errors carry
+ * none, so without this each would read as a failure to try again. One a site answered keeps the
+ * site's code and status; any other is a refusal of the person, as a site's door answers it
+ * (`refusalOf`). An error that is no refusal, a site's failure among them, is kept as it is. The
+ * error's `next` stays out: it is for the person at the terminal, and may name acting as another.
+ */
+export function refusalForAgent(error: unknown): unknown {
+  if (!(error instanceof CliError)) return error;
+  const answered = error.logContext?.status;
+  if (
+    answered === null ||
+    (typeof answered === "number" && (answered < 400 || answered >= 500))
+  ) {
+    return error;
+  }
+  const siteCode = error.logContext?.code;
+  return new NextlyError({
+    code:
+      error.code === "SITE_CALL_FAILED" && typeof siteCode === "string"
+        ? siteCode
+        : error.code,
+    publicMessage: error.publicMessage,
+    statusCode:
+      REFUSAL_STATUS[error.code] ??
+      (typeof answered === "number" ? answered : NEXTLY_ERROR_STATUS.FORBIDDEN),
+    logContext: error.logContext,
+    cause: error,
+  });
 }
 
 /**

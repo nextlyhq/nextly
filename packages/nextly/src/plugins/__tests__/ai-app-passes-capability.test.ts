@@ -6,7 +6,8 @@
  * login plugin, or the boot refuses, naming the line to add. An audience
  * belongs to the one plugin that registered it at boot: a second plugin
  * registering it is refused, which fails its boot, and once every `init` has
- * run, registering throws.
+ * run, registering throws. `ctx.auth.aiAccess` comes with the same
+ * capability, and answers the site's setting as it is at each call.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -29,6 +30,8 @@ import type { PluginDefinition } from "../plugin-context";
 
 const AUDIENCE = "https://site.example/admin/api/mcp";
 
+const SECRET = "test-secret-that-is-at-least-32-characters-long!!";
+
 /** A plugin definition, declaring the capability when asked. */
 function plugin(name: string, declares: boolean): PluginDefinition {
   return {
@@ -44,7 +47,7 @@ function boot() {
   setPluginAuthDepsResolver(
     () =>
       ({
-        secret: "test-secret-that-is-at-least-32-characters-long!!",
+        secret: SECRET,
       }) as unknown as CompleteLoginDeps
   );
 }
@@ -130,6 +133,61 @@ describe("ctx.auth.aiAppPasses", () => {
     vi.stubEnv("VERCEL_PROJECT_PRODUCTION_URL", "site.vercel.example");
     _resetEnvCache();
     expect(passes.registerAudience("/admin/api/mcp")).toBeNull();
+  });
+});
+
+describe("ctx.auth.aiAccess", () => {
+  const door = plugin("@acme/ai-door", true);
+  const other = plugin("@acme/other", false);
+
+  it("is given with the passes, and to no other plugin", () => {
+    boot();
+    const grants = decidePluginGrants([door, other]);
+    expect(getPluginAuthApiFor(door, grants).aiAccess).toBeDefined();
+    expect(getPluginAuthApiFor(other, grants).aiAccess).toBeUndefined();
+    expect("aiAccess" in getPluginAuthApiFor(other, grants)).toBe(false);
+  });
+
+  it("answers what the site's setting is at each call", async () => {
+    let level: "off" | "drafts" = "off";
+    setPluginAuthDepsResolver(
+      () =>
+        ({
+          aiAccess: async () => ({ level, paused: false }),
+        }) as unknown as CompleteLoginDeps
+    );
+    const { aiAccess } = getPluginAuthApiFor(door, decidePluginGrants([door]));
+    expect(await aiAccess?.()).toEqual({ level: "off", paused: false });
+    level = "drafts";
+    expect(await aiAccess?.()).toEqual({ level: "drafts", paused: false });
+  });
+
+  it("rejects, rather than answering, where no site's setting can be read", async () => {
+    boot();
+    const { aiAccess } = getPluginAuthApiFor(door, decidePluginGrants([door]));
+    await expect(aiAccess?.()).rejects.toBeInstanceOf(NextlyError);
+  });
+});
+
+describe("ctx.auth.aiAppPasses.mayConnect", () => {
+  it("answers false with no session on the request, and asks the site nothing", async () => {
+    const door = plugin("@acme/ai-door", true);
+    const asked = vi.fn(async (_userId: string) => true);
+    setPluginAuthDepsResolver(
+      () =>
+        ({
+          secret: SECRET,
+          mayConnectAIApps: asked,
+        }) as unknown as CompleteLoginDeps
+    );
+    const passes = getPluginAuthApiFor(
+      door,
+      decidePluginGrants([door])
+    ).aiAppPasses;
+    expect(
+      await passes?.mayConnect(new Request("https://site.example/consent"))
+    ).toBe(false);
+    expect(asked).not.toHaveBeenCalled();
   });
 });
 

@@ -262,13 +262,23 @@ function renameKeepingChecks(
  * no `DROP INDEX IF EXISTS`. For an index the snapshot does not record, which one database may hold
  * and another not, such as an older table's unique index under a name Nextly did not make.
  * Elsewhere the variable holds a statement that does nothing.
+ *
+ * With `uniqueColumn`, only where that index holds that one column unique, over its whole values:
+ * the catalog has one row for the index, unique, naming the column with no prefix. An index of the
+ * name on another column, on several, on an expression or not unique is left, whatever changed
+ * since the run looked. Without it, the text a file written before the column was named holds.
  */
 export function guardedIndexDrop(
   tableName: string,
-  indexName: string
+  indexName: string,
+  uniqueColumn?: string
 ): string[] {
+  const stands =
+    uniqueColumn === undefined
+      ? "COUNT(*) > 0"
+      : `COUNT(*) = 1 AND SUM(NON_UNIQUE = 0 AND SUB_PART IS NULL AND COLUMN_NAME = ${literal(uniqueColumn)}) = 1`;
   return runBuilt(
-    `(SELECT IF(COUNT(*) > 0, ${literal(`DROP INDEX ${q(indexName)} ON ${q(tableName)}`)}, 'DO 0') ` +
+    `(SELECT IF(${stands}, ${literal(`DROP INDEX ${q(indexName)} ON ${q(tableName)}`)}, 'DO 0') ` +
       `FROM information_schema.STATISTICS WHERE TABLE_SCHEMA = DATABASE() ` +
       `AND TABLE_NAME = ${literal(tableName)} AND INDEX_NAME = ${literal(indexName)})`
   );
@@ -281,7 +291,7 @@ export function guardedIndexDrop(
  * recognised only where it is exactly what `guardedIndexDrop` renders for those names.
  */
 const DROP_INDEX_RUN =
-  /^SET @nextly_ddl = \(SELECT IF\(COUNT\(\*\) > 0, (?:CONCAT\()?'DROP INDEX `([^`]+)` ON `([^`]+)`'/s;
+  /^SET @nextly_ddl = \(SELECT IF\(COUNT\(\*\) (?:> 0|= 1 AND SUM\(NON_UNIQUE = 0 AND SUB_PART IS NULL AND COLUMN_NAME = (.+?)\) = 1), (?:CONCAT\()?'DROP INDEX `([^`]+)` ON `([^`]+)`'/s;
 const RENAME_RUN =
   /^SET @nextly_ddl = .*'ALTER TABLE `([^`]+)` '.*'RENAME COLUMN `([^`]+)` TO `([^`]+)`'/s;
 const NULLABILITY_RUN =
@@ -305,6 +315,8 @@ export type MysqlLiveRun =
       kind: "drop-index";
       tableName: string;
       indexName: string;
+      /** The one column the index must hold unique to be dropped, where the run names it. */
+      uniqueColumn?: string;
     };
 
 /** How many statements each run is (`runBuilt`). */
@@ -329,9 +341,16 @@ export function mysqlLiveRunAt(
   const first = run[0] ?? "";
   const dropIndex = DROP_INDEX_RUN.exec(first);
   if (dropIndex !== null) {
-    const [indexName, tableName] = dropIndex.slice(1).map(unliteral);
-    return sameRun(run, guardedIndexDrop(tableName, indexName))
-      ? { kind: "drop-index", tableName, indexName }
+    const [indexName, tableName] = dropIndex.slice(2).map(unliteral);
+    const uniqueColumn =
+      dropIndex[1] === undefined ? undefined : literalText(dropIndex[1]);
+    return sameRun(run, guardedIndexDrop(tableName, indexName, uniqueColumn))
+      ? {
+          kind: "drop-index",
+          tableName,
+          indexName,
+          ...(uniqueColumn === undefined ? {} : { uniqueColumn }),
+        }
       : undefined;
   }
   const rename = RENAME_RUN.exec(first);
@@ -406,6 +425,10 @@ export function plainMysqlEquivalents(statements: readonly string[]): string[] {
  */
 const unliteral = (spelled: string): string =>
   spelled.split(`'${BACKSLASH_PART}'`).join("\\").replace(/''/g, "'");
+
+/** The text a whole `literal` spells: one quoted string, or the CONCAT of several. */
+const literalText = (spelled: string): string =>
+  unliteral(spelled.replace(/^(?:CONCAT\()?'/, "").replace(/'\)?$/, ""));
 
 function sameRun(run: readonly string[], rendered: readonly string[]): boolean {
   return (

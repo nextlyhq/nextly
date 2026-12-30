@@ -58,6 +58,9 @@ export type CommandKind =
  */
 export const COMMAND_KINDS: Readonly<Record<string, CommandKind>> = {
   add: "setup",
+  // Project work: writes the coding tools' files and adds a package, and opens no database.
+  agents: "setup",
+  "agents setup": "setup",
   ai: "setup",
   // Writes the site's AI settings as the person, who must hold "Manage AI settings"; the package
   // and the env file it adds first are project work, done by `nextly plugins add` and itself.

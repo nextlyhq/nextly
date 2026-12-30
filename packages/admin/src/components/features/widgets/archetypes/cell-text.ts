@@ -12,6 +12,7 @@
 import { answerHasNothing } from "nextly/widget-result";
 
 import {
+  calendarDayBefore,
   formatGlobalDateTime,
   getGlobalDateTimeConfig,
   isValidTimezone,
@@ -155,13 +156,6 @@ function dayIn(date: Date, timeZone: string | undefined): string {
   }).format(date);
 }
 
-/** The day before a "YYYY-MM-DD" day, by the calendar alone. */
-function dayBefore(day: string): string {
-  const noon = new Date(`${day}T12:00:00Z`);
-  noon.setUTCDate(noon.getUTCDate() - 1);
-  return noon.toISOString().slice(0, 10);
-}
-
 /**
  * A date as a cell shows it, short enough for a meta line, and in full for its
  * tooltip: "Today, 9:40 PM" and "Yesterday, 9:40 PM" for the two days a reader
@@ -194,7 +188,8 @@ export function presentedDate(
     hour12,
   }).format(date);
   if (day === today) return { short: `Today, ${time}`, full };
-  if (day === dayBefore(today)) return { short: `Yesterday, ${time}`, full };
+  if (day === calendarDayBefore(today))
+    return { short: `Yesterday, ${time}`, full };
   const short = new Intl.DateTimeFormat(locale, {
     timeZone,
     month: "short",

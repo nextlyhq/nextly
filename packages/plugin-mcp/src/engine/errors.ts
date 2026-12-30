@@ -91,7 +91,7 @@ const NEXT_BY_CODE: Readonly<Partial<Record<NextlyErrorCode, string>>> = {
 
 /** What to do next for each status, when the code has no advice of its own. */
 const NEXT_BY_STATUS: Readonly<Record<number, string>> = {
-  400: "Check the input against the tool's input schema, fix what `error.data` names, and call again.",
+  400: "Check the input against the tool's input schema, fix what `error.message` and `error.data` name, and call again.",
   401: "This connection is not signed in. Ask the person to connect this app again, then call again.",
   403: "The person this connection acts for may not do this. Do something the connection allows, or ask a site owner for the access.",
   404: NEXT_BY_CODE.NOT_FOUND ?? "",

@@ -7,9 +7,9 @@
  * hand rather than computed by the code under test.
  */
 import type { Client } from "@modelcontextprotocol/client";
+import { highestLevel } from "nextly/agent-tools";
 import { afterEach, describe, expect, it } from "vitest";
 
-import { highestLevel } from "../hints";
 import type { Door, OperationSource } from "../operation";
 import { toolSetWithTable, type ToolSet } from "../tool-set";
 
