@@ -149,8 +149,8 @@
       "compiled": 3
     },
     "docs/guides/authentication.mdx": {
-      "samples": 7,
-      "compiled": 6
+      "samples": 9,
+      "compiled": 8
     },
     "docs/guides/build-your-front-end-in-code.mdx": {
       "samples": 13,
@@ -627,8 +627,8 @@
     },
     "docs/guides/authentication.mdx": {
       "uninstalled @297f85113ea5 error TS2307: Cannot find module '@node-rs/argon2' or its corresponding type declarations.": 1,
-      "reader-file @7c628d015091 error TS2307: Cannot find module '../../../nextly.config' or its corresponding type declarations.": 1,
-      "reader-file @3d1bc45052ff error TS2307: Cannot find module '../../../nextly.config' or its corresponding type declarations.": 1,
+      "reader-file @c674bb697ae6 error TS2307: Cannot find module '../../../../nextly.config' or its corresponding type declarations.": 1,
+      "reader-file @40ef88535a86 error TS2307: Cannot find module '../../../../nextly.config' or its corresponding type declarations.": 1,
       "reader-file @9b6f74961839 error TS2307: Cannot find module '../../../nextly.config' or its corresponding type declarations.": 1
     },
     "docs/guides/media-storage.mdx": {
