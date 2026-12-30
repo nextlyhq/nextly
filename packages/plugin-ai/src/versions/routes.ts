@@ -76,8 +76,17 @@ export function versionRoutes(): PluginRoute[] {
         const identity = await ctx.caller.identity();
         const asked = { collection, id: entryId };
         // The entry first: for one they may not change, nothing recorded is
-        // read, so the time an answer takes doesn't say that something is.
-        const fields = (await mayWriteEntry(identity, asked))
+        // read, so the time an answer takes doesn't say that something is. Nor
+        // may they change one of a collection the site hasn't got.
+        const mayWrite = await mayWriteEntry(identity, asked).catch(
+          (error: unknown) => {
+            if (NextlyError.is(error) && error.code === "NOT_FOUND") {
+              return false;
+            }
+            throw error;
+          }
+        );
+        const fields = mayWrite
           ? await aiFieldsShownTo(
               identity,
               asked,

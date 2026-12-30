@@ -63,13 +63,14 @@ import {
   type AIRunStartedBy,
   type AIRunTarget,
   type AIRunUsage,
+  type AISaveWithin,
   type AIStatus,
   type AITaskRef,
   type AITaskStatus,
   type AIUsageEvent,
 } from "./ai-contract";
 import type { AdmittedDraft } from "./ai-run-drafts";
-import type { AdmittedSuggestion } from "./ai-run-suggestions";
+import type { AdmittedSuggestion, SuggestedFrom } from "./ai-run-suggestions";
 // How a run started, kept in a file of its own: attribution only, never
 // authority, decided in that one place.
 import {
@@ -155,11 +156,14 @@ export interface AIServiceDeps {
     caller: ServiceOpts,
     target: AIRunTarget | null
   ): Promise<AdmittedDraft>;
-  /** Judges, the same way, the place a task that reads `reads` proposes its result beside. */
+  /**
+   * Judges, the same way, the place a task proposes its result beside: one that reads the fields
+   * `reads`, run with `input`.
+   */
   admitSuggestion?(
     caller: ServiceOpts,
     target: AIRunTarget | null,
-    reads: readonly string[]
+    from: SuggestedFrom
   ): Promise<AdmittedSuggestion>;
   /**
    * Where a run asks again whether its caller still stands, before each read
@@ -947,8 +951,10 @@ function providerRequest(
       : {
           draft: Object.freeze({
             entry: draft.entry,
-            save: async (answer: unknown) => {
-              const saved = await draft.save(await resultOf(answer));
+            save: async (answer: unknown, within?: AISaveWithin) => {
+              // Made first: the task's own reads are none of the save's transaction.
+              const result = await resultOf(answer);
+              const saved = await draft.save(result, within);
               run.drafted?.(saved);
               return saved;
             },
@@ -1194,7 +1200,7 @@ export function createAIService(deps: AIServiceDeps): AIService {
     const place =
       shapes === undefined
         ? {}
-        : await resultPlace(shapes.providerDeclaration, asked, target);
+        : await resultPlace(shapes.providerDeclaration, asked, target, input);
     return { provider, task, shapes, input, attribution, ...place };
   }
 
@@ -1202,7 +1208,8 @@ export function createAIService(deps: AIServiceDeps): AIService {
   async function resultPlace(
     { resultGoesTo, reads }: AITaskRunDeclaration["providerDeclaration"],
     asked: AskedCaller | null,
-    target: AIRunTarget | null
+    target: AIRunTarget | null,
+    input: unknown
   ): Promise<Pick<AdmittedTask, "draft" | "suggestion">> {
     if (resultGoesTo === "caller") return {};
     if (asked === null) {
@@ -1216,7 +1223,8 @@ export function createAIService(deps: AIServiceDeps): AIService {
       return { draft: await deps.admitDraft(caller, target) };
     }
     if (resultGoesTo === "suggestion" && deps.admitSuggestion !== undefined) {
-      return { suggestion: await deps.admitSuggestion(caller, target, reads) };
+      const from = { reads, input };
+      return { suggestion: await deps.admitSuggestion(caller, target, from) };
     }
     throw NextlyError.serviceUnavailable({
       logContext: { reason: `ai-${resultGoesTo}-nowhere-to-keep` },

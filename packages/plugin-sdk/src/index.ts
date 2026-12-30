@@ -1546,13 +1546,14 @@ export type { FieldPartsCheck } from "nextly";
  *   now and whether an accept is live at once (`AISuggestionShown`), or null for one they aren't to be told of. They are shown one where
  *   they may change its field, and are shown the whole of that field and of
  *   every field it was made from, by today's rules; and where one of those has
- *   changed since, only as the person it was made for. Null is the one answer
+ *   changed since, or its run was given an input, only as the person it was
+ *   made for. Null is the one answer
  *   for every reason, an entry that isn't there included, so a route passes it
  *   on as "not found" and never counts it. `aiSuggestionToAccept` answers one of them for its person to
  *   accept (`AISuggestionToAccept`): the same of it, and a `save` that puts
  *   the value proposed in the field as their own draft, or as their own live
- *   save where the entry keeps none (`goesLive`), in the transaction it is
- *   called in. Tell the person before a save that goes live. An API key is
+ *   save where the entry keeps none (`goesLive`), with what the plugin
+ *   writes of its own in the same transaction. Tell the person before a save that goes live. An API key is
  *   refused; whether anybody else acts for the person is the route's to ask
  *   first.
  */

@@ -16,8 +16,10 @@ import { getService } from "../../di/service-access";
 import { createErrorFromResult } from "../../direct-api/namespaces/helpers";
 import { NextlyError } from "../../errors/nextly-error";
 import { DOCUMENT_VERSION_KEY } from "../../lib/system-columns";
+import { databaseBinderOf } from "../../plugins/plugin-database-binder";
 import type { ServiceOpts } from "../../plugins/service-opts";
 import { addressableFields } from "../../shared/addressable-fields";
+import { withOnWritten, type OnWritten } from "../../shared/lib/on-written";
 import { askKeptBack } from "../collections/services/kept-back";
 import {
   refuseSaveGoingLive,
@@ -31,6 +33,7 @@ import type {
   AIRunDocument,
   AIRunDraftSaved,
   AIRunTarget,
+  AISaveWithin,
 } from "./ai-contract";
 import {
   asCaller,
@@ -39,6 +42,7 @@ import {
   fieldAt,
   placeOf,
   refusePartsWithEditRules,
+  refuseSharedWhileLive,
   type ResultPlace,
 } from "./ai-result-place";
 
@@ -46,8 +50,8 @@ import {
 export interface AdmittedDraft {
   /** The entry as its person would edit it, the waiting draft in place: what the save is made over. */
   readonly entry: AIRunDocument;
-  /** Save `value`, the task's result, into the run's field. */
-  save(value: unknown): Promise<AIRunDraftSaved>;
+  /** Save `value`, the task's result, into the run's field, `within` written in the same transaction. */
+  save(value: unknown, within?: AISaveWithin): Promise<AIRunDraftSaved>;
 }
 
 /** Judge the place `target` names for a draft made as `caller`, reading the entry as them. */
@@ -61,13 +65,21 @@ export async function admitRunDraft(
   refuseSaveGoingLive(editOver(judged), { ...place });
   const { entry, version } = await entryAt(caller, place, "draft");
   refuseSaveGoingLive(editOver(judged, entry), { ...place });
+  await refuseSharedWhileLive({ ...place, id: entry.id }, judged.at, "draft");
   return Object.freeze({
     entry,
-    save: (value: unknown) =>
+    save: (value: unknown, within?: AISaveWithin) =>
       saveInto(
         caller,
         { ...place, id: entry.id },
-        { entry, version, required: judged.required, value, staysDraft: true }
+        {
+          entry,
+          version,
+          required: judged.required,
+          value,
+          staysDraft: true,
+          within,
+        }
       ),
   });
 }
@@ -94,7 +106,7 @@ export async function placeToAccept(
   return Object.freeze({
     entry,
     goesLive,
-    save: (value: unknown) =>
+    save: (value: unknown, within?: AISaveWithin) =>
       saveInto(
         caller,
         { ...place, id: entry.id },
@@ -104,6 +116,7 @@ export async function placeToAccept(
           required: judged.required,
           value,
           staysDraft: !goesLive,
+          within,
         }
       ),
   });
@@ -132,9 +145,12 @@ async function saveInto(
     value: unknown;
     /** Whether the save is refused where it would change what visitors see. */
     staysDraft: boolean;
+    /** What the plugin the save is made for writes in its transaction. */
+    within?: AISaveWithin;
   }
 ): Promise<AIRunDraftSaved> {
   const { collection, id, field } = place;
+  const { within } = save;
   if (save.value === undefined) {
     throw NextlyError.externalService({
       publicMessage: "The AI task gave no result. Nothing was saved.",
@@ -149,27 +165,58 @@ async function saveInto(
     required: save.required,
   });
   const versionNo = askSavedVersion(context);
+  let written = within === undefined;
+  const onWritten =
+    within &&
+    writing(within, versionNo, () => {
+      written = true;
+    });
   const result = await asCaller(caller, resolved =>
     getService("collectionsHandler").updateEntry(
-      {
-        collectionName: collection,
-        entryId: id,
-        user: resolved.user,
-        overrideAccess: false,
-        authenticatedScope: resolved.authenticatedScope,
-        actor: resolved.actor,
-        context,
-        depth: 0,
-        staysDraft: save.staysDraft,
-      },
+      withOnWritten(
+        {
+          collectionName: collection,
+          entryId: id,
+          user: resolved.user,
+          overrideAccess: false,
+          authenticatedScope: resolved.authenticatedScope,
+          actor: resolved.actor,
+          context,
+          depth: 0,
+          staysDraft: save.staysDraft,
+        },
+        onWritten
+      ),
       { [field]: save.value, [DOCUMENT_VERSION_KEY]: save.version }
     )
   );
   if (!result.success) throw createErrorFromResult(result);
+  // A save that found nothing to write skips it, and then nothing was saved to write beside.
+  if (!written) {
+    throw NextlyError.internal({
+      logContext: { reason: "ai-save-without-what-goes-with-it", ...place },
+    });
+  }
   return Object.freeze({
     keptBack: Object.freeze([...keptBack()]),
     versionNo: versionNo(),
   });
+}
+
+/**
+ * `within` as the save runs it, told the version the save has recorded by then, `done` told once it
+ * has run. Refused before anything is saved where its database is no plugin's.
+ */
+function writing(
+  within: AISaveWithin,
+  versionNo: () => number | null,
+  done: () => void
+): OnWritten {
+  const bind = databaseBinderOf(within.db);
+  return async tx => {
+    await bind(tx, db => within.write(db, { versionNo: versionNo() }));
+    done();
+  };
 }
 
 /** Whether a collection has Draft/Published, and whether a change to a live entry there waits as a draft. */
@@ -219,12 +266,20 @@ function editOver(
 async function judgedPlace(
   place: ResultPlace,
   as: "draft" | "accept"
-): Promise<Drafts & { readonly required: ReadonlySet<string> }> {
-  const { view, declared } = await fieldAt(place, as);
+): Promise<
+  Drafts & {
+    readonly required: ReadonlySet<string>;
+    /** The field as its collection declares it. */
+    readonly at: Awaited<ReturnType<typeof fieldAt>>;
+  }
+> {
+  const at = await fieldAt(place, as);
+  const { view, declared } = at;
   await refusePartsWithEditRules(place, as);
   return {
     ...(await draftsOf(view)),
     required: new Set(requiredInside(declared, place.field)),
+    at,
   };
 }
 

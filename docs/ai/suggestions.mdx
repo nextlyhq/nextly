@@ -18,7 +18,7 @@ const { suggestion } = await nextly.ai.run({
 suggestion?.id;
 ```
 
-The value proposed is the task's `toResult`, or its checked output where it has none. A field has one suggestion waiting at a time: a newer run's takes the place of the one before it.
+The value proposed is the task's `toResult`, or its checked output where it has none. It takes the place of the whole field: for a list or a group, have the task read the field and answer all of it, each row it keeps with its `id`, since what the result leaves out is taken out of the entry when the value is saved. A field has one suggestion waiting at a time: a newer run's takes the place of the one before it.
 
 ## Who is shown a suggestion
 
@@ -29,9 +29,11 @@ A model is told what the task reads, so what it proposes may repeat any of it. A
 
 Where a field the task read holds another value by now, the suggestion may tell of the earlier one, which not everybody may have seen. It is then shown only to the person it was made for, signed in themselves, until the field holds that value again. The package keeps a keyed mark of each value for this, never the value.
 
+A run's `input` goes to the model too, and belongs to no field Nextly could ask about. So a suggestion from a run given any input, defaults of the task's own input shape among it, is shown only to the person it was made for, signed in themselves. To propose something to everybody who may change the field, declare what the task needs in `reads` and leave `input` empty.
+
 Anybody else is told nothing: a list leaves the suggestion out without counting it, and its id is answered as one that isn't there.
 
-A run is refused before anything is sent to a model where the field it is for, or one the task reads, isn't shown whole to everybody who may see the entry: where it is hidden or a password, where something inside it, at any depth, is or has a read rule of its own, or where a hook changes what a read of it shows. A read rule on the whole field is no obstacle: whoever isn't shown the field isn't shown the suggestion. A run is refused too for a field that holds a field group whose own fields have edit rules.
+A run is refused before anything is sent to a model where the field it is for, or one the task reads, isn't shown whole to everybody who may see the entry: where it is hidden or a password, where something inside it, at any depth, is or has a read rule of its own, or where a hook changes what a read of it shows. A read rule on the whole field is no obstacle: whoever isn't shown the field isn't shown the suggestion. A run is refused too for a field that holds a field group whose own fields have edit rules, and for a field that is the same in every language of a published entry whose collection keeps no drafts, since a change to such a field can't be saved by itself there.
 
 A task's `toResult` can read other content as the person the run is for. What it puts into the result is shown with the suggestion, so read there only what everybody who may change the field may see.
 
@@ -60,7 +62,7 @@ POST /admin/api/plugins/@nextlyhq/plugin-ai/suggestions/<id>/accept
 
 `seenHash` is the `currentHash` the suggestion was answered with: it says which value the person had before them. Where the field holds another by now, the accept is refused with `409` and nothing is saved, so an edit nobody looked at is never written over.
 
-The save, the suggestion's end and its run's line stand or fall together: they are one database transaction, which the site's hooks for that save run inside, those before it too. A hook that waits for another service holds the transaction open meanwhile, so keep it short. An accept that is refused leaves the suggestion waiting.
+The save, the suggestion's end, its run's line and [the record of the version](/docs/ai/versions) stand or fall together: the package writes them in the save's own database transaction. An accept that is refused leaves the suggestion waiting.
 
 Only a signed-in person accepts. An API key, an agent's key or an agent's pass can't, whatever it may otherwise do for that person.
 
@@ -80,6 +82,8 @@ Each suggestion is answered with `goesLive`. Where it is `true`, tell the person
 Without it, such an accept is refused with `409` and nothing is saved. A live accept is allowed to whoever may save a change to that live entry themselves, and is judged as that save is. The answer's `live` says which of the two it was.
 
 Where the accept is a draft, it stays one: a hook that would publish the entry has it refused.
+
+A field that is the same in every language can't be changed by itself in a published entry whose collection keeps no drafts, by an accept or by any other save. Where the entry was published after the suggestion was made, the accept is refused with `409` and says what to do instead.
 
 ## The routes
 
@@ -106,7 +110,7 @@ An API key is shown a suggestion as its own access allows, and dismisses only th
 
 ## What is recorded
 
-The activity log has a line for each suggestion made, accepted and dismissed, under the person it was made for or who decided on it. It names the task, the entry and the field, and what made the suggestion: `AI (summary, gpt-5-mini)`, or `Docs Agent, using the site's AI` where an agent acted. It never holds the value proposed.
+The activity log has a line for each suggestion made, accepted, dismissed and replaced by a newer run's, under the person it was made for, who decided on it, or whose run replaced it. It names the task, the entry and the field, and what made the suggestion: `AI (summary, gpt-5-mini)`, or `Docs Agent, using the site's AI` where an agent acted. It never holds the value proposed, and is shown to whoever may [read the log's settings records](/docs/audit-log#who-reads-what) and that entry.
 
 The run's line in the [usage ledger](/docs/ai/usage) says `waiting` until somebody decides, then `kept` for an accepted suggestion and `discarded` for one that was dismissed, replaced or not decided on.
 

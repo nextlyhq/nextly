@@ -129,7 +129,8 @@ describe.each(getConfiguredTestDialects())(
         { params: Promise.resolve({ params: pathname.split("/") }) }
       );
       const body = (await response.json()) as Doc;
-      return { status: response.status, body };
+      const cached = response.headers.get("cache-control");
+      return { status: response.status, body, cached };
     };
     const list = async (as: Who, entry = post) =>
       call("GET", `?collection=posts&entry=${entry}`, as);
@@ -164,6 +165,17 @@ describe.each(getConfiguredTestDialects())(
       );
       expect(lines).toHaveLength(1);
       return lines[0] as (typeof lines)[number];
+    };
+    /** `work` while one of the package's tables isn't there, so a write to it fails. */
+    const whileMissing = async (table: string, work: () => Promise<void>) => {
+      const rename = (from: string, to: string) =>
+        site.adapter.executeQuery(`ALTER TABLE ${from} RENAME TO ${to}`);
+      await rename(table, `${table}_away`);
+      try {
+        await work();
+      } finally {
+        await rename(`${table}_away`, table);
+      }
     };
     const edit = (data: Doc) =>
       site.nextly.update({
@@ -345,8 +357,9 @@ describe.each(getConfiguredTestDialects())(
         const { suggestion } = await run("suggest", {
           agent: { id: "agent-1", name: "Docs Agent" },
         });
-        const { status, body } = await list(who["editor"] ?? null);
+        const { status, body, cached } = await list(who["editor"] ?? null);
         expect(status).toBe(200);
+        expect(cached).toBe("private, no-store");
         expect(body["meta"]).toMatchObject({ total: 1, totalPages: 1 });
         const [row] = await kept();
         expect(body["items"]).toEqual([
@@ -380,6 +393,7 @@ describe.each(getConfiguredTestDialects())(
           id: suggestion?.id,
           current: "Before",
         });
+        expect(one.cached).toBe("private, no-store");
         // The run waits with it, under the id the suggestion names.
         const [spent] = await db().select(usageTable).all();
         expect(spent).toMatchObject({ id: row?.runId, result: "waiting" });
@@ -424,10 +438,15 @@ describe.each(getConfiguredTestDialects())(
     it(
       "gives way to a newer one for its field, one alone however many come at once, each run it replaced discarded",
       async () => {
-        await run();
-        const { suggestion } = await run();
+        const first = (await run()).suggestion?.id;
+        const { suggestion } = await run("suggest", {
+          user: { id: ids["owner"] },
+        });
         expect((await kept()).map(row => row.id)).toEqual([suggestion?.id]);
         expect(await results()).toEqual(["discarded", "waiting"]);
+        // Told in the log, as whose run took its place.
+        const line = await lineOf("suggestion-replaced", first);
+        expect(line).toMatchObject({ actorUserId: ids["owner"] });
         await Promise.all([run(), run(), run()]);
         expect(await kept()).toHaveLength(1);
         expect(
@@ -607,11 +626,30 @@ describe.each(getConfiguredTestDialects())(
         SLOW
       );
 
+      it.each(["ai__usage", "ai__version_origins"])(
+        "stands or falls with the record of it: where %s can't be written the field stays as it was and the suggestion waits",
+        async table => {
+          const { accept } = await waiting();
+          await whileMissing(table, async () => {
+            const answer = await accept(who["editor"] ?? null);
+            expect(answer.status).toBeGreaterThanOrEqual(500);
+          });
+          expect(await stored()).toMatchObject({ summary: "Before" });
+          expect((await kept()).map(row => row.state)).toEqual(["waiting"]);
+          expect((await accept(who["editor"] ?? null)).status).toBe(200);
+          expect(await results()).toEqual(["kept"]);
+        },
+        SLOW
+      );
+
       it(
-        "is refused to an API key, though it may change the field as its owner may",
+        "is refused to an API key, though it may change the field as its owner may, before the suggestion or what it sent is looked at",
         async () => {
           const { accept } = await waiting();
-          const answer = await accept(who["editorKey"] ?? null);
+          const key = who["editorKey"] ?? null;
+          const missing = "/0198f000-0000-7000-8000-000000000000/accept";
+          expect((await call("POST", missing, key, {})).status).toBe(403);
+          const answer = await accept(key);
           expect(answer.status).toBe(403);
           expect(JSON.stringify(answer.body)).toContain(
             "Only a signed-in person can accept an AI suggestion."
@@ -813,6 +851,48 @@ describe.each(getConfiguredTestDialects())(
           expect(body["items"]).toMatchObject([
             { via: "accepted", acceptedBy: ids["leaver"], suggestionId: id },
           ]);
+        },
+        SLOW
+      );
+
+      it(
+        "keeps a run's draft from standing where it can't be written",
+        async () => {
+          await whileMissing("ai__version_origins", async () => {
+            await expect(run("fill")).rejects.toThrow();
+          });
+          const entry = await site.nextly.findByID({
+            collection: "posts",
+            id: post,
+            status: "all",
+            overrideAccess: true,
+          } as never);
+          expect(entry).toMatchObject({ summary: "Before" });
+          await run("fill");
+          expect(await db().select(versionOrigins).all()).toHaveLength(1);
+        },
+        SLOW
+      );
+
+      it(
+        "is looked up for nobody who may not change the entry, nor for a collection the site hasn't got",
+        async () => {
+          await run("fill");
+          const reader = who["reader"] ?? null;
+          const nothing = (await versions(reader, "", "no-such-entry")).body;
+          // The table isn't there to be read, and nobody it isn't for notices.
+          await whileMissing("ai__version_origins", async () => {
+            const answer = await versions(reader);
+            expect(answer.status).toBe(200);
+            expect(answer.body).toEqual(nothing);
+          });
+          const unknown = await call(
+            "GET",
+            `versions?collection=no-such-collection&entry=${post}`,
+            who["editor"] ?? null
+          );
+          expect(unknown.status).toBe(200);
+          expect(unknown.body).toEqual(nothing);
         },
         SLOW
       );

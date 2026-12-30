@@ -21,31 +21,28 @@ import {
 
 const runtime = runtimeOver(() => Promise.reject(new Error("nothing is sent")));
 
-/** What was recorded by the transactions that stood, each made as a database makes one. */
+/** What was recorded in the transactions of the saves that stood. */
 const recorded: unknown[] = [];
-startSuggestions(runtime, {
-  db: {
-    transaction: async (work: (tx: unknown) => Promise<unknown>) => {
-      const rows: unknown[] = [];
-      const answer = await work({
-        insert: (_table: unknown, row: unknown) => {
-          rows.push(row);
-          return Promise.resolve();
-        },
-      });
-      recorded.push(...rows);
-      return answer;
-    },
-  },
-} as never);
+/** The package's own database, which a save is told of to write the record through. */
+const db = {};
+startSuggestions(runtime, { db } as never);
 beforeEach(() => {
   recorded.length = 0;
 });
 
 function draftOn(entry: Record<string, unknown>) {
-  const save = vi.fn<AIRunDraft["save"]>(() =>
-    Promise.resolve({ keptBack: [], versionNo: 7 })
-  );
+  // As core makes one: what is written with it runs in its transaction, told the version it saved.
+  const save = vi.fn<AIRunDraft["save"]>(async (_answer, within) => {
+    const rows: unknown[] = [];
+    const insert = (_table: unknown, row: unknown) => {
+      rows.push(row);
+      return Promise.resolve();
+    };
+    if (within?.db !== db) throw new Error("another database's");
+    await within.write({ insert }, { versionNo: 7 });
+    recorded.push(...rows);
+    return { keptBack: [], versionNo: 7 };
+  });
   return { entry: { id: "p1", ...entry }, save };
 }
 
@@ -132,7 +129,8 @@ describe("a result kept as a draft", () => {
     const deps = { runtime, site };
     const kept = await handResult(run, checked, ANSWERED_BY, deps);
     expect(kept).toMatchObject({ suggestionId: null });
-    expect(draft.save).toHaveBeenCalledExactlyOnceWith(checked);
+    expect(draft.save).toHaveBeenCalledOnce();
+    expect(draft.save.mock.calls[0]?.[0]).toBe(checked);
     expect(recorded).toEqual([
       expect.objectContaining({
         collection: "posts",

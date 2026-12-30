@@ -158,6 +158,10 @@ import {
   privateHostsFor,
   type PluginGrants,
 } from "./plugin-consent";
+import {
+  keepDatabaseBinder,
+  type DatabaseBinder,
+} from "./plugin-database-binder";
 import { currentDependencies } from "./plugin-dependencies";
 import { createPluginFetchFor } from "./plugin-fetch-provider";
 import { createPluginFiles, declaresFiles } from "./plugin-files";
@@ -393,10 +397,7 @@ function buildPluginDatabase(
    * Run `work` with this plugin's surface bound to a transaction core opened,
    * as the in-transaction phase hands it to a handler.
    */
-  bindTo: <T>(
-    tx: TransactionContext,
-    work: (db: PluginTransaction) => Promise<T>
-  ) => Promise<T>;
+  bindTo: DatabaseBinder;
 } {
   const owner: SchemaOwner = plugin
     ? { kind: "plugin", id: bootNameOf(plugin) }
@@ -568,15 +569,13 @@ function buildPluginDatabase(
       );
     },
   };
-  const surface = createPluginDatabase(deps);
-
-  return {
-    db: Object.assign(surface, { raw: rawDb }),
-    bindTo: (tx, work) =>
-      bindPluginDatabase(deps, handlesOf(tx), work, {
-        method: "ctx.hooks.onInTransaction",
-      }),
-  };
+  const db = Object.assign(createPluginDatabase(deps), { raw: rawDb });
+  const bindTo: DatabaseBinder = (tx, work) =>
+    bindPluginDatabase(deps, handlesOf(tx), work, {
+      method: "ctx.hooks.onInTransaction",
+    });
+  keepDatabaseBinder(db, bindTo);
+  return { db, bindTo };
 }
 
 /**
