@@ -52,7 +52,7 @@ POST /admin/api/plugins/@nextlyhq/plugin-ai/suggestions/<id>/accept
 
 `seenHash` is the `currentHash` the suggestion was answered with: it says which value the person had before them. Where the field holds another by now, the accept is refused with `409` and nothing is saved, so an edit nobody looked at is never written over.
 
-The save, the suggestion's end and its run's line stand or fall together: they are one database transaction, which the site's hooks for that save run inside, those before it too. A hook that waits for another service holds the transaction open meanwhile, so keep it short. An accept that is refused leaves the suggestion waiting.
+The save, the suggestion's end and its run's line stand or fall together: the package writes the last two in the save's own database transaction. An accept that is refused leaves the suggestion waiting.
 
 Only a signed-in person accepts. An API key, an agent's key or an agent's pass can't, whatever it may otherwise do for that person.
 

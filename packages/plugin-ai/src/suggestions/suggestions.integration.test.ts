@@ -153,6 +153,17 @@ describe.each(getConfiguredTestDialects())(
           : metadata) as Doc,
       };
     };
+    /** `work` while one of the package's tables isn't there, so a write to it fails. */
+    const whileMissing = async (table: string, work: () => Promise<void>) => {
+      const rename = (from: string, to: string) =>
+        site.adapter.executeQuery(`ALTER TABLE ${from} RENAME TO ${to}`);
+      await rename(table, `${table}_away`);
+      try {
+        await work();
+      } finally {
+        await rename(`${table}_away`, table);
+      }
+    };
     const edit = (data: Doc) =>
       site.nextly.update({
         collection: "posts",
@@ -603,10 +614,29 @@ describe.each(getConfiguredTestDialects())(
       );
 
       it(
-        "is refused to an API key, though it may change the field as its owner may",
+        "stands or falls with its run's line: where that can't be written the field stays as it was and the suggestion waits",
         async () => {
           const { accept } = await waiting();
-          const answer = await accept(who["editorKey"] ?? null);
+          await whileMissing("ai__usage", async () => {
+            const answer = await accept(who["editor"] ?? null);
+            expect(answer.status).toBeGreaterThanOrEqual(500);
+          });
+          expect(await stored()).toMatchObject({ summary: "Before" });
+          expect((await kept()).map(row => row.state)).toEqual(["waiting"]);
+          expect((await accept(who["editor"] ?? null)).status).toBe(200);
+          expect(await results()).toEqual(["kept"]);
+        },
+        SLOW
+      );
+
+      it(
+        "is refused to an API key, though it may change the field as its owner may, before the suggestion or what it sent is looked at",
+        async () => {
+          const { accept } = await waiting();
+          const key = who["editorKey"] ?? null;
+          const missing = "/0198f000-0000-7000-8000-000000000000/accept";
+          expect((await call("POST", missing, key, {})).status).toBe(403);
+          const answer = await accept(key);
           expect(answer.status).toBe(403);
           expect(JSON.stringify(answer.body)).toContain(
             "Only a signed-in person can accept an AI suggestion."

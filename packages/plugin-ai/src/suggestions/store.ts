@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 
 import {
   aiSuggestionsLeftBehind,
+  NextlyError,
   type PluginContext,
   type PluginTransaction,
 } from "@nextlyhq/plugin-sdk";
@@ -11,6 +12,7 @@ import {
   type InferRow,
   type PluginInsert,
 } from "@nextlyhq/plugin-sdk/schema";
+import type { AISaveWithin } from "nextly/ai-contract";
 
 import { updateRunResult } from "../ledger/record";
 import { newRunId } from "../ledger/run-id";
@@ -117,39 +119,53 @@ export function dismiss(
 }
 
 /**
- * Marks a waiting suggestion accepted by `reviewerId` and its run's answer
- * kept, and makes the person's save, all in one transaction: a save refused
- * leaves the suggestion waiting, and of two accepts at once the second finds
- * nothing waiting. Answers what the save answered, or null for that second.
+ * Makes the person's save, and in its own transaction marks the suggestion
+ * accepted by `reviewerId` and its run's answer kept: a save refused leaves
+ * the suggestion waiting, and one whose suggestion no longer waits is undone.
+ * Of two accepts at once the second finds nothing waiting. Answers what the
+ * save answered, or null for that second.
  */
-export function accept<T>(
+export async function accept<T>(
   db: Db,
   row: Pick<SuggestionRow, "id" | "runId">,
   reviewerId: string,
-  save: () => Promise<T>
+  save: (within: AISaveWithin) => Promise<T>
 ): Promise<T | null> {
-  return db.transaction(async tx => {
-    const table = tx.table(suggestions);
-    const now = new Date();
-    // First, so a second accept waits here rather than saving too.
-    const marked = await tx
-      .update(suggestions, {
-        state: ACCEPTED,
-        reviewerId,
-        reviewedAt: now,
-        updatedAt: now,
-        openKey: null,
-        // The row stays as the record of who accepted it and when. The value
-        // is in the entry now, and goes where the entry goes.
-        proposedValue: { value: null },
-      })
-      .where(allOf(eq(table.id, row.id), eq(table.state, WAITING)));
-    if (marked === 0) return null;
-    const saved = await save();
-    if (row.runId !== null) await updateRunResult(tx, row.runId, "kept");
-    return saved;
-  });
+  try {
+    return await save({
+      db,
+      write: async (tx: PluginTransaction) => {
+        const table = tx.table(suggestions);
+        const now = new Date();
+        const marked = await tx
+          .update(suggestions, {
+            state: ACCEPTED,
+            reviewerId,
+            reviewedAt: now,
+            updatedAt: now,
+            openKey: null,
+            // The row stays as the record of who accepted it and when. The
+            // value is in the entry now, and goes where the entry goes.
+            proposedValue: { value: null },
+          })
+          .where(allOf(eq(table.id, row.id), eq(table.state, WAITING)));
+        if (marked === 0) throw noLongerWaits(row.id);
+        if (row.runId !== null) await updateRunResult(tx, row.runId, "kept");
+      },
+    });
+  } catch (error) {
+    // Another's accept saves the entry first, so this save is refused as made
+    // from an earlier version of it; that the suggestion is gone says more.
+    if ((await findSuggestion(db, row.id))?.state === WAITING) throw error;
+    return null;
+  }
 }
+
+/** What undoes a save whose suggestion somebody decided on meanwhile. */
+const noLongerWaits = (id: string): NextlyError =>
+  NextlyError.notFound({
+    logContext: { reason: "ai-suggestion-decided-meanwhile", id },
+  });
 
 /** One suggestion by its id, or null. */
 export function findSuggestion(
