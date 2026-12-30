@@ -2220,21 +2220,45 @@ async function applyReload(opts?: ReloadOptions): Promise<void> {
   }
 }
 
+/**
+ * What a report of the changes not yet in a migration compares, from what the loader handed over:
+ * the configuration, the file it came from, and the plugin extends it left for Schema Builder
+ * entities, which the comparison materialises as `migrate:create` does. Undefined where the loader
+ * handed no configuration over.
+ */
+function driftInputsOf(
+  config: SanitizedNextlyConfig | undefined,
+  from: LoadConfigResult | undefined
+): DriftInputs | undefined {
+  if (config === undefined) return undefined;
+  return {
+    config,
+    configPath: from?.configPath,
+    ...(from?.deferredExtends === undefined
+      ? {}
+      : { deferredExtends: from.deferredExtends }),
+  };
+}
+
 /** Mark the development start incomplete (`boot-apply` loads this module the same way). */
 async function markStartIncomplete(): Promise<void> {
   const bootApply = await import("./boot-apply");
   bootApply.markStartIncomplete();
 }
 
+/** What a reload tells its caller as it goes. */
+interface ReloadProgress {
+  /** The reload landed: what it staged becomes the process's own. */
+  commit: () => void;
+  /**
+   * The configuration was read and accepted, with what a report of the changes not yet in a
+   * migration compares: undefined where the loader handed no configuration over.
+   */
+  configLoaded: (read: DriftInputs | undefined) => void;
+}
+
 async function applyReloadHolding(
-  principalKinds: {
-    commit: () => void;
-    /**
-     * The configuration was read and accepted, with what a report of the changes not yet in a
-     * migration compares: undefined where the loader handed no configuration over.
-     */
-    configLoaded: (read: DriftInputs | undefined) => void;
-  },
+  principalKinds: ReloadProgress,
   opts?: ReloadOptions
 ): Promise<void> {
   const resolverArg = opts?.resolver;
@@ -2250,9 +2274,8 @@ async function applyReloadHolding(
   // every subsequent request into a 500.
   // The configuration as the loader handed it over, made the services' own once the reload lands.
   let loadedConfig: SanitizedNextlyConfig | undefined;
-  // The file the loader read, and the plugin extends it left for Schema Builder entities, which a
-  // comparison of the changes not yet in a migration materialises as `migrate:create` does.
-  let loadedFrom: Pick<LoadConfigResult, "configPath" | "deferredExtends"> = {};
+  // What the loader handed over, for a report of the changes not yet in a migration.
+  let loadedFrom: LoadConfigResult | undefined;
   let newConfig:
     | {
         collections?: CollectionDef[];
@@ -2367,10 +2390,7 @@ async function applyReloadHolding(
       dropHeldBuilderWarning();
     }
     loadedConfig = result.config;
-    loadedFrom = {
-      configPath: result.configPath,
-      deferredExtends: result.deferredExtends,
-    };
+    loadedFrom = result;
     // Watch exactly what this read: the config and every file it imported. Set
     // before the checks below, which may still refuse the edit; the fix for a
     // refusal is another save of one of these same files.
@@ -2482,17 +2502,7 @@ async function applyReloadHolding(
     undoOptimisticReloadWork();
     return;
   }
-  principalKinds.configLoaded(
-    loadedConfig === undefined
-      ? undefined
-      : {
-          config: loadedConfig,
-          configPath: loadedFrom.configPath,
-          ...(loadedFrom.deferredExtends === undefined
-            ? {}
-            : { deferredExtends: loadedFrom.deferredExtends }),
-        }
-  );
+  principalKinds.configLoaded(driftInputsOf(loadedConfig, loadedFrom));
 
   // Republish the audit seam from the reloaded config, so toggling
   // `webhooks.audit` in nextly.config.ts takes effect on save without a restart.

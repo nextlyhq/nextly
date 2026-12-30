@@ -47,7 +47,7 @@ export const FULLY_CAPTURED =
   "The schema is fully captured: every change is in a migration.";
 
 /** The block naming `entities`, each followed by its changes as `migrate:check` prints them. */
-export function renderDriftBlock(entities: readonly EntityChanges[]): string {
+function renderDriftBlock(entities: readonly EntityChanges[]): string {
   return [
     DRIFT_HEADER,
     ...entities.flatMap(({ label, lines }) => [
@@ -154,42 +154,12 @@ const QUIET = { warn: () => undefined, error: () => undefined };
 
 async function reportOnce(report: DriftState): Promise<void> {
   const inputs = report.inputs;
-  if (inputs === undefined || inputs.configPath === undefined) return;
+  if (inputs?.configPath === undefined) return;
   try {
-    const { startProject } = await import("./boot-apply");
-    const project = await startProject();
-    // Watched before the comparison, so one that cannot be made now is made again when a
-    // migration is written or the definition file changes, not only at the next reload.
-    ensureDriftWatch(
-      {
-        migrationsDir: project.migrationsDir,
-        definitionFile: join(project.root, inputs.config.db.uiSchemaFile),
-      },
-      () => void reportPendingChanges()
-    );
-    const dialect = await adapterDialect();
-    if (dialect === undefined) return;
-    const changes = await unwrittenChangesOf({
-      config: inputs.config,
-      ...(inputs.deferredExtends === undefined
-        ? {}
-        : { deferredExtends: inputs.deferredExtends }),
-      projectRoot: project.root,
-      migrationsDir: project.migrationsDir,
-      dialect,
-      logger: QUIET,
-    });
-    const entities = entityChangesOf(changes);
-    const now: DriftFound = {
-      block: entities.length === 0 ? null : renderDriftBlock(entities),
-      newest:
-        (await newestSnapshotName(join(project.migrationsDir, "meta"))) ?? null,
-      settingsNotRecorded: changes.settingsNotRecorded === true,
-    };
-    const said = nextDriftReport(report.last, now);
+    const now = await findPending(inputs);
+    if (now === undefined) return;
+    say(nextDriftReport(report.last, now));
     report.last = now;
-    if (said === FULLY_CAPTURED) consoleLogger.info(said);
-    else if (said !== undefined) consoleLogger.warn(said);
   } catch (error) {
     // The report never stands in a reload's way: a comparison that cannot be made (a definition
     // the reload has yet to accept, a history `migrate:check` refuses) is said by those.
@@ -197,6 +167,51 @@ async function reportOnce(report: DriftState): Promise<void> {
       `The changes not yet in a migration could not be read: ${error instanceof Error ? error.message : String(error)}`
     );
   }
+}
+
+/**
+ * What is pending for `inputs` now, compared with no database; undefined where the server has no
+ * database registered, whose dialect the comparison needs.
+ */
+async function findPending(
+  inputs: DriftInputs
+): Promise<DriftFound | undefined> {
+  const { startProject } = await import("./boot-apply");
+  const project = await startProject();
+  // Watched before the comparison, so one that cannot be made now is made again when a migration
+  // is written or the definition file changes, not only at the next reload.
+  ensureDriftWatch(
+    {
+      migrationsDir: project.migrationsDir,
+      definitionFile: join(project.root, inputs.config.db.uiSchemaFile),
+    },
+    () => void reportPendingChanges()
+  );
+  const dialect = await adapterDialect();
+  if (dialect === undefined) return undefined;
+  const changes = await unwrittenChangesOf({
+    config: inputs.config,
+    ...(inputs.deferredExtends === undefined
+      ? {}
+      : { deferredExtends: inputs.deferredExtends }),
+    projectRoot: project.root,
+    migrationsDir: project.migrationsDir,
+    dialect,
+    logger: QUIET,
+  });
+  const entities = entityChangesOf(changes);
+  return {
+    block: entities.length === 0 ? null : renderDriftBlock(entities),
+    newest:
+      (await newestSnapshotName(join(project.migrationsDir, "meta"))) ?? null,
+    settingsNotRecorded: changes.settingsNotRecorded === true,
+  };
+}
+
+/** Say `said`: that the schema is fully captured as information, a block as a warning. */
+function say(said: string | undefined): void {
+  if (said === FULLY_CAPTURED) consoleLogger.info(said);
+  else if (said !== undefined) consoleLogger.warn(said);
 }
 
 /** The dialect of the database the development server runs on, where one is registered. */
