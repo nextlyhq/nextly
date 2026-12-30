@@ -69,6 +69,22 @@ case: adding the same name and return addresses again gives back the app already
 request sent twice never makes two apps, and the same name with other addresses is refused until
 that app is removed. Adding and removing an app are both recorded in the audit log.
 
+### The AI apps page (`@experimental`)
+
+With sign-in comes a page in the admin, **Settings › AI › AI apps**, the last of the AI group. It is
+there whether or not your site lists the plugin in `auth.aiAppPassPlugins`:
+
+- **Connect an AI app** gives your site's address to copy and each app's own steps: by signing in
+  where your site has that on, with an [API key](/docs/guides/authentication#a-key-for-an-agent) otherwise. An app that
+  can't connect to your site as it is set up says why.
+- **What AI apps may do** follows the level set in [Settings › AI › Access](/docs/ai/settings#access).
+- **Connected AI apps** counts them: everybody's for people who hold **Manage AI access**, their own
+  for anyone else. They are listed, and revoked, in Access.
+- **Add an app by hand** is for people who hold **Manage AI access**, who are also shown how to turn
+  sign-in on while it is off.
+
+Everyone with a role on the site can open it.
+
 ### The two route files (`@experimental`)
 
 No AI app signs in yet: this version serves no sign-in, and answers every address below with 404.

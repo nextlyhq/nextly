@@ -39,7 +39,12 @@ import {
   type PluginRoute,
 } from "@nextlyhq/plugin-sdk";
 
-import { CONSENT_PAGE, type McpClientConfig } from "./admin/contract";
+import {
+  AI_APPS_PAGE,
+  AI_GROUP,
+  CONSENT_PAGE,
+  type McpClientConfig,
+} from "./admin/contract";
 import { BLOCKS_AUDIT, blockedAppsRoutes } from "./blocks/routes";
 import { connectedAppsSource } from "./connections/source";
 import { APPS_AUDIT, appsByHandRoutes } from "./oauth/apps-by-hand";
@@ -62,6 +67,7 @@ import {
 } from "./oauth/sign-in/serving";
 import { TOKEN_LIMIT_RULES } from "./oauth/sign-in/token-limits";
 import { mcpSchema, mcpSchemaPlugin } from "./schema/definition";
+import { aiAppsPageRoute } from "./settings/ai-apps-page";
 import { resolveAllowedHosts } from "./transport/allowed-hosts";
 import { mcpEndpointRoutes } from "./transport/endpoint";
 
@@ -198,7 +204,7 @@ function apiRouteOrRefuse(apiRoute: string): string {
 interface AiApps {
   /** The part that comes where the site lists the plugin (`whenAllowed`). */
   readonly part: PluginAllowedPart;
-  /** What the consent page asks, there either way as the page is. */
+  /** What the admin's pages ask first, there either way as the pages are. */
   readonly routes: PluginRoute[];
   /** What the admin is given either way: core draws no page of a part. */
   readonly admin: NonNullable<PluginDefinition["contributes"]>["admin"];
@@ -213,8 +219,9 @@ interface AiApps {
  * line in `auth.aiAppPassPlugins`, and without that line the plugin serves the
  * endpoint to API keys alone, with no table and nothing to migrate.
  *
- * The page a person allows an app on is there either way, with the one route
- * it asks first, which says that sign-in is off where it is.
+ * The page a person allows an app on, and Settings › AI › AI apps, are there
+ * either way, each with the one route it asks first, which says that sign-in is
+ * off where it is.
  *
  * The door's address is registered in `init`, the one time core takes it,
  * and core's answer is the one string sign-in names it by from then on.
@@ -233,8 +240,14 @@ function aiAppsOf(
     address: () => address,
   };
   return {
-    routes: [consentRequestRoute(path, serving)],
+    routes: [
+      consentRequestRoute(path, serving),
+      aiAppsPageRoute(serving, doorPath),
+    ],
     admin: {
+      settingsGroups: [{ ...AI_GROUP }],
+      // For everyone who may open the Settings: its route asks for a role.
+      settingsPages: [{ ...AI_APPS_PAGE, group: AI_GROUP.id }],
       // The page a person allows an app on, reached from an app's request alone.
       pages: [
         {
