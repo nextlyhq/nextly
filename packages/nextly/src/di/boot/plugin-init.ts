@@ -14,12 +14,12 @@ import {
   readAuthRateLimit,
 } from "../../auth/handlers/deps-bridge";
 import { resolveRelations } from "../../database/resolve-relations";
-import type { DataRuns } from "../../domains/data/runs/data-runs";
-import type { RunKindRegistry } from "../../domains/data/runs/run-kinds";
 import {
   clearConnectionSources,
   registerConnectionSources,
 } from "../../domains/connected/plugin-sources";
+import type { DataRuns } from "../../domains/data/runs/data-runs";
+import type { RunKindRegistry } from "../../domains/data/runs/run-kinds";
 import {
   getEmailProviderRegistry,
   resetEmailProviderRegistry,
