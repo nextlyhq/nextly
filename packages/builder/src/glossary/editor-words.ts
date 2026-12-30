@@ -939,3 +939,27 @@ export const STYLE_GUIDE_WORDS = {
   loading: "Reading your kit…",
   empty: "Nothing here yet.",
 } as const;
+
+/**
+ * What a style edit reaches, said while it lasts (R-60): the state other
+ * than Normal being edited and the way back to Normal; a shared style
+ * chosen in the target menu, said while it is the target, and the way back
+ * to the block; and the Content tab's note on a narrower screen size, whose
+ * settings are not kept per size.
+ */
+export const EDIT_REACH_WORDS = {
+  /** The pinned line's words: "Editing Hover". */
+  editingState: (state: string): string => `Editing ${state}`,
+  backToNormal: "Back to Normal",
+  /**
+   * A worn shared style's item in the target menu: "Edit Card style", and
+   * "Edit Button style" for one already named "Button style".
+   */
+  editShared: (name: string): string =>
+    /\bstyle\s*$/i.test(name) ? `Edit ${name}` : `Edit ${name} style`,
+  /** The bar's line while a shared style is the target. */
+  editingShared: (name: string): string => `Editing shared style: ${name}`,
+  backToBlock: "Back to this block",
+  /** The Content tab's note while Tablet or Phone is chosen. */
+  contentEverySize: "Content settings apply on every screen size.",
+} as const;
