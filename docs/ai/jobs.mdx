@@ -3,7 +3,7 @@ title: AI jobs over many entries
 description: Run one AI task over up to 1,000 entries in the background, with an estimate first, cancel or resume it, and see what pauses it, what stops it and who may.
 ---
 
-> **Alpha (`0.x`) — `@experimental`.** The routes and their answers may change between alpha releases. There is no screen for them yet.
+> **Alpha (`0.x`) — `@experimental`.** The routes and their answers may change between alpha releases. A feature of a plugin [draws a job on its own screen](#draw-it-on-your-plugins-screen); the AI settings have no page for them.
 
 A task that declares `bulk: true` and keeps its result as [a suggestion](/docs/ai/suggestions) can run over many entries in one job. The job runs in the background, an entry at a time. Each result waits beside its entry for a person: nothing in an entry changes, and nothing is published.
 
@@ -69,6 +69,53 @@ A paused job keeps what is done and says why in `pause`. It never goes on by its
 | The provider failed 5 times in a row, or refuses the requests          | Check the provider and its key. Those 5 entries are run again.         |
 | A budget applies and the model has no price                            | Give the model a price.                                                |
 | AI can't run the task now: turned off, or no model for the task's role | Check the AI settings.                                                 |
+
+## Draw it on your plugin's screen
+
+`@nextlyhq/plugin-ai/admin` has the two parts a feature needs, `@experimental`: the question with its estimate, and the job as it goes.
+
+```tsx
+import {
+  AIBulkConfirm,
+  AIBulkJobPanel,
+  type AIBulkWords,
+} from "@nextlyhq/plugin-ai/admin";
+import { Button } from "@nextlyhq/plugin-sdk/admin";
+import { useState } from "react";
+
+const task = { owner: "@acme/summaries", name: "summary" };
+const target = { collection: "posts", field: "summary" };
+const words: AIBulkWords = {
+  ask: "Write a summary",
+  doing: "Writing a summary",
+  made: "Summary",
+  one: "post",
+  many: "posts",
+};
+
+export function Summaries({ entries }: { entries: string[] }) {
+  const [asking, setAsking] = useState(false);
+  const [jobId, setJobId] = useState<string | null>(null);
+  return (
+    <>
+      <Button onClick={() => setAsking(true)}>Write summaries…</Button>
+      <AIBulkJobPanel task={task} words={words} jobId={jobId} />
+      {asking ? (
+        <AIBulkConfirm
+          task={task}
+          target={target}
+          entries={entries}
+          words={words}
+          onStarted={setJobId}
+          onClose={() => setAsking(false)}
+        />
+      ) : null}
+    </>
+  );
+}
+```
+
+`AIBulkConfirm` asks for the estimate as it opens and starts the job only when somebody presses Start. Show its button only to whoever may run bulk AI jobs: `permissions.bulk` in the site's [AI status](/docs/plugins/ai-tasks). `AIBulkJobPanel` shows the task's job, with its buttons for whoever may use them, and nothing where the reader is shown none. While its page is open and in view it moves the job along. Give it `onReview` to open your own review of what was made.
 
 ## Who may, and as whom
 
