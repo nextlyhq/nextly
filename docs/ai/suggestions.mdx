@@ -18,7 +18,7 @@ const { suggestion } = await nextly.ai.run({
 suggestion?.id;
 ```
 
-The value proposed is the task's `toResult`, or its checked output where it has none. A field has one suggestion waiting at a time: a newer run's takes the place of the one before it.
+The value proposed is the task's `toResult`, or its checked output where it has none. It takes the place of the whole field: for a list or a group, have the task read the field and answer all of it, each row it keeps with its `id`, since what the result leaves out is taken out of the entry when the value is saved. A field has one suggestion waiting at a time: a newer run's takes the place of the one before it.
 
 ## Who is shown a suggestion
 
@@ -29,9 +29,11 @@ A model is told what the task reads, so what it proposes may repeat any of it. A
 
 Where a field the task read holds another value by now, the suggestion may tell of the earlier one, which not everybody may have seen. It is then shown only to the person it was made for, signed in themselves, until the field holds that value again. The package keeps a keyed mark of each value for this, never the value.
 
+A run's `input` goes to the model too, and belongs to no field Nextly could ask about. So a suggestion from a run given any input, defaults of the task's own input shape among it, is shown only to the person it was made for, signed in themselves. To propose something to everybody who may change the field, declare what the task needs in `reads` and leave `input` empty.
+
 Anybody else is told nothing: a list leaves the suggestion out without counting it, and its id is answered as one that isn't there.
 
-A run is refused before anything is sent to a model where the field it is for, or one the task reads, isn't shown whole to everybody who may see the entry: where it is hidden or a password, where something inside it, at any depth, is or has a read rule of its own, or where a hook changes what a read of it shows. A read rule on the whole field is no obstacle: whoever isn't shown the field isn't shown the suggestion. A run is refused too for a field that holds a field group whose own fields have edit rules.
+A run is refused before anything is sent to a model where the field it is for, or one the task reads, isn't shown whole to everybody who may see the entry: where it is hidden or a password, where something inside it, at any depth, is or has a read rule of its own, or where a hook changes what a read of it shows. A read rule on the whole field is no obstacle: whoever isn't shown the field isn't shown the suggestion. A run is refused too for a field that holds a field group whose own fields have edit rules, and for a field that is the same in every language of a published entry whose collection keeps no drafts, since a change to such a field can't be saved by itself there.
 
 A task's `toResult` can read other content as the person the run is for. What it puts into the result is shown with the suggestion, so read there only what everybody who may change the field may see.
 
@@ -62,7 +64,7 @@ An API key is shown a suggestion as its own access allows, and dismisses only th
 
 ## What is recorded
 
-The activity log has a line for each suggestion made and each one dismissed, under the person it was made for or who dismissed it. It names the task, the entry and the field, and what made the suggestion: `AI (summary, gpt-5-mini)`, or `Docs Agent, using the site's AI` where an agent acted. It never holds the value proposed.
+The activity log has a line for each suggestion made, each one dismissed and each one a newer run replaced, under the person it was made for, who dismissed it, or whose run replaced it. It names the task, the entry and the field, and what made the suggestion: `AI (summary, gpt-5-mini)`, or `Docs Agent, using the site's AI` where an agent acted. It never holds the value proposed, and is shown to whoever may [read the log's settings records](/docs/audit-log#who-reads-what) and that entry.
 
 The run's line in the [usage ledger](/docs/ai/usage) says `waiting` until the suggestion goes, then `discarded`.
 
