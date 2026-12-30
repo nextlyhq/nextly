@@ -267,6 +267,22 @@ export class DataRuns {
     }
   }
 
+  /**
+   * Whether `reader` may read what `run` made, its result and the names of
+   * what it counts, by its kind's own check: no for a kind that declares
+   * none, a kind this instance does not know, and a check that throws or
+   * answers anything but true.
+   */
+  async mayRead(run: DataRunView, reader: RunSteerer): Promise<boolean> {
+    const kind = this.deps.kinds.get(run.kind);
+    if (kind?.mayRead === undefined) return false;
+    try {
+      return (await kind.mayRead(reader, runViewOf(run))) === true;
+    } catch {
+      return false;
+    }
+  }
+
   /** One run, or `null` when there is no such run. */
   async get(id: string): Promise<DataRunView | null> {
     const run = await this.repo.get(id);

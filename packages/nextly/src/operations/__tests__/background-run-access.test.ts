@@ -58,6 +58,7 @@ function recordOf() {
     resume: vi.fn(() => Promise.resolve(run)),
     kindOf: vi.fn(() => Promise.resolve("stub.export")),
     maySteer: vi.fn(() => Promise.resolve(true)),
+    mayRead: vi.fn(() => Promise.resolve(false)),
   } satisfies OperationRunRecord;
   return record;
 }

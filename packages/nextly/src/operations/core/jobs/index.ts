@@ -12,7 +12,8 @@
  * - `jobs list`: runs, newest first, as `{ items, meta }` with a cursor (`--limit`, `--after`,
  *   `--all`), only of the kinds the person may follow.
  * - `jobs get`: one run's state, progress and counts so far and, once done, its result in the long
- *   operation's own output shape.
+ *   operation's own output shape. A run of a plugin's own kind leaves its result and the names of
+ *   its counts out on every door but the person's machine, unless the kind lets them read it.
  * - `jobs cancel`: asks the run to stop at its next safe point (at once where no step is under
  *   way) and reports what it had done. What it did is kept.
  * - `jobs resume`: restarts a paused or stopped run where it left off. On the person's machine the
@@ -208,6 +209,25 @@ function listed(job: OperationJob): Partial<OperationJob> {
   ) as Partial<OperationJob>;
 }
 
+/** `run` as `door` reports it to the person asking. */
+async function toldOf(
+  runs: OperationRunsContext,
+  run: DataRunView,
+  door: Door
+): Promise<OperationJob> {
+  const long = runs.longOperation(run.kind);
+  return jobOf(run, long, door, await mayReadWhole(runs, run, long));
+}
+
+/** Whether the person may read what `run` made: a long operation's run is told by its operation. */
+async function mayReadWhole(
+  runs: OperationRunsContext,
+  run: DataRunView,
+  long: ReturnType<OperationRunsContext["longOperation"]>
+): Promise<boolean> {
+  return long !== undefined || runs.mayRead(run);
+}
+
 /** The run with this ID as the doors report it, or the answer that none is to be found. */
 async function jobById(
   runs: OperationRunsContext,
@@ -216,7 +236,7 @@ async function jobById(
 ): Promise<OperationJob> {
   const run = await runs.record.get(id);
   if (run === null) throw NextlyError.notFound({ logContext: { runId: id } });
-  return jobOf(run, runs.longOperation(run.kind), door);
+  return toldOf(runs, run, door);
 }
 
 /** The lines `jobs get`, `cancel` and `resume` print for one run. */
@@ -337,9 +357,18 @@ const jobsListOperation = defineOperation({
     });
     const page = found.slice(0, limit);
     const items = await Promise.all(
-      page.map(async run =>
-        picked(listed(await jobOf(run, undefined, context.door)), input.fields)
-      )
+      page.map(async run => {
+        const whole = await mayReadWhole(
+          runs,
+          run,
+          runs.longOperation(run.kind)
+        );
+        // Named no operation: a list leaves the result out, so there is none to read into shape.
+        return picked(
+          listed(await jobOf(run, undefined, context.door, whole)),
+          input.fields
+        );
+      })
     );
     const last = page.at(-1);
     return {
@@ -374,7 +403,7 @@ const jobsGetOperation = defineOperation({
   aliases: [],
   summary: "Show a background run's state, progress and result",
   description:
-    "Reads one background run by its id: its state (queued, running, waiting_for_approval, paused, failed, cancelled, done), its stage and counts so far and, once done, its result in the output shape of the long operation that started it. Reads only; call it again to follow a run, never the long operation, which starts another.",
+    "Reads one background run by its id: its state (queued, running, waiting_for_approval, paused, failed, cancelled, done), its stage and counts so far and, once done, its result in the output shape of the long operation that started it. A plugin's own kind of run says who may read its result and the names of what it counts; anyone else gets its state and progress without them. Reads only; call it again to follow a run, never the long operation, which starts another.",
   input: ONE_INPUT,
   output: JOB.partial(),
   level: "read",
@@ -448,8 +477,7 @@ const jobsCancelOperation = defineOperation({
   },
   run: async (context, input) => {
     const runs = runsOf(context);
-    const run = await runs.record.cancel(input.id);
-    return jobOf(run, runs.longOperation(run.kind), context.door);
+    return toldOf(runs, await runs.record.cancel(input.id), context.door);
   },
   text: job => jobLines(job),
 });
@@ -497,7 +525,7 @@ const jobsResumeOperation = defineOperation({
   run: async (context, input) => {
     const runs = runsOf(context);
     const run = await resumeRun(runs.record, input.id, context.door);
-    return jobOf(run, runs.longOperation(run.kind), context.door);
+    return toldOf(runs, run, context.door);
   },
   text: job => jobLines(job),
 });
