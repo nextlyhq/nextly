@@ -8,6 +8,7 @@
 export const READ_ENTITIES: ReadonlyArray<readonly string[]> = [
   ["generate:types"],
   ["migrate:check"],
+  ["migrations", "snapshot"],
   ["migrate:create", "--name", "add_notes"],
   ["migrate:status"],
   ["migrate"],

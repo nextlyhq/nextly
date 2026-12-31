@@ -41,6 +41,8 @@ const READS_CONFIGURATION: Readonly<Record<string, string>> = {
   "plugins.list": "Reading this project's plugins...",
   "plugins.info": "Reading this project's plugins...",
   "plugins.search": "Reading what this project can use...",
+  "migrations.snapshot":
+    "Reading this project's configuration and migrations...",
 };
 
 /** `text`, matched as it is written. */

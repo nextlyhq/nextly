@@ -102,6 +102,8 @@ export const FIRST_LINE_ARGUMENTS: Readonly<Record<string, readonly string[]>> =
     "migrate:fresh": [],
     "migrate:resolve": [],
     "migrate:status": [],
+    migrations: [],
+    "migrations snapshot": [],
     "permissions:cleanup": [],
     plugins: [],
     "plugins add": ["@nextlyhq/plugin-seo"],

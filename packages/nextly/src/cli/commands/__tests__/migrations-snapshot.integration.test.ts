@@ -1,0 +1,372 @@
+/**
+ * `nextly migrations snapshot`, driven through the command line's own program against a project
+ * directory and a database of the test's own, on every configured dialect: it records a snapshot
+ * that accounts for a hand-written migration once its question is answered with `--yes`, after
+ * which the history is verifiable again, and it writes nothing where nothing is to be recorded or
+ * nobody could answer it.
+ */
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+import type { DrizzleAdapter } from "@nextlyhq/adapter-drizzle";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import { defineCollection, defineConfig, text } from "../../../config";
+import { createAdapter } from "../../../database/factory";
+import { setNonInteractive } from "../../../domains/schema/migrate/can-prompt";
+import { introspectLiveSnapshot } from "../../../domains/schema/pipeline/diff/introspect-live";
+import {
+  createTestNextly,
+  getConfiguredTestDialects,
+  type TestDialect,
+  type TestNextly,
+} from "../../../plugins/test-nextly";
+import { CORE_OPERATIONS } from "../../../operations/core";
+import { _resetEnvCache } from "../../../shared/lib/env";
+import { toCliError } from "../../errors/from-thrown";
+import { formatCliError } from "../../errors/render";
+import { createProgram, type CommandContext } from "../../program";
+import type { JsonDocument } from "../../render/json-document";
+import { createLogger } from "../../utils/logger";
+import { runMigrate } from "../migrate";
+import { runMigrateCheck } from "../migrate-check";
+import { runMigrateCreate } from "../migrate-create";
+
+/** The configuration every load answers with, as the project stands now. */
+const loaded = vi.hoisted(() => ({ config: undefined as unknown }));
+vi.mock("../../utils/config-loader", async importOriginal => ({
+  ...(await importOriginal<typeof import("../../utils/config-loader")>()),
+  loadConfig: async () => ({ config: loaded.config, dependencies: [] }),
+}));
+
+// This file's own table.
+const POSTS = "ms_posts";
+const POSTS_TABLE = `dc_${POSTS}`;
+
+/** The project with `fields` on its one collection, beside its title. */
+const postsWith = (fields: string[]) =>
+  defineConfig({
+    collections: [
+      defineCollection({
+        slug: POSTS,
+        fields: [
+          text({ name: "title" }),
+          // Kept on the collection's own table, where the hand-written migrations add them: a
+          // translatable field's column is its translations table's.
+          ...fields.map(name => text({ name, localized: false })),
+        ],
+      }),
+    ],
+    db: { migrationsDir: "./migrations" },
+  } as Parameters<typeof defineConfig>[0]);
+const BASE = postsWith([]);
+
+const pause = (ms: number) => new Promise(done => setTimeout(done, ms));
+
+class Exited extends Error {
+  constructor(readonly code: number | undefined) {
+    super(`exit ${String(code)}`);
+  }
+}
+
+let dir: string;
+let instance: TestNextly | undefined;
+let previousDialect: string | undefined;
+let previousUrl: string | undefined;
+
+beforeEach(() => {
+  dir = mkdtempSync(join(tmpdir(), "nextly-migrations-snapshot-"));
+  mkdirSync(join(dir, "migrations"));
+  previousDialect = process.env.DB_DIALECT;
+  previousUrl = process.env.DATABASE_URL;
+});
+
+afterEach(async () => {
+  await instance?.destroy();
+  instance = undefined;
+  if (previousDialect === undefined) delete process.env.DB_DIALECT;
+  else process.env.DB_DIALECT = previousDialect;
+  if (previousUrl === undefined) delete process.env.DATABASE_URL;
+  else process.env.DATABASE_URL = previousUrl;
+  _resetEnvCache();
+  rmSync(dir, { recursive: true, force: true });
+});
+
+/** A booted instance the commands reach through `DATABASE_URL`; SQLite on a file in the test's directory. */
+async function boot(dialect: TestDialect): Promise<TestNextly> {
+  if (dialect !== "sqlite") return createTestNextly({ dialect });
+  const url = `file:${join(dir, "test.db")}`;
+  process.env.DB_DIALECT = "sqlite";
+  process.env.DATABASE_URL = url;
+  _resetEnvCache();
+  const adapter = await createAdapter({ type: "sqlite", url } as Parameters<
+    typeof createAdapter
+  >[0]);
+  return createTestNextly({ adapter });
+}
+
+/** How a command written as a function ended: refused or not, and all it said. */
+async function command(
+  config: unknown,
+  work: (context: CommandContext) => Promise<void>
+): Promise<{ refused: boolean; exit?: number; said: string }> {
+  loaded.config = config;
+  const said: string[] = [];
+  const base = createLogger({ quiet: true });
+  const capture = (message: string) => {
+    said.push(message);
+  };
+  const context = {
+    logger: {
+      ...base,
+      info: capture,
+      warn: capture,
+      success: capture,
+      error: capture,
+      item: capture,
+    },
+    options: {},
+    cwd: dir,
+  } as CommandContext;
+  try {
+    await work(context);
+    return { refused: false, said: said.join("\n") };
+  } catch (error) {
+    const exited = /^exit (\d+)$/.exec((error as Error).message);
+    if (exited === null) said.push(formatCliError(toCliError(error)));
+    return {
+      refused: (error as Error).message !== "exit 0",
+      ...(exited === null ? {} : { exit: Number(exited[1]) }),
+      said: said.join("\n"),
+    };
+  }
+}
+
+const migrateCreate = (config: unknown, name: string, blank = false) =>
+  command(config, context =>
+    runMigrateCreate(name, { cwd: dir, ...(blank ? { blank } : {}) }, context)
+  );
+const migrateCheck = (config: unknown, dialect: TestDialect) =>
+  command(config, context => runMigrateCheck({ cwd: dir, dialect }, context));
+const migrate = (config: unknown) =>
+  command(config, context =>
+    runMigrate({ cwd: dir, throwOnFailure: true }, context)
+  );
+
+/** `nextly migrations snapshot <args> --json` over `config`, in the test's project: its exit code and document. */
+async function snapshot(
+  config: unknown,
+  args: string[]
+): Promise<{ code: number; document: JsonDocument<unknown> }> {
+  loaded.config = config;
+  const stdout: string[] = [];
+  const write = vi
+    .spyOn(process.stdout, "write")
+    .mockImplementation((chunk: unknown, ...rest: unknown[]) => {
+      stdout.push(String(chunk));
+      const done = rest.find(each => typeof each === "function");
+      if (typeof done === "function") (done as () => void)();
+      return true;
+    });
+  const exit = vi.spyOn(process, "exit").mockImplementation(code => {
+    throw new Exited(typeof code === "number" ? code : undefined);
+  });
+  const program = createProgram({ operations: [...CORE_OPERATIONS] });
+  program.exitOverride();
+  let code = 0;
+  try {
+    await program.parseAsync([
+      "node",
+      "nextly",
+      "migrations",
+      "snapshot",
+      ...args,
+      "--json",
+      "--cwd",
+      dir,
+    ]);
+  } catch (error) {
+    if (!(error instanceof Exited)) throw error;
+    code = error.code ?? 0;
+  } finally {
+    write.mockRestore();
+    exit.mockRestore();
+  }
+  return {
+    code,
+    document: JSON.parse(stdout.join("")) as JsonDocument<unknown>,
+  };
+}
+
+/** The migration files in the folder, in run order. */
+const sqlFiles = () =>
+  readdirSync(join(dir, "migrations"))
+    .filter(f => f.endsWith(".sql"))
+    .sort();
+
+/** The migration whose name ends `_<name>.sql`. */
+const fileOf = (name: string) =>
+  sqlFiles().find(file => file.endsWith(`_${name}.sql`)) ?? `no ${name}`;
+
+/** A hand-written migration named `name`, as a developer writes one: `migrate:create --blank`, then `up` in its UP section. */
+async function handWritten(name: string, up: string): Promise<string> {
+  const created = await migrateCreate(BASE, name, true);
+  expect(created.refused, created.said).toBe(false);
+  const file = fileOf(name);
+  const path = join(dir, "migrations", file);
+  const content = readFileSync(path, "utf-8");
+  writeFileSync(path, content.replace("-- UP\n", `-- UP\n${up}\n`));
+  return file;
+}
+
+describe.each(getConfiguredTestDialects())(
+  "nextly migrations snapshot (%s)",
+  dialect => {
+    /** The type a text field's column has on this database. */
+    const textType = dialect === "mysql" ? "varchar(255)" : "text";
+
+    beforeEach(async () => {
+      setNonInteractive(true);
+      vi.spyOn(process.stderr, "write").mockImplementation(() => true);
+      vi.spyOn(console, "error").mockImplementation(() => {});
+      instance = await boot(dialect);
+      const created = await migrateCreate(BASE, "base");
+      expect(created.refused, created.said).toBe(false);
+      const applied = await migrate(BASE);
+      expect(applied.refused, applied.said).toBe(false);
+      // A later file is named for a later millisecond.
+      await pause(5);
+    });
+
+    afterEach(() => {
+      setNonInteractive(false);
+      vi.restoreAllMocks();
+    });
+
+    it("all generated: nothing to record, exit 0", async () => {
+      const before = sqlFiles();
+      const { code, document } = await snapshot(BASE, []);
+      expect(code).toBe(0);
+      expect(document.result).toEqual({
+        migrations: [],
+        differences: [],
+        written: null,
+      });
+      expect(sqlFiles()).toEqual(before);
+    }, 120_000);
+
+    it("no terminal, no --yes: nothing written, names the flag", async () => {
+      await handWritten(
+        "add_summary",
+        `ALTER TABLE ${POSTS_TABLE} ADD COLUMN summary ${textType};`
+      );
+      const before = sqlFiles();
+      const { code, document } = await snapshot(postsWith(["summary"]), []);
+      expect(code).toBe(2);
+      expect(document.errors[0]?.code).toBe("RUN_CONFIRMATION_REQUIRED");
+      expect(document.errors[0]?.next).toContain("--yes");
+      expect(sqlFiles()).toEqual(before);
+    }, 120_000);
+
+    it("--json --yes: one document, its result holding the migrations named and the snapshot written; the history is verifiable again", async () => {
+      const file = await handWritten(
+        "add_summary",
+        `ALTER TABLE ${POSTS_TABLE} ADD COLUMN summary ${textType};`
+      );
+      const handWrittenText = readFileSync(
+        join(dir, "migrations", file),
+        "utf-8"
+      );
+      const config = postsWith(["summary"]);
+
+      const { code, document } = await snapshot(config, ["--yes"]);
+
+      expect(code, JSON.stringify(document)).toBe(0);
+      const result = document.result as {
+        migrations: string[];
+        written: { migration: string; snapshot: string } | null;
+      };
+      expect(result.migrations).toEqual([file]);
+      // Named from the project, and there: the record's own two files.
+      expect(result.written?.migration).toMatch(
+        /^migrations\/\d+_\d+_\d+_record_snapshot\.sql$/
+      );
+      expect(result.written?.snapshot).toMatch(
+        /^migrations\/meta\/\d+_\d+_\d+_record_snapshot\.snapshot\.json$/
+      );
+      expect(existsSync(join(dir, result.written?.migration ?? ""))).toBe(true);
+      expect(existsSync(join(dir, result.written?.snapshot ?? ""))).toBe(true);
+      // The hand-written migration is left byte for byte.
+      expect(readFileSync(join(dir, "migrations", file), "utf-8")).toBe(
+        handWrittenText
+      );
+      // Verifiable again: the check passes, and create writes nothing.
+      const checked = await migrateCheck(config, dialect);
+      expect(checked.refused, checked.said).toBe(false);
+      const files = sqlFiles();
+      const created = await migrateCreate(config, "after");
+      expect(created.said).not.toContain("MIGRATION_HISTORY_UNVERIFIABLE");
+      expect(sqlFiles()).toEqual(files);
+      // The database, at the earlier snapshot, takes the hand-written migration and the record.
+      const applied = await migrate(config);
+      expect(applied.refused, applied.said).toBe(false);
+      expect(applied.said).not.toContain("SCHEMA_DRIFT");
+      const live = await introspectLiveSnapshot(
+        (instance?.adapter as unknown as DrizzleAdapter).getDrizzle(),
+        dialect,
+        [POSTS_TABLE]
+      );
+      expect(live.tables[0]?.columns.map(column => column.name)).toContain(
+        "summary"
+      );
+      // And a second run has nothing left to record.
+      const again = await snapshot(config, ["--yes"]);
+      expect(again.code).toBe(0);
+      expect(
+        (again.document.result as { written: unknown }).written
+      ).toBeNull();
+    }, 120_000);
+
+    // The answer is the developer's word. Where it is not true, here a column of another type than
+    // the configuration declares, the database says so when the record is applied.
+    it("a yes that is not true of the migration is refused by nextly migrate, naming the column", async () => {
+      await handWritten(
+        "add_summary",
+        `ALTER TABLE ${POSTS_TABLE} ADD COLUMN summary integer;`
+      );
+      const config = postsWith(["summary"]);
+      const { code, document } = await snapshot(config, ["--yes"]);
+      expect(code, JSON.stringify(document)).toBe(0);
+
+      const refused = await migrate(config);
+      expect(refused.refused, refused.said).toBe(true);
+      expect(refused.said).toContain("(MIGRATION_DRIFT)");
+      expect(refused.said).toContain(`${POSTS_TABLE}.summary`);
+    }, 120_000);
+
+    it("records with no DATABASE_URL set", async () => {
+      const file = await handWritten(
+        "add_summary",
+        `ALTER TABLE ${POSTS_TABLE} ADD COLUMN summary ${textType};`
+      );
+      delete process.env.DATABASE_URL;
+      _resetEnvCache();
+      const { code, document } = await snapshot(postsWith(["summary"]), [
+        "--yes",
+      ]);
+      expect(code, JSON.stringify(document)).toBe(0);
+      expect((document.result as { migrations: string[] }).migrations).toEqual([
+        file,
+      ]);
+    }, 120_000);
+  }
+);

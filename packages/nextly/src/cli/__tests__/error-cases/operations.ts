@@ -28,6 +28,7 @@ import {
 } from "../../errors/areas/operations";
 
 import { approvalAnswerOf } from "../../../domains/agent-access/policy/approval-answer";
+import { ACCOUNTING_DECLINED } from "../../../domains/schema/migrate/accounting-snapshot";
 import {
   decide,
   type PolicyCaller,
@@ -73,10 +74,7 @@ function policyRefusal(input: Partial<PolicyInput>): unknown {
 export const OPERATION_CASES = {
   // As the project road ends a run that asks before it writes (`run/cli-local-question`).
   RUN_DECLINED: () =>
-    runDeclined(
-      ["migrations", "snapshot"],
-      "Bring the configuration to exactly what the hand-written migrations make, run `nextly migrations snapshot` again, and only then make further changes."
-    ),
+    runDeclined(["migrations", "snapshot"], ACCOUNTING_DECLINED),
   RUN_CONFIRMATION_REQUIRED: () =>
     runConfirmationRequired(["migrations", "snapshot"]),
   OPERATION_DOOR_REFUSED: () =>

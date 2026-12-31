@@ -114,6 +114,8 @@ export const OPERATIONS_WITHOUT_PERMISSION: Readonly<
   // Prints a shell's completion script made from Nextly's own command list; reads no project file.
   completion: "project",
   "migrations.create": "project",
+  // Writes a migration that changes nothing and its snapshot in the project; opens no database.
+  "migrations.snapshot": "project",
   "plugins.add": "project",
   // The plugins the project's configuration registers, and one plugin's details: no site data.
   "plugins.info": "project",

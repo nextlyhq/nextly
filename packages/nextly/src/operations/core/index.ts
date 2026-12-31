@@ -18,6 +18,7 @@ import { CONTENT_OPERATIONS } from "./content";
 import { DISCOVER_OPERATIONS } from "./discover";
 import { JOBS_OPERATIONS } from "./jobs";
 import { MEDIA_OPERATIONS } from "./media";
+import { MIGRATIONS_OPERATIONS } from "./migrations";
 import { PLUGINS_OPERATIONS } from "./plugins";
 import { SITES_OPERATIONS } from "./sites";
 import { TELEMETRY_OPERATIONS } from "./telemetry";
@@ -34,6 +35,7 @@ export const CORE_OPERATIONS: readonly OperationDefinition[] = [
   ...PLUGINS_OPERATIONS,
   ...MEDIA_OPERATIONS,
   ...UPGRADE_OPERATIONS,
+  ...MIGRATIONS_OPERATIONS,
   ...CONTENT_OPERATIONS,
   ...WORKFLOWS_OPERATIONS,
 ];

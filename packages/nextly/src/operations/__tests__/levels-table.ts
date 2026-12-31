@@ -214,6 +214,16 @@ export const CORE_LEVELS_TABLE: Readonly<Record<string, LevelsRow>> = {
     chatExposed: false,
     personOnly: false,
   },
+  // A migration that changes nothing and its snapshot, written in the project's folder once the
+  // developer confirms: deleting the two files puts it back.
+  "migrations.snapshot": {
+    level: "change",
+    raises: [],
+    effects: PLAIN,
+    doors: ["local"],
+    chatExposed: false,
+    personOnly: false,
+  },
   // Turn this machine's usage data on or off: the other one puts it back.
   "telemetry.enable": {
     level: "change",
@@ -380,6 +390,7 @@ export const PROJECT_ROWS: readonly string[] = [
   "completion",
   "info",
   "migrations.create",
+  "migrations.snapshot",
   "plugins.add",
   "plugins.info",
   "plugins.list",

@@ -43,12 +43,13 @@ export const NOTHING_TO_RECORD =
   "Nothing to record: no hand-written migration that changes the schema lacks a snapshot accounting for it.";
 
 /**
- * What a developer who does not confirm is told: the configuration must first describe exactly
- * what the migrations make, and only then is the snapshot recorded.
+ * What a developer who does not confirm is told, after the run path says nothing was written
+ * (`RUN_DECLINED`): the configuration must first describe exactly what the migrations make, and
+ * only then is the snapshot recorded.
  */
 export const ACCOUNTING_DECLINED =
-  "Nothing was written. Bring the configuration to exactly what those migrations make, " +
-  "record the snapshot with `nextly migrations snapshot`, and only then make further changes.";
+  "Bring the configuration to exactly what those migrations make, record the snapshot with " +
+  "`nextly migrations snapshot`, and only then make further changes.";
 
 /** The file a migration is recorded under, so the snapshot's record names the migration itself. */
 const NAME_OF_RECORD = "record_snapshot";

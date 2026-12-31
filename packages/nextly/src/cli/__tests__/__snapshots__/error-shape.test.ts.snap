@@ -3000,6 +3000,20 @@ exports[`each code, as a command ends with it > RESOLVE_SCHEMA_MISMATCH 1`] = `
   Docs: https://nextlyhq.com/docs/cli/errors/resolve-schema-mismatch  (RESOLVE_SCHEMA_MISMATCH)"
 `;
 
+exports[`each code, as a command ends with it > RUN_CONFIRMATION_REQUIRED 1`] = `
+"✗ \`nextly migrations snapshot\` wrote nothing: it asks before it writes, and nobody could be asked here.
+  Why:  It writes only once its question is answered. No terminal can ask it (output that isn't a terminal, --json, CI, or --non-interactive), or a coding agent runs the command line, and --yes was not given.
+  Next: Run it again at your own terminal and answer y, or give --yes to answer it without being asked: \`nextly migrations snapshot --yes\`.
+  Docs: https://nextlyhq.com/docs/cli/errors/run-confirmation-required  (RUN_CONFIRMATION_REQUIRED)"
+`;
+
+exports[`each code, as a command ends with it > RUN_DECLINED 1`] = `
+"✗ \`nextly migrations snapshot\` wrote nothing: its question was not answered yes.
+  Why:  It writes only once its question is answered y. Enter and the end of input are no.
+  Next: Bring the configuration to exactly what those migrations make, record the snapshot with \`nextly migrations snapshot\`, and only then make further changes.
+  Docs: https://nextlyhq.com/docs/cli/errors/run-declined  (RUN_DECLINED)"
+`;
+
 exports[`each code, as a command ends with it > RUN_REFUSED_AI_ACCESS_OFF 1`] = `
 "✗ An agent can't reach this site while AI access is Off, so nothing was changed.
   Why:  With AI access Off, the site's command door and the AI apps' door are shut to every caller, a person's own command-line sign-in and API keys included.
