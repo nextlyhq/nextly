@@ -60,6 +60,7 @@ const {
   replaceCompanionReadiness,
   resolveCompanionReadiness,
   resolveCompanionsReady,
+  resolveCompanionWriteReadiness,
 } = await import("../companion-readiness");
 
 type Adapter = Parameters<typeof replaceCompanionReadiness>[0];
@@ -215,6 +216,34 @@ describe("a translation table remembered missing in production", () => {
     expect(catalogue.listed).toHaveBeenCalledTimes(2);
     // And no read asked for either by name.
     expect(probes.companionTableExists).not.toHaveBeenCalled();
+  });
+
+  // The table made from the main table's values between two listings: a write that went by what is
+  // remembered would go to the main table, which is no longer read.
+  it("is asked for by a write between two listings, which finds the one made since", async () => {
+    const adapter = startedWithout();
+    vi.advanceTimersByTime(INTERVAL_MS);
+    catalogue.listed.mockResolvedValue([]);
+    probes.mainTableHasColumns.mockResolvedValue(true);
+    expect(await resolveCompanionReadiness(adapter, ARGS)).toBe(
+      "pre-migration"
+    );
+
+    // Made right after that listing, and saved to well before the next is due.
+    probes.companionTableExists.mockImplementation(table =>
+      Promise.resolve(table === COMPANION)
+    );
+    vi.advanceTimersByTime(1);
+    expect(await resolveCompanionReadiness(adapter, ARGS)).toBe(
+      "pre-migration"
+    );
+    expect(await resolveCompanionWriteReadiness(adapter, ARGS)).toBe("ready");
+
+    // The write's answer is every read's from there, with nothing listed again.
+    expect(await isCompanionReady(adapter, COMPANION)).toBe(true);
+    expect(catalogue.listed).toHaveBeenCalledTimes(1);
+    // A read asked for none by name: the write asked for its own, once.
+    expect(probes.companionTableExists.mock.calls).toEqual([[COMPANION]]);
   });
 
   it("stays as remembered where the listing fails, and is listed again after the interval", async () => {
