@@ -2,6 +2,7 @@ import type { RunPauseReason } from "@nextlyhq/plugin-sdk";
 
 import { microToUsd } from "../budgets/money";
 import { monthName, monthOf, startsAgainOn } from "../ledger/month";
+import { KEEP_MONTHS } from "../ledger/rollup";
 import type { BudgetNamed } from "../pipeline/errors";
 
 /** Whose budget ran out, as a paused job says it. */
@@ -72,6 +73,12 @@ export const UNAVAILABLE_PAUSE: RunPauseReason = {
 export const NOT_FOR_JOBS_PAUSE: RunPauseReason = {
   code: "task_changed",
   text: "This task changed and can't run over many entries any more. What's done is kept. Cancel the job, or resume it once the task allows it again.",
+};
+
+/** Why a job so old that what it spent can't be told of it any more doesn't go on. */
+export const TOO_OLD_PAUSE: RunPauseReason = {
+  code: "job_too_old",
+  text: `This job was started more than ${KEEP_MONTHS} months ago, and what it spent is no longer kept by job, so it can't go on. Cancel it, then start a new one with the entries that are left.`,
 };
 
 /** Why a job paused after its provider failed several times in a row. */

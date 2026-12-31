@@ -394,6 +394,17 @@ describe.each(getConfiguredTestDialects())(
         expect(await job(old)).toMatchObject({ state: "paused" });
         // The control: a young one goes on.
         expect((await steer(young, "resume", runner.as)).status).toBe(200);
+        // Resumed past the package's route, as `nextly jobs resume` does, it
+        // pauses again before its next entry.
+        const before = asked();
+        await plugin().services.runs.resume(old);
+        await driveOn(old);
+        expect(await job(old)).toMatchObject({
+          state: "paused",
+          pause: { code: "job_too_old" },
+          left: 1,
+        });
+        expect(asked()).toBe(before);
       },
       SLOW
     );

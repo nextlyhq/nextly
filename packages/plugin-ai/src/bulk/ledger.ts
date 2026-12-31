@@ -1,6 +1,8 @@
 import type { PluginContext } from "@nextlyhq/plugin-sdk";
 import { asc, eq, gt, gte } from "@nextlyhq/plugin-sdk/db";
 
+import { monthOf } from "../ledger/month";
+import { oldestKeptMonth } from "../ledger/rollup";
 import { usageTable } from "../ledger/tables";
 import {
   allOf,
@@ -20,6 +22,16 @@ export interface JobOfLedger {
   readonly id: string;
   readonly startedAt: string;
 }
+
+/**
+ * Whether what a job spent can still be told of it at `now`: the ledger's rows
+ * of its first entries aren't rolled up yet into the monthly totals, which name
+ * no job. The one rule, for the package's resume and for the job's own steps.
+ */
+export const stillCounted = (
+  { startedAt }: Pick<JobOfLedger, "startedAt">,
+  now: Date
+): boolean => monthOf(new Date(startedAt)) >= oldestKeptMonth(now);
 
 /** The job's rows, found by time first: that is what the ledger is indexed by. */
 function rowsOf(db: Db, { id, startedAt }: JobOfLedger) {

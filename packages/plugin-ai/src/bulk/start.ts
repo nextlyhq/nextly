@@ -75,16 +75,19 @@ const secondOf = (at: Date): number => Math.floor(at.getTime() / 1_000);
  * resume goes on with. That estimate was of this very job, and its confirm may
  * have been answered with it before. An estimate made once the job had ended is
  * another matter, and starts a job; one of the same second can't be told from
- * one before, and is taken for it, since the other mistake pays twice.
+ * one before, and is taken for it, since the other mistake pays twice. Never
+ * the one just `started`.
  */
 async function endedSince(
   runs: StartSite["runs"],
   person: string | null,
   asked: JobInput,
-  since: Date
+  since: Date,
+  started?: string
 ): Promise<RunView | undefined> {
   for await (const run of endedRuns(runs, ["done", "failed"])) {
     if (
+      run.id !== started &&
       run.endedAt !== null &&
       secondOf(run.endedAt) >= secondOf(since) &&
       isSameJob(run, person, asked)
@@ -100,20 +103,25 @@ async function endedSince(
  * Two estimates of one job can be confirmed at the same instant, as from two
  * windows, and neither start then finds the other's. Each looks again once its
  * own is recorded, so the later look finds both, and cancels every one but the
- * first.
+ * first. The other may be over by then, begun and done between the two looks:
+ * the one just started would do its work again, and is cancelled.
  */
 async function onlyOne(
   runs: StartSite["runs"],
   started: RunView,
-  asked: JobInput
+  asked: JobInput,
+  since: Date
 ): Promise<RunView> {
-  const [first, ...others] = await sameJobs(runs, started.startedBy, asked);
-  if (first === undefined) return started;
-  for (const { id } of others) {
+  const person = started.startedBy;
+  // Those that go on first: one that ends after that look is found by the next.
+  const [first, ...others] = await sameJobs(runs, person, asked);
+  const over = await endedSince(runs, person, asked, since, started.id);
+  const extra = over === undefined ? others.map(({ id }) => id) : [started.id];
+  for (const id of extra) {
     // One that ended meanwhile, or that the other start cancelled, is over.
     await runs.cancel(id).catch(() => undefined);
   }
-  return first;
+  return over ?? first ?? started;
 }
 
 /**
@@ -172,9 +180,10 @@ export async function startConfirmed(
     entryCost: costKept(plan.entryCost),
   };
   const person = by.identity.user.id;
+  const since = estimatedAt(confirmed.confirm);
   const same =
     (await sameJobs(runs, person, input))[0] ??
-    (await endedSince(runs, person, input, estimatedAt(confirmed.confirm)));
+    (await endedSince(runs, person, input, since));
   if (same !== undefined) return { run: same, started: false };
   const run = await runs.start({
     kind: BULK_KIND,
@@ -188,6 +197,6 @@ export async function startConfirmed(
   if (jobInputOf(run.input)?.startId !== input.startId) {
     return { run, started: false };
   }
-  const first = await onlyOne(runs, run, input);
+  const first = await onlyOne(runs, run, input, since);
   return { run: first, started: first.id === run.id };
 }

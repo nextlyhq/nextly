@@ -12,8 +12,6 @@ import { z } from "zod";
 
 import { TASK_NAMED } from "../budgets/rules";
 import { jsonBody } from "../keys/routes";
-import { monthOf } from "../ledger/month";
-import { KEEP_MONTHS, oldestKeptMonth } from "../ledger/rollup";
 import type { AIRuntime } from "../runtime";
 
 import {
@@ -29,6 +27,7 @@ import {
 import { assertRoom } from "./budgets";
 import { askedOf, bulkTask, confirmedOf, estimateJob } from "./estimate";
 import type { JobTask } from "./job";
+import { stillCounted } from "./ledger";
 import {
   endedRuns,
   frontOf,
@@ -50,6 +49,7 @@ import {
   type JobDetail,
   type JobView,
 } from "./view";
+import { TOO_OLD_PAUSE } from "./words";
 
 /** A job is its starter's and the managers' to see: no cache keeps an answer. */
 const PRIVATE = { headers: { "Cache-Control": "private, no-store" } };
@@ -97,7 +97,6 @@ async function detailOf(
   });
 }
 
-
 /** Starts the job a person confirmed (`startConfirmed`), and answers it as its own route does. */
 async function startJob(
   req: Request,
@@ -114,18 +113,12 @@ async function startJob(
   return { detail: await detailOf(ctx, run), started };
 }
 
-/**
- * Refuses to go on with a job so old that the ledger's rows of its first
- * entries may be rolled up into the monthly totals, which name no job: what it
- * spent couldn't be told any more.
- */
+/** Refuses to go on with a job so old that what it spent can't be told of it any more. */
 function assertCounted({ run, position }: Job): void {
-  if (monthOf(new Date(position.startedAt)) >= oldestKeptMonth(new Date())) {
-    return;
-  }
+  if (stillCounted(position, new Date())) return;
   throw NextlyError.conflict({
     reason: "state",
-    message: `This job was started more than ${KEEP_MONTHS} months ago, and what it spent is no longer kept by job, so it can't go on. Cancel it, then start a new one with the entries that are left.`,
+    message: TOO_OLD_PAUSE.text,
     logContext: { reason: "ai-bulk-too-old", runId: run.id },
   });
 }

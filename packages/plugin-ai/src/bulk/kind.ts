@@ -22,7 +22,7 @@ import {
   type JobInput,
   type JobPosition,
 } from "./job";
-import { costOf, jobRuns, tallyOf } from "./ledger";
+import { costOf, jobRuns, stillCounted, tallyOf } from "./ledger";
 import { entryCostNow, priceBefore } from "./price";
 import {
   afterEntry,
@@ -40,6 +40,7 @@ import {
   NOT_FOR_JOBS_PAUSE,
   outagePause,
   pricePause,
+  TOO_OLD_PAUSE,
   tooLongPause,
 } from "./words";
 
@@ -232,6 +233,12 @@ async function takeStep(
   const index = entryNow(position, total);
   const entryId = index === null ? undefined : job.entries[index];
   if (index === null || entryId === undefined) return onFrom(work, taken);
+
+  // Here as well as in the package's own resume: `nextly jobs resume` asks a
+  // kind who may resume its run, and nothing of the run.
+  if (!stillCounted(position, step.now)) {
+    return paused(taken, total, TOO_OLD_PAUSE);
+  }
 
   // One gone from the site altogether is told by its run's own refusal.
   const task = describeAITask(job.task);
