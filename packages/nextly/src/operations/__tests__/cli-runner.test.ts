@@ -144,15 +144,58 @@ const PROJECT = readOperation({
   permission: { kind: "project", reason: "Writes files in the project" },
   run: () => Promise.resolve({ items: [{ id: "written" }] }),
 });
+/** How often the asking project work below was planned and run. */
+const asking = vi.hoisted(() => ({
+  planned: 0,
+  ran: 0,
+  /** Whether each plan finds another target than the one before it. */
+  moves: false,
+}));
+/**
+ * Project work that asks before it writes (`localQuestion`): its plan holds one step, so its
+ * question is asked, unless the step is left out.
+ */
+const ASKING = writeOperation({
+  id: "migrations.create",
+  command: ["migrations", "create"],
+  input: z.object({}),
+  output: z.object({ written: z.string() }),
+  examples: [{ summary: "Record it", input: {} }],
+  doors: ["local"],
+  permission: { kind: "project", reason: "Writes files in the project" },
+  plan: () => {
+    asking.planned += 1;
+    return Promise.resolve({
+      steps: ["Write the record"],
+      triggers: [],
+      target: asking.moves ? { found: asking.planned } : {},
+    });
+  },
+  localQuestion: plan =>
+    plan.steps.length === 0
+      ? undefined
+      : {
+          question: "Write the record?",
+          ifNo: "Change nothing, then run it again.",
+        },
+  run: () => {
+    asking.ran += 1;
+    return Promise.resolve({ written: "record" });
+  },
+});
 const OPERATIONS: OperationDefinition[] = [
   LIST,
   CREATE,
   REMOTE,
   STATUS,
   PROJECT,
+  ASKING,
 ];
 
 beforeEach(() => {
+  asking.planned = 0;
+  asking.ran = 0;
+  asking.moves = false;
   reached.config = 0;
   reached.database = 0;
   reached.deploy = false;
@@ -328,6 +371,63 @@ describe("the runner's project work", () => {
     // The configuration is the first thing such a run reads; the stand-in loader refuses.
     expect(reached.config).toBe(1);
     expect(reached.database).toBe(0);
+  });
+});
+
+describe("the runner's project work that asks before it writes", () => {
+  it("writes nothing under --json without --yes, naming --yes: exit 2", async () => {
+    const { code, document } = await nextly(["migrations", "create"], null);
+    expect(code).toBe(2);
+    expect(document.ok).toBe(false);
+    expect(firstError(document).code).toBe("RUN_CONFIRMATION_REQUIRED");
+    expect(firstError(document).next).toContain("--yes");
+    // Planned from a dry run to find its question, and never run.
+    expect(asking).toMatchObject({ planned: 1, ran: 0 });
+    readNothing();
+  });
+
+  it("writes once its question is answered with --yes", async () => {
+    const { code, document } = await nextly(
+      ["migrations", "create", "--yes"],
+      null
+    );
+    expect(code).toBe(0);
+    expect(document).toMatchObject({ ok: true, result: { written: "record" } });
+    expect(asking.ran).toBe(1);
+    readNothing();
+  });
+
+  it("writes nothing where what the question was asked of has changed by the time it would write", async () => {
+    asking.moves = true;
+    const { code, document } = await nextly(
+      ["migrations", "create", "--yes"],
+      null
+    );
+    expect(code).toBe(2);
+    expect(firstError(document).code).toBe("OPERATION_PLAN_CHANGED");
+    expect(asking.ran).toBe(0);
+  });
+
+  it("asks nothing of a dry run, which writes nothing", async () => {
+    const { code, document } = await nextly(
+      ["migrations", "create", "--dry-run"],
+      null
+    );
+    expect(code).toBe(0);
+    expect(document.ok).toBe(true);
+    expect(asking.ran).toBe(0);
+  });
+
+  it("takes --yes only where the project work declares a question (the control)", () => {
+    const program = createProgram({ operations: OPERATIONS });
+    const longs = (group: string, verb: string) =>
+      program.commands
+        .find(command => command.name() === group)
+        ?.commands.find(command => command.name() === verb)
+        ?.options.map(option => option.long);
+    expect(longs("migrations", "create")).toContain("--yes");
+    expect(longs("schema", "pull")).toContain("--json");
+    expect(longs("schema", "pull")).not.toContain("--yes");
   });
 });
 

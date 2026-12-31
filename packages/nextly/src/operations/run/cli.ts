@@ -211,22 +211,63 @@ async function projectOutcome(
   try {
     const input = commandInput(command);
     const operations = await list();
-    const outcome = await inProject(globals.cwd, () =>
-      operations.run(
-        {
-          operation: operation.id,
-          input,
-          door: "local",
-          caller: { kind: "none" },
-          dryRun: command.opts<{ dryRun?: boolean }>().dryRun === true,
-          // `--config`, read against the folder `--cwd` names, as every command reads it.
-          ...(globals.config === undefined
-            ? {}
-            : { configPath: globals.config }),
-        },
-        { approval: LOCAL_AND_DEPLOY_APPROVALS, activity: SITE_ACTIVITY_LOG }
-      )
-    );
+    const dryRun = command.opts<{ dryRun?: boolean }>().dryRun === true;
+    const run = (
+      planOnly: boolean,
+      boundTo?: { planId: string; fingerprint: string }
+    ) =>
+      inProject(globals.cwd, () =>
+        operations.run(
+          {
+            operation: operation.id,
+            input,
+            door: "local",
+            caller: { kind: "none" },
+            dryRun: planOnly,
+            ...(boundTo === undefined ? {} : { boundTo }),
+            // `--config`, read against the folder `--cwd` names, as every command reads it.
+            ...(globals.config === undefined
+              ? {}
+              : { configPath: globals.config }),
+          },
+          { approval: LOCAL_AND_DEPLOY_APPROVALS, activity: SITE_ACTIVITY_LOG }
+        )
+      );
+    // An operation that asks before it writes is asked about from a dry run of the same input,
+    // which writes nothing; a dry run asked for is never asked about (`cli-local-question`). The
+    // run that follows is bound to that plan, so it writes only what the answer was about.
+    let answeredFor: { planId: string; fingerprint: string } | undefined;
+    if (operation.localQuestion !== undefined && !dryRun) {
+      const planned = await run(true);
+      if (planned.plan === undefined || planned.status !== "planned") {
+        return renderedOutcome(
+          { outcome: planned },
+          target,
+          { person: null },
+          operation
+        );
+      }
+      const { askedBeforeProjectRun } = await import("./cli-local-question");
+      const asked = await askedBeforeProjectRun(
+        operation,
+        command,
+        planned.plan
+      );
+      if (!asked.go) {
+        keepPlan(planned.plan);
+        return {
+          exitCode: asked.exitCode,
+          result: null,
+          errors: asked.error === undefined ? [] : [asked.error],
+          target,
+        };
+      }
+      answeredFor = {
+        planId: planned.plan.id,
+        fingerprint: planned.plan.fingerprint,
+      };
+    }
+    const outcome = await run(dryRun, answeredFor);
     if (outcome.plan !== undefined) keepPlan(outcome.plan);
     return renderedOutcome({ outcome }, target, { person: null }, operation);
   } catch (error) {

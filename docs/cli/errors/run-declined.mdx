@@ -1,0 +1,26 @@
+---
+title: RUN_DECLINED
+description: "A command that asks before it writes on this machine had its question answered no, or left unanswered, so nothing was written."
+---
+
+## Cause
+
+A command that asks before it writes on this machine had its question answered no, or left unanswered, so nothing was written.
+
+Some commands that change files in your project ask a routine question before they write, such as `nextly migrations snapshot`. They show what they would do, then ask, `<question> [y/N]`. Only `y` or `yes` goes on. Enter, the end of input and any other answer are no, and the command ends with exit 2 having written nothing. Ctrl-C is not a no: it stops the command with exit 130, as at any other prompt, and writes nothing either.
+
+A command asks only when it has something to write. With `--dry-run` it never asks.
+
+## Fix
+
+- Do what the message's next step says, which is the command's own advice for when the answer is no.
+- When the answer is yes, run the command again and answer `y`, or give `--yes` to answer it without being asked.
+
+## Example
+
+```text
+✗ `nextly migrations snapshot` wrote nothing: its question was not answered yes.
+  Why:  It writes only once its question is answered y. Enter and the end of input are no.
+  Next: Bring the configuration to exactly what those migrations make, record the snapshot with `nextly migrations snapshot`, and only then make further changes.
+  Docs: https://nextlyhq.com/docs/cli/errors/run-declined  (RUN_DECLINED)
+```

@@ -1,0 +1,24 @@
+---
+title: RUN_CONFIRMATION_REQUIRED
+description: "A command that asks before it writes on this machine could not ask (output that isn't a terminal, --json, CI, --non-interactive, or a coding agent running it) and --yes was not given, so nothing was written."
+---
+
+## Cause
+
+A command that asks before it writes on this machine could not ask (output that isn't a terminal, --json, CI, --non-interactive, or a coding agent running it) and --yes was not given, so nothing was written.
+
+Some commands that change files in your project ask a routine question before they write, such as `nextly migrations snapshot`. A question is asked only at a terminal a person is using. With `--json`, when the output is not a terminal, under CI, with `--non-interactive`, or when a coding agent runs the command line, nobody is asked. The command then stops before writing anything and ends with exit 2, unless `--yes` answered the question.
+
+## Fix
+
+- Run the command again at your own terminal and answer `y`.
+- To answer it without being asked, in a script, in CI or from an agent, give `--yes`. Read what the command would do first with `--dry-run`, which asks nothing and writes nothing.
+
+## Example
+
+```text
+✗ `nextly migrations snapshot` wrote nothing: it asks before it writes, and nobody could be asked here.
+  Why:  It writes only once its question is answered. No terminal can ask it (output that isn't a terminal, --json, CI, or --non-interactive), or a coding agent runs the command line, and --yes was not given.
+  Next: Run it again at your own terminal and answer y, or give --yes to answer it without being asked: `nextly migrations snapshot --yes`.
+  Docs: https://nextlyhq.com/docs/cli/errors/run-confirmation-required  (RUN_CONFIRMATION_REQUIRED)
+```

@@ -43,6 +43,7 @@ export type FlaggedOperation = Pick<
       OperationDefinition,
       | "input"
       | "positional"
+      | "localQuestion"
       | "doors"
       | "level"
       | "raise"
@@ -69,6 +70,7 @@ export const FLAG_HELP = Object.freeze({
   productionDatabase:
     "Run it even though this database is stamped production, for this run only",
   yes: "Answer yes to a live site's routine question; never to removing content or media",
+  yesHere: "Answer yes to the question this command asks before it writes",
 });
 
 /**
@@ -135,10 +137,16 @@ export function addOperationFlags(
   if (operation.long || writesOnSite(operation)) {
     command.option("--no-wait", FLAG_HELP.noWait);
   }
-  // Only where a run can be asked about: on a command that can't write on a live site there is no
-  // question to answer, so `--yes` there is refused as unknown rather than taken and ignored. On a
-  // command that can, run on this machine with no site, the run path refuses it (`yesWithoutSite`).
-  if (writesOnSite(operation)) command.option("--yes", FLAG_HELP.yes);
+  // Only where a run can be asked about: on a command that can't write on a live site, and that
+  // declares no question of its own on this machine (`localQuestion`), there is no question to
+  // answer, so `--yes` there is refused as unknown rather than taken and ignored. On a command that
+  // can write on a site, run on this machine with no site, the run path refuses it
+  // (`yesWithoutSite`).
+  if (operation.localQuestion !== undefined) {
+    command.option("--yes", FLAG_HELP.yesHere);
+  } else if (writesOnSite(operation)) {
+    command.option("--yes", FLAG_HELP.yes);
+  }
   addListFlags(command, operation);
   if (operation.content !== undefined) {
     command.option("--locale <code>", FLAG_HELP.locale);

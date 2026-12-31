@@ -411,5 +411,7 @@
   "AGENTS_INSTALL_FAILED": "The package manager could not add `@nextlyhq/plugin-mcp` when `nextly agents setup` ran it, so no coding tool's file was written.",
   "AGENTS_FILE_NOT_WRITTEN": "`nextly agents setup` could not write one of the coding tools' files, so it stopped there; the files written before it stay.",
   "AGENT_CHANGE_LIMIT_REACHED": "An agent asked to change more items on a live site than one agent may in 10 minutes, so its run was refused before anything was changed.",
-  "AGENT_CHANGES_NOT_COUNTED": "A live site couldn't count an agent's changes, because its database didn't answer, so the agent's run was refused before anything was changed."
+  "AGENT_CHANGES_NOT_COUNTED": "A live site couldn't count an agent's changes, because its database didn't answer, so the agent's run was refused before anything was changed.",
+  "RUN_DECLINED": "A command that asks before it writes on this machine had its question answered no, or left unanswered, so nothing was written.",
+  "RUN_CONFIRMATION_REQUIRED": "A command that asks before it writes on this machine could not ask (output that isn't a terminal, --json, CI, --non-interactive, or a coding agent running it) and --yes was not given, so nothing was written."
 }

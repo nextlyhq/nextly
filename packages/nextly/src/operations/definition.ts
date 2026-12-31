@@ -411,6 +411,19 @@ export interface OperationPlanUnit {
 }
 
 /**
+ * A routine question a run on this machine asks before it writes (`localQuestion`): the
+ * question, answered yes or no, and what a no leaves to do, said when the person declines.
+ *
+ * @experimental
+ */
+export interface OperationLocalQuestion {
+  /** One sentence, ending in a question mark. */
+  readonly question: string;
+  /** What to do instead, said where the answer is no and nothing was written. */
+  readonly ifNo: string;
+}
+
+/**
  * What a plan read the version of, and that version: an entry of a
  * collection, or a Single.
  *
@@ -720,6 +733,20 @@ export interface OperationDefinition<
   readonly permission: OperationPermission;
   /** Whether `--dry-run` returns the run's plan without changing anything. */
   readonly dryRun: boolean;
+  /**
+   * The routine question a run of it on this machine asks before it writes, made from the run's
+   * plan, or undefined where that plan holds nothing to ask about, and the run goes on unasked.
+   * The operation only declares it: the command line's run path asks it
+   * (`operations/run/cli-local-question`), and its command takes `--yes` to answer it. Only a
+   * project operation with a dry run may declare one, which the list checks when it is
+   * assembled. Left out on an operation that asks nothing, whose command refuses `--yes`.
+   *
+   * @experimental
+   */
+  readonly localQuestion?: (
+    this: void,
+    plan: Pick<OperationPlan, "steps" | "target">
+  ) => OperationLocalQuestion | undefined;
   /**
    * Whether it runs in the background with an ID to check or cancel. A long
    * operation counts as one that writes, since starting it records a run.

@@ -64,6 +64,7 @@ expectTypeOf<OptionalKeys<OperationDefinition>>().toEqualTypeOf<
   | "text"
   | "secretInputs"
   | "showsSiteData"
+  | "localQuestion"
 >();
 
 // Each effect is required too.

@@ -354,6 +354,8 @@
     "resolve-nothing-to-clean-up",
     "resolve-plugin-module",
     "resolve-schema-mismatch",
+    "run-confirmation-required",
+    "run-declined",
     "run-refused-ai-access-off",
     "safety-copy-not-available",
     "schema-comparison-failed",

@@ -28,6 +28,16 @@ import { CliError } from "../cli-error";
 import { defineCodes } from "../define";
 
 export const OPERATION_CODES = defineCodes({
+  // A run on this machine whose own question (`localQuestion`) was answered no at the terminal.
+  RUN_DECLINED: {
+    cause:
+      "A command that asks before it writes on this machine had its question answered no, or left unanswered, so nothing was written.",
+  },
+  // A run on this machine whose own question nobody can answer here, given no `--yes`.
+  RUN_CONFIRMATION_REQUIRED: {
+    cause:
+      "A command that asks before it writes on this machine could not ask (output that isn't a terminal, --json, CI, --non-interactive, or a coding agent running it) and --yes was not given, so nothing was written.",
+  },
   OPERATION_DOOR_REFUSED: {
     cause:
       "The operation was asked for through a door it does not run on, so it was refused before anything was read or changed.",
@@ -684,5 +694,34 @@ export function backgroundRunStopped(
       ? `Ask someone who may approve it to do so, then run \`nextly jobs get ${id}\` to follow it.`
       : `Run \`nextly jobs resume ${id}\` to go on from where it stopped.`,
     context: { id, state },
+  });
+}
+
+/**
+ * A run of `command` on this machine asked its own question (`localQuestion`) at the person's
+ * terminal, and it was answered no or not at all: `ifNo` is the operation's own word for what to do
+ * instead. Nothing was written.
+ */
+export function runDeclined(
+  command: readonly string[],
+  ifNo: string
+): CliError {
+  return new CliError("RUN_DECLINED", {
+    what: `\`nextly ${command.join(" ")}\` wrote nothing: its question was not answered yes.`,
+    why: "It writes only once its question is answered y. Enter and the end of input are no.",
+    next: ifNo,
+  });
+}
+
+/**
+ * A run of `command` on this machine asks its own question (`localQuestion`) before it writes, and
+ * nobody can answer it here: output that isn't a terminal, `--json`, CI, `--non-interactive`, or a
+ * coding agent running the command line, and `--yes` was not given. Nothing was written.
+ */
+export function runConfirmationRequired(command: readonly string[]): CliError {
+  return new CliError("RUN_CONFIRMATION_REQUIRED", {
+    what: `\`nextly ${command.join(" ")}\` wrote nothing: it asks before it writes, and nobody could be asked here.`,
+    why: "It writes only once its question is answered. No terminal can ask it (output that isn't a terminal, --json, CI, or --non-interactive), or a coding agent runs the command line, and --yes was not given.",
+    next: `Run it again at your own terminal and answer y, or give --yes to answer it without being asked: \`nextly ${command.join(" ")} --yes\`.`,
   });
 }

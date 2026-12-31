@@ -734,6 +734,26 @@ const handlerProblems: DefinitionCheck = op => {
   return problems;
 };
 
+/**
+ * A question asked before a run on this machine writes (`localQuestion`): a function, declared
+ * only by project work with a dry run, since the run path asks it from the dry run's plan on the
+ * project road alone, where no site's own question applies.
+ */
+const localQuestionProblems: DefinitionCheck = op => {
+  if (op.localQuestion === undefined) return [];
+  if (typeof op.localQuestion !== "function") {
+    return [`its localQuestion is ${quoted(op.localQuestion)}, not a function`];
+  }
+  return [
+    ...(op.permission?.kind === "project"
+      ? []
+      : ["it declares a localQuestion but is not project work"]),
+    ...(op.dryRun === true
+      ? []
+      : ["it declares a localQuestion but has no dry run to ask it from"]),
+  ];
+};
+
 /** Whether it runs in the background. */
 const longProblems: DefinitionCheck = op =>
   typeof op.long === "boolean"
@@ -1112,6 +1132,7 @@ const DEFINITION_CHECKS: readonly DefinitionCheck[] = [
   permissionProblems,
   dryRunProblems,
   handlerProblems,
+  localQuestionProblems,
   longProblems,
   secretMarkProblems,
   secretInputsProblems,
