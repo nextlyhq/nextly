@@ -1,7 +1,8 @@
 /**
- * Telling plugins that a Single was created, deleted or renamed.
+ * Telling plugins that a Single was created, deleted or renamed, or saved for
+ * the first time.
  *
- * One function for every place a Single's registration changes, so each tells
+ * One function for every place one of these happens, so each tells
  * plugins the same way: every handler registered for the change's kind runs
  * inside the change's transaction, where a handler that throws rolls the
  * change back, and the event waits for the outermost commit, never emitted for
@@ -15,6 +16,7 @@ import {
   SingleEvents,
   type SingleCreatedPayload,
   type SingleDeletedPayload,
+  type SingleFirstSavedPayload,
   type SingleRenamedPayload,
 } from "../../../events/event-names";
 import { getActiveHookRegistry } from "../../../hooks/hook-registry";
@@ -53,13 +55,20 @@ function eventOf(
   change: SingleChange
 ): [
   string,
-  SingleCreatedPayload | SingleDeletedPayload | SingleRenamedPayload,
+  (
+    | SingleCreatedPayload
+    | SingleDeletedPayload
+    | SingleFirstSavedPayload
+    | SingleRenamedPayload
+  ),
 ] {
   switch (change.kind) {
     case "created":
       return [SingleEvents.Created, { slug: change.slug }];
     case "deleted":
       return [SingleEvents.Deleted, { slug: change.slug }];
+    case "firstSaved":
+      return [SingleEvents.FirstSaved, { slug: change.slug, id: change.id }];
     case "renamed":
       return [
         SingleEvents.Renamed,

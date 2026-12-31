@@ -571,6 +571,11 @@ import {
   type SingleBeforeHookCall,
 } from "./single-before-update";
 import { readSingleForCreation } from "./single-first-row";
+import {
+  firstSaveColumns,
+  neverSaved,
+  tellFirstSave,
+} from "./single-first-save";
 import type { SingleMediaUsageDeps } from "./single-media-usage";
 import {
   dropRemovedRowsText,
@@ -5646,6 +5651,8 @@ export class SingleMutationService extends BaseService {
             singleMeta.tableName,
             {}
           );
+          // Whether this save is the first over the defaults a read stored.
+          const overReadDefaults = !insertedHere && neverSaved(preRow);
           // The main row's prior status, captured before any overlay. Read
           // once and never mutated onto `preRow`: the per-locale status is
           // threaded to the `previous` doc via `localeStatus` instead, so the
@@ -6826,6 +6833,14 @@ export class SingleMutationService extends BaseService {
                 singleMeta.tableName,
                 {
                   ...livePayload,
+                  ...(overReadDefaults
+                    ? firstSaveColumns(
+                        savedBy,
+                        updateTimeOf(
+                          (mainPayload as { updated_at?: unknown }).updated_at
+                        )
+                      )
+                    : {}),
                   // The document's counter moves unless this save changed
                   // translated fields alone, which move only that
                   // language's row.
@@ -9031,6 +9046,15 @@ export class SingleMutationService extends BaseService {
           await onWrittenOf(options)?.(tx, {
             before: previousDoc ?? undefined,
           });
+          // Nobody had saved the Single: this write stored its document, or
+          // wrote over the defaults a read had stored.
+          if (insertedHere || overReadDefaults) {
+            await tellFirstSave(
+              { slug, id: String(existingDoc.id) },
+              tx,
+              this.adapter
+            );
+          }
           // After the in-transaction phase, whose writes go through this `tx`
           // too, so the after-hooks and the answer have what the transaction
           // commits; a held save answers with its pending change. Decoded as the

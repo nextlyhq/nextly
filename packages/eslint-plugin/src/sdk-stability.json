@@ -390,6 +390,7 @@
       "SingleDeletedPayload",
       "SingleEventName",
       "SingleEvents",
+      "SingleFirstSavedPayload",
       "SingleFieldRewriteRequest",
       "SingleRenamedPayload",
       "SiteEnvironment",

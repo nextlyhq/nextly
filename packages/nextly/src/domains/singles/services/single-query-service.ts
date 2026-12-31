@@ -245,6 +245,7 @@ import type {
 
 import { resolveSingleForRequest } from "./ensure-runtime-table";
 import { readSingleForCreation } from "./single-first-row";
+import { storedByReadColumns } from "./single-first-save";
 import { recordSingleProvenance } from "./single-provenance";
 import { singleReadPlan, tableProjection } from "./single-read-plan";
 import { applyReadShape } from "./single-read-shape";
@@ -3412,6 +3413,11 @@ export class SingleQueryService extends BaseService {
       localizedDefaults,
     } = options?.draft ?? (await this.buildDefaultDocument(singleMeta));
     const id = snakeCaseDefaults.id as string;
+    // Marked as stored by a read, so the first save over it is known as one.
+    const storedDefaults = {
+      ...snakeCaseDefaults,
+      ...storedByReadColumns(new Date()),
+    };
     const status = (document as { status?: string }).status;
 
     const versionsConfig = singleMeta.versions;
@@ -3462,7 +3468,7 @@ export class SingleQueryService extends BaseService {
         this.unlessStanding(tx, singleMeta, async () => {
           const row = await tx.insert<SingleDocument>(
             singleMeta.tableName,
-            snakeCaseDefaults,
+            storedDefaults,
             { returning: "*" }
           );
           if (needsCompanionSeed) {
@@ -3490,7 +3496,7 @@ export class SingleQueryService extends BaseService {
         this.unlessStanding(tx, singleMeta, async () => {
           const row = await tx.insert<SingleDocument>(
             singleMeta.tableName,
-            snakeCaseDefaults,
+            storedDefaults,
             { returning: "*" }
           );
           // Match the read shape: keep user field keys (which may contain

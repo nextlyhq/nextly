@@ -52,12 +52,18 @@ export interface UserDeletedPayload {
  * production boot, which applies migrations before plugins are set up).
  * Plugins subscribe to these; the per-plugin bus
  * refuses to let one emit them. The same changes reach `ctx.hooks.onSingleCreate`,
- * `onSingleDelete` and `onSingleRename` inside the change's transaction.
+ * `onSingleDelete`, `onSingleRename` and `onSingleFirstSave` inside the change's
+ * transaction.
  */
 export const SingleEvents = {
   Created: "single.created",
   Deleted: "single.deleted",
   Renamed: "single.renamed",
+  /**
+   * The first time someone saves the Single's document. A read that stores its
+   * defaults is not a save, and emits nothing.
+   */
+  FirstSaved: "single.firstSaved",
 } as const;
 
 /** @experimental The payload of `single.created`: the new Single's slug. */
@@ -78,6 +84,12 @@ export interface SingleDeletedPayload {
 export interface SingleRenamedPayload {
   slug: { from: string; to: string };
   label: { from: string; to: string };
+}
+
+/** @experimental The payload of `single.firstSaved`: the Single's slug and its document's id. */
+export interface SingleFirstSavedPayload {
+  slug: string;
+  id: string;
 }
 
 /**

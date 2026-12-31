@@ -301,6 +301,22 @@ export interface PluginHookRegistry {
    * the commit. Not told by `nextly migrate`, as for {@link onSingleCreate}.
    */
   onSingleRename(handlers: SingleRenameHandlers): void;
+
+  /**
+   * @experimental Hear the first time someone saves a Single's document: a
+   * save, kept as a draft or not, or a publish or unpublish of its languages.
+   * `inTransaction` runs inside the save's transaction, as
+   * {@link onSingleCreate}'s does; a save tried again after a conflict runs it
+   * again, and only the attempt that commits stays. Core also emits
+   * `single.firstSaved`, once, after the commit.
+   *
+   * Reading a Single stores its defaults, and is not a save: it tells nothing,
+   * and the first save after it is still told. A Single whose document an
+   * earlier release stored, or a script wrote straight into the database, is
+   * not told of, since nothing says whether it was saved before. Restoring a
+   * backup tells nothing.
+   */
+  onSingleFirstSave(handlers: SingleFirstSaveHandlers): void;
 }
 
 /** @experimental What `ctx.hooks.onSingleCreate` takes. */
@@ -317,6 +333,17 @@ interface SingleDeleteHandlers {
   /** Act on the removed Single, in the transaction that removes it. */
   inTransaction?: (context: {
     slug: string;
+    transaction: PluginCollectionTransaction;
+  }) => Promise<void>;
+}
+
+/** @experimental What `ctx.hooks.onSingleFirstSave` takes. */
+interface SingleFirstSaveHandlers {
+  /** Act on the first save, in the transaction that makes it. */
+  inTransaction?: (context: {
+    slug: string;
+    /** The document's id. */
+    id: string;
     transaction: PluginCollectionTransaction;
   }) => Promise<void>;
 }

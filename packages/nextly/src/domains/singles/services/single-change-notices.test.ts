@@ -148,4 +148,27 @@ describe("tellSingleChange", () => {
       { slug: { from: "old", to: "new" }, label: { from: "Old", to: "New" } },
     ]);
   });
+
+  it("tells a first save with the Single's slug and its document's id", async () => {
+    const registry = new HookRegistry();
+    setActiveHookRegistry(registry);
+    const ran: string[] = [];
+    registry.registerSingleChange(recorder("firstSaved", ran, "a"), "plugin:a");
+    registry.registerSingleChange(recorder("created", ran, "a"), "plugin:a");
+    const heard: unknown[] = [];
+    getEventBus().on(SingleEvents.FirstSaved, event => {
+      heard.push(event.payload);
+    });
+    const adapter = holdingAdapter();
+
+    await tellSingleChange(
+      { kind: "firstSaved", slug: "home", id: "d1" },
+      TX,
+      adapter
+    );
+    await adapter.commit();
+
+    expect(ran).toEqual(["a:firstSaved"]);
+    expect(heard).toEqual([{ slug: "home", id: "d1" }]);
+  });
 });

@@ -401,6 +401,7 @@ describe("createPluginContext (P1 reshape)", () => {
       "single.created",
       "single.deleted",
       "single.renamed",
+      "single.firstSaved",
     ])("cannot emit the core event %s", name => {
       // A listener acting on `user.deleted` — unlinking an identity,
       // dropping stored data — would act on a deletion that never happened.

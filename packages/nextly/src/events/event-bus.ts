@@ -68,7 +68,8 @@ const RESERVED_EVENT_PREFIXES = [
   // Core emits `user.created` and `user.deleted`; a plugin declaring its own
   // event under this prefix would be indistinguishable from them.
   "user.",
-  // Core emits `single.created`, `single.deleted` and `single.renamed`; one a
+  // Core emits `single.created`, `single.deleted`, `single.renamed` and
+  // `single.firstSaved`; one a
   // plugin emitted would have every listener act on a Single change that
   // never happened.
   "single.",

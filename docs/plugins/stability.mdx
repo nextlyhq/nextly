@@ -121,9 +121,9 @@ These ship today but carry no guarantee yet — use them, but expect change:
 - Account events: `UserEvents` — core emits `user.created` and `user.deleted`
   with `{ userId }` after the change commits; a plugin subscribes and cannot
   emit either
-- Single lifecycle notices: `ctx.hooks.onSingleCreate`, `onSingleDelete` and
-  `onSingleRename`, and `SingleEvents` (`single.created`, `single.deleted`,
-  `single.renamed`), told once per change where plugins are set up; not by
+- Single lifecycle notices: `ctx.hooks.onSingleCreate`, `onSingleDelete`,
+  `onSingleRename` and `onSingleFirstSave`, and `SingleEvents` (`single.created`,
+  `single.deleted`, `single.renamed`, `single.firstSaved`), told once per change where plugins are set up; not by
   `nextly migrate`, nor by a production boot's migrations
 - The `/db` query operators, and `collectDeclarations` for reading what other
   plugins declared

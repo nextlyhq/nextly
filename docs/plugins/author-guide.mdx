@@ -313,6 +313,34 @@ init(ctx) {
   commits implicitly can keep the row without the event, which was dropped with the
   rollback.
 
+### Hearing a Single's first save
+
+A Single has a document as soon as someone opens it: the first read stores its defaults.
+`ctx.hooks.onSingleFirstSave` and `single.firstSaved` (both `@experimental`) tell your plugin
+when someone first saves it, which is when a Single starts to hold their content:
+
+```ts
+init(ctx) {
+  ctx.hooks.onSingleFirstSave({
+    // Run inside the transaction that makes the save.
+    inTransaction: async ({ slug, id, transaction }) => {},
+  });
+  ctx.events.on(SingleEvents.FirstSaved, async ({ payload }) => {
+    // { slug, id }, once the save has committed.
+  });
+}
+```
+
+- A save, a save kept as a draft, and a publish or unpublish of several languages at once
+  each count. A read, an autosave, and restoring a backup do not.
+- A save that is refused or rolled back tells nothing, and the next one that succeeds is
+  still the first.
+- `inTransaction` can run again when a save is tried again after a conflict; only the
+  attempt that commits keeps what it wrote. The event comes once.
+- **Singles your site already has may stay silent.** Where an earlier release stored a
+  Single's document, or a script wrote it straight into the database, nothing says whether
+  someone saved it before, so your plugin is not told rather than told wrongly.
+
 **Never hardcode your own slugs** in `init`. Use `ctx.self` so your plugin keeps working when an integrator renames an entity:
 
 ```ts

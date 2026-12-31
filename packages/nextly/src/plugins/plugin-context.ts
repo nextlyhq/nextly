@@ -1101,7 +1101,8 @@ export function createPluginContext(
     ) => void;
     /**
      * Optional likewise: a registry without them refuses
-     * `ctx.hooks.onSingleCreate`, `onSingleDelete` and `onSingleRename`.
+     * `ctx.hooks.onSingleCreate`, `onSingleDelete`, `onSingleRename` and
+     * `onSingleFirstSave`.
      */
     registerSingleChange?: (
       runner: SingleChangeRunner,
@@ -1298,8 +1299,8 @@ export function createPluginContext(
   const unregisterSingleChange =
     hookRegistry.unregisterSingleChange?.bind(hookRegistry);
 
-  // The one registration behind `onSingleCreate`, `onSingleDelete` and
-  // `onSingleRename`. The change's transaction reaches the plugin as a token of
+  // The one registration behind `onSingleCreate`, `onSingleDelete`,
+  // `onSingleRename` and `onSingleFirstSave`. The change's transaction reaches the plugin as a token of
   // its own, open while the handler runs and refused once it settles, as a
   // collection-delete handler's is, and the handler is let go with the plugin.
   const onSingleChange = (
@@ -1470,6 +1471,20 @@ export function createPluginContext(
               ? inTransaction({
                   slug: { ...change.slug },
                   label: { ...change.label },
+                  transaction,
+                })
+              : Promise.resolve())
+      ),
+    onSingleFirstSave: ({ inTransaction }) =>
+      onSingleChange(
+        "firstSaved",
+        "ctx.hooks.onSingleFirstSave",
+        inTransaction &&
+          ((change, transaction) =>
+            change.kind === "firstSaved"
+              ? inTransaction({
+                  slug: change.slug,
+                  id: change.id,
                   transaction,
                 })
               : Promise.resolve())

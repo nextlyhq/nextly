@@ -1608,6 +1608,7 @@ export {
   type SingleEventName,
   type SingleCreatedPayload,
   type SingleDeletedPayload,
+  type SingleFirstSavedPayload,
   type SingleRenamedPayload,
 } from "./events";
 

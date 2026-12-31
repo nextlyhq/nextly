@@ -830,15 +830,21 @@ export interface CollectionDeleteRunner {
 }
 
 /**
- * One change to a Single's registration, as plugins are told of it: created
+ * One change to a Single, as plugins are told of it: its registration created
  * or deleted (its slug), or renamed (its slug and label, each as it was and
- * as it is).
+ * as it is), or its document saved for the first time (its slug and the
+ * document's id).
  *
  * @internal
  */
 export type SingleChange =
   | { readonly kind: "created"; readonly slug: string }
   | { readonly kind: "deleted"; readonly slug: string }
+  | {
+      readonly kind: "firstSaved";
+      readonly slug: string;
+      readonly id: string;
+    }
   | {
       readonly kind: "renamed";
       readonly slug: { readonly from: string; readonly to: string };
@@ -849,7 +855,7 @@ export type SingleChange =
  * How the registry holds one plugin's handler for one kind of Single change,
  * run inside the change's transaction. A plugin's handler is wrapped into one
  * with a transaction token of its own (`ctx.hooks.onSingleCreate`,
- * `onSingleDelete`, `onSingleRename`).
+ * `onSingleDelete`, `onSingleRename`, `onSingleFirstSave`).
  *
  * @internal
  */

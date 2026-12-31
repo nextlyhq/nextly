@@ -261,6 +261,7 @@ import {
   runSingleStatusMoveBeforeHooks,
   type SingleBeforeHookCall,
 } from "./single-before-update";
+import { neverSaved, tellFirstSave } from "./single-first-save";
 import {
   dropRemovedRowsText,
   recordSingleProvenance,
@@ -1288,6 +1289,13 @@ export class SinglePublishAllService extends BaseService {
         })
       : false;
     await this.runInTransactionPhase(tx, documents, options.user);
+    if (neverSaved(lockedRow)) {
+      await tellFirstSave(
+        { slug: plan.slug, id: String(existingDoc.id) },
+        tx,
+        this.adapter
+      );
+    }
     // An unpublish puts no pending change live, so its hooks run once, over
     // the documents in the default language, named for no one language.
     const hookDocuments = plan.runsUpdateHooks
@@ -2506,6 +2514,13 @@ export class SinglePublishAllService extends BaseService {
       },
       options.user
     );
+    if (neverSaved(lockedRow)) {
+      await tellFirstSave(
+        { slug: plan.slug, id: String(existingDoc.id) },
+        tx,
+        this.adapter
+      );
+    }
 
     // The document the update hooks are handed once this commits, read here
     // as the in-transaction phase and the events read it: in the default

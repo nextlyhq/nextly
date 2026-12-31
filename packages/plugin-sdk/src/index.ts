@@ -2032,12 +2032,13 @@ export {
 
 /**
  * A Single's lifecycle events — `single.created`, `single.deleted` and
- * `single.renamed`, which core emits after the change commits; the same changes
- * reach `ctx.hooks.onSingleCreate`, `onSingleDelete` and `onSingleRename` inside
- * the change's transaction. Told where plugins are set up: not by
+ * `single.renamed`, which core emits after the change commits, and
+ * `single.firstSaved`, after someone saves its document for the first time; the
+ * same changes reach `ctx.hooks.onSingleCreate`, `onSingleDelete`,
+ * `onSingleRename` and `onSingleFirstSave` inside the change's transaction. Told where plugins are set up: not by
  * `nextly migrate`, nor by a production boot's migrations.
  * @experimental `SingleEvents`, `SingleEventName`, `SingleCreatedPayload`,
- *   `SingleDeletedPayload`, `SingleRenamedPayload` — held experimental until
+ *   `SingleDeletedPayload`, `SingleFirstSavedPayload`, `SingleRenamedPayload` — held experimental until
  *   the feature is complete (see STABILITY.md).
  */
 export {
@@ -2045,6 +2046,7 @@ export {
   type SingleEventName,
   type SingleCreatedPayload,
   type SingleDeletedPayload,
+  type SingleFirstSavedPayload,
   type SingleRenamedPayload,
 } from "nextly";
 

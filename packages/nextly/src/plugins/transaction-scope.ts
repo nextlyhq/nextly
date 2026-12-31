@@ -22,6 +22,7 @@ export type PluginTransactionMethod =
   | "ctx.hooks.onSingleCreate"
   | "ctx.hooks.onSingleDelete"
   | "ctx.hooks.onSingleRename"
+  | "ctx.hooks.onSingleFirstSave"
   | "ctx.publicAddresses"
   | "ctx.services.email.onQueuedEmailChange";
 

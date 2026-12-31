@@ -254,6 +254,28 @@ describeEachDialect("a plugin hears a Single's first save", dialect => {
     expect(heard).toHaveLength(1);
   });
 
+  it("at an unpublish, where that comes first", async () => {
+    const t = await boot(dialect);
+    await read(t, PREFS);
+
+    const taken = await singlesOf(t).publishParts(
+      {
+        slug: PREFS,
+        overrideAccess: true,
+        actor: { type: "user", id: "editor" },
+        data: { _overwrite: true },
+      },
+      { direction: "unpublish" }
+    );
+    expect(taken).toMatchObject({ success: true });
+    expect(told).toHaveLength(1);
+
+    await save(t, PREFS, { contact: "a@example.com" }, "en");
+    await settle();
+    expect(told).toHaveLength(1);
+    expect(heard).toHaveLength(1);
+  });
+
   it.each([
     ["after a read stored the defaults", true],
     ["with nothing stored", false],

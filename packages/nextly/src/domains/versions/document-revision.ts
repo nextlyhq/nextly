@@ -139,7 +139,10 @@ export function changerColumns(
   };
 }
 
-/** The column holding when a row's counter last moved. */
+/**
+ * The column holding when a row's counter last moved, or, on a Single nobody
+ * has saved, when a read stored its defaults (`single-first-save`).
+ */
 export const CHANGED_AT_COLUMN = "_changed_at";
 
 /**
