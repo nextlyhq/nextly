@@ -26,7 +26,11 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { NextlyError } from "../errors/nextly-error";
 import { sharedAcrossCopies } from "../shared/lib/shared-across-copies";
 
-import { type AuthenticatedScope, keyOfScope } from "./authenticated-scope";
+import {
+  type AuthenticatedScope,
+  keyOfScope,
+  personOfScope,
+} from "./authenticated-scope";
 import { readAccessTokenCookie } from "./cookies/access-token-cookie";
 import { currentPrincipal } from "./principal-scope";
 import type { RequestActor } from "./request-actor";
@@ -214,7 +218,9 @@ function currentPin(): CallerPin | undefined {
  * allowed uses are:
  *
  *   (a) running work exactly as its scheduled job runs it — a job that never
- *       has a request scope, such as the releases drain run by Publish now;
+ *       has a request scope, such as the releases drain run by Publish now,
+ *       or a data run's step, which has its starter's own scope put in force
+ *       inside it;
  *   (b) evaluating a NAMED identity's grants, read-only — such as whether a
  *       release member's author may publish it — where the identity being
  *       judged is not the request's caller.
@@ -267,9 +273,9 @@ export function runWithRouteActor<T>(
 }
 
 /**
- * The actor of the plugin route request being served, if any. Nothing but the
- * plugin route dispatcher sets it, so a job, a script and the Direct API
- * answer `undefined`.
+ * The actor of the plugin route request being served, or of the data run step
+ * being taken as its starter, if any. Nothing else sets it, so any other job,
+ * a script and the Direct API answer `undefined`.
  */
 export function currentRouteActor(): RouteActor | undefined {
   return routeActor.getStore();
@@ -382,11 +388,15 @@ function scopeInForce(
 /**
  * Who a change made with the key `scope` belongs to is recorded under: the
  * key by its id, as the request it authenticated names it where it did, with
- * the agent behind it. `undefined` for a scope that belongs to no key.
+ * the agent behind it. A scope that holds a person to less than they may do
+ * (`personScope`) records that person. `undefined` for a scope that belongs to
+ * neither.
  */
 export function actorOfKey(
   scope: AuthenticatedScope | undefined
 ): RequestActor | undefined {
+  const person = personOfScope(scope);
+  if (person !== undefined) return person.actor;
   const id = keyOfScope(scope)?.keyId;
   if (id === undefined) return undefined;
   const requests = currentRouteActor()?.actor ?? currentRequestCaller()?.actor;

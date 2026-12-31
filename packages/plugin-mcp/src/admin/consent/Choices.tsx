@@ -9,6 +9,7 @@ import { useId, useState, type JSX } from "react";
 
 import type { AccessLevel } from "../../oauth/sign-in/ceiling";
 import type { AskAnswer } from "../../oauth/sign-in/consent-request";
+import { levelWords, withheldWords } from "../level-words";
 
 import { Icon } from "./icons";
 import { QUIET } from "./parts";
@@ -18,8 +19,14 @@ const LABEL =
   "text-[13px] leading-[19px] font-semibold [overflow-wrap:anywhere] text-foreground";
 
 /** One level's name and what it lets an app do. */
-function LevelWords({ level }: { level: AccessLevel }): JSX.Element {
-  const { name, does } = words.LEVEL_WORDS[level];
+function LevelWords({
+  level,
+  tools,
+}: {
+  level: AccessLevel;
+  tools: AskAnswer["tools"];
+}): JSX.Element {
+  const { name, does } = levelWords(level, tools);
   return (
     <span className="grid min-w-0 gap-0.5">
       <span className="text-sm leading-5 font-medium text-foreground">
@@ -41,7 +48,7 @@ export function Levels({
   onLevel: (level: AccessLevel) => void;
 }): JSX.Element {
   const label = useId();
-  const { app, levels, asked, aboveAsked, draftsWithheld } = answer;
+  const { app, levels, asked, aboveAsked, draftsWithheld, tools } = answer;
   const card = "flex gap-2.5 rounded-lg border p-3";
   if (levels.length < 2) {
     return (
@@ -51,11 +58,11 @@ export function Levels({
         </p>
         <div className={`${card} border-border`}>
           <Icon name="check" className="mt-0.5 size-4 text-foreground" />
-          <LevelWords level="read" />
+          <LevelWords level="read" tools={tools} />
         </div>
         {asked.level === "draft" && draftsWithheld !== null ? (
           <p className={`${QUIET} [overflow-wrap:anywhere]`}>
-            {words.draftsWithheldFor(app.name, draftsWithheld)}
+            {withheldWords(app.name, draftsWithheld, tools)}
           </p>
         ) : null}
       </div>
@@ -82,7 +89,7 @@ export function Levels({
             className="mt-0.5 size-4 shrink-0 accent-foreground outline-none"
           />
           <span className="grid min-w-0 gap-1">
-            <LevelWords level={each} />
+            <LevelWords level={each} tools={tools} />
             {aboveAsked.includes(each) ? (
               <span className="text-[12.5px] leading-[18px] [overflow-wrap:anywhere] text-foreground">
                 {words.askedOnlyToRead(app.name)}

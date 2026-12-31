@@ -778,6 +778,30 @@ describe("VersionComparePage — choosing a version keeps its language", () => {
   });
 
   /**
+   * An address naming no language means the default one. Naming it on a choice
+   * would be a change of language to the admin, whose access check then draws
+   * the page anew and takes the focus from the control just used.
+   */
+  it("leaves an address naming no language as it is for a choice in the default one", async () => {
+    useVersionsMock.mockReturnValue(
+      listing([row(9, "en"), row(8, "en"), row(7, "en")])
+    );
+
+    render(
+      <VersionComparePage
+        scope={collection("e1")}
+        documentHref="/admin/collections/posts/e1"
+        readOnlyHref="/admin/collections/posts"
+      />
+    );
+
+    await choose("with", 8);
+    expect(navigateMock).toHaveBeenCalledTimes(1);
+    expect(navigateMock.mock.calls[0]?.[0]).toContain("to=8");
+    expect(navigateMock.mock.calls[0]?.[0]).not.toContain("locale=");
+  });
+
+  /**
    * The control. A document with no locale must produce no parameter — an
    * empty one reads as a language that failed to resolve rather than one never
    * asked for, and without this the assertion above would pass on a page that

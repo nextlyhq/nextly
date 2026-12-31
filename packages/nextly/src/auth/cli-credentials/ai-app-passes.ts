@@ -246,6 +246,16 @@ export interface AiAppPasses {
    */
   end(input: { connectionId: string }): Promise<void>;
   /**
+   * The id each of these connections goes by in the activity log, by the
+   * connection's own id: what a row names its calls and changes by, for a filter
+   * of the log by connection (`contributes.audit.filters`, on `credentialId`).
+   * Ended connections included, since their rows stay. Only this plugin's own;
+   * any other is left out. At most 500 at once. An id, never a token or a hash.
+   */
+  credentialIds(
+    connectionIds: readonly string[]
+  ): Promise<ReadonlyMap<string, string>>;
+  /**
    * Revoke by token, for the door's revocation endpoint: given an access
    * token, a refresh token or a one-use code of one of this site's AI-app
    * passes, end its connection as {@link AiAppPasses.end} does. Anything else
@@ -279,6 +289,9 @@ export interface AiAppAudiences {
    */
   close(): void;
 }
+
+/** How many connections are named at once, at most. */
+const MOST_NAMED = 500;
 
 /** The longest audience a plugin may register, as a pass's column holds it. */
 const AUDIENCE_MAX = 512;
@@ -604,6 +617,12 @@ export function createAiAppPasses(deps: AiAppPassesDeps): AiAppPasses {
       await deps
         .credentials()
         .endAiAppConnection(connectionId, "connection-revoked", asker());
+    },
+
+    credentialIds(connectionIds) {
+      return deps
+        .credentials()
+        .credentialsOfAiApps(connectionIds.slice(0, MOST_NAMED), deps.plugin);
     },
 
     async revoke(token) {

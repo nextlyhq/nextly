@@ -15,10 +15,8 @@ import type { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
 
 import { answered, forCaller, type ToolCaller } from "./answer";
+import { SUBMIT_FOR_REVIEW_TOOL } from "./changing";
 import { DocumentRef, Part, SeenPart } from "./inputs";
-
-/** The name an agent calls it by. */
-const SUBMIT_FOR_REVIEW_TOOL = "submit_for_review";
 
 /** The prose of every answer: a constant, so neither the comment nor a label can reach it. */
 const ANSWER =
@@ -80,7 +78,7 @@ export function registerSubmitForReview(
       },
     },
     input =>
-      forCaller(caller, async opts =>
+      forCaller(caller, SUBMIT_FOR_REVIEW_TOOL, async opts =>
         answered(ANSWER, await caller.services.workflows.submit(input, opts))
       )
   );

@@ -165,6 +165,40 @@ describe("collectPluginRoutes", () => {
   });
 });
 
+describe("a route whose handler counts its own callers", () => {
+  const counting = (
+    limits: NonNullable<PluginDefinition["contributes"]>["limits"]
+  ): PluginDefinition =>
+    ({
+      name: "@a/x",
+      version: "1.0.0",
+      nextly: ">=0.0.1",
+      contributes: {
+        routes: [
+          { method: "POST", path: "/door", handler: h, rateLimit: "handler" },
+        ],
+        ...(limits ? { limits } : {}),
+      },
+    }) as PluginDefinition;
+
+  it("is collected where the plugin declares what it counts by", () => {
+    const rule = {
+      type: "window",
+      windows: [{ max: 5, perMs: 60_000 }],
+    } as const;
+    expect(collectPluginRoutes([counting({ calls: rule })])).toHaveLength(1);
+  });
+
+  it.each([
+    ["none", undefined],
+    ["an empty list", {}],
+  ])("is refused where the plugin declares %s", (_name, limits) => {
+    expect(thrownCode(() => collectPluginRoutes([counting(limits)]))).toBe(
+      "PLUGIN_RESOLUTION_ERROR"
+    );
+  });
+});
+
 describe("a route asking for a plugin's kind of signed-in person", () => {
   /** A plugin registering `accounts:account`, with one route to judge. */
   function accounts(

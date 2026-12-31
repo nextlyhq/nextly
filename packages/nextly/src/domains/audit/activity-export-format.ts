@@ -19,7 +19,7 @@
  * - `owner` says whether rows may carry an IP address and a browser.
  * - Each row is the read's own item, exactly as `GET /api/activity-log`
  *   answers it, one to a line.
- * - `incomplete` says some rows were left out because a check could not be
+ * - `incomplete` says some rows were left out, or name no document, because a check could not be
  *   answered. `complete` is written only after the last row, so a file
  *   without it was cut short.
  *

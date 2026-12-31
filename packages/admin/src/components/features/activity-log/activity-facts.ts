@@ -47,6 +47,9 @@ const RUN_NAMES: Readonly<Record<string, string>> = {
 
 /** How a run ended, in words and tone. */
 const OUTCOMES: Readonly<Record<string, { text: string; tone: FactTone }>> = {
+  done: { text: "Done", tone: "success" },
+  refused: { text: "Refused", tone: "warning" },
+  unknown: { text: "May have finished", tone: "warning" },
   finished: { text: "Finished", tone: "success" },
   failed: { text: "Failed", tone: "danger" },
   stopped: { text: "Stopped", tone: "warning" },
@@ -121,6 +124,7 @@ const FACT_LABELS: Readonly<Record<string, string>> = {
   grants: "Grants",
   state: "State",
   found: "Found",
+  requestId: "Request ID",
   format: "Format",
   filters: "Filters",
 };
@@ -132,6 +136,8 @@ const CODE_FACTS: ReadonlySet<string> = new Set([
   "originalCode",
   "legacyCode",
   "path",
+  "requestId",
+  "tool",
 ]);
 
 /** Facts that are ids, or say nothing a reader can use: never drawn. */

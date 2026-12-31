@@ -10,12 +10,28 @@
 import type { TransactionContext } from "@nextlyhq/adapter-drizzle/types";
 import { describe, expect, it, vi } from "vitest";
 
-import { passRunner } from "../data-run-job";
+import { apiKeyScopeFrom } from "../../../../auth/authenticated-scope";
+import {
+  currentRouteActor,
+  effectiveCallerScope,
+  runWithCallerScope,
+  runWithRouteActor,
+} from "../../../../auth/caller-scope";
+import { createDataRunJob, passRunner } from "../data-run-job";
 import { LONGEST_STEP_MS, RUN_HOLD_MS } from "../run-hold";
 import {
+  RUN_AS_INPUT_KEY,
+  STARTER_FELL_ERROR,
+  type RunAsResolver,
+} from "../run-as";
+import {
   defineRunKind,
+  RUN_RETRY_AT_MOST_MS,
   RunKindRegistry,
+  type RunAsCaller,
+  type RunJson,
   type RunStepContext,
+  type RunStepOutcome,
 } from "../run-kinds";
 import { runSteps, type RunRunner, type RunsStore } from "../run-steps";
 import type { DataRunRow, RunFence, SavedStep } from "../runs-repository";
@@ -119,6 +135,9 @@ function memoryStore(initial: DataRunRow) {
         ...(step.finished === undefined
           ? {}
           : { state: "done", result: step.finished.result }),
+        ...(step.paused === true
+          ? { state: "paused", runnerId: null, heldUntil: null }
+          : {}),
       };
       return true;
     },
@@ -184,6 +203,18 @@ function countingKinds(
 }
 
 const heldEffects = () => ({ endEarly: vi.fn(async () => {}) });
+
+describe("the job a run's passes are", () => {
+  it("leaves the site's other jobs their share of a pass", () => {
+    const job = createDataRunJob({
+      db: () => {
+        throw new Error("no pass is run here");
+      },
+      kinds: new RunKindRegistry(),
+    });
+    expect(job.sharesPass).toBe(true);
+  });
+});
 
 describe("runSteps", () => {
   it("takes steps from the stored position until the run is done, saving each", async () => {
@@ -916,5 +947,527 @@ describe("runSteps", () => {
     );
 
     expect(runners).toEqual(["runner-1"]);
+  });
+});
+
+/** A kind whose one step answers `outcome`, recording each context it was handed. */
+function kindAnswering(
+  outcome: (
+    context: RunStepContext<RunJson, { i: number }>
+  ) => Partial<RunStepOutcome<{ i: number }>>,
+  extra: { runAs?: { permissions: string[] } } = {}
+) {
+  const seen: Array<RunStepContext<RunJson, { i: number }>> = [];
+  const kinds = new RunKindRegistry();
+  kinds.register(
+    defineRunKind<RunJson, { i: number }>({
+      kind: "count",
+      ...extra,
+      start: async () => ({ position: { i: 0 }, stage: "s", counts: {} }),
+      step: async context => {
+        seen.push(context);
+        return {
+          position: { i: context.position.i + 1 },
+          stage: "working",
+          counts: { items: { done: context.position.i + 1, total: null } },
+          ...outcome(context),
+        };
+      },
+    })
+  );
+  return { kinds, seen };
+}
+
+describe("runSteps, when a step pauses or puts off its run", () => {
+  it("pauses the run once the step is saved, its reason kept as the stage, and takes no further step", async () => {
+    const time = clock();
+    const memory = memoryStore(row({ position: { i: 0 } }));
+    const { kinds, seen } = kindAnswering(() => ({
+      pause: {
+        reason: {
+          code: "budget_used_up",
+          text: "The site's budget is used up until 1 January.",
+        },
+      },
+    }));
+
+    const result = await runSteps(
+      { store: memory.store, kinds, heldEffects: heldEffects(), now: time.now },
+      { runId: "run-1", runner: runner("runner-1"), deadline: null }
+    );
+
+    expect(result).toEqual({ outcome: "paused", steps: 1 });
+    expect(seen).toHaveLength(1);
+    expect(memory.read()).toMatchObject({
+      state: "paused",
+      step: 1,
+      position: { i: 1 },
+      stage: "budget_used_up: The site's budget is used up until 1 January.",
+      runnerId: null,
+    });
+  });
+
+  it("fails the run, saving nothing, when a pause reason is not a short code and one line of text", async () => {
+    for (const reason of [
+      { code: "Budget Used Up", text: "Plain words." },
+      {
+        code: "budget",
+        text: "Error: boom\n    at Object.<anonymous> (x.js:1)",
+      },
+      { code: "budget", text: "x".repeat(201) },
+      // What breaks a line or starts a terminal's own sequence, one of each.
+      ...["\u0000", "\u001b", "\u007f", "\u0085", "\u009b"].map(control => ({
+        code: "budget",
+        text: `Used${control}up.`,
+      })),
+      { code: "budget", text: "Used up.\u2028And more." },
+      { code: "budget", text: "Used up.\u2029And more." },
+      { code: "budget", text: "  " },
+      {
+        code: "provider",
+        text: "Refused for AKIAIOSFODNN7EXAMPLE.",
+      },
+    ]) {
+      const memory = memoryStore(row({ position: { i: 0 } }));
+      const { kinds } = kindAnswering(() => ({ pause: { reason } }));
+      const result = await runSteps(
+        { store: memory.store, kinds, heldEffects: heldEffects() },
+        { runId: "run-1", runner: runner("runner-1"), deadline: null }
+      );
+      expect(result.outcome, reason.code).toBe("failed");
+      expect(memory.read(), reason.code).toMatchObject({
+        state: "failed",
+        step: 0,
+      });
+      expect(memory.saved, reason.code).toEqual([]);
+    }
+  });
+
+  it("refuses a step that asks to finish and to pause or wait at once", async () => {
+    for (const both of [
+      {
+        finished: { result: {} },
+        pause: { reason: { code: "x", text: "Why." } },
+      },
+      { finished: { result: {} }, retryAt: new Date(START + 1_000) },
+      {
+        pause: { reason: { code: "x", text: "Why." } },
+        retryAt: new Date(START + 1_000),
+      },
+    ]) {
+      const memory = memoryStore(row({ position: { i: 0 } }));
+      const { kinds } = kindAnswering(() => both);
+      const result = await runSteps(
+        { store: memory.store, kinds, heldEffects: heldEffects() },
+        { runId: "run-1", runner: runner("runner-1"), deadline: null }
+      );
+      expect(result.outcome).toBe("failed");
+      expect(memory.saved).toEqual([]);
+    }
+  });
+
+  it("saves the step and puts the next pass off, never more than a day ahead and never into the past", async () => {
+    const cases = [
+      { asked: START + 30_000, due: START + 30_000 },
+      {
+        asked: START + 3 * RUN_RETRY_AT_MOST_MS,
+        due: START + RUN_RETRY_AT_MOST_MS,
+      },
+      { asked: START - 60_000, due: START },
+    ];
+    for (const { asked, due } of cases) {
+      const time = clock();
+      const memory = memoryStore(row({ position: { i: 0 } }));
+      const { kinds, seen } = kindAnswering(() => ({
+        retryAt: new Date(asked),
+      }));
+      const result = await runSteps(
+        {
+          store: memory.store,
+          kinds,
+          heldEffects: heldEffects(),
+          now: time.now,
+        },
+        { runId: "run-1", runner: runner("runner-1"), deadline: null }
+      );
+      expect(result).toEqual({
+        outcome: "later",
+        steps: 1,
+        retryAt: new Date(due),
+      });
+      // One step, saved, and the run still the runner's to hand on.
+      expect(seen).toHaveLength(1);
+      expect(memory.read()).toMatchObject({
+        state: "running",
+        step: 1,
+        position: { i: 1 },
+      });
+    }
+  });
+
+  it("stops the run at once when a cancel was asked during a step that paused it or put it off", async () => {
+    for (const waits of [
+      { pause: { reason: { code: "x", text: "Why." } } },
+      { retryAt: new Date(START + 60 * 60_000) },
+    ]) {
+      const memory = memoryStore(row({ position: { i: 0 } }));
+      const effects = heldEffects();
+      const { kinds } = kindAnswering(() => {
+        memory.change({ cancelRequestedAt: new Date(START) });
+        return waits;
+      });
+      const result = await runSteps(
+        { store: memory.store, kinds, heldEffects: effects },
+        { runId: "run-1", runner: runner("runner-1"), deadline: null }
+      );
+      expect(result).toEqual({ outcome: "cancelled", steps: 1 });
+      // The step is kept, and the run ends with it.
+      expect(memory.read()).toMatchObject({ state: "cancelled", step: 1 });
+      expect(effects.endEarly).toHaveBeenCalledTimes(1);
+    }
+  });
+
+  it("queues the next pass in the step's own save, after its writes, and stops a run handed on when a cancel was asked", async () => {
+    for (const cancelled of [false, true]) {
+      const memory = memoryStore(row({ position: { i: 0 } }));
+      const order: string[] = [];
+      const { kinds } = kindAnswering(() => {
+        if (cancelled) memory.change({ cancelRequestedAt: new Date(START) });
+        return {
+          retryAt: new Date(START + 60_000),
+          write: async () => void order.push("the step's writes"),
+        };
+      });
+      const store: RunsStore = {
+        ...memory.store,
+        commitStep: async (id, step, by, saved, write, now) => {
+          const kept = await memory.store.commitStep(
+            id,
+            step,
+            by,
+            saved,
+            undefined,
+            now
+          );
+          await write?.({} as TransactionContext);
+          return kept;
+        },
+      };
+      const result = await runSteps(
+        {
+          store,
+          kinds,
+          heldEffects: heldEffects(),
+          now: clock().now,
+          passLater: async (_tx, id, dueAt) => {
+            order.push(`${id} at +${dueAt.getTime() - START}`);
+            memory.change({ runnerId: "job-2" });
+            return "job-2";
+          },
+        },
+        { runId: "run-1", runner: runner("runner-1"), deadline: null }
+      );
+      expect(order).toEqual(["the step's writes", "run-1 at +60000"]);
+      expect(result.outcome).toBe(cancelled ? "cancelled" : "later");
+      expect(memory.read()).toMatchObject({
+        state: cancelled ? "cancelled" : "running",
+        step: 1,
+        runnerId: "job-2",
+      });
+    }
+  });
+
+  it("fails the run on a retryAt that is not a time", async () => {
+    const memory = memoryStore(row({ position: { i: 0 } }));
+    const { kinds } = kindAnswering(() => ({
+      retryAt: new Date(Number.NaN),
+    }));
+    const result = await runSteps(
+      { store: memory.store, kinds, heldEffects: heldEffects() },
+      { runId: "run-1", runner: runner("runner-1"), deadline: null }
+    );
+    expect(result.outcome).toBe("failed");
+    expect(memory.saved).toEqual([]);
+  });
+});
+
+describe("runSteps, for a kind that runs as its starter", () => {
+  const CALLER: RunAsCaller = {
+    user: { id: "u1", roles: ["editor"] },
+    apiKeyId: "key-1",
+  };
+
+  const KEYS_ACTOR = { type: "apiKey", id: "key-1" } as const;
+
+  /** A resolver that answers `stands`, and records what it was asked. */
+  function resolver(stands: boolean) {
+    const asked: Array<{ startedBy: string; keyId: string | null }> = [];
+    const runAs: RunAsResolver = {
+      resolve: async starter => {
+        asked.push(starter);
+        return stands
+          ? { stands: true, caller: CALLER, actor: KEYS_ACTOR }
+          : { stands: false, cause: "account-inactive" };
+      },
+    };
+    return { runAs, asked };
+  }
+
+  const started = () =>
+    row({
+      position: { i: 0 },
+      startedBy: "u1",
+      input: { total: 1, [RUN_AS_INPUT_KEY]: { keyId: "key-1" } },
+    });
+
+  /** A run its person started for a kind that acts as nobody. */
+  const nobodys = () => row({ ...started(), input: { total: 1 } });
+
+  it("hands each step the starter rebuilt from the run's record, and the input without core's key", async () => {
+    const memory = memoryStore(started());
+    const { runAs, asked } = resolver(true);
+    const { kinds, seen } = kindAnswering(
+      () => ({ finished: { result: {} } }),
+      { runAs: { permissions: ["read-posts"] } }
+    );
+
+    const result = await runSteps(
+      { store: memory.store, kinds, heldEffects: heldEffects(), runAs },
+      { runId: "run-1", runner: runner("runner-1"), deadline: null }
+    );
+
+    expect(result.outcome).toBe("done");
+    expect(asked).toEqual([{ startedBy: "u1", keyId: "key-1" }]);
+    expect(seen[0].runAs).toBe(CALLER);
+    expect(seen[0].input).toEqual({ total: 1 });
+  });
+
+  it("fails the run before the step, doing no work, once the starter no longer stands", async () => {
+    const memory = memoryStore(started());
+    const { runAs } = resolver(false);
+    const { kinds, seen } = kindAnswering(() => ({}), {
+      runAs: { permissions: ["read-posts"] },
+    });
+
+    const result = await runSteps(
+      { store: memory.store, kinds, heldEffects: heldEffects(), runAs },
+      { runId: "run-1", runner: runner("runner-1"), deadline: null }
+    );
+
+    expect(result).toEqual({ outcome: "failed", steps: 0 });
+    expect(seen).toEqual([]);
+    expect(memory.saved).toEqual([]);
+    expect(memory.read()).toMatchObject({
+      state: "failed",
+      step: 0,
+      error: STARTER_FELL_ERROR,
+    });
+  });
+
+  it("asks about the person alone where the run was started on no key", async () => {
+    const memory = memoryStore(
+      row({
+        position: { i: 0 },
+        startedBy: "u1",
+        input: { [RUN_AS_INPUT_KEY]: { keyId: null } },
+      })
+    );
+    const { runAs, asked } = resolver(true);
+    const { kinds } = kindAnswering(() => ({ finished: { result: {} } }), {
+      runAs: { permissions: ["read-posts"] },
+    });
+    await runSteps(
+      { store: memory.store, kinds, heldEffects: heldEffects(), runAs },
+      { runId: "run-1", runner: runner("runner-1"), deadline: null }
+    );
+    expect(asked).toEqual([{ startedBy: "u1", keyId: null }]);
+  });
+
+  it("never runs such a step with nothing to judge the starter, or for a run that keeps none to act as", async () => {
+    for (const [what, initial, runAs] of [
+      ["no resolver", started(), undefined],
+      [
+        "no starter",
+        row({ ...started(), startedBy: null }),
+        resolver(true).runAs,
+      ],
+      [
+        // Started before its kind ran as its starter: nobody judged them, and
+        // whether they came on a key wasn't kept.
+        "a starter it was not started to act as",
+        row({ ...started(), input: { total: 1 } }),
+        resolver(true).runAs,
+      ],
+      [
+        "a key kept in another shape",
+        row({ ...started(), input: { [RUN_AS_INPUT_KEY]: "key-1" } }),
+        resolver(true).runAs,
+      ],
+    ] as const) {
+      const memory = memoryStore(initial);
+      const { kinds, seen } = kindAnswering(() => ({}), {
+        runAs: { permissions: ["read-posts"] },
+      });
+      const result = await runSteps(
+        {
+          store: memory.store,
+          kinds,
+          heldEffects: heldEffects(),
+          ...(runAs === undefined ? {} : { runAs }),
+        },
+        { runId: "run-1", runner: runner("runner-1"), deadline: null }
+      );
+      expect(result.outcome, what).toBe("failed");
+      expect(seen, what).toEqual([]);
+      expect(memory.read().error, what).toBe(STARTER_FELL_ERROR);
+    }
+  });
+
+  it("stops a run that keeps a starter once its kind runs as nobody, and takes the step of one that keeps none", async () => {
+    for (const [what, input, outcome] of [
+      ["a key", { [RUN_AS_INPUT_KEY]: { keyId: "key-1" } }, "failed"],
+      ["no key", { [RUN_AS_INPUT_KEY]: { keyId: null } }, "failed"],
+      ["another shape", { [RUN_AS_INPUT_KEY]: "key-1" }, "failed"],
+      ["none", { total: 1 }, "done"],
+    ] as const) {
+      const memory = memoryStore(row({ ...started(), input }));
+      const { runAs, asked } = resolver(true);
+      const { kinds, seen } = kindAnswering(() => ({
+        finished: { result: {} },
+      }));
+      const result = await runSteps(
+        { store: memory.store, kinds, heldEffects: heldEffects(), runAs },
+        { runId: "run-1", runner: runner("runner-1"), deadline: null }
+      );
+      expect(result.outcome, what).toBe(outcome);
+      expect(asked, what).toEqual([]);
+      expect(
+        seen.map(step => step.runAs),
+        what
+      ).toEqual(outcome === "done" ? [undefined] : []);
+      expect(memory.read().error, what).toBe(
+        outcome === "done" ? null : STARTER_FELL_ERROR
+      );
+    }
+  });
+
+  /** What a call that names only a person is judged by, in the step's code and in its writes. */
+  async function scopesInStep(
+    caller: RunAsCaller | undefined,
+    pinned: ReturnType<typeof apiKeyScopeFrom>
+  ) {
+    const memory = memoryStore(caller === undefined ? nobodys() : started());
+    const scopes: unknown[] = [];
+    const ask = (id: string) =>
+      scopes.push(effectiveCallerScope(undefined, id));
+    const { kinds } = kindAnswering(
+      () => {
+        ask("u1");
+        return {
+          finished: { result: {} },
+          write: () => Promise.resolve(void ask("u1")),
+        };
+      },
+      caller === undefined ? {} : { runAs: { permissions: ["read-posts"] } }
+    );
+    const store: RunsStore = {
+      ...memory.store,
+      commitStep: async (id, step, by, saved, write, now) => {
+        await write?.({} as never);
+        return memory.store.commitStep(id, step, by, saved, undefined, now);
+      },
+    };
+    const result = await runWithCallerScope(
+      pinned,
+      () =>
+        runSteps(
+          {
+            store,
+            kinds,
+            heldEffects: heldEffects(),
+            ...(caller === undefined
+              ? {}
+              : {
+                  runAs: {
+                    resolve: async () => ({
+                      stands: true,
+                      caller,
+                      actor: KEYS_ACTOR,
+                    }),
+                  },
+                }),
+          },
+          { runId: "run-1", runner: runner("runner-1"), deadline: null }
+        ),
+      "somebody-else"
+    );
+    expect(result.outcome).toBe("done");
+    return scopes;
+  }
+
+  it("holds what a step calls to its starter's key, and to no key of the request that drives it", async () => {
+    const key = (id: string) =>
+      apiKeyScopeFrom({
+        grants: [{ slug: "read-posts", action: "read", resource: "posts" }],
+        roles: [],
+        apiKeyId: id,
+      });
+    const own = key("key-1");
+    const requests = key("key-of-the-request");
+
+    const onKey = { user: { id: "u1" }, authenticatedScope: own };
+    expect(await scopesInStep(onKey, requests)).toEqual([own, own]);
+    // By the very scope, which alone still names its key.
+    expect((await scopesInStep(onKey, requests))[0]).toBe(own);
+    const asPerson = { user: { id: "u1" } };
+    expect(await scopesInStep(asPerson, requests)).toEqual([
+      undefined,
+      undefined,
+    ]);
+    expect(await scopesInStep(undefined, requests)).toEqual([
+      undefined,
+      undefined,
+    ]);
+  });
+
+  it("records what a step writes under its starter, and under nobody of the request that drives it", async () => {
+    const actors: unknown[] = [];
+    const note = () => actors.push(currentRouteActor());
+    const taken = async (asStarter: boolean) => {
+      actors.length = 0;
+      const memory = memoryStore(asStarter ? started() : nobodys());
+      const { kinds } = kindAnswering(
+        () => {
+          note();
+          return { finished: { result: {} } };
+        },
+        asStarter ? { runAs: { permissions: ["read-posts"] } } : {}
+      );
+      const store: RunsStore = {
+        ...memory.store,
+        commitStep: (...args) => {
+          note();
+          return memory.store.commitStep(...args);
+        },
+      };
+      await runWithRouteActor(
+        { userId: "driver", actor: { type: "user", id: "driver" } },
+        () =>
+          runSteps(
+            {
+              store,
+              kinds,
+              heldEffects: heldEffects(),
+              runAs: resolver(true).runAs,
+            },
+            { runId: "run-1", runner: runner("runner-1"), deadline: null }
+          )
+      );
+      return [...actors];
+    };
+
+    const starter = { userId: CALLER.user.id, actor: KEYS_ACTOR };
+    expect(await taken(true)).toEqual([starter, starter]);
+    expect(await taken(false)).toEqual([undefined, undefined]);
   });
 });

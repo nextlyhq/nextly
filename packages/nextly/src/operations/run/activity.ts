@@ -21,7 +21,6 @@ import type {
   ActorAttribution,
   AttributionDoor,
 } from "../../domains/audit/attribution";
-import { recordSettingsActivity } from "../../domains/audit/record-settings-activity";
 import type { Door, RiskLevel, RunPerson } from "../definition";
 
 /**
@@ -143,12 +142,16 @@ export const ATTRIBUTION_DOOR_OF: Readonly<Record<Door, AttributionDoor>> =
  * its own row, naming `credential` where the call came with one. A read is
  * recorded as a read, so an agent's reads are filed together; any other
  * level as a run. Throws when it can't be written, so the run path can
- * report that.
+ * report that. What writes it is loaded with the first row, so project work,
+ * which is given none, loads nothing of the site's record.
  */
 async function recordOperationRun(
   row: OperationRunRow,
   credential?: OperationRunCredential
 ): Promise<void> {
+  const { recordSettingsActivity } = await import(
+    "../../domains/audit/record-settings-activity"
+  );
   await recordSettingsActivity({
     // A run, as every run row records one: its own row, which an export
     // names "Ran". A read is recorded only where a door asks for reads.

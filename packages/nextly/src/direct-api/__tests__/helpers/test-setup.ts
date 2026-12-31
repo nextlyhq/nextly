@@ -135,6 +135,7 @@ export function createMockMediaService(): Record<string, Mock> {
     findFolderById: vi.fn(),
     listRootFolders: vi.fn(),
     listSubfolders: vi.fn(),
+    findFolders: vi.fn(),
     getFolderContents: vi.fn(),
     updateFolder: vi.fn(),
     deleteFolder: vi.fn(),
