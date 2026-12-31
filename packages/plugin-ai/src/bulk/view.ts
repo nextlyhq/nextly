@@ -197,7 +197,7 @@ export async function ledgerOfJob(
   const rows = await jobRuns(db, job);
   return {
     costMicroUsd: costOf(rows),
-    waitingForReview: await waitingOf(db, rows),
+    waitingForReview: await waitingOf(db, job.id, rows),
     unpriced: tallyOf(rows).unpriced > 0,
   };
 }

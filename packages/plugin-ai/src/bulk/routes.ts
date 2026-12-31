@@ -162,22 +162,27 @@ async function* endedRuns(
   }
 }
 
+/** `at` in whole seconds, which is all SQLite keeps of a run's end. */
+const secondOf = (at: Date): number => Math.floor(at.getTime() / 1_000);
+
 /**
- * The {@link isSameJob} job that was done to its end after `since`, when the
- * estimate now confirmed was made: that estimate was of what this job has done,
- * and its confirm may have been answered with it before. An estimate made once
- * the job was done is another matter, and starts a job.
+ * The {@link isSameJob} job that ended in the second `since`, when the estimate
+ * now confirmed was made, or later: done, or stopped before its end, which a
+ * resume goes on with. That estimate was of this very job, and its confirm may
+ * have been answered with it before. An estimate made once the job had ended is
+ * another matter, and starts a job; one of the same second can't be told from
+ * one before, and is taken for it, since the other mistake pays twice.
  */
-async function doneSince(
+async function endedSince(
   ctx: PluginRouteContext,
   person: string | null,
   asked: JobInput,
   since: Date
 ): Promise<RunView | undefined> {
-  for await (const run of endedRuns(ctx, ["done"])) {
+  for await (const run of endedRuns(ctx, ["done", "failed"])) {
     if (
       run.endedAt !== null &&
-      run.endedAt > since &&
+      secondOf(run.endedAt) >= secondOf(since) &&
       isSameJob(run, person, asked)
     ) {
       return run;
@@ -212,7 +217,7 @@ async function onlyOne(
  * they were shown, and where a budget applies to a model with no price, since
  * its first entry would be. The same job asked for twice is started once: by
  * one estimate for good, at the same instant too, and by another made before
- * the first job was done. A person's sign-in and each of their API keys start
+ * the first job ended. A person's sign-in and each of their API keys start
  * their own.
  */
 async function startJob(
@@ -251,7 +256,7 @@ async function startJob(
   };
   const same =
     (await sameJobs(ctx, caller.user.id, input))[0] ??
-    (await doneSince(ctx, caller.user.id, input, estimatedAt(confirm)));
+    (await endedSince(ctx, caller.user.id, input, estimatedAt(confirm)));
   if (same !== undefined) {
     return { detail: await detailOf(ctx, same), started: false };
   }

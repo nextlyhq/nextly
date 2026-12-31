@@ -23,6 +23,10 @@ const ARCHIVED_SUGGESTION = z.object({
   reviewerId: z.string().max(36).nullable(),
   reviewedAt: z.coerce.date().nullable(),
   ...ARCHIVED_ATTRIBUTION,
+  // As the ledger's rows keep theirs: with the site's own jobs it names one
+  // again, and where there is no such job it names none. A backup made before
+  // the column says nothing.
+  jobId: z.string().max(64).nullable().default(null),
   createdAt: z.coerce.date(),
   updatedAt: z.coerce.date(),
 });

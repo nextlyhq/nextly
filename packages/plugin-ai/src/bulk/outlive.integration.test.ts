@@ -6,21 +6,26 @@
  * What separates a right job from a plausible wrong one: a queue whose first
  * job nobody is shown, so that nothing in it moves again; an entry sent to a
  * model whose answer would be saved as a draft, or thrown away; an entry paid
- * for twice, since its run sorts before one made earlier or its job's confirm
- * came again; and a price gone on at that nobody agreed to.
+ * for twice, since its run sorts before one made earlier, its server stopped
+ * before that run was in the ledger, or its job's confirm came again; and a price gone on at that nobody agreed to.
  */
 process.env["NEXTLY_SECRET"] =
   process.env["NEXTLY_SECRET"] ??
   "test-secret-must-be-at-least-32-characters-long!!";
 
+import { eq } from "@nextlyhq/plugin-sdk/db";
 import {
   getConfiguredTestDialects,
   type TestDialect,
 } from "@nextlyhq/plugin-sdk/testing";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+import { usageTable } from "../ledger/tables";
+import { suggestions } from "../schema/tables";
+
 import { bulkSite, SLOW, type Doc } from "./__tests__/site";
 import { OWNER } from "./__tests__/tasks";
+import { estimatedAt } from "./estimate";
 
 /** How far the clock that names runs is from this machine's, in milliseconds. */
 const clock = vi.hoisted(() => ({ behind: 0 }));
@@ -28,6 +33,19 @@ vi.mock(import("../ledger/run-id"), async original => {
   const { newRunId } = await original();
   return {
     newRunId: (now: number = Date.now()) => newRunId(now - clock.behind),
+  };
+});
+
+/** Whether a run's row can't be written to the ledger, as where its server stops first. */
+const ledger = vi.hoisted(() => ({ away: false }));
+vi.mock(import("../ledger/record"), async original => {
+  const record = await original();
+  return {
+    ...record,
+    writeLedgerRow: (...row) =>
+      ledger.away
+        ? Promise.reject(new Error("the server stopped"))
+        : record.writeLedgerRow(...row),
   };
 });
 
@@ -46,6 +64,8 @@ vi.mock(import("./budgets"), async original => {
   };
 });
 
+/** What each answer costs: 200 dollars and half a cent. */
+const COST = 200_005_000;
 const TEN_MINUTES = 10 * 60_000;
 /** The most jobs a list answers. */
 const LISTED = 20;
@@ -77,6 +97,7 @@ describe.each(getConfiguredTestDialects())(
 
     beforeEach(() => {
       clock.behind = 0;
+      ledger.away = false;
       room.asking = () => Promise.resolve();
     });
 
@@ -192,6 +213,56 @@ describe.each(getConfiguredTestDialects())(
       SLOW
     );
 
+    it.each([
+      ["names its job", false],
+      ["was kept before suggestions named their jobs", true],
+    ])(
+      "ask no model again for an entry whose suggestion %s, its server stopped right after it",
+      async (_what, older) => {
+        const { site, runner } = started();
+        const entries = await posts(2);
+        const id = await start(runner.as, entries);
+        let lost = false;
+        on.stepping = async position => {
+          if (lost || !atSecond(position)) return;
+          lost = true;
+          // The older one is told by its run, so that is in the ledger.
+          ledger.away = !older;
+          await site.nextly.ai.run({
+            user: { id: runner.id },
+            task: ask([]).task,
+            input: {},
+            target: {
+              collection: "posts",
+              id: entries[1] ?? "",
+              field: "summary",
+            },
+            startedBy: "bulk",
+            jobId: id,
+          });
+          ledger.away = false;
+          if (!older) return;
+          const { db } = plugin();
+          await db
+            .update(suggestions, { jobId: null })
+            .where(eq(db.table(suggestions).entryId, entries[1] ?? ""));
+        };
+        await driveOn(id);
+        expect(lost).toBe(true);
+        expect(asked()).toBe(2);
+        expect(await job(id)).toMatchObject({
+          state: "done",
+          done: 2,
+          waitingForReview: 2,
+          // What a call cost whose run never reached the ledger, nobody knows.
+          costMicroUsd: (older ? 2 : 1) * COST,
+        });
+        const runs = await plugin().db.select(usageTable).all();
+        expect(runs).toHaveLength(older ? 2 : 1);
+      },
+      SLOW
+    );
+
     it(
       "count a saved answer by the run that had it, though its server's clock is behind",
       async () => {
@@ -229,8 +300,6 @@ describe.each(getConfiguredTestDialects())(
         expect(first.status).toBe(201);
         const id = String(idOf(first));
         expect(idOf(await press(other))).toBe(id);
-        // SQLite keeps the end of a run in whole seconds.
-        await new Promise(done => setTimeout(done, 1_100));
         await driveOn(id);
         expect(await job(id)).toMatchObject({ state: "done" });
         for (const again of [one, other]) {
@@ -238,10 +307,44 @@ describe.each(getConfiguredTestDialects())(
           expect(answered.status).toBe(200);
           expect(idOf(answered)).toBe(id);
         }
+        // Of the second it ended in, an estimate is still taken for its own.
+        await new Promise(done => setTimeout(done, 1_100));
         const anew = await press(await confirmed());
         expect(anew.status).toBe(201);
         expect(idOf(anew)).not.toBe(id);
         expect(asked()).toBe(1);
+      },
+      SLOW
+    );
+
+    it.each([
+      ["done in the very second of the estimate", "done", 0, 200],
+      ["stopped before its end since", "failed", 1, 200],
+      ["done in the second before", "done", -1, 201],
+    ] as const)(
+      "answer the confirm of an estimate made while they went on: %s",
+      async (_what, state, seconds, status) => {
+        const { site, runner } = started();
+        const entries = await posts(1);
+        const confirmed = async () => ({
+          ...ask(entries),
+          confirm: String((await estimate(runner.as, entries)).body["confirm"]),
+        });
+        const [one, other] = [await confirmed(), await confirmed()];
+        const press = (body: unknown) => call("POST", "jobs", runner.as, body);
+        const first = ((await press(one)).body["item"] as Doc)["id"];
+        await driveOn(String(first));
+        // The end as every database can keep it: in whole seconds.
+        const second = Math.floor(estimatedAt(other.confirm).getTime() / 1_000);
+        await site.adapter.update(
+          "nextly_data_runs",
+          { state, ended_at: new Date((second + seconds) * 1_000) },
+          { and: [{ column: "id", op: "=", value: first }] }
+        );
+        const late = await press(other);
+        expect(late.status).toBe(status);
+        const same = (late.body["item"] as Doc)["id"] === first;
+        expect(same).toBe(status === 200);
       },
       SLOW
     );

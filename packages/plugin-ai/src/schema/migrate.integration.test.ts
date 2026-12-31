@@ -77,8 +77,8 @@ describe("the AI package's migration, by nextly migrate", () => {
       const { stdout } = await nextly("migrate");
       // One module for the first tables, one for the keys table, one for
       // the spend counters, one for what a suggestion says of itself, one for
-      // what AI made versions with.
-      expect(stdout).toContain("Plugin migrations: 5 applied");
+      // what AI made versions with, one for the job a suggestion is of.
+      expect(stdout).toContain("Plugin migrations: 6 applied");
 
       // Read the file the command wrote, through an adapter of this test's own.
       const adapter = createSqliteAdapter({ url: database });

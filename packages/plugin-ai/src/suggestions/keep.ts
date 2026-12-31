@@ -1,6 +1,7 @@
 import { NextlyError, type PluginTransaction } from "@nextlyhq/plugin-sdk";
 
 import { newRunId } from "../ledger/run-id";
+import { startedByOf } from "../ledger/started-by";
 import type { AnsweredBy, KeptResult, PipelineRun } from "../pipeline/types";
 import type { AIRuntime } from "../runtime";
 import { attributionOf } from "../versions/attribution";
@@ -27,7 +28,8 @@ export function suggestionSiteOf(runtime: AIRuntime): SuggestionSite {
  * Keeps a run's result as a suggestion beside its field: the value core made
  * of `checked`, the hash the field had when the run was admitted, so an edit
  * made while the model answered leaves the suggestion outdated, the fields it
- * was made from, and what made it. One waiting for the same field is replaced.
+ * was made from, what made it, and the bulk job it was made in, which finds it
+ * again by that where the server stops before the run is in the ledger. One waiting for the same field is replaced.
  * One activity line says it was made, and one what it replaced, as the person
  * of this run; the suggestion stands without them.
  */
@@ -58,6 +60,7 @@ export async function keepRunSuggestion(
     contentHash: contentHashOf(place.entry[field]),
     readFields: [...place.reads],
     ...attributionOf(run, answeredBy, runId),
+    jobId: startedByOf(request).jobId,
   };
   const { id, replaced } = await keepSuggestion(
     site.db,
