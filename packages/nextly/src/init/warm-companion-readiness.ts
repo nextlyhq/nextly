@@ -148,8 +148,11 @@ export function startCompanionReadinessWarmUp(deps: {
  * One catalogue read where the adapter lists its tables, so the statements do not grow with the
  * number of translated entities.
  *
- * Never throws: a failure is logged as a code, `when` saying at which step, and the tables then
- * resolve on use. Once `stopped` answers true it reads nothing more and logs nothing.
+ * Never throws: a failure is logged as a code, `when` saying at which step, and answered `false`.
+ * What a failure leaves is the caller's to settle: after the warm-up's, a table not yet
+ * remembered resolves on use; after the reload's, the verdicts from before it go on answering,
+ * so the reload has to run again. Once `stopped` answers true it reads nothing more and logs
+ * nothing.
  */
 export async function resolveEveryCompanionReadiness(deps: {
   adapter: CompanionIntrospectAdapter;
@@ -161,7 +164,7 @@ export async function resolveEveryCompanionReadiness(deps: {
     adapter: CompanionIntrospectAdapter,
     companionTableNames: readonly string[]
   ) => Promise<void>;
-}): Promise<void> {
+}): Promise<boolean> {
   const stopped = (): boolean => deps.stopped?.() === true;
   // A failure is logged only while the step is wanted: once its teardown stopped it, nothing
   // reads what it would have resolved, and a failure then is the teardown's, not the database's.
@@ -179,16 +182,18 @@ export async function resolveEveryCompanionReadiness(deps: {
       "The translated entities could not be listed to resolve their tables",
       error
     );
-    return;
+    return false;
   }
-  if (stopped()) return;
+  if (stopped()) return false;
   try {
     await (deps.resolve ?? resolveCompanionsReady)(
       deps.adapter,
       entities.map(entity => entity.companionTable)
     );
+    return true;
   } catch (error) {
     warn("The translation tables' readiness could not be resolved", error);
+    return false;
   }
 }
 

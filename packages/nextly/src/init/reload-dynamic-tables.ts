@@ -217,7 +217,11 @@ async function runReload(label: string, creates: boolean): Promise<boolean> {
     if (deps.createMissingCompanions) {
       await provisionFieldGroupCompanions(deps, failures);
     }
-    await resolveReadinessAgain(label);
+    // Left as they were, the old verdicts would hide a table the change made until the next schema
+    // change, so the reload is incomplete, and is run again as any incomplete one is.
+    if (!(await resolveReadinessAgain(label))) {
+      failures.push("the translation tables' readiness");
+    }
 
     if (failures.length > 0) {
       consoleLogger.warn(
@@ -250,11 +254,11 @@ async function runReload(label: string, creates: boolean): Promise<boolean> {
  * inside a transaction already under way, which reads only a remembered verdict
  * (`cachedCompanionReadiness`), is not left with none. The registries it lists are read once
  * each, into the cache their next lookups read anyway. Nothing in development, where a verdict
- * is trusted for its time limit only. Never throws: a failure is logged, and the old verdicts
- * stay.
+ * is trusted for its time limit only. Never throws: a failure is logged, the old verdicts stay,
+ * and it answers `false`.
  */
-async function resolveReadinessAgain(label: string): Promise<void> {
-  if (!isProductionStart()) return;
+async function resolveReadinessAgain(label: string): Promise<boolean> {
+  if (!isProductionStart()) return true;
   const [
     { getService },
     { resolveEveryCompanionReadiness },
@@ -264,7 +268,7 @@ async function resolveReadinessAgain(label: string): Promise<void> {
     import("./warm-companion-readiness"),
     import("../domains/i18n/runtime/companion-readiness"),
   ]);
-  await resolveEveryCompanionReadiness({
+  return resolveEveryCompanionReadiness({
     adapter: getService("adapter"),
     registries: {
       collections: getService("collectionRegistryService"),
