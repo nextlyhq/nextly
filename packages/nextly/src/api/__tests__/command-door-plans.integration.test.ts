@@ -646,7 +646,7 @@ for (const dialect of getConfiguredTestDialects()) {
       expect(answer.status).toBe(403);
       const error = errorOf(answer);
       expect(error?.code).toBe("AI_ACCESS_LEVEL_EXCEEDED");
-      expect(error?.data).toEqual({ planItems: [1] });
+      expect(error?.data).toEqual({ runRefused: true, planItems: [1] });
       expect(error?.message).not.toMatch(/\[1\]|item 1|operation 2|index/i);
       // The draft that alone would run at Drafts was never run.
       expect(note.run).not.toHaveBeenCalled();

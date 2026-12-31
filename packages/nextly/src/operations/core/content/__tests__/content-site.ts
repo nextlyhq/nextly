@@ -350,6 +350,16 @@ const collections = [
       richText({ name: "body" }),
       text({ name: "summary", required: true }),
       text({ name: "kind", required: true, defaultValue: "note" }),
+      text({
+        name: "filedBy",
+        defaultValue: "the desk",
+        access: { read: ({ user }) => user?.id === "ada" },
+      }),
+      text({
+        name: "shelf",
+        defaultValue: "low",
+        admin: { hidden: true },
+      }),
       richText({
         name: "memo",
         access: { read: ({ user }) => user?.id === "ada" },

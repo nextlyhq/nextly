@@ -21,7 +21,10 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
 import { recordStatements } from "../../../../__tests__/helpers/record-statements";
 import { perLanguageStorageSuite } from "../../../../__tests__/storage-layout";
-import { adapterOf } from "../../../../cli/__tests__/helpers/local-people";
+import {
+  adapterOf,
+  makeSuperAdmin,
+} from "../../../../cli/__tests__/helpers/local-people";
 import { container } from "../../../../di/container";
 import type { DocumentLockService } from "../../../../domains/document-lock";
 import { seedLiveAuthor } from "../../../../domains/releases/__tests__/helpers/live-author";
@@ -49,6 +52,7 @@ import {
   PAPERS,
   POSTS,
   richTextOf,
+  TEXTS,
   UNOPENED,
   type ContentSite,
   type Reader,
@@ -288,6 +292,38 @@ describe.each(getConfiguredTestDialects())("saving content (%s)", dialect => {
       _rev: rev,
     });
     expect(writes).toEqual([]);
+  });
+
+  it("names no field with a default that the person is told nothing of, before a create or after", async () => {
+    const input = { collection: TEXTS, fields: { title: "New" } };
+    const dry = await site.run(ed, "content.create", input, { dryRun: true });
+    const made = await site.run(ed, "content.create", input);
+    expect((dry.result as SavedOutput).changed).toEqual(savedBy(made).changed);
+    // The control: a default she is shown is named.
+    expect(savedBy(made).changed).toContain("kind");
+    expect(JSON.stringify([dry, made])).not.toMatch(/filedBy|shelf/);
+  });
+
+  it("makes an entry, or a Single's first document, of nothing but its defaults", async () => {
+    const empty = { collection: PAPERS, fields: {} };
+    const planned = await site.run(ed, "content.create", empty, {
+      dryRun: true,
+    });
+    expect(planned.status).toBe("planned");
+    expect(planned.plan?.steps.join("\n")).not.toContain("Save nothing");
+    const result = savedBy(await site.run(ed, "content.create", empty));
+    expect(result.saved).toBe("draft");
+    expect(await stored(PAPERS, String(result.id))).toMatchObject({
+      status: "draft",
+    });
+
+    // Looked at alone, so the Single stays unopened for what follows.
+    const single = { single: BLANK, rev: "new", fields: {} };
+    const first = await site.run(ed, "content.update", single, {
+      dryRun: true,
+    });
+    expect(first.status).toBe("planned");
+    expect(first.plan?.steps.join("\n")).not.toContain("Save nothing");
   });
 
   it("changes a Single, and makes the first draft of one nobody has opened", async () => {
@@ -736,6 +772,8 @@ describe.each(getConfiguredTestDialects())("saving content (%s)", dialect => {
   it("says when a release that is planned already publishes the draft", async () => {
     const releases = new ReleasesRepository(site.t.adapter);
     const createdBy = await seedLiveAuthor(site.t);
+    // Who planned it has to be allowed to publish, or the release stops.
+    await makeSuperAdmin(site.t, createdBy);
     const at = new Date(Date.now() + 86_400_000);
     at.setUTCMilliseconds(0);
     /** Plans the entry `entryId` to go live in `locale`, or whole. */

@@ -260,6 +260,7 @@ describeEachDialect("a save that stays a draft", dialect => {
           ...trusted,
         })
       );
+  let planner: string | undefined;
   /** Plans a release of a whole document whose time has come, and that no run has made yet. */
   const releaseDue = async (
     scopeKind: "collection" | "single",
@@ -267,7 +268,10 @@ describeEachDialect("a save that stays a draft", dialect => {
     entryId: string
   ) => {
     const repo = new ReleasesRepository(t.adapter);
-    const createdBy = await seedLiveAuthor(t);
+    // The site's first account, its super-admin: a release whose planner may
+    // not publish stops.
+    planner ??= await seedLiveAuthor(t);
+    const createdBy = planner;
     const release = await repo.createRelease({ title: "Launch", createdBy });
     await repo.addMember(
       {

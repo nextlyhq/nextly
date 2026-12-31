@@ -68,7 +68,7 @@ export interface RegisteredAITask extends AITaskDeclaration {
  */
 export type AITaskRunDeclaration = Pick<
   RegisteredAITask,
-  "input" | "output" | "providerDeclaration"
+  "input" | "output" | "providerDeclaration" | "toResult"
 >;
 
 const globalForAITaskRegistry = globalThis as unknown as {
@@ -516,14 +516,7 @@ export function createAITaskContext(sources: {
       logContext: { reason: "ai-task-context-without-claims" },
     });
   }
-  // The claims first and the person over them, so a claim named `id` or
-  // `email` can't change who the read is judged as.
-  const user: AITaskPerson =
-    claims === null ? person : { ...claims, ...person };
-  const asPerson =
-    scope === null
-      ? ({ as: "user", user } as const)
-      : ({ as: "user", user, authenticatedScope: scope } as const);
+  const asPerson = asTaskPerson({ person, scope, claims });
   // Each read on its own, outside the request it may be made inside: the
   // plugin services fall back to a key scope the request pinned when a call
   // names none, so a session's read would be judged by that key's grants.
@@ -563,6 +556,22 @@ export function createAITaskContext(sources: {
     },
   });
   return Object.freeze({ content: reader });
+}
+
+/** The person a run is for, as every service call made for the run names them. */
+export function asTaskPerson(run: {
+  person: AITaskPerson;
+  scope: AuthenticatedScope | null;
+  claims: AITaskClaims;
+}): ServiceOpts {
+  const { person, scope, claims } = run;
+  // The claims first and the person over them, so a claim named `id` or
+  // `email` can't change who the call is judged as.
+  const user: AITaskPerson =
+    claims === null ? person : { ...claims, ...person };
+  return scope === null
+    ? { as: "user", user }
+    : { as: "user", user, authenticatedScope: scope };
 }
 
 /**
