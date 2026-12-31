@@ -211,6 +211,6 @@ describe("a slug a live entity of the other kind holds", () => {
     const verdict = await routeEntityGateVerdict(
       asked({ user: { id: "u1" }, rules: registering(liveSingle) })
     );
-    expect(verdict).not.toMatchObject({ refusal: "removed-with-plugin" });
+    expect(verdict).toEqual({ allowed: true });
   });
 });
