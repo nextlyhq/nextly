@@ -23,3 +23,22 @@ export function runCoreStatementsInTries(
     { ...run, appliedBefore: () => [] }
   );
 }
+
+/**
+ * `nextly migrate`'s runner for the statements around the core push, within the bounds its files
+ * wait by. None where the run was given no bounds: the reconcile then runs them in a transaction
+ * of its own.
+ */
+export function boundedCoreRunner(
+  adapter: DrizzleAdapter,
+  busyTable: Omit<BusyTableRun, "appliedBefore"> | undefined
+): { runAsUnit?: (statements: readonly string[]) => Promise<number> } {
+  if (busyTable === undefined) return {};
+  return {
+    runAsUnit: statements =>
+      runCoreStatementsInTries(adapter, statements, {
+        resume: "Run `nextly migrate` again once the table is free.",
+        ...busyTable,
+      }),
+  };
+}

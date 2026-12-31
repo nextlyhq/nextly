@@ -226,11 +226,20 @@ function withKeysAsHeld(
   );
 }
 
-/**
- * Runs `statements` in one transaction of `db`'s, for a caller that sets no
- * bound on a wait for a busy table (`ReconcileCoreDeps.runAsUnit`).
- */
-export async function runInOneTransaction(
+/** `statements` in one transaction, bounded where the run bounds its waits for a busy table. */
+export async function runAsUnit(
+  run: {
+    readonly db: unknown;
+    runAsUnit?: (statements: readonly string[]) => Promise<unknown>;
+  },
+  statements: readonly string[]
+): Promise<void> {
+  if (run.runAsUnit !== undefined) await run.runAsUnit(statements);
+  else await runInOneTransaction(run.db, statements);
+}
+
+/** Runs `statements` in one transaction of `db`'s, with no bound on a wait for a busy table. */
+async function runInOneTransaction(
   db: unknown,
   statements: readonly string[]
 ): Promise<void> {

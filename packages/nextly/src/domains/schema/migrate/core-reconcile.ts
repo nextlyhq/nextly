@@ -65,7 +65,7 @@ import {
   beforeCorePush,
   deleteRuleChanges,
   describeDeleteRuleLeft,
-  runInOneTransaction,
+  runAsUnit,
 } from "./core-delete-rules";
 import {
   bundleWithoutKeys,
@@ -325,16 +325,8 @@ export interface ReconcileCoreDeps {
 export async function reconcileCore(
   deps: ReconcileCoreDeps
 ): Promise<{ changed: boolean }> {
-  const { db, dialect, logger } = deps;
+  const { logger } = deps;
   const { ops, bundle, keysMissing } = await diffCore(deps);
-  const applyCore =
-    deps.applyCore ??
-    ((
-      d: FreshPushDialect,
-      database: unknown,
-      schema: Record<string, unknown>
-    ) => freshPushSchema(d, database, schema, { refuseUnplannable: true }));
-
   if (ops.length === 0) {
     const repaired = await repairKeys(deps, keysMissing);
     // Rows are not schema, so "up to date" says nothing about them either: a
@@ -363,44 +355,7 @@ export async function reconcileCore(
   const pushOps = ops.filter(op => !isCoreDrop(op));
 
   if (pushOps.length > 0) {
-    try {
-      // 1. Apply the core schema first (drizzle-kit pushSchema over
-      //    getDialectTables). The ledger is NOT in that set, so pushSchema sees
-      //    a clean diff (no extraneous-table prompt on a fresh DB).
-      // The state the push reaches: Nextly's core tables, each with the
-      // contributions and the retired columns the database already holds
-      // composed in, so the kit plans nothing against them — no drop, no
-      // rename pairing, and on SQLite a rebuild that copies them. What is not
-      // yet live stays out; adding it is the app migration stream's.
-      // A changed delete rule goes first on PostgreSQL, where the push
-      // cannot carry it on a database an earlier release made.
-      const { statements: first } = beforeCorePush(dialect, pushOps);
-      if (first.length > 0) {
-        await runAsUnit(deps, first);
-      }
-      const result = await applyCore(dialect, db, bundle);
-      const executed = first.length + result.statementsExecuted.length;
-
-      // 2. Bootstrap the ledger out-of-band, after applyCore and before
-      //    recording, so the record has a table to go to, and record the
-      //    core_apply event.
-      await recordCoreApply(deps, executed);
-      logger?.info?.(`Core schema reconciled (${executed} statements).`);
-    } catch (err) {
-      if (err instanceof UnplannablePushError) {
-        throw coreUpgradeUnsupported(pushOps, err);
-      }
-      // A table another session holds is reported as that, with its holder
-      // and what to do, not as an upgrade that failed.
-      if (NextlyError.isCode(err, "NEXTLY_TABLE_BUSY")) throw err;
-      // applyCore/bootstrap may have failed before the ledger exists, so we
-      // can't reliably record a failed event — surface the error instead.
-      const message = err instanceof Error ? err.message : String(err);
-      throw new NextlyError({
-        code: "NEXTLY_MIGRATION_APPLY_FAILED",
-        publicMessage: `Core schema apply failed: ${message}`,
-      });
-    }
+    await pushCore(deps, pushOps, bundle);
     // Every declared column is there, or the run says which are not.
     await assertCoreComplete(deps);
   }
@@ -442,13 +397,58 @@ export async function reconcileCore(
   };
 }
 
-/** `statements` in one transaction, bounded where the caller bounds them. */
-async function runAsUnit(
+/** Step 3 of `reconcileCore`: `pushOps` applied and recorded, a failure in the run's own words. */
+async function pushCore(
   deps: ReconcileCoreDeps,
-  statements: readonly string[]
+  pushOps: readonly Operation[],
+  bundle: Record<string, unknown>
 ): Promise<void> {
-  if (deps.runAsUnit !== undefined) await deps.runAsUnit(statements);
-  else await runInOneTransaction(deps.db, statements);
+  const { db, dialect, logger } = deps;
+  const applyCore =
+    deps.applyCore ??
+    ((
+      d: FreshPushDialect,
+      database: unknown,
+      schema: Record<string, unknown>
+    ) => freshPushSchema(d, database, schema, { refuseUnplannable: true }));
+  try {
+    // 1. Apply the core schema first (drizzle-kit pushSchema over
+    //    getDialectTables). The ledger is NOT in that set, so pushSchema sees
+    //    a clean diff (no extraneous-table prompt on a fresh DB).
+    // The state the push reaches: Nextly's core tables, each with the
+    // contributions and the retired columns the database already holds
+    // composed in, so the kit plans nothing against them — no drop, no
+    // rename pairing, and on SQLite a rebuild that copies them. What is not
+    // yet live stays out; adding it is the app migration stream's.
+    // A changed delete rule goes first on PostgreSQL, where the push
+    // cannot carry it on a database an earlier release made.
+    const { statements: first } = beforeCorePush(dialect, pushOps);
+    if (first.length > 0) {
+      await runAsUnit(deps, first);
+    }
+    const result = await applyCore(dialect, db, bundle);
+    const executed = first.length + result.statementsExecuted.length;
+
+    // 2. Bootstrap the ledger out-of-band, after applyCore and before
+    //    recording, so the record has a table to go to, and record the
+    //    core_apply event.
+    await recordCoreApply(deps, executed);
+    logger?.info?.(`Core schema reconciled (${executed} statements).`);
+  } catch (err) {
+    if (err instanceof UnplannablePushError) {
+      throw coreUpgradeUnsupported(pushOps, err);
+    }
+    // A table another session holds is reported as that, with its holder
+    // and what to do, not as an upgrade that failed.
+    if (NextlyError.isCode(err, "NEXTLY_TABLE_BUSY")) throw err;
+    // applyCore/bootstrap may have failed before the ledger exists, so we
+    // can't reliably record a failed event — surface the error instead.
+    const message = err instanceof Error ? err.message : String(err);
+    throw new NextlyError({
+      code: "NEXTLY_MIGRATION_APPLY_FAILED",
+      publicMessage: `Core schema apply failed: ${message}`,
+    });
+  }
 }
 
 /** `repairMissingKeys`, reading, writing and speaking as `deps` has the run do. */

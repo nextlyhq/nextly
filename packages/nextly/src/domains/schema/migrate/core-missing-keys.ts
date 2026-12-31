@@ -88,7 +88,7 @@ export interface KeyRepair {
  * when a user goes. No row is removed, and no other value changes. With `leaveRows` nothing is
  * emptied, and a database that holds such an id refuses the key.
  */
-export async function keyRepair(
+async function keyRepair(
   db: unknown,
   dialect: ForeignKeyActionDialect,
   key: MissingKey,
