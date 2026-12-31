@@ -48,6 +48,7 @@ import { AI_ACCESS_META_KEY } from "../../domains/command-door/ai-access-level";
 import {
   createDataRunJob,
   passJobOf,
+  passRunner,
 } from "../../domains/data/runs/data-run-job";
 import { DataRuns } from "../../domains/data/runs/data-runs";
 import {
@@ -68,6 +69,7 @@ import {
   DEFAULT_MAX_ATTEMPTS,
   JobRegistry,
 } from "../../domains/jobs/job-registry";
+import { JOBS_TABLE } from "../../domains/jobs/jobs-table";
 import { readMissingCore } from "../../domains/schema/migrate/core-in-development";
 import {
   giveRole,
@@ -741,36 +743,56 @@ describe.each(getConfiguredTestDialects())(
       }
     });
 
-    it("waits on a database without the column for longer than a job has attempts, and goes on once it is migrated", async () => {
-      const site = await install(dialect);
-      const { id } = await site.record.start({
-        kind: STUB_EXPORT,
-        input: { items: 2 },
-      });
-      await site.passOf(id);
-      await site.n.adapter.executeQuery(
-        `ALTER TABLE ${DATA_RUNS_TABLE} DROP COLUMN started_with`
-      );
-      for (let pass = 0; pass <= DEFAULT_MAX_ATTEMPTS; pass += 1) {
-        const [run] = await site.adapter.select<{ runnerId: string | null }>(
-          DATA_RUNS_TABLE,
-          { columns: ["runnerId"], where: byId(id) }
+    it.each([
+      ["handed to its next pass", false],
+      ["held by an attempt that stopped part-way", true],
+    ])(
+      "waits on a database without the column, %s, for longer than a job has attempts, and goes on once it is migrated",
+      async (_how, partWay) => {
+        const site = await install(dialect);
+        const { id } = await site.record.start({
+          kind: STUB_EXPORT,
+          input: { items: 2 },
+        });
+        await site.passOf(id);
+        if (partWay) {
+          // As a process killed in a step leaves both rows, its lease lapsed.
+          const job = await site.nextPass(id);
+          await site.adapter.updateCount(
+            JOBS_TABLE,
+            { attempt_count: 1 },
+            byId(job)
+          );
+          await site.adapter.updateCount(
+            DATA_RUNS_TABLE,
+            { runner_id: passRunner(job, { generation: 0, attempt: 1 }).id },
+            byId(id)
+          );
+        }
+        await site.n.adapter.executeQuery(
+          `ALTER TABLE ${DATA_RUNS_TABLE} DROP COLUMN started_with`
         );
-        const waiting = passJobOf(run?.runnerId ?? null);
-        expect(await site.runPass(waiting ?? "")).toBe(true);
-        site.wait(MINUTE_MS);
-      }
-      expect(site.steps).toEqual([0]);
+        for (let pass = 0; pass <= DEFAULT_MAX_ATTEMPTS; pass += 1) {
+          const [run] = await site.adapter.select<{ runnerId: string | null }>(
+            DATA_RUNS_TABLE,
+            { columns: ["runnerId"], where: byId(id) }
+          );
+          const waiting = passJobOf(run?.runnerId ?? null);
+          expect(await site.runPass(waiting ?? "")).toBe(true);
+          site.wait(MINUTE_MS);
+        }
+        expect(site.steps).toEqual([0]);
 
-      await site.n.adapter.executeQuery(
-        `ALTER TABLE ${DATA_RUNS_TABLE} ADD COLUMN started_with ${JSON_COLUMN[dialect]}`
-      );
-      await site.passOf(id);
-      expect(site.steps).toEqual([0, 1]);
-      expect(await site.record.get(id)).toMatchObject({
-        state: "done",
-        error: null,
-      });
-    });
+        await site.n.adapter.executeQuery(
+          `ALTER TABLE ${DATA_RUNS_TABLE} ADD COLUMN started_with ${JSON_COLUMN[dialect]}`
+        );
+        await site.passOf(id);
+        expect(site.steps).toEqual([0, 1]);
+        expect(await site.record.get(id)).toMatchObject({
+          state: "done",
+          error: null,
+        });
+      }
+    );
   }
 );

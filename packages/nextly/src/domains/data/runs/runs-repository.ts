@@ -319,6 +319,19 @@ export class RunsRepository {
   }
 
   /**
+   * The runner that holds a run, or the pass it was handed to; `null` where
+   * nobody does or there is no such run. Reads that one column, so it answers
+   * on a database that doesn't hold what a run was started with yet.
+   */
+  async holderOf(id: string): Promise<string | null> {
+    const rows = await this.db.select<Pick<DataRunRow, "runnerId">>(
+      DATA_RUNS_TABLE,
+      { columns: ["runnerId"], where: { and: [byId(id)] }, limit: 1 }
+    );
+    return rows[0]?.runnerId ?? null;
+  }
+
+  /**
    * Move a queued run to running, held by `runnerId`, as a runner takes it
    * up. Fenced on the holder read too (nobody, or the pass it was handed to),
    * so a hand-over to another pass meanwhile defeats it.

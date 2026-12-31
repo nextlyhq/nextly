@@ -257,7 +257,7 @@ export function createDataRunJob(
         const later = new Date(now().getTime() + NOT_MIGRATED_RETRY_MS);
         if (
           !isNotMigrated(error) ||
-          !(await passOnUnread(db, { runId, job: context.jobId, now, later }))
+          !(await passOnUnread(db, { runId, runner, from, now, later }))
         ) {
           throw error;
         }
@@ -365,17 +365,27 @@ function warnNotMigrated(runId: string, error: unknown): void {
 
 /**
  * Queue the next pass of a run this one couldn't read, and so never took up:
- * it still names this pass's job as the one it was handed to. False where it
- * doesn't, being another pass's or an earlier attempt's of this one.
+ * handed on from whoever holds it, its hand-over to this pass or an attempt
+ * at it that stopped, and only where this pass may take it over from them.
+ * False where it may not, or where the run moved meanwhile.
  */
-function passOnUnread(
+async function passOnUnread(
   db: RunsDatabase,
-  pass: { runId: string; job: string; now: () => Date; later: Date }
+  pass: {
+    runId: string;
+    runner: RunRunner;
+    /** This pass, as the run's holder and by its job. */
+    from: { holder: string; job: string };
+    now: () => Date;
+    later: Date;
+  }
 ): Promise<boolean> {
-  const { runId, job, now, later } = pass;
+  const { runId, runner, from, now, later } = pass;
+  const holder = (await new RunsRepository(db).holderOf(runId)) ?? from.holder;
+  if (holder !== from.holder && !runner.mayTakeOver(holder)) return false;
   return queueNextPass(db, {
     runId,
-    from: { holder: job, job },
+    from: { holder, job: from.job },
     now,
     runAt: later,
   });
