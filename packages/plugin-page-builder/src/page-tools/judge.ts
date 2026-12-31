@@ -15,10 +15,13 @@
 import {
   findNode,
   isPlainRecord,
+  isRichTextValue,
+  sameStoredValue,
   validateDocument,
   walkNodes,
   type BlockDocument,
   type BreakpointSet,
+  type PropSchema,
   type ValidationIssue,
 } from "@nextlyhq/blocks-engine";
 import { NextlyError } from "@nextlyhq/plugin-sdk";
@@ -162,11 +165,59 @@ function ofTheDocument(
 /** The code of a prop no declaration of its block names. */
 const UNKNOWN_SETTING = "UNKNOWN_SETTING";
 
+/** The code of a value that isn't one its prop is declared to take. */
+const WRONG_SETTING = "WRONG_SETTING";
+
+/** The values a prop of choices is declared with; none where it says none. */
+const choicesOf = ({ options }: PropSchema): string[] =>
+  (Array.isArray(options) ? (options as unknown[]) : []).flatMap(option => {
+    const value = isPlainRecord(option) ? option.value : option;
+    return typeof value === "string" || typeof value === "number"
+      ? [String(value)]
+      : [];
+  });
+
+/** What a prop is declared to take where `value` isn't that, or undefined where it is. */
+function otherThan(schema: PropSchema, value: unknown): string | undefined {
+  switch (schema.type) {
+    case "text":
+    case "textarea":
+    case "richText":
+      return typeof value === "string" || isRichTextValue(value)
+        ? undefined
+        : "a text";
+    case "url":
+    case "media":
+    case "upload":
+      return typeof value === "string" ? undefined : "a text";
+    case "number":
+      return typeof value === "number" ? undefined : "a number";
+    case "checkbox":
+      return typeof value === "boolean" ? undefined : "true or false";
+    case "array":
+      return Array.isArray(value) ? undefined : "a list";
+    case "select": {
+      const choices = choicesOf(schema);
+      return choices.length === 0 || choices.includes(String(value))
+        ? undefined
+        : `one of ${choices.join(", ")}`;
+    }
+    // A type of the block's own, whose values only its block knows.
+    default:
+      return undefined;
+  }
+}
+
+/** Whether a prop holds nothing, which every block takes as its usual. */
+const isUnset = (value: unknown): boolean =>
+  value === undefined || value === null || value === "";
+
 /**
- * The props that `document` gives a block and nothing in the block's declaration names: saved, and
- * most likely drawn as nothing. A warning, since a block may read what it doesn't declare.
+ * The props that `document` gives a block and nothing in the block's declaration names, or with a
+ * value the declaration doesn't take: saved, and most likely drawn as nothing or as something else. A
+ * warning, since a block may read what it doesn't declare, and the editor lets such a page be saved.
  */
-function unknownSettings(
+export function settingWarnings(
   document: BlockDocument,
   stored: BlockDocument | undefined,
   def: Definition
@@ -175,23 +226,43 @@ function unknownSettings(
   walkNodes(document.nodes, node => {
     const definition = def.blocks.get(node.type);
     if (definition?.props === undefined || !isPlainRecord(node.props)) return;
+    const declared: Readonly<Record<string, PropSchema | undefined>> =
+      definition.props;
     const known = new Set(
-      [
-        definition.props,
-        definition.defaultProps ?? {},
-        definition.example.props,
-      ].flatMap(Object.keys)
+      [declared, definition.defaultProps ?? {}, definition.example.props].flatMap(
+        Object.keys
+      )
     );
     const before = stored && findNode(stored.nodes, node.id)?.props;
-    for (const name of Object.keys(node.props)) {
-      if (known.has(name) || (before && Object.hasOwn(before, name))) continue;
+    const warn = (name: string, code: string, message: string) =>
       found.push({
         block: node.id,
         path: `blocks[${node.id}].props.${name}`,
-        code: UNKNOWN_SETTING,
-        message: `${node.type} has no setting "${name}", so this would show nowhere. It has: ${[...known].join(", ")}.`,
+        code,
+        message,
         severity: "warning",
       });
+    for (const [name, value] of Object.entries(node.props)) {
+      const had = before && Object.hasOwn(before, name);
+      if (!known.has(name)) {
+        if (had) continue;
+        warn(
+          name,
+          UNKNOWN_SETTING,
+          `${node.type} has no setting "${name}", so this would show nowhere. It has: ${[...known].join(", ")}.`
+        );
+        continue;
+      }
+      const schema = Object.hasOwn(declared, name) ? declared[name] : undefined;
+      if (schema === undefined || isUnset(value)) continue;
+      const takes = otherThan(schema, value);
+      if (takes === undefined) continue;
+      if (had && sameStoredValue(before[name], value)) continue;
+      warn(
+        name,
+        WRONG_SETTING,
+        `The setting "${name}" of ${node.type} takes ${takes}, so this would show as something else, or not at all.`
+      );
     }
   });
   return found;
@@ -206,7 +277,7 @@ export async function problemsAlone(
   const breakpoints = siteBreakpoints(await designOf(def));
   return [
     ...ofTheDocument(document, stored, { def, breakpoints }),
-    ...unknownSettings(document, stored, def),
+    ...settingWarnings(document, stored, def),
   ];
 }
 
