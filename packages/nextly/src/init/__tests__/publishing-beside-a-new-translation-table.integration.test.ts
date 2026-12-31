@@ -243,41 +243,52 @@ describe.each(getConfiguredTestDialects())(
     it("unpublishing every language of a Single leaves none published", async () => {
       await serverWithTablesJustMade();
 
-      await getService("singleEntryService").unpublishParts(NOTICE, {
-        data: ANY_VERSION,
-        overrideAccess: true,
-      });
+      await getService("singleEntryService").publishParts(
+        { slug: NOTICE, data: ANY_VERSION, overrideAccess: true },
+        { direction: "unpublish", locales: "all", shared: true }
+      );
 
       expect(await statusesOf("single")).toEqual(["draft", "draft"]);
     }, 120_000);
 
-    it("publishing every language of an entry, or of a Single, is taken", async () => {
-      await serverWithTablesJustMade();
-      for (const table of Object.values(tables)) {
-        await query(
-          `UPDATE ${quoted(table)} SET ${quoted("status")} = 'draft'`
-        );
-        await query(
-          `UPDATE ${quoted(`${table}_locales`)} SET ${quoted("_status")} = 'draft'`
-        );
-      }
+    /** Takes the document down in both tables, as they are read by the publish that follows. */
+    async function takeDown(kind: "collection" | "single") {
+      const table = tables[kind];
+      await query(`UPDATE ${quoted(table)} SET ${quoted("status")} = 'draft'`);
+      await query(
+        `UPDATE ${quoted(`${table}_locales`)} SET ${quoted("_status")} = 'draft'`
+      );
+    }
 
-      const entry = await getService("collectionsHandler").publishAllLocales({
+    it("publishing every language of an entry is taken", async () => {
+      await serverWithTablesJustMade();
+      await takeDown("collection");
+
+      const published = await getService(
+        "collectionsHandler"
+      ).publishAllLocales({
         collectionName: FAQS,
         entryId,
         data: ANY_VERSION,
         overrideAccess: true,
       });
-      const single = await getService("singleEntryService").publishAllLocales(
-        NOTICE,
-        { data: ANY_VERSION, overrideAccess: true }
-      );
 
-      expect([entry.success, single.success]).toEqual([true, true]);
+      expect(published).toMatchObject({ success: true });
       expect(await statusesOf("collection")).toEqual([
         "published",
         "published",
       ]);
+    }, 120_000);
+
+    it("publishing every language of a Single is taken", async () => {
+      await serverWithTablesJustMade();
+      await takeDown("single");
+
+      const published = await getService(
+        "singleEntryService"
+      ).publishAllLocales(NOTICE, { data: ANY_VERSION, overrideAccess: true });
+
+      expect(published).toMatchObject({ success: true });
       expect(await statusesOf("single")).toEqual(["published", "published"]);
     }, 120_000);
 
