@@ -13,7 +13,13 @@
  * - every folder and file is still there, with every value it had;
  * - deleting a user row straight through SQL then keeps everything they
  *   made, the uploader and creator emptied;
- * - a second run has nothing left to change.
+ * - a second run has nothing left to change, through the reconcile and
+ *   through `nextly migrate`'s own engine, which then leaves both tables as
+ *   they were.
+ *
+ * On PostgreSQL the two keys change in one transaction before the push: a
+ * failure between a key's drop and its add rolls it all back, leaving both
+ * old rules in force, and the next run finishes it.
  *
  * And on SQLite, an upgrade stopped after its first statement changes
  * nothing (it runs in one transaction), and the next run finishes it. The
@@ -25,6 +31,7 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
+import type { DrizzleAdapter } from "@nextlyhq/adapter-drizzle";
 import type { SupportedDialect } from "@nextlyhq/adapter-drizzle/types";
 import Database from "better-sqlite3";
 import { drizzle as drizzleSqlite } from "drizzle-orm/better-sqlite3";
@@ -38,6 +45,10 @@ import {
   availableDialects,
   createScratchDatabase,
 } from "../../../__tests__/helpers/fresh-database";
+import { migrateCore } from "../../../cli/commands/migrate";
+import { createLogger } from "../../../cli/utils/logger";
+import { ensureSchemaEventsTable } from "../events/schema-events-ddl";
+import { lockWorld } from "../pipeline/__tests__/helpers/schema-lock-world";
 import { introspectLiveSnapshot } from "../pipeline/diff/introspect-live";
 
 import { reconcileCore } from "./core-reconcile";
@@ -60,8 +71,41 @@ vi.mock("../pipeline/schema-lock", async importOriginal => {
   };
 });
 
+/**
+ * Where set, the statement that adds back this table's changed key refers to
+ * a table that does not exist, so it fails after its drop has run: the failure
+ * between the drop and the add. Set per test.
+ */
+const failingAdd = vi.hoisted(() => ({
+  table: undefined as string | undefined,
+}));
+
+vi.mock(
+  "../pipeline/sql-templates/foreign-key-action",
+  async importOriginal => {
+    const actual =
+      await importOriginal<
+        typeof import("../pipeline/sql-templates/foreign-key-action")
+      >();
+    return {
+      ...actual,
+      changeForeignKeyActionStatements: (
+        ...args: Parameters<typeof actual.changeForeignKeyActionStatements>
+      ): readonly [string, string] => {
+        const [drop, add] = actual.changeForeignKeyActionStatements(...args);
+        if (failingAdd.table !== args[0].tableName) return [drop, add];
+        const broken = add.replace(/"users"/, '"no_such_table"');
+        // The control: the statement really changed, so the run fails there.
+        if (broken === add) throw new Error(`no users reference in: ${add}`);
+        return [drop, broken];
+      },
+    };
+  }
+);
+
 afterEach(() => {
   beforeStatement.hook = undefined;
+  failingAdd.table = undefined;
 });
 
 /** The 0.45 upgrade also drops the retired access rules, which needs this. */
@@ -311,6 +355,153 @@ describe.each(availableDialects())(
         } finally {
           await connection.close();
         }
+      });
+    });
+  }
+);
+
+/** Rows from a raw query, whichever shape the dialect's driver returns. */
+function rowsOf(result: unknown): Array<Record<string, unknown>> {
+  const list = Array.isArray(result)
+    ? result
+    : ((result as { rows?: unknown[] }).rows ?? []);
+  const rows = Array.isArray(list[0]) ? (list[0] as unknown[]) : list;
+  return rows as Array<Record<string, unknown>>;
+}
+
+/** The readers above, through a product adapter's connection. */
+function connectionOf(adapter: DrizzleAdapter): Connection {
+  return {
+    db: adapter.getDrizzle(),
+    run: async sql => rowsOf(await adapter.executeQuery(sql)),
+    close: async () => {},
+  };
+}
+
+const logger = createLogger({ quiet: true });
+
+/** Every message an error carries, its log message and causes included. */
+function textOf(error: unknown): string {
+  if (!(error instanceof Error)) return String(error);
+  const logMessage = (error as { logMessage?: unknown }).logMessage;
+  return [
+    error.message,
+    typeof logMessage === "string" ? logMessage : "",
+    error.cause === undefined ? "" : textOf(error.cause),
+  ].join("\n");
+}
+
+/**
+ * The same 0.45 database, holding the two users' libraries, upgraded by
+ * `nextly migrate`'s own engine (`migrateCore`, handed what the command hands
+ * it) on a database made for the test.
+ */
+async function withMigrated045Site(
+  dialect: SupportedDialect,
+  body: (site: {
+    connection: Connection;
+    migrate: () => ReturnType<typeof migrateCore>;
+  }) => Promise<void>
+): Promise<void> {
+  const world = await lockWorld(dialect, { fresh: true });
+  const migrationsDir = mkdtempSync(join(tmpdir(), "nextly-media-rules-"));
+  const adapter = await world.connect();
+  try {
+    for (const statement of release045Statements(dialect)) {
+      await adapter.executeQuery(statement);
+    }
+    const connection = connectionOf(adapter);
+    await storeTwoUsersLibraries(connection, dialect);
+    await body({
+      connection,
+      migrate: () =>
+        migrateCore({
+          extensionSchema: undefined,
+          dialect,
+          db: adapter.getDrizzle(),
+          adapter: adapter as never,
+          migrationsDir,
+          logger,
+          lockMode: "wait",
+          lockWaitMs: 30_000,
+          ensureLedger: () => ensureSchemaEventsTable(adapter),
+          consent: CONSENT,
+        }),
+    });
+  } finally {
+    await adapter.disconnect();
+    rmSync(migrationsDir, { recursive: true, force: true });
+    await world.dispose();
+  }
+}
+
+/** Both tables as the database describes them: columns, keys and indexes. */
+async function shapeOf(connection: Connection, dialect: SupportedDialect) {
+  return introspectLiveSnapshot(connection.db, dialect, [
+    "media",
+    "media_folders",
+  ]);
+}
+
+describe.each(availableDialects())(
+  "the upgrade through nextly migrate, run twice (%s)",
+  dialect => {
+    it("changes the rules once, and a second run changes nothing", async () => {
+      await withMigrated045Site(dialect, async ({ connection, migrate }) => {
+        // The control: the old rules, so the first run has them to change.
+        expect(await rulesOf(connection, dialect)).toEqual(RULES_BEFORE);
+        const before = await libraryOf(connection);
+
+        const first = await migrate();
+        expect(first.coreChanged).toBe(true);
+        expect(await rulesOf(connection, dialect)).toEqual(RULES_AFTER);
+        expect(await libraryOf(connection)).toEqual(before);
+
+        const shape = await shapeOf(connection, dialect);
+        const second = await migrate();
+        expect(second.coreChanged).toBe(false);
+        expect(await shapeOf(connection, dialect)).toEqual(shape);
+        expect(await rulesOf(connection, dialect)).toEqual(RULES_AFTER);
+        expect(await libraryOf(connection)).toEqual(before);
+      });
+    });
+  }
+);
+
+describe.each(availableDialects().filter(dialect => dialect === "postgresql"))(
+  "the upgrade's delete-rule step failing between drop and add (%s)",
+  dialect => {
+    it("rolls back, leaving both old rules and every row, and the next run finishes", async () => {
+      await withMigrated045Site(dialect, async ({ connection, migrate }) => {
+        const before = await libraryOf(connection);
+        // The second key's add fails after its drop has run, and after the
+        // first key was dropped and added back in the same transaction.
+        failingAdd.table = "media_folders";
+
+        // It stopped at that add, not at anything earlier, which would leave
+        // the rules unchanged for another reason.
+        const failure = await migrate().then(
+          () => undefined,
+          (error: unknown) => error
+        );
+        expect(failure).toBeDefined();
+        expect(textOf(failure)).toMatch(/no_such_table/);
+
+        expect(await rulesOf(connection, dialect)).toEqual(RULES_BEFORE);
+        expect(await libraryOf(connection)).toEqual(before);
+        // The old rule is in force, not only named: a user's deletion still
+        // takes a file they uploaded into no folder, as before the upgrade.
+        await connection.run("DELETE FROM users WHERE id = 'u-leaving'");
+        expect(
+          (await libraryOf(connection)).media.map(
+            row => (row as { id: string }).id
+          )
+        ).not.toContain("m-loose");
+
+        failingAdd.table = undefined;
+        const next = await migrate();
+        expect(next.coreChanged).toBe(true);
+        expect(await rulesOf(connection, dialect)).toEqual(RULES_AFTER);
       });
     });
   }

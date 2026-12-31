@@ -33,6 +33,8 @@ Deleting a user keeps the media they uploaded and the media folders they made, w
 
 On an existing database a development start or `npx nextly db:sync` changes the two delete rules, and on a live site `nextly migrate` does, keeping every row and value. Until it has run, Nextly's own user delete refuses to delete a user who made folders, rather than deleting them, and the log says to run `nextly migrate`.
 
+On PostgreSQL, `nextly migrate` checks the two keys again against every media item and folder as it changes them, which briefly blocks writes to media on a large site while it runs.
+
 A folder made with no signed-in user records no creator, where it recorded `anonymous`, a user that does not exist.
 
 `MediaFolder.createdBy` is now `string | null`, in nextly's types and the admin's: code that reads it handles a folder with no creator, as it already handles a media item with no `uploadedBy`.
