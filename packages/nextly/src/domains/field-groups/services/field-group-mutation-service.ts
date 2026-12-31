@@ -1334,7 +1334,7 @@ export class FieldGroupMutationService extends BaseService {
     return {
       dialect: this.adapter.dialect,
       executeQuery: <T = unknown>(sql: string, params?: unknown[]) =>
-        tx.execute<T>(sql, params as never),
+        tx.execute<T>(sql, params),
     };
   }
 
@@ -1576,11 +1576,17 @@ export class FieldGroupMutationService extends BaseService {
       status: false,
     });
     if (!schema) return;
-    await resolveCompanionReadiness(this.adapter, {
-      companionTableName: schema.companionTableName,
-      mainTableName: meta.tableName,
-      localizedColumns: schema.localizedFields.map(f => f.column),
-    });
+    // For the write this precedes, which then relies on the answer: one
+    // remembered missing is asked for by name first (`ReadinessAsk`).
+    await resolveCompanionReadiness(
+      this.adapter,
+      {
+        companionTableName: schema.companionTableName,
+        mainTableName: meta.tableName,
+        localizedColumns: schema.localizedFields.map(f => f.column),
+      },
+      { forWrite: true }
+    );
   }
 
   async saveComponentDataInTransaction(
