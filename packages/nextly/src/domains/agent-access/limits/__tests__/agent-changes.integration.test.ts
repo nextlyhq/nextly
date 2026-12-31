@@ -22,6 +22,8 @@ import {
 } from "../../../../api/command-door/count-changes";
 import { holdCounted } from "../../../../api/command-door/run";
 import { createAdapter } from "../../../../database/factory";
+import { getDialectTables } from "../../../../database/index";
+import { SchemaRegistry } from "../../../../database/schema-registry";
 import { setNextlyLogger } from "../../../../observability/logger";
 import { writeOperation } from "../../../../operations/__tests__/fixtures";
 import { NO_ROWS } from "../../../../operations/__tests__/run-fixtures";
@@ -261,6 +263,10 @@ describeEachDialect(
         if (url === undefined)
           throw new Error("no database for a second instance");
         other = await createAdapter({ type: dialect, url });
+        // The tables by name, as a booted instance's adapter has them.
+        const registry = new SchemaRegistry(dialect);
+        registry.registerStaticSchemas(getDialectTables(dialect));
+        other.setTableResolver(registry);
       }
     });
 
