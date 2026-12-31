@@ -320,6 +320,31 @@ export function branchMergeCases(args: {
     return (tables[0]?.columns ?? []).map(column => column.name);
   }
 
+  /** What `nextly migrate` says as it refuses a database whose posts table is gone, put back after. */
+  async function runWithoutPosts(
+    adapter: DrizzleAdapter,
+    dialect: TestDialect,
+    project: Project
+  ): Promise<string> {
+    const away = "bm_posts_away";
+    const rename = (from: string, to: string) =>
+      adapter.executeQuery(
+        dialect === "mysql"
+          ? `RENAME TABLE \`${from}\` TO \`${to}\``
+          : `ALTER TABLE "${from}" RENAME TO "${to}"`
+      );
+    await rename(POSTS_TABLE, away);
+    try {
+      const { code, said } = await run(project, context =>
+        runMigrate({ cwd: dir }, context)
+      );
+      expect(well, said).not.toContain(code);
+      return said;
+    } finally {
+      await rename(away, POSTS_TABLE);
+    }
+  }
+
   /** The migration written to record a merge in `project`: one file. */
   async function recorded(project: Project): Promise<string> {
     const files = await written("record_merge", project);
@@ -612,24 +637,28 @@ export function branchMergeCases(args: {
         expect(await adapter.tableExists(TAGS_TABLE)).toBe(false);
 
         // CONTROL: a table that is really gone is still named and refused.
-        const rename = (from: string, to: string) =>
-          adapter.executeQuery(
-            dialect === "mysql"
-              ? `RENAME TABLE \`${from}\` TO \`${to}\``
-              : `ALTER TABLE "${from}" RENAME TO "${to}"`
-          );
-        await rename(POSTS_TABLE, "bm_posts_away");
-        const behind = await run(merged, context =>
-          runMigrate({ cwd: dir }, context)
-        );
-        expect(well, behind.said).not.toContain(behind.code);
-        expect(behind.said).toContain("DATABASE_BEHIND_MIGRATIONS");
-        expect(behind.said).toContain(`table ${POSTS_TABLE}`);
-        expect(behind.said).not.toContain(TAGS_TABLE);
-        await rename("bm_posts_away", POSTS_TABLE);
+        const behind = await runWithoutPosts(adapter, dialect, merged);
+        expect(behind).toContain("DATABASE_BEHIND_MIGRATIONS");
+        expect(behind).toContain(`table ${POSTS_TABLE}`);
+        expect(behind).not.toContain(TAGS_TABLE);
 
         await migrated(merged);
         expect(await migrated(merged)).toContain("Nothing to migrate");
+      }, 240_000);
+
+      it("on a history with no branches, a dropped table is not missed and one that is gone is refused", async () => {
+        const adapter = await begin(dialect, { tags: true });
+        const later = { numbers: ["size"] };
+        await written("drop_tags", {}, { acceptDataLoss: true });
+        await written("add_size", later);
+        await migrated(later, { acceptDataLoss: true });
+
+        const behind = await runWithoutPosts(adapter, dialect, later);
+        expect(behind).toContain("DATABASE_BEHIND_MIGRATIONS");
+        expect(behind).toContain(`table ${POSTS_TABLE}`);
+        expect(behind).not.toContain(TAGS_TABLE);
+
+        expect(await migrated(later)).toContain("Nothing to migrate");
       }, 240_000);
 
       it.each([

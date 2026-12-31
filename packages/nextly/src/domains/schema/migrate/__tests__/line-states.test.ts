@@ -11,6 +11,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import type { SnapshotFile } from "../../migrate-create/snapshot-io";
 import {
+  appOwnedTables,
   appliedSnapshotsOf,
   databaseBehindError,
   missingFromDatabase,
@@ -289,6 +290,58 @@ describe("a database behind its migrations", () => {
     return { missing, refused: databaseBehindError(missing) !== undefined };
   };
   const base = { posts: ["title"], notes: ["body"], tags: ["label"] };
+
+  // Each applied snapshot as its own file holds it, the app's part of another owner's table alone:
+  // what the check read of every history before branches were read together.
+  it("reads a history with no branches as its snapshots are filed", async () => {
+    migration("0001_old", { posts: ["title"] });
+    migration(
+      "0002_a",
+      { ...base, orders: ["id", "note"] },
+      { parent: null },
+      {
+        contributions: {
+          orders: {
+            columns: ["note"],
+            indexes: [],
+            foreignKeys: [],
+            checks: [],
+          },
+        },
+      }
+    );
+    migration(
+      "0003_drop_tags",
+      { posts: ["title"], notes: ["body"] },
+      {
+        parent: "0002_a",
+      }
+    );
+    migration(
+      "0004_color",
+      { posts: ["title", "color"], notes: ["body"] },
+      {
+        parent: "0003_drop_tags",
+      }
+    );
+
+    expect(await appliedSnapshotsOf(dir, () => Promise.resolve(true))).toEqual(
+      [...snapshots].map(([name, file]) => ({
+        migration: name,
+        fieldGroupNaming: "legacy",
+        ...appOwnedTables(file),
+      }))
+    );
+    // One the database has not applied is no part of it.
+    const applied = await appliedSnapshotsOf(dir, sql =>
+      Promise.resolve(!sql.startsWith("0004"))
+    );
+    expect(applied.map(each => each.migration)).toEqual([
+      "0001_old",
+      "0002_a",
+      "0003_drop_tags",
+    ]);
+  });
 
   it("names a missing table and a missing column on a history with no branches", async () => {
     migration("0001_a", base, { parent: null });
