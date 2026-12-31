@@ -11,7 +11,7 @@ import { madeByOf, type AIMadeBy } from "./attribution";
 import { originsOf, type VersionOriginRow } from "./record";
 
 /** @experimental What AI made one version of an entry with. */
-export interface AIVersionView {
+interface AIVersionView {
   /** The version's number in the entry's history; null where the save recorded none. */
   readonly versionNo: number | null;
   readonly field: string;

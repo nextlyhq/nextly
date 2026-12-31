@@ -189,7 +189,7 @@ export async function registeredContentSnapshot(): Promise<ContentRegistrySnapsh
 
 /**
  * Whether the site has no such collection, or no such Single, by its own list
- * of its content: one made in the visual builder since the start is in it. A
+ * of its content: one made in the Visual Schema Builder since the start is in it. A
  * list that couldn't be read whole says nothing of a name it lacks, so it
  * answers `false` then, and whoever asked goes on to ask the document's gates.
  */

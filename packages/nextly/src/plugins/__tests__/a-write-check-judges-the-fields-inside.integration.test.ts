@@ -39,7 +39,7 @@ type Doc = Record<string, unknown>;
 
 const PAGES = "inside_pages";
 const HOME = "inside_home";
-/** Made in the visual builder, once the site has started. */
+/** Made in the Visual Schema Builder, once the site has started. */
 const BUILT = "inside_built";
 const EDITOR = "inside-editor";
 /** May update the documents, and read none. */
@@ -373,7 +373,7 @@ describe.each(getConfiguredTestDialects())(
         );
       }, 60_000);
 
-      it("judges an entry of a collection made in the visual builder since the start", async () => {
+      it("judges an entry of a collection made in the Visual Schema Builder since the start", async () => {
         vi.stubEnv("NODE_ENV", "development");
         const t = await boot(dialect);
         const asked = { collection: BUILT, id: "no-such-entry" };
