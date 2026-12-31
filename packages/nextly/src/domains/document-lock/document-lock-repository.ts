@@ -130,6 +130,7 @@ interface LockRow {
   readonly ownerLabel: string | null;
   readonly claimToken: string;
   readonly expiresInSeconds: number;
+  readonly heldForSeconds: number;
   readonly live: boolean;
   readonly usable: boolean;
   readonly waiting: boolean;
@@ -140,6 +141,7 @@ interface RawLockRow {
   readonly owner_label: string | null;
   readonly claim_token: string | null;
   readonly expires_in: unknown;
+  readonly acquired_in: unknown;
   readonly live: unknown;
   readonly usable: unknown;
   readonly waiting: unknown;
@@ -164,6 +166,7 @@ function lockRowQuery(dialect: SupportedDialect, key: string): SQL {
       ${sql.identifier("owner_label")},
       ${sql.identifier("claim_token")},
       ${remainingSecondsExpression(dialect, "expires_at")} AS ${sql.identifier("expires_in")},
+      ${remainingSecondsExpression(dialect, "acquired_at")} AS ${sql.identifier("acquired_in")},
       CASE WHEN ${sql.identifier("expires_at")} > ${nowExpression(dialect)}
            THEN 1 ELSE 0 END AS ${sql.identifier("live")},
       CASE WHEN ${sql.identifier("expires_at")} > ${futureExpression(dialect, DOCUMENT_LOCK_RENEW_MARGIN_SECONDS)}
@@ -185,6 +188,8 @@ function toLockRow(row: RawLockRow | undefined): LockRow | undefined {
     // PostgreSQL's `EXTRACT` on some drivers, a number from MySQL — so it is
     // coerced once here rather than at each call site.
     expiresInSeconds: Math.trunc(Number(row.expires_in)),
+    // Taken before now, so what is left until then is below zero.
+    heldForSeconds: Math.max(0, -Math.trunc(Number(row.acquired_in))),
     live: Number(row.live) === 1,
     usable: Number(row.usable) === 1,
     // A NULL column takes the CASE's ELSE branch on every dialect, so "nobody
@@ -199,6 +204,7 @@ function toHolder(row: LockRow): DocumentLockHolder {
     ownerId: row.ownerId,
     ownerLabel: row.ownerLabel,
     expiresInSeconds: row.expiresInSeconds,
+    heldForSeconds: row.heldForSeconds,
   };
 }
 

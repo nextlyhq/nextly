@@ -91,6 +91,7 @@ import {
   securityRows,
 } from "../../../audit/__tests__/security-rows-fixture";
 import { AI_ACCESS_META_KEY } from "../../../command-door/ai-access-level";
+import { memoryChangeLimit } from "../../limits/__tests__/helpers/memory-change-limit";
 import { createCommandDoorLimits } from "../../../limits/command-door-limits";
 import { createMemoryLimitStore } from "../../../limits/memory-limit-store";
 import { MetaService } from "../../../meta/services/meta-service";
@@ -363,6 +364,7 @@ for (const dialect of getConfiguredTestDialects()) {
           meta,
           credentials,
           apiKeys: requireApiKeyAuth,
+          changes: memoryChangeLimit(),
           limits: createCommandDoorLimits({
             store: createMemoryLimitStore(),
             secret: SECRET,

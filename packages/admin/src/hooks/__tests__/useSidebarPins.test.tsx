@@ -87,13 +87,29 @@ function apiError(status: number, message: string): Error {
   });
 }
 
+/** The server confirms `user` on this page. */
+async function confirm(user: string): Promise<void> {
+  const { confirmLabels } = await import(
+    "@admin/lib/device-memory/device-memory"
+  );
+  act(() =>
+    confirmLabels({ user, permissionVersion: "1", schemaVersion: "1" })
+  );
+}
+
 /**
  * The hook, from a fresh module: the move of the device's pins runs once per
  * page, and each case here is a page of its own.
  */
-async function renderPins(storageKey: string, client: QueryClient) {
+async function renderPins(
+  storageKey: string,
+  client: QueryClient,
+  /** Whom the server confirmed before the panel is drawn; null for nobody yet. */
+  person: string | null = "ana"
+) {
   vi.resetModules();
   const { useSidebarPins } = await import("../useSidebarPins");
+  if (person !== null) await confirm(person);
   const wrapper = ({ children }: { children: React.ReactNode }) => (
     <QueryClientProvider client={client}>{children}</QueryClientProvider>
   );
@@ -317,18 +333,58 @@ describe("someone else confirmed while the move's code is on its way", () => {
     });
 
     await renderPins(SINGLES, newClient());
-    const { confirmLabels } = await import(
-      "@admin/lib/device-memory/device-memory"
-    );
-    const labels = { permissionVersion: "1", schemaVersion: "1" };
-    confirmLabels({ ...labels, user: "ana" });
     // A host app replaced the cookie: no sign-out, so nothing was forgotten.
-    confirmLabels({ ...labels, user: "ben" });
+    await confirm("ben");
     arrive();
 
     await waitFor(() => expect(arrived).toHaveBeenCalled());
     await new Promise(resolve => setTimeout(resolve, 50));
     expect(writes).not.toHaveBeenCalled();
+  });
+});
+
+describe("whose pins this device's are", () => {
+  /** Past the fetch of the move's code and its first write. */
+  const settle = () => new Promise(resolve => setTimeout(resolve, 80));
+
+  it("sends none until the server has confirmed someone on this page", async () => {
+    window.localStorage.setItem(SINGLES, JSON.stringify(["homepage"]));
+    const writes = vi.fn<() => Promise<unknown>>().mockResolvedValue({});
+    server.write = writes;
+
+    await renderPins(SINGLES, newClient(), null);
+    await settle();
+    expect(writes).not.toHaveBeenCalled();
+
+    await confirm("ana");
+    await waitFor(() => expect(writes).toHaveBeenCalledTimes(1));
+  });
+
+  it("sends none on a later page as someone else, and all once the first person is back", async () => {
+    window.localStorage.setItem(SINGLES, JSON.stringify(["homepage"]));
+    const writes = vi
+      .fn<() => Promise<unknown>>()
+      .mockRejectedValueOnce(new Error("Failed to fetch"))
+      .mockResolvedValue({});
+    server.write = writes;
+    // Ana's page, whose move the server never answered.
+    const first = await renderPins(SINGLES, newClient(), "ana");
+    await waitFor(() => expect(writes).toHaveBeenCalledTimes(1));
+    first.unmount();
+
+    const second = await renderPins(SINGLES, newClient(), "ben");
+    await settle();
+    expect(writes).toHaveBeenCalledTimes(1);
+    expect(window.localStorage.getItem(SINGLES)).toBe(
+      JSON.stringify(["homepage"])
+    );
+    second.unmount();
+
+    await renderPins(SINGLES, newClient(), "ana");
+    await waitFor(() => expect(writes).toHaveBeenCalledTimes(2));
+    await waitFor(() =>
+      expect(window.localStorage.getItem(SINGLES)).toBeNull()
+    );
   });
 });
 

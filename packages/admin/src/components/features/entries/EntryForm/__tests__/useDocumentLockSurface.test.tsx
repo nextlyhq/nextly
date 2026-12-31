@@ -17,6 +17,7 @@ const bob: DocumentLockHolder = {
   ownerId: "u2",
   ownerLabel: "Bob",
   expiresInSeconds: 90,
+  heldForSeconds: 30,
 };
 const takeOver = vi.fn();
 const requestAccess = vi.fn();

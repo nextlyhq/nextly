@@ -1,0 +1,24 @@
+---
+title: CONTENT_FOR_GOOD_NEEDS_PERSON
+description: "A text would be written over for good by a run that isn't at a terminal on the site's own machine, or that a known coding tool makes, so nothing was saved."
+---
+
+## Cause
+
+A text would be written over for good by a run that isn't at a terminal on the site's own machine, or that a known coding tool makes, so nothing was saved.
+
+`--replace-for-good` (`replaceForGood` in the input) writes over a text that couldn't be had back. It is taken only at a terminal, on the machine the site's database is on. An API key, a script, a pipe, a CI run and every run with `--site` are refused, whatever the person behind them may do, and so is a run where a coding tool sets one of the marks Nextly knows. That is what Nextly can tell: a terminal, not who sits at it. A program that gives no sign of itself, in a terminal of its own, has the rights of the person whose terminal it is.
+
+## Fix
+
+- Leave the flag out and change parts of the text: `richText: { <field>: { edits: [...] } }` changes only the words it names.
+- Or write over the text in the admin, or run the command yourself at a terminal on the site's own machine.
+
+## Example
+
+```text
+✗ A text is written over for good (--replace-for-good) only at a terminal on the site's own machine, where the command line asks first, and not where a coding tool says that it runs the command. Nothing was saved. Change parts of the text with richText and its edits instead, or change it in the admin.
+  Why:  What it says now couldn't be had back, so a run with no terminal, one that says a coding tool makes it, an API key's and one through a saved site don't write over it.
+  Next: Change parts of the text with `richText` and its `edits`, or have a person write over it in the admin, or at a terminal on the site's own machine.
+  Docs: https://nextlyhq.com/docs/cli/errors/content-for-good-needs-person  (CONTENT_FOR_GOOD_NEEDS_PERSON)
+```

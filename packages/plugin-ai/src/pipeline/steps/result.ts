@@ -1,7 +1,22 @@
 import type { AITaskResultTarget } from "@nextlyhq/plugin-sdk";
 
-import { imageInputUnavailable, resultTargetUnavailable } from "../errors";
-import type { HandedAnswer, PipelineRun, PipelineTask } from "../types";
+import {
+  keepRunDraft,
+  keepRunSuggestion,
+  suggestionSiteOf,
+} from "../../suggestions/keep";
+import {
+  imageInputUnavailable,
+  resultFieldHeldBack,
+  resultTargetUnavailable,
+} from "../errors";
+import { fieldToSend, rulesFor } from "../never-send";
+import type {
+  AnsweredBy,
+  KeptResult,
+  PipelineRun,
+  PipelineTask,
+} from "../types";
 
 import type { StepDeps } from "./deps";
 
@@ -13,17 +28,34 @@ const TARGET_NAMES: Record<AITaskResultTarget, string> = {
 };
 
 /**
- * Refuses a task whose result goes where this version can't write it, before
- * anything is read or sent: a run whose result can't be kept must not spend.
- * Only "back to the caller" can be handed on yet; suggestions and drafts
- * arrive with their store.
+ * Refuses a run whose result can't be kept where its task says, before
+ * anything is read or sent: it must not spend. A draft or a suggestion can't
+ * be kept on a Nextly that hands the run no place for one, nor for a field the
+ * site holds back from AI, or holds a part of back: the model isn't told of
+ * that part, and a result written without it would take it away.
  */
-export function checkResultTarget(task: PipelineTask): void {
-  if (task.resultGoesTo !== "caller") {
-    throw resultTargetUnavailable(
-      `${task.owner}/${task.name}`,
-      TARGET_NAMES[task.resultGoesTo]
-    );
+export async function checkResultTarget(
+  run: PipelineRun,
+  { runtime, site }: StepDeps
+): Promise<void> {
+  const { task, request } = run;
+  if (task.resultGoesTo === "caller") return;
+  const named = `${task.owner}/${task.name}`;
+  const place =
+    task.resultGoesTo === "draft" ? request.draft : request.suggestion;
+  if (place === undefined) {
+    throw resultTargetUnavailable(named, TARGET_NAMES[task.resultGoesTo]);
+  }
+  suggestionSiteOf(runtime);
+  const { collection = "", field = "" } = request.target ?? {};
+  const rules = rulesFor(
+    collection,
+    await site.neverSend(),
+    await site.collectionFacts(collection)
+  );
+  const { leftOut } = fieldToSend(field, place.entry[field] ?? null, rules);
+  if (rules.holdsSubmissions || leftOut.length > 0) {
+    throw resultFieldHeldBack(named, field);
   }
 }
 
@@ -43,13 +75,26 @@ export function checkAbilities(task: PipelineTask): void {
  * has passed core's own check of the task's output shape
  * (`request.checkAnswer`), fresh or from the cache, as the value core made
  * of it; an answer the check refuses, or one with no check to call, never
- * reaches it. A suggestion or a draft would be written here, as the person,
- * and never published. Nothing is written yet.
+ * reaches it. A result for the caller needs nothing here. A draft is saved by
+ * core, as the person and never live, from `checked`, the answer as core
+ * checked it, with the record of what made it; then one activity line names
+ * the task and the entry. The draft stands whether or not the line is
+ * written. A suggestion is kept here, beside the field it is for.
  */
-export function handResult(
-  _run: PipelineRun,
-  handed: HandedAnswer,
-  _deps: StepDeps
-): Promise<unknown> {
-  return Promise.resolve(handed.answer);
+export async function handResult(
+  run: PipelineRun,
+  checked: unknown,
+  answeredBy: AnsweredBy,
+  deps: StepDeps
+): Promise<KeptResult | undefined> {
+  const { task, request } = run;
+  if (task.resultGoesTo === "suggestion") {
+    return keepRunSuggestion(run, checked, answeredBy, deps.runtime);
+  }
+  if (task.resultGoesTo === "draft" && request.draft !== undefined) {
+    const kept = await keepRunDraft(run, checked, answeredBy, deps.runtime);
+    await deps.site.draftSaved(run, answeredBy).catch(() => undefined);
+    return kept;
+  }
+  return undefined;
 }

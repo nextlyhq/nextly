@@ -967,6 +967,35 @@ describeEachDialect("AI-app passes", dialect => {
       expect((await storedRow(mine.credentialId))?.revokedAt).toBeNull();
     });
 
+    it("tells each plugin the credentials of its own connections, ended ones too, and of no other's", async () => {
+      const mine = await connected("named-connection");
+      const theirs = await service.beginAiAppConsent({
+        userId: PERSON.id,
+        connectionId: "their-named-connection",
+        appName: null,
+        audience: OTHER_AUDIENCE,
+        ...CLIENT,
+        issuedBy: OTHER_PLUGIN,
+        sessionEpoch: await epoch(),
+      });
+      if (!theirs.ok) throw new Error(`consent refused: ${theirs.reason}`);
+      const asked = [
+        "named-connection",
+        "their-named-connection",
+        "NAMED-CONNECTION",
+        "no-connection",
+      ];
+
+      const own = new Map([["named-connection", mine.credentialId]]);
+      expect(await passes.credentialIds(asked)).toEqual(own);
+      expect(await otherPasses.credentialIds(asked)).toEqual(
+        new Map([["their-named-connection", theirs.credentialId]])
+      );
+      await passes.end({ connectionId: "named-connection" });
+      expect(await passes.credentialIds(asked)).toEqual(own);
+      expect(await passes.credentialIds([])).toEqual(new Map());
+    });
+
     it("compares connection ids and audiences exactly, letter case included, on every database", async () => {
       // MySQL's usual collations compare text without letter case: an id or
       // an audience differing only in case must still be another one, or a

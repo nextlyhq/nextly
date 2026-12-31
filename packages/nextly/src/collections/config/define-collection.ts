@@ -968,16 +968,19 @@ export interface CollectionConfig {
    * and versioning resolves `drafts.enabled` to true (`versions: true`, where
    * drafts default on, or `versions: { drafts: true }`; `versions: { drafts:
    * false }` and `status: true` on its own stay history-only). A status-less
-   * update to a currently published document is then stored as a single
-   * coalesced working draft in `nextly_versions` and the live row is left
-   * unchanged instead of overwriting the published content; a later publish
-   * promotes that draft onto the live row. The split additionally requires the
+   * update to a currently published document is then stored as the
+   * document's one working draft in `nextly_versions`, which the next such
+   * update replaces, and each of them is recorded as a version of its own too.
+   * The live row is left unchanged instead of overwriting the published
+   * content; a later publish promotes that draft onto the live row. The split additionally requires the
    * collection to be non-localized, every reachable component schema to resolve
    * and be non-localized, and no reachable field to be a password; otherwise a
    * status-less write goes straight to the live row as before.
    *
-   * Still accepted but NOT yet enforced: `autosave` coalescing and the
-   * `maxPerDoc` retention pruning on {@link VersionsConfig} are parsed and
+   * `maxPerDoc` limits how many versions stay: each save removes the oldest
+   * past it, apart from those that are always kept (`selectVersionsToPrune`).
+   *
+   * Still accepted but NOT yet enforced: `autosave` coalescing is parsed and
    * persisted for forward compatibility.
    *
    * @default undefined (unversioned)

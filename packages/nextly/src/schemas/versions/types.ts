@@ -56,10 +56,11 @@ export function isVersionStatus(v: unknown): v is VersionStatus {
  *
  * NOTE (current stage): history/capture and the `drafts` draft/publish split
  * are enforced. On a `status: true` collection with drafts resolved on, a
- * status-less update to a published, non-localized document is stored as a
- * coalesced working draft instead of overwriting the live row, and publishing
- * promotes it. `autosave` coalescing and `maxPerDoc` retention pruning are
- * parsed and persisted but not yet acted upon.
+ * status-less update to a published, non-localized document is stored as the
+ * document's one working draft instead of overwriting the live row, and
+ * publishing promotes it; each such update is recorded as a version too.
+ * `maxPerDoc` limits how many versions stay. `autosave` coalescing is parsed
+ * and persisted but not yet acted upon.
  */
 export interface VersionsConfig {
   /**

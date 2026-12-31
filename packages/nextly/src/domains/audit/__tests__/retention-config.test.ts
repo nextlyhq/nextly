@@ -16,6 +16,7 @@ import { describe, expect, it } from "vitest";
 
 import { pruneAuditDataSafely } from "../prune";
 import {
+  agentReadsMaxAgeMs,
   DEFAULT_ACTIVITY_MAX_AGE_MS,
   DEFAULT_AGENT_READ_MAX_AGE_MS,
   DEFAULT_AUDIT_MAX_BATCHES_PER_RUN,
@@ -38,6 +39,19 @@ describe("the retention windows' defaults", () => {
     const resolved = resolveAuditRetentionConfig(undefined);
     expect(resolved.activityMaxAgeMs).toBe(90 * DAY_MS);
     expect(resolved.authMaxAgeMs).toBe(180 * DAY_MS);
+  });
+});
+
+describe("agentReadsMaxAgeMs", () => {
+  it.each([
+    ["the default activity window", undefined, 30 * DAY_MS],
+    ["a longer one", 365 * DAY_MS, 30 * DAY_MS],
+    ["a shorter one", 7 * DAY_MS, 7 * DAY_MS],
+    ["an activity log kept forever", false as const, false],
+  ])("with %s", (_name, activityMaxAgeMs, expected) => {
+    expect(
+      agentReadsMaxAgeMs(resolveAuditRetentionConfig({ activityMaxAgeMs }))
+    ).toBe(expected);
   });
 });
 
@@ -234,6 +248,70 @@ describe("pruneAuditDataSafely", () => {
 
     expect(result.activity).toBe(0);
     expect(result.auth).toBe(1);
+  });
+
+  it("ends a pass at a batch the database deletes nothing of", async () => {
+    // A database that keeps younger rows than the site does (a delete policy)
+    // answers a delete of them with none deleted and no error, so the next
+    // read would find the same rows again.
+    const reads: Record<string, number> = {};
+    const adapter = {
+      select: async <T>(table: string): Promise<T[]> => {
+        reads[table] = (reads[table] ?? 0) + 1;
+        return Array.from({ length: 500 }, (_, i) => ({ id: `${i}` })) as T[];
+      },
+      delete: async (): Promise<number> => 0,
+    };
+
+    const result = await pruneAuditDataSafely(
+      { adapter },
+      resolveAuditRetentionConfig()
+    );
+
+    expect(result).toEqual({ activity: 0, auth: 0 });
+    // Once for the activity window and once for agents' reads.
+    expect(reads).toEqual({ activity_log: 2, audit_log: 1 });
+  });
+
+  it("prunes the activity log when agents' reads can't be, and says which failed", async () => {
+    const warned: unknown[] = [];
+    const adapter = {
+      select: async <T>(
+        _table: string,
+        options?: { where?: { and: unknown[] } }
+      ): Promise<T[]> => {
+        // Agents' reads are asked for with more than their age.
+        if ((options?.where?.and.length ?? 0) > 1) {
+          throw new Error("a record is deleted only past its window");
+        }
+        return [{ id: "a" }] as T[];
+      },
+      delete: async (): Promise<number> => 1,
+    };
+
+    const result = await pruneAuditDataSafely(
+      {
+        adapter,
+        logger: {
+          debug: () => undefined,
+          info: () => undefined,
+          warn: (_message: string, context?: unknown) => {
+            warned.push(context);
+          },
+          error: () => undefined,
+        },
+      },
+      resolveAuditRetentionConfig(),
+      1
+    );
+
+    expect(result).toEqual({ activity: 1, auth: 1 });
+    expect(warned).toEqual([
+      {
+        trail: "agent-reads",
+        error: "a record is deleted only past its window",
+      },
+    ]);
   });
 });
 

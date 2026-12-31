@@ -12,12 +12,14 @@ import {
   backgroundRunCancelled,
   backgroundRunFailed,
   backgroundRunNotFound,
+  backgroundRunSteerRefused,
   backgroundRunStopped,
   operationDoorNotAvailable,
   operationDoorRefused,
   operationLiveDatabaseRefused,
   operationOutsideProject,
   operationNeedsPerson,
+  operationNotConfirmed,
   operationPageOnly,
   operationNotTrusted,
   operationPlanChanged,
@@ -31,6 +33,7 @@ import {
   type PolicyInput,
 } from "../../../domains/agent-access/policy/policy";
 import { personOnlyRefusal } from "../../../domains/command-door/door-level";
+import { NextlyError } from "../../../errors/nextly-error";
 
 import type { ErrorCases } from "./types";
 
@@ -74,6 +77,17 @@ export const OPERATION_CASES = {
     approvalsNotAvailable(["media", "orphans"], "critical", "site"),
   // As the command door's approval rules refuse an agent pass's change at Read only.
   AI_ACCESS_LEVEL_EXCEEDED: () => policyRefusal({ aiAccess: "read-only" }),
+  // As the command door refuses an agent's change past what one may make on a live site.
+  AGENT_CHANGE_LIMIT_REACHED: () =>
+    NextlyError.agentChangeLimitReached({
+      most: 100,
+      minutes: 10,
+      asked: 12,
+      left: 4,
+      retryAfterSeconds: 180,
+    }),
+  // As it refuses one while the site's limit store doesn't answer.
+  AGENT_CHANGES_NOT_COUNTED: () => NextlyError.agentChangesNotCounted(),
   // As the approval policy refuses an agent pass through the command door at Off.
   RUN_REFUSED_AI_ACCESS_OFF: () => policyRefusal({ aiAccess: "off" }),
   // As the approval policy refuses a change of 40 items on the live site, with no safety copy.
@@ -112,6 +126,7 @@ export const OPERATION_CASES = {
       command: ["media", "orphans"],
       personOnly: true,
     }),
+  OPERATION_NOT_CONFIRMED: () => operationNotConfirmed(["content", "update"]),
   OPERATION_PAGE_ONLY: () => operationPageOnly(["api-keys", "request"]),
   APPROVAL_REQUESTS_NEED_SIGN_IN: () =>
     approvalRequestsNeedSignIn(["approvals", "list"]),
@@ -137,6 +152,11 @@ export const OPERATION_CASES = {
   BACKGROUND_RUN_NOT_FOUND: () =>
     backgroundRunNotFound(
       ["jobs", "get"],
+      "0b9e3c1e-6f0a-4d7e-9a43-2f1c5d8e7a10"
+    ),
+  BACKGROUND_RUN_STEER_REFUSED: () =>
+    backgroundRunSteerRefused(
+      ["jobs", "cancel"],
       "0b9e3c1e-6f0a-4d7e-9a43-2f1c5d8e7a10"
     ),
   BACKGROUND_RUN_FAILED: () =>

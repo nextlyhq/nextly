@@ -552,6 +552,20 @@ exports[`each code, as a command ends with it > ADMIN_PASSWORDS_DIFFER 1`] = `
   Docs: https://nextlyhq.com/docs/cli/errors/admin-passwords-differ  (ADMIN_PASSWORDS_DIFFER)"
 `;
 
+exports[`each code, as a command ends with it > AGENT_CHANGE_LIMIT_REACHED 1`] = `
+"✗ Limit reached: an agent may change at most 100 items in 10 minutes on a live site. This run counts as 12, and 4 are left. Nothing was changed. Try again in 3 minutes (180 seconds), or change fewer items.
+  Why:  One agent may change 100 items in any 10 minutes on a live site. Each item a run changes counts, so one run over 25 entries counts as 25, and a plugin's run that doesn't say how many counts as 100. The limit is built in.
+  Next: Wait as long as the message says, or change fewer items at once.
+  Docs: https://nextlyhq.com/docs/cli/errors/agent-change-limit-reached  (AGENT_CHANGE_LIMIT_REACHED)"
+`;
+
+exports[`each code, as a command ends with it > AGENT_CHANGES_NOT_COUNTED 1`] = `
+"✗ This site can't count agents' changes right now, so nothing was changed. Try again shortly.
+  Why:  How much agents change on a live site is limited, and a change nobody can count isn't made. The count is kept in the site's database, which didn't answer. A person's own runs aren't counted.
+  Next: Run it again in a minute or two. If it goes on, whoever runs the site should check its database.
+  Docs: https://nextlyhq.com/docs/cli/errors/agent-changes-not-counted  (AGENT_CHANGES_NOT_COUNTED)"
+`;
+
 exports[`each code, as a command ends with it > AGENTS_CONFIG_OUTSIDE_PROJECT 1`] = `
 "✗ The configuration file ../shared/nextly.config.ts is outside the project, so the coding tools were not set up. Nothing was changed.
   Why:  Each coding tool starts \`nextly mcp\` from the project's root and names the configuration file from there, so it must be one of the project's own files, committed with it.
@@ -742,8 +756,8 @@ exports[`each code, as a command ends with it > AI_RATE_LIMITED 1`] = `
 `;
 
 exports[`each code, as a command ends with it > AI_RESULT_TARGET_UNAVAILABLE 1`] = `
-"✗ The AI task "@acme/seo/meta-description" saves its result as a suggestion, which this version of @nextlyhq/plugin-ai can't do yet. Nothing was sent to a model, and nothing was written.
-  Why:  A task's result is kept only where the AI package can write it, as the person the run is for, and never published. This version can hand a result back to the caller only.
+"✗ The AI task "@acme/seo/meta-description" keeps its result as a suggestion, and this version of Nextly gives it no place to. Upgrade Nextly and @nextlyhq/plugin-ai together. Nothing was sent to a model, and nothing was written.
+  Why:  A task's result is kept only where core gives the run a place for it, judged before a model is asked: one field of one entry, as the person the run is for, and never published. The site's Nextly gives this run none, as one older than its AI package does.
   Next: Upgrade @nextlyhq/plugin-ai and Nextly together, then run the task again.
   Docs: https://nextlyhq.com/docs/cli/errors/ai-result-target-unavailable  (AI_RESULT_TARGET_UNAVAILABLE)"
 `;
@@ -889,6 +903,13 @@ exports[`each code, as a command ends with it > BACKGROUND_RUN_NOT_FOUND 1`] = `
   Why:  A person follows a run started by an operation whose permission they hold, or any run with manage-background-jobs; a run with no such ID reads the same.
   Next: Run \`nextly jobs list\` for the runs you may follow, and check the ID.
   Docs: https://nextlyhq.com/docs/cli/errors/background-run-not-found  (BACKGROUND_RUN_NOT_FOUND)"
+`;
+
+exports[`each code, as a command ends with it > BACKGROUND_RUN_STEER_REFUSED 1`] = `
+"✗ \`nextly jobs cancel\` may not steer background run 0b9e3c1e-6f0a-4d7e-9a43-2f1c5d8e7a10. Nothing was changed.
+  Why:  You may follow this run, but the kind of run it is lets only some people cancel or resume it, such as the person who started it.
+  Next: Ask the person who started the run, or someone who manages what it does, to steer it.
+  Docs: https://nextlyhq.com/docs/cli/errors/background-run-steer-refused  (BACKGROUND_RUN_STEER_REFUSED)"
 `;
 
 exports[`each code, as a command ends with it > BACKGROUND_RUN_STOPPED 1`] = `
@@ -1097,6 +1118,49 @@ exports[`each code, as a command ends with it > CONFIG_TOOLING_UNAVAILABLE 1`] =
   Why:  The CLI and development compile \`nextly.config.ts\` with esbuild, an optional dependency of \`nextly\`.
   Next: Install it as a development dependency, for example \`pnpm add -D esbuild\`, then run the command again.
   Docs: https://nextlyhq.com/docs/cli/errors/config-tooling-unavailable  (CONFIG_TOOLING_UNAVAILABLE)"
+`;
+
+exports[`each code, as a command ends with it > CONTENT_FOR_GOOD_NEEDS_PERSON 1`] = `
+"✗ A text is written over for good (--replace-for-good) only at a terminal on the site's own machine, where the command line asks first, and not where a coding tool says that it runs the command. Nothing was saved. Change parts of the text with richText and its edits instead, or change it in the admin.
+  Why:  What it says now couldn't be had back, so a run with no terminal, one that says a coding tool makes it, an API key's and one through a saved site don't write over it.
+  Next: Change parts of the text with \`richText\` and its \`edits\`, or have a person write over it in the admin, or at a terminal on the site's own machine.
+  Docs: https://nextlyhq.com/docs/cli/errors/content-for-good-needs-person  (CONTENT_FOR_GOOD_NEEDS_PERSON)"
+`;
+
+exports[`each code, as a command ends with it > CONTENT_INPUT_NOT_VALID 1`] = `
+"✗ What was given can't be saved as it is. Nothing was saved.
+  Why:  fields.title: Must be at most 60 characters.
+        fields.servings: This is text, and the field takes a number. Needs: a number, such as 4.
+  Next: Correct each of these and run the command again. \`nextly content describe\` says what every field takes.
+  Docs: https://nextlyhq.com/docs/cli/errors/content-input-not-valid  (CONTENT_INPUT_NOT_VALID)"
+`;
+
+exports[`each code, as a command ends with it > CONTENT_OPEN_IN_ADMIN 1`] = `
+"✗ Sara has it open in the admin since 2026-12-28 09:14 UTC. Try later, or ask them to close it.
+  Why:  Whoever has it open would lose their work, or write over this change, if both were saved.
+  Next: Run the command again once it is closed in the admin.
+  Docs: https://nextlyhq.com/docs/cli/errors/content-open-in-admin  (CONTENT_OPEN_IN_ADMIN)"
+`;
+
+exports[`each code, as a command ends with it > CONTENT_SAVE_NOT_ALLOWED 1`] = `
+"✗ You may not save this. Nothing was saved.
+  Why:  The permission is there, and the collection's or the Single's own rule on who may create or change it says no.
+  Next: Ask somebody who may change it, or run the command as them.
+  Docs: https://nextlyhq.com/docs/cli/errors/content-save-not-allowed  (CONTENT_SAVE_NOT_ALLOWED)"
+`;
+
+exports[`each code, as a command ends with it > CONTENT_TEXT_NOT_KEPT 1`] = `
+"✗ A text would be written over that couldn't be had back. Nothing was saved.
+  Why:  richText.body: A draft somebody left waiting would be written over here, and its text couldn't be had back. Needs: edits that leave the rest of it as it is; to do it all the same, --replace-for-good, given at a terminal on the site's own machine.
+  Next: Change parts of the text with \`richText\` and its \`edits\`, or, at a terminal on the site's own machine, add \`--replace-for-good\` to write over it all the same.
+  Docs: https://nextlyhq.com/docs/cli/errors/content-text-not-kept  (CONTENT_TEXT_NOT_KEPT)"
+`;
+
+exports[`each code, as a command ends with it > CONTENT_WOULD_GO_LIVE 1`] = `
+"✗ This would change what visitors see, and only a draft can be saved here. Nothing was saved.
+  Why:  These commands save drafts and never publish. Whether a change waits as a draft is the collection's or the Single's own setting.
+  Next: Make the change in the admin, or keep drafts with \`status: true\` and \`versions: { drafts: true }\`.
+  Docs: https://nextlyhq.com/docs/cli/errors/content-would-go-live  (CONTENT_WOULD_GO_LIVE)"
 `;
 
 exports[`each code, as a command ends with it > CORE_DESTRUCTIVE_CHANGE_DECLINED 1`] = `
@@ -2057,6 +2121,13 @@ exports[`each code, as a command ends with it > OPERATION_NEEDS_PERSON 1`] = `
   Docs: https://nextlyhq.com/docs/cli/errors/operation-needs-person  (OPERATION_NEEDS_PERSON)"
 `;
 
+exports[`each code, as a command ends with it > OPERATION_NOT_CONFIRMED 1`] = `
+"✗ \`nextly content update\` was not answered yes, so nothing was changed.
+  Why:  What this run would do can't be undone, so it goes ahead only once it was shown at the terminal and answered y there. Enter and the end of input are no, and --yes never answers it.
+  Next: Run the command again and answer y, or add --dry-run to see what it would do without being asked.
+  Docs: https://nextlyhq.com/docs/cli/errors/operation-not-confirmed  (OPERATION_NOT_CONFIRMED)"
+`;
+
 exports[`each code, as a command ends with it > OPERATION_NOT_TRUSTED 1`] = `
 "✗ \`nextly media orphans\` declares that it runs without access checks (maintenance), and only Nextly's own maintenance operations may. Nothing was read or changed.
   Why:  Access checks are never off except for Nextly's fixed set of schema upkeep and project operations; any other operation runs as a person, held to their permissions.
@@ -2583,6 +2654,13 @@ exports[`each code, as a command ends with it > PLUGIN_REGISTRATION_UNKNOWN 1`] 
   Why:  It has no \`nextly.plugin\` declaration, and its entry exports no plugin definition as it is; a function that makes one is not called to find out. A package that declares nothing is registered by the one plugin its entry exports.
   Next: Add it to \`plugins\` in nextly.config.ts as the package's README shows, then run \`nextly plugins install\` with the plugin's name.
   Docs: https://nextlyhq.com/docs/cli/errors/plugin-registration-unknown  (PLUGIN_REGISTRATION_UNKNOWN)"
+`;
+
+exports[`each code, as a command ends with it > PLUGIN_REGISTRY_NOT_HTTPS 1`] = `
+"✗ "@acme/seo" was not read from the package registry, whose address is not https.
+  Why:  Your settings hold credentials for http://npm.acme.example/, and they are sent only over https, or over http to a registry on this machine (localhost, 127.0.0.1 or [::1]). The registry was not asked, and nothing was installed or changed.
+  Next: Give the registry's address with \`https://\` where it is set (\`.npmrc\`, or \`npm_config_registry\` in the environment), or, if the registry needs no credentials, take its credentials out of those settings. Then run the command again.
+  Docs: https://nextlyhq.com/docs/cli/errors/plugin-registry-not-https  (PLUGIN_REGISTRY_NOT_HTTPS)"
 `;
 
 exports[`each code, as a command ends with it > PLUGIN_REGISTRY_UNREACHABLE 1`] = `
@@ -3216,6 +3294,13 @@ exports[`each code, as a command ends with it > SNAPSHOT_WITHOUT_ENTITIES 1`] = 
   Docs: https://nextlyhq.com/docs/cli/errors/snapshot-without-entities  (SNAPSHOT_WITHOUT_ENTITIES)"
 `;
 
+exports[`each code, as a command ends with it > STALE_VERSION 1`] = `
+"✗ This change was made from revision 12. Sara changed it at 2026-12-28 09:14 UTC, and its revision is 13 now.
+  Why:  A change is saved only over the revision it was made from, so that nobody's later work is overwritten.
+  Next: Read it again with \`nextly content get\` and \`--draft\`, make your change on that, and give its \`_rev\` as \`--rev\`.
+  Docs: https://nextlyhq.com/docs/cli/errors/stale-version  (STALE_VERSION)"
+`;
+
 exports[`each code, as a command ends with it > SYNC_CONFIRMATION_REQUIRED 1`] = `
 "✗ \`db:sync --promote posts\` changed nothing: it asks before it changes anything.
   Why:  No terminal is attached to ask (or \`--non-interactive\` was given, or \`CI\` is set), and \`--yes\` was not given.
@@ -3374,6 +3459,13 @@ exports[`each code, as a command ends with it > USER_ROLE_UNSUPPORTED 1`] = `
   Why:  \`nextly users create\` makes the first administrator, so it takes \`--role admin\` alone. Other accounts are added in the admin.
   Next: Run it with \`--role admin\`, or add the account from the admin's Users screen.
   Docs: https://nextlyhq.com/docs/cli/errors/user-role-unsupported  (USER_ROLE_UNSUPPORTED)"
+`;
+
+exports[`each code, as a command ends with it > VERSION_REQUIRED 1`] = `
+"✗ Read it with draft first and give its _rev as rev, so that no later change of somebody else is overwritten.
+  Why:  A change is saved only over the revision it was made from, so that nobody's later work is overwritten.
+  Next: Read it again with \`nextly content get\` and \`--draft\`, make your change on that, and give its \`_rev\` as \`--rev\`.
+  Docs: https://nextlyhq.com/docs/cli/errors/version-required  (VERSION_REQUIRED)"
 `;
 
 exports[`each code, as a command ends with it > WIDGET_GENERATE_CANCELLED 1`] = `

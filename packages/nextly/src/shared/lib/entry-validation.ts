@@ -249,6 +249,17 @@ interface ValidateEntryBase {
    * component is not judged, as before.
    */
   componentFields?: (slug: string) => ValidatableField[] | undefined;
+  /**
+   * `false` runs no field's own `validate`, at any depth, those of a component held in a group or
+   * a repeater among them: a check ahead of a save leaves them to the save, whose request they may
+   * ask about and which runs each once. Every other rule is judged, a field type's own among them.
+   */
+  ownValidators?: boolean;
+  /**
+   * `false` asks no type a plugin brings to judge a value by its own rules, at any depth: for a
+   * question about a document that nobody writes, such as which required values are still missing.
+   */
+  typeValidators?: boolean;
   /** Set by the walk itself once it is inside a group or repeater's value. */
   insideContainer?: boolean;
   /**
@@ -1221,6 +1232,7 @@ async function validateFieldValue(
     if (
       pluginType?.validateEmpty === true &&
       pluginType.validate !== undefined &&
+      options.typeValidators !== false &&
       value !== undefined
     ) {
       await validatePluginFieldType(
@@ -1620,7 +1632,11 @@ async function validateFieldValue(
   // about ratings, not about whether it was handed the string "3", and running
   // it on a value the primitive already refused would either report the same
   // write twice or force every plugin author to re-check the type first.
-  if (pluginType?.validate && issues.length === issuesBeforePrimitive) {
+  if (
+    pluginType?.validate &&
+    options.typeValidators !== false &&
+    issues.length === issuesBeforePrimitive
+  ) {
     await validatePluginFieldType(
       pluginType.validate,
       field,
@@ -1637,7 +1653,7 @@ async function validateFieldValue(
   // string return is the error message; anything else passes. The cast
   // widens the config's narrowed value parameter back to the runtime
   // reality (the stored value is whatever the caller sent).
-  if (typeof field.validate === "function") {
+  if (options.ownValidators !== false && typeof field.validate === "function") {
     const customValidate = field.validate as CustomFieldValidator;
     // Told the language the write is judged in (`req.locale`), as a plugin
     // type's validator is: none for the default language.

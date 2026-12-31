@@ -23,6 +23,9 @@ import type { AuthenticatedScope } from "../../auth/authenticated-scope";
 import { apiKeyScopeFrom } from "../../auth/authenticated-scope";
 import { readAccessCaller } from "../../auth/entity-read-access";
 import type { AuthContext } from "../../auth/middleware";
+import { container } from "../../di/container";
+import { effectiveAIAccessLevel } from "../../domains/command-door/ai-access-setting";
+import type { MetaService } from "../../domains/meta/services/meta-service";
 import type { ReadCaller } from "../../services/dashboard/readable-resources";
 
 import { noteRetiredManageAsked } from "./retired-manage-asked";
@@ -79,6 +82,16 @@ export function buildPluginRouteCaller(
   return {
     authMethod: auth.authMethod,
     ...(auth.apiKeyId === undefined ? {} : { apiKeyId: auth.apiKeyId }),
+    ...(auth.apiKeyForAgent === true
+      ? {
+          agentLevel: async () =>
+            (
+              await effectiveAIAccessLevel(
+                container.get<MetaService>("metaService")
+              )
+            ).level,
+        }
+      : {}),
     ...(auth.claims === undefined ? {} : { claims: auth.claims }),
     identity,
     async can(

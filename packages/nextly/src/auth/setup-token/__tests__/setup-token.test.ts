@@ -1,6 +1,6 @@
 /**
- * The setup token's lifecycle: who prints it, how long it lasts, what replaces
- * it, and what opens setup. Driven through an in-memory stand-in for the one
+ * The setup token's lifecycle: what makes it, how long it lasts, what replaces
+ * it, what a start discards, and what opens setup. Driven through an in-memory stand-in for the one
  * `nextly_meta` row, which compares stored values as `MetaService` does: by
  * their JSON, so a write expecting an older value loses.
  */
@@ -13,11 +13,11 @@ import {
   SETUP_TOKEN_META_KEY,
   SETUP_TOKEN_PRINT_GRACE_MS,
   cachedRecordReader,
-  ensureSetupTokenAtBoot,
   generateSetupToken,
   operatorSetupToken,
   readSetupTokenRecord,
   replaceSetupToken,
+  setupTokenAtStart,
   setupTokenDigest,
   verifySetupToken,
   type SetupTokenMeta,
@@ -93,139 +93,50 @@ describe("the operator's token", () => {
 });
 
 describe("a production start", () => {
-  it("prints one token, after storing only its digest, with the prefix and the setup address", async () => {
-    const meta = memoryMeta();
-    const outcome = await ensureSetupTokenAtBoot({
-      meta,
-      hasAdministrator: NO_ADMIN,
-      env: { VERCEL_PROJECT_PRODUCTION_URL: "cms.example.com" },
-      now: at(T0),
-    });
-    expect(outcome.kind).toBe("printed");
-    const line = outcome.kind === "printed" ? outcome.line : "";
-    expect(line.startsWith(SETUP_TOKEN_LOG_PREFIX)).toBe(true);
-    expect(line).toContain("https://cms.example.com/admin/setup");
-    const token = tokenIn(line);
-    const stored = meta.rows.get(SETUP_TOKEN_META_KEY) ?? "";
-    expect(stored).not.toContain(token);
-    expect(JSON.parse(stored).digest).toBe(setupTokenDigest(token));
-    expect(await accepted(meta, token)).toBe("valid");
-  });
-
-  it("prints nothing new on a later start while the token is valid", async () => {
-    const meta = memoryMeta();
-    await ensureSetupTokenAtBoot({
-      meta,
-      hasAdministrator: NO_ADMIN,
-      env: {},
-      now: at(T0),
-    });
-    const again = await ensureSetupTokenAtBoot({
-      meta,
-      hasAdministrator: NO_ADMIN,
-      env: {},
-      now: at(T0 + 1000),
-    });
-    expect(again).toEqual({ kind: "already-issued" });
-  });
-
-  it("prints exactly one token when two instances start at once", async () => {
-    const meta = memoryMeta();
-    const outcomes = await Promise.all(
-      [1, 2].map(() =>
-        ensureSetupTokenAtBoot({
-          meta,
-          hasAdministrator: NO_ADMIN,
-          env: {},
-          now: at(T0),
-        })
-      )
-    );
-    const printed = outcomes.filter(o => o.kind === "printed");
-    expect(printed).toHaveLength(1);
-    const token = tokenIn(printed[0].kind === "printed" ? printed[0].line : "");
-    expect(await accepted(meta, token)).toBe("valid");
-  });
-
-  it("refuses a token once it is 24 hours old, and the next start replaces it", async () => {
-    const meta = memoryMeta();
-    const first = await ensureSetupTokenAtBoot({
-      meta,
-      hasAdministrator: NO_ADMIN,
-      env: {},
-      now: at(T0),
-    });
-    const old = tokenIn(first.kind === "printed" ? first.line : "");
-    const later = T0 + SETUP_TOKEN_LIFETIME_MS;
-    expect(await accepted(meta, old, {}, later)).toBe("invalid");
-
-    const next = await ensureSetupTokenAtBoot({
-      meta,
-      hasAdministrator: NO_ADMIN,
-      env: {},
-      now: at(later),
-    });
-    expect(next.kind).toBe("printed");
-    const fresh = tokenIn(next.kind === "printed" ? next.line : "");
-    expect(await accepted(meta, fresh, {}, later)).toBe("valid");
-    expect(await accepted(meta, old, {}, later)).toBe("invalid");
-  });
+  // What a start writes and says while setup waits is in
+  // setup-token.start.test.ts. These are the discards a start still makes.
 
   it("discards the token once an administrator exists", async () => {
     const meta = memoryMeta();
-    await ensureSetupTokenAtBoot({
-      meta,
-      hasAdministrator: NO_ADMIN,
-      env: {},
-      now: at(T0),
-    });
-    const outcome = await ensureSetupTokenAtBoot({
+    await replaceSetupToken({ meta, env: {}, now: at(T0) });
+    const outcome = await setupTokenAtStart({
       meta,
       hasAdministrator: async () => true,
       env: {},
-      now: at(T0),
     });
     expect(outcome).toEqual({ kind: "administrator-exists" });
     expect(meta.rows.has(SETUP_TOKEN_META_KEY)).toBe(false);
   });
 
-  it("never revives a printed token after the operator's variable was set and removed", async () => {
+  it("never revives a token after the operator's variable was set and removed", async () => {
     const meta = memoryMeta();
-    const first = await ensureSetupTokenAtBoot({
-      meta,
-      hasAdministrator: NO_ADMIN,
-      env: {},
-      now: at(T0),
-    });
+    const first = await replaceSetupToken({ meta, env: {}, now: at(T0) });
     const a = tokenIn(first.kind === "printed" ? first.line : "");
     const operator = { [SETUP_TOKEN_ENV]: generateSetupToken() };
 
-    await ensureSetupTokenAtBoot({
+    await setupTokenAtStart({
       meta,
       hasAdministrator: NO_ADMIN,
       env: operator,
-      now: at(T0),
     });
     expect(await accepted(meta, a, operator)).toBe("invalid");
 
-    const unset = await ensureSetupTokenAtBoot({
+    const unset = await setupTokenAtStart({
       meta,
       hasAdministrator: NO_ADMIN,
       env: {},
-      now: at(T0),
     });
     expect(await accepted(meta, a)).toBe("invalid");
-    expect(unset.kind).toBe("printed");
+    expect(unset.kind).toBe("waiting");
   });
 
   it("keeps setup closed, printing no token, while the operator's variable is weak", async () => {
     const meta = memoryMeta();
     const weak = { [SETUP_TOKEN_ENV]: "short" };
-    const outcome = await ensureSetupTokenAtBoot({
+    const outcome = await setupTokenAtStart({
       meta,
       hasAdministrator: NO_ADMIN,
       env: weak,
-      now: at(T0),
     });
     expect(outcome).toEqual({ kind: "operator-token-weak" });
     expect(await accepted(meta, "short", weak)).toBe("closed");
@@ -235,12 +146,7 @@ describe("a production start", () => {
 describe("the replacement command", () => {
   it("prints a new token that setup accepts, and the previous one stops working", async () => {
     const meta = memoryMeta();
-    const first = await ensureSetupTokenAtBoot({
-      meta,
-      hasAdministrator: NO_ADMIN,
-      env: {},
-      now: at(T0),
-    });
+    const first = await replaceSetupToken({ meta, env: {}, now: at(T0) });
     const old = tokenIn(first.kind === "printed" ? first.line : "");
     const outcome = await replaceSetupToken({
       meta,
@@ -269,7 +175,9 @@ describe("the replacement command", () => {
 
   it("waits for a start that has stored but not printed, so the token printed last is the valid one", async () => {
     const meta = memoryMeta();
-    // A start that stored its token and has not yet marked it printed.
+    // A start of an earlier release, which stored its token and has not yet
+    // marked it printed: one can still run beside the command during a
+    // rolling deploy.
     const pending = {
       digest: setupTokenDigest("from-start"),
       createdAt: T0,
@@ -316,47 +224,12 @@ describe("the replacement command", () => {
     const fresh = tokenIn(outcome.kind === "printed" ? outcome.line : "");
     expect(await accepted(meta, fresh)).toBe("valid");
   });
-
-  it("makes a start that loses the race print nothing", async () => {
-    const meta = memoryMeta();
-    // The start stores its record, then the command replaces it before the
-    // start marks it printed: the start's mark loses, so it prints nothing.
-    const realCas = meta.compareAndSet.bind(meta);
-    let replaced = false;
-    meta.compareAndSet = async (key, expected, next) => {
-      const exp = expected as { printed?: boolean };
-      const nxt = next as { printed?: boolean };
-      if (!replaced && exp.printed === false && nxt.printed === true) {
-        replaced = true;
-        const current = JSON.parse(meta.rows.get(key) ?? "null");
-        await realCas(key, current, {
-          digest: setupTokenDigest("from-command"),
-          createdAt: T0,
-          printed: true,
-        });
-      }
-      return realCas(key, expected, next);
-    };
-    const outcome = await ensureSetupTokenAtBoot({
-      meta,
-      hasAdministrator: NO_ADMIN,
-      env: {},
-      now: at(T0),
-    });
-    expect(outcome).toEqual({ kind: "already-issued" });
-    expect(await accepted(meta, "from-command")).toBe("valid");
-  });
 });
 
 describe("judging a presented token", () => {
   it("answers wrong, missing and non-string tokens alike", async () => {
     const meta = memoryMeta();
-    await ensureSetupTokenAtBoot({
-      meta,
-      hasAdministrator: NO_ADMIN,
-      env: {},
-      now: at(T0),
-    });
+    await replaceSetupToken({ meta, env: {}, now: at(T0) });
     for (const presented of ["wrong", "", undefined, 42]) {
       expect(
         await verifySetupToken({
@@ -367,6 +240,15 @@ describe("judging a presented token", () => {
         })
       ).toBe("invalid");
     }
+  });
+
+  it("refuses a generated token once it is 24 hours old", async () => {
+    const meta = memoryMeta();
+    const made = await replaceSetupToken({ meta, env: {}, now: at(T0) });
+    const token = tokenIn(made.kind === "printed" ? made.line : "");
+    const later = T0 + SETUP_TOKEN_LIFETIME_MS;
+    expect(await accepted(meta, token, {}, later - 1)).toBe("valid");
+    expect(await accepted(meta, token, {}, later)).toBe("invalid");
   });
 
   it("checks the operator's token, not a stored one, while the variable is set", async () => {
@@ -394,12 +276,7 @@ describe("judging a presented token", () => {
     const meta = memoryMeta();
     let clock = T0;
     const read = cachedRecordReader(meta, 1000, () => clock);
-    const first = await ensureSetupTokenAtBoot({
-      meta,
-      hasAdministrator: NO_ADMIN,
-      env: {},
-      now: at(T0),
-    });
+    const first = await replaceSetupToken({ meta, env: {}, now: at(T0) });
     const old = tokenIn(first.kind === "printed" ? first.line : "");
     const judge = (token: string) =>
       verifySetupToken({

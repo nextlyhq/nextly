@@ -430,7 +430,7 @@ describe.each(getConfiguredTestDialects())(
           ).toMatchObject({
             exitCode: 2,
             code: "ACTING_PERSON_NOT_PERMITTED",
-            what: `Ed may not run \`nextly content update\` here: it needs \`update-${OWN}\`. Nothing was changed.`,
+            what: `Ed holds \`update-${OWN}\` for some entries alone, such as their own, and \`nextly content update\` can't be held to those. Nothing was changed.`,
           });
         });
       });
@@ -543,6 +543,34 @@ describe.each(getConfiguredTestDialects())(
           status: "done",
           result: { items: [BUILT] },
         });
+      });
+
+      it("refuses an update that a rule narrows to some entries, and says that is what they hold", async () => {
+        const updates = async (
+          actor: Awaited<ReturnType<typeof keyOf>>,
+          collection: string
+        ) =>
+          refusalOf(
+            await run(
+              update.id,
+              { collection },
+              actor.caller,
+              "site",
+              actor.site
+            )
+          );
+        const says = await updates(await signedIn("ed"), OWN);
+        expect(says).toMatchObject({
+          status: "refused",
+          exitCode: 2,
+          code: "ACTING_PERSON_NOT_PERMITTED",
+          what: `Ed holds \`update-${OWN}\` for some entries alone, such as their own, and \`nextly content update\` can't be held to those. Nothing was changed.`,
+        });
+        // Of somebody without the permission, no rule is told: a key that only reads.
+        const key = await edsKey("reads-own-alone", [["read", OWN]]);
+        expect((await updates(key, OWN)).what).toBe(
+          `Ed's API key may not run \`nextly content update\` here: it needs \`update-${OWN}\`. Nothing was changed.`
+        );
       });
 
       it("tells the approval page of a person what a run of theirs is told", async () => {

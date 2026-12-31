@@ -2,20 +2,50 @@
  * The commands made for each collection and Single: which verbs each gets, under which words, and
  * that every one is a view of the one operation for its verb rather than an operation of its own.
  *
- * The write verbs are fixtures: the generator makes a command for whichever content operations it
- * is handed, so it is shown on all seven here.
+ * Deleting and publishing are fixtures: the generator makes a command for whichever content
+ * operations it is handed, so it is shown on all eight here.
+ *
+ * A command that saves takes a flag for each plain field. What separates a correct one from a
+ * plausible broken one: a flag that is the field on `create` and something else on `update`; a
+ * help text that names a field kept from its reader; a value that never reaches the input; and one
+ * of two values given for a field, taken without a word.
  */
-import { describe, expect, it } from "vitest";
+import {
+  mkdirSync,
+  mkdtempSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+import { afterAll, describe, expect, it } from "vitest";
 import { z } from "zod";
 
 import { commandInput } from "../../../../cli/render/input-flags";
 import { addOperationCommands } from "../../../../cli/render/build";
 import { CORE_GROUP_SINGULARS } from "../../../../cli/render/names";
 import {
+  checkbox,
+  code,
+  date,
   defineCollection,
   defineSingle,
+  email,
+  group,
+  json,
+  number,
+  option,
   password,
+  radio,
+  relationship,
+  repeater,
+  richText,
+  select,
   text,
+  textarea,
+  upload,
 } from "../../../../config";
 import { Command } from "commander";
 import { readOperation, writeOperation } from "../../../__tests__/fixtures";
@@ -49,7 +79,7 @@ const write = (verb: string): OperationDefinition =>
 
 const ALL = [
   ...CONTENT_OPERATIONS,
-  ...["create", "update", "delete", "publish", "unpublish"].map(write),
+  ...["delete", "publish", "unpublish"].map(write),
 ] as readonly OperationDefinition[];
 
 const ENTITIES = contentEntities({
@@ -135,8 +165,14 @@ describe("the commands of each collection and Single", () => {
 
   it("makes only the commands of the operations there are", () => {
     const views = viewsOf(CORE_OPERATIONS);
-    expect(verbsUnder(views, "posts")).toEqual(["describe", "get", "list"]);
-    expect(verbsUnder(views, "footer")).toEqual(["describe", "get"]);
+    expect(verbsUnder(views, "posts")).toEqual([
+      "create",
+      "describe",
+      "get",
+      "list",
+      "update",
+    ]);
+    expect(verbsUnder(views, "footer")).toEqual(["describe", "get", "update"]);
   });
 
   it("leaves a word of core's, and a plugin's noun, to them, and reaches the collection under content", () => {
@@ -173,6 +209,8 @@ describe("the commands of each collection and Single", () => {
       ["content.list", "find_entries"],
       ["content.get", "get_entry"],
       ["content.describe", "describe_collection"],
+      ["content.create", "create_draft"],
+      ["content.update", "update_draft"],
     ]);
     for (const view of viewsOf()) {
       const verb = view.command.at(-1);
@@ -407,4 +445,270 @@ describe("a collection's own command", () => {
     ]);
     expect(seen.pop()).toEqual({ collection: "list" });
   });
+});
+
+describe("the flags for a collection's own fields", () => {
+  // The project, and a folder beside it.
+  const place = mkdtempSync(join(tmpdir(), "nextly-field-flags-"));
+  const folder = join(place, "project");
+  mkdirSync(folder);
+  afterAll(() => rmSync(place, { recursive: true, force: true }));
+
+  const [meals, kitchen] = contentEntities({
+    collections: [
+      defineCollection({
+        slug: "meals",
+        status: true,
+        fields: [
+          text({ name: "title" }),
+          textarea({ name: "summary" }),
+          email({ name: "contact" }),
+          code({ name: "snippet" }),
+          number({ name: "price" }),
+          checkbox({ name: "featured" }),
+          date({ name: "servedOn" }),
+          select({ name: "kind", options: [option("Soup", "soup")] }),
+          radio({ name: "size", options: [option("Small", "s")] }),
+          relationship({ name: "chef", relationTo: "people" }),
+          upload({ name: "photo", relationTo: "media" }),
+          richText({ name: "body" }),
+          { type: "group", fields: [text({ name: "porch" })] },
+          // A list, what holds fields of its own, and what is one of several kinds: JSON alone.
+          text({ name: "tags", hasMany: true }),
+          relationship({ name: "guests", relationTo: "people", hasMany: true }),
+          relationship({ name: "about", relationTo: ["people", "meals"] }),
+          group({ name: "seo", fields: [text({ name: "line" })] }),
+          repeater({ name: "rows", fields: [text({ name: "word" })] }),
+          json({ name: "raw" }),
+          // Named in no help.
+          password({ name: "pin" }),
+          text({ name: "margin", admin: { hidden: true } }),
+          text({ name: "salary", access: { read: () => false } }),
+          // Spelled as no flag can be, and as flags that mean something else on some command.
+          text({ name: "cover_note" }),
+          text({ name: "rev" }),
+          text({ name: "reveal" }),
+          text({ name: "locale" }),
+          text({ name: "productionDatabase" }),
+        ],
+      }),
+    ],
+    singles: [
+      defineSingle({ slug: "kitchen", fields: [text({ name: "motto" })] }),
+    ],
+  });
+  const views = contentViews(
+    [meals, kitchen],
+    CORE_OPERATIONS,
+    takenNouns(CORE_OPERATIONS)
+  );
+
+  /** The program with the commands, and the input of the last run made with it. */
+  function program() {
+    const root = new Command("nextly").exitOverride();
+    root.option("--cwd <path>", "The project").configureOutput({
+      writeErr: () => {},
+      writeOut: () => {},
+    });
+    const seen: unknown[] = [];
+    addOperationCommands(root, views, () =>
+      Promise.resolve((_operation, command) => {
+        seen.push(commandInput(command));
+      })
+    );
+    return {
+      root,
+      run: async (...words: string[]) => {
+        await root.parseAsync(["node", "nextly", "--cwd", folder, ...words]);
+        return seen.pop();
+      },
+    };
+  }
+
+  /** The flags of `nextly <words>` that give a field, each with its help line. */
+  function fieldFlags(...words: string[]) {
+    let at: Command | undefined = program().root;
+    for (const word of words) {
+      at = at?.commands.find(command => command.name() === word);
+    }
+    return (at?.options ?? [])
+      .filter(({ description }) => description.startsWith("Give the field"))
+      .map(({ flags, description }) => `${flags}: ${description}`);
+  }
+
+  it("are the same on create and update, one for each plain field", () => {
+    const names = (flags: readonly string[]) =>
+      flags.map(flag => flag.split(/[ :]/)[0]);
+    const flags = fieldFlags("meals", "create");
+    expect(names(flags)).toEqual([
+      // Every collection has one of its own.
+      "--slug",
+      "--title",
+      "--summary",
+      "--contact",
+      "--snippet",
+      "--price",
+      "--featured",
+      "--served-on",
+      "--kind",
+      "--size",
+      "--chef",
+      "--photo",
+      "--body-file",
+      "--porch",
+    ]);
+    expect(fieldFlags("meals", "update")).toEqual(flags);
+    expect(fieldFlags("content", "meals", "update")).toEqual(flags);
+    expect(names(fieldFlags("kitchen", "update"))).toEqual([
+      "--title",
+      "--slug",
+      "--motto",
+    ]);
+    // A command that saves nothing has none.
+    expect(fieldFlags("meals", "get")).toEqual([]);
+    expect(fieldFlags("meals", "list")).toEqual([]);
+  });
+
+  it("put each value among the input's fields, beside those in --data", async () => {
+    const body = join(folder, "soup.md");
+    writeFileSync(body, "\uFEFF## Soup\n\nHot on *Monday*.\n");
+    const { run } = program();
+    expect(
+      await run(
+        "meals",
+        "create",
+        "--title",
+        "Soup",
+        "--price",
+        "7.5",
+        "--featured",
+        "--served-on",
+        "2027-01-04",
+        "--body-file",
+        body,
+        "--locale",
+        "de",
+        "--data",
+        '{"fields":{"tags":["hot"],"featured_note":null}}'
+      )
+    ).toEqual({
+      collection: "meals",
+      locale: "de",
+      fields: {
+        tags: ["hot"],
+        featured_note: null,
+        title: "Soup",
+        price: 7.5,
+        featured: true,
+        servedOn: "2027-01-04",
+        body: "## Soup\n\nHot on *Monday*.\n",
+      },
+    });
+    const { run: again } = program();
+    expect(
+      await again("meals", "update", "7", "--rev", "3", "--title", "Stew")
+    ).toEqual({
+      collection: "meals",
+      id: "7",
+      rev: "3",
+      fields: { title: "Stew" },
+    });
+    // Nothing given of a field: the input says nothing of fields either.
+    const { run: third } = program();
+    expect(
+      await third("kitchen", "update", "--rev", "new", "--motto", "Slow")
+    ).toEqual({ single: "kitchen", rev: "new", fields: { motto: "Slow" } });
+    const { run: none } = program();
+    expect(await none("meals", "update", "7")).toEqual({
+      collection: "meals",
+      id: "7",
+    });
+  });
+
+  it.each([
+    [
+      "a field given both ways",
+      ["--title", "Soup", "--data", '{"fields":{"title":"Stew"}}'],
+      /"title" is given both in --data and as a flag/,
+    ],
+    [
+      "fields in --data that are no object",
+      ["--title", "Soup", "--data", '{"fields":["title"]}'],
+      /"fields" in --data must be an object/,
+    ],
+  ])("refuse %s", async (_, words, says) => {
+    await expect(
+      program().run("meals", "create", ...words)
+    ).rejects.toMatchObject({
+      code: "INVALID_INPUT",
+      publicMessage: expect.stringMatching(says) as unknown,
+    });
+  });
+
+  // Making a link takes a right on Windows that a test run may not have.
+  const onUnix = it.skipIf(process.platform === "win32");
+  onUnix(
+    "read no file but a Markdown or text file of the project, and name the path alone",
+    async () => {
+      const at = (...steps: string[]) => join(folder, ...steps);
+      const put = (path: string, text: string | Buffer = "the secret") => {
+        writeFileSync(path, text);
+        return path;
+      };
+      mkdirSync(at(".private"));
+      mkdirSync(at("node_modules"));
+      mkdirSync(at("notes.md"));
+      const outside = put(join(place, "outside.md"));
+      const env = put(at(".env.local"));
+      // A link is judged by where it leads.
+      symlinkSync(outside, at("to-outside.md"));
+      symlinkSync(env, at("to-env.md"));
+      symlinkSync(at("gone"), at("to-nothing.md"));
+      const refused: [string, string][] = [
+        [at("nowhere.md"), "doesn't exist"],
+        [at("to-nothing.md"), "doesn't exist"],
+        [at("notes.md"), "is no file"],
+        [outside, "leads outside the project"],
+        [at("to-outside.md"), "leads outside the project"],
+        [join(folder, "..", "outside.md"), "leads outside the project"],
+        [env, "starts with a dot"],
+        [at("to-env.md"), "starts with a dot"],
+        [put(at(".private", "a.md")), "starts with a dot"],
+        [put(at("node_modules", "a.md")), "isn't read"],
+        [put(at("server.pem")), "is no Markdown or text file"],
+        [put(at("site.db")), "is no Markdown or text file"],
+        [
+          put(at("large.md"), "a".repeat(1_000_001)),
+          "is larger than 1,000,000",
+        ],
+        [put(at("latin.md"), Buffer.from([0x63, 0x61, 0x66, 0xe9])), "UTF-8"],
+      ];
+      for (const [path, why] of refused) {
+        const error = await program()
+          .run("meals", "create", "--body-file", path)
+          .then(
+            () => undefined,
+            (thrown: { code: string; publicMessage: string }) => thrown
+          );
+        expect(error?.code, path).toBe("INVALID_INPUT");
+        expect(error?.publicMessage, path).toContain(why);
+        expect(error?.publicMessage, path).toContain("--body-file names ");
+        // Neither what is in it, nor where a link leads.
+        expect(error?.publicMessage, path).not.toContain("the secret");
+        expect(error?.publicMessage.replace(path, ""), path).not.toMatch(
+          /outside\.md|\.env/
+        );
+      }
+      // The control: a link inside the project to a file that may be read, and one at the size.
+      symlinkSync(put(at("real.txt"), "Hot."), at("inside.md"));
+      for (const [path, body] of [
+        [at("inside.md"), "Hot."],
+        [put(at("full.md"), "a".repeat(1_000_000)), "a".repeat(1_000_000)],
+      ]) {
+        expect(
+          await program().run("meals", "create", "--body-file", path)
+        ).toEqual({ collection: "meals", fields: { body } });
+      }
+    }
+  );
 });

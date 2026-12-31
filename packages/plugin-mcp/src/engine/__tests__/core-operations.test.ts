@@ -80,13 +80,14 @@ const PASSED_OVER: Readonly<Record<Door, readonly string[]>> = {
   deploy: [],
 };
 
-/** Core's reads: of content, its fields, and where it stands in review. */
+/** Core's reads: of content, its fields, the media library, and where content stands in review. */
 const READS = [
   "describe_collection",
   "find_entries",
   "get_entry",
   "get_review_state",
   "get_workflow",
+  "list_media",
   "list_waiting_for_review",
 ];
 

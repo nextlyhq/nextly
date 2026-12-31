@@ -17,7 +17,12 @@ import type { ReactElement, ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { cleanup, createTestQueryClient, screen } from "@admin/__tests__/utils";
+import {
+  cleanup,
+  createTestQueryClient,
+  screen,
+  within,
+} from "@admin/__tests__/utils";
 import {
   HeaderTrail,
   HeaderTrailProvider,
@@ -170,7 +175,10 @@ describe("the entry editor's layout", () => {
       "aria-label",
       "Breadcrumb"
     );
-    expect(screen.getByText("Hello world")).toHaveAttribute(
+    const trail = within(
+      screen.getByRole("navigation", { name: "Breadcrumb" })
+    );
+    expect(trail.getByText("Hello world")).toHaveAttribute(
       "aria-current",
       "page"
     );
