@@ -80,8 +80,11 @@ function notSetHere({ field, stored }: Told): string | undefined {
 const levelsOf =
   (inside: Exclude<Inside, { kind: "nothing" }>) =>
   (item: Item): Level | undefined => {
-    if (inside.kind === "level") return inside.level;
     const type = readFieldGroupType(item);
+    if (inside.kind === "level") {
+      const { itemsSay, level } = inside;
+      return itemsSay === undefined || itemsSay === type ? level : undefined;
+    }
     return type === undefined ? undefined : inside.members.get(type);
   };
 

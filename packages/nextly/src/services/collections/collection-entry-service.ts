@@ -872,6 +872,15 @@ export class CollectionEntryService extends BaseService {
     return this.mutationService.canUpdateEntry(params);
   }
 
+  /** Fills the slug and the title in `data`, in place, as a create of it does. */
+  async fillSlugAndTitle(params: {
+    collectionName: string;
+    data: Record<string, unknown>;
+    locale?: string;
+  }): Promise<void> {
+    return this.mutationService.fillSlugAndTitle(params);
+  }
+
   /** Whether a save that names no status keeps the entry, or a new one, a draft. */
   async saveKeepsDraft(params: {
     collectionName: string;

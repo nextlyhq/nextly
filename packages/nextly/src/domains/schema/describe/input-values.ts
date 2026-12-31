@@ -79,13 +79,14 @@ function issuesOf(
 ): Promise<Issue[]> {
   // An item with a table of its own is a row there, which waits for no publishing.
   const isRow = entity.kind === "fieldGroup";
-  // A field's own `validate` is run by the save alone, once.
   return validateEntryData(values, entity.fields as ValidatableField[], {
     mode: isNew ? "create" : "update",
     draft: !isRow && keepsDraft,
     localizedFieldNames: new Set(isRow ? [] : top.translates.texts),
     enforceLocalizedRequired: requiresTexts,
     write: NOT_AN_ENTRY_WRITE,
+    // Run by the save alone, once.
+    ownValidators: false,
     componentFields,
     fieldGroupRow: isRow,
     dialect: getService("adapter").dialect,
@@ -210,8 +211,6 @@ async function tellOfTheRest(
   judging: Judging
 ): Promise<void> {
   const missing = code === "REQUIRED";
-  // The site makes the address of an entry from its title.
-  if (missing && entity.kind !== "fieldGroup" && path === "slug") return;
   const at = levelAt(entity, path);
   if (at === undefined) return;
   const { holder, level, name } = at;

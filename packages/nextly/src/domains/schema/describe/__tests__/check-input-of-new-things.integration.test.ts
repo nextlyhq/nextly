@@ -8,7 +8,10 @@
  * - an item of a field that needs none, with nothing in it, is left out, whatever it requires;
  * - a draft's required fields wait for publishing, but not those of an item saved by itself, or of
  *   what that holds;
- * - a decimal of an item is read as its own row holds it.
+ * - a decimal of an item is read as its own row holds it;
+ * - a title and an address nobody gave are those the create makes, for the rules and the fields too;
+ * - an item of a field that offers field groups by a list says which it is, where the list has one;
+ * - a field's own `validate` is run by the save alone, at every depth.
  *
  * What separates a correct check from a plausible broken one: each of these is a create that goes
  * through where a check by the given values alone refuses it, or the other way round.
@@ -28,6 +31,7 @@ import {
   fieldGroup,
   group,
   number,
+  repeater,
   text,
 } from "../../../../config";
 import { Nextly } from "../../../../direct-api/nextly";
@@ -53,7 +57,13 @@ const DRAFTS = "cnt-drafts";
 const RULED_ITEM = "cnt-ruled-item";
 const CARD = "cnt-card";
 const WRAP = "cnt-wrap";
+const VOUCHED = "cnt-vouched";
+const NAMED = "cnt-named";
+const LOCKED = "cnt-locked";
 const NOT_YOURS = "FIELD_NOT_YOURS_TO_CHANGE";
+
+/** How often a field's own `validate` was run. */
+let vouches = 0;
 
 /** A field with a default, one its rule gives where that is left, and one it doesn't. */
 const ruled = () => [
@@ -78,6 +88,19 @@ describe.each(getConfiguredTestDialects())(
         dialect,
         fieldGroups: [
           defineFieldGroup({ slug: RULED_ITEM, fields: ruled() }),
+          defineFieldGroup({
+            slug: VOUCHED,
+            fields: [
+              text({
+                name: "word",
+                maxLength: 9,
+                validate: () => {
+                  vouches += 1;
+                  return "Nobody vouches for this";
+                },
+              }),
+            ],
+          }),
           defineFieldGroup({
             slug: CARD,
             fields: [
@@ -108,6 +131,33 @@ describe.each(getConfiguredTestDialects())(
           }),
         ],
         collections: [
+          defineCollection({
+            slug: NAMED,
+            dbName: "cnt_named",
+            fields: [
+              text({ name: "title", required: true, maxLength: 12 }),
+              text({ name: "name" }),
+              text({
+                name: "ifExample",
+                access: {
+                  create: ({ data }: Asker) => data?.title === "example",
+                },
+              } as never),
+            ],
+          }),
+          defineCollection({
+            slug: LOCKED,
+            dbName: "cnt_locked",
+            fields: [
+              text({ name: "title" }),
+              text({
+                name: "slug",
+                required: true,
+                unique: true,
+                access: { create: ({ user }: Asker) => user?.id === "ada" },
+              } as never),
+            ],
+          }),
           defineCollection({
             slug: RULED,
             dbName: "cnt_ruled",
@@ -156,6 +206,19 @@ describe.each(getConfiguredTestDialects())(
             fields: [
               text({ name: "title" }),
               fieldGroup({ name: "hero", component: CARD } as never),
+              fieldGroup({ name: "only", components: [CARD] } as never),
+              group({
+                name: "vouched",
+                fields: [
+                  fieldGroup({ name: "held", component: VOUCHED } as never),
+                ],
+              }),
+              repeater({
+                name: "vouchers",
+                fields: [
+                  fieldGroup({ name: "held", component: VOUCHED } as never),
+                ],
+              }),
               fieldGroup({
                 name: "cards",
                 component: CARD,
@@ -174,7 +237,7 @@ describe.each(getConfiguredTestDialects())(
       await account(t, "ada", "Ada", minute(1));
       await makeSuperAdmin(t, "ada");
       await account(t, "ed", "Ed", minute(2));
-      const may = [RULED, BLOCKS, DRAFTS].flatMap(
+      const may = [RULED, BLOCKS, DRAFTS, NAMED, LOCKED].flatMap(
         (slug): [string, string][] => [
           ["read", slug],
           ["create", slug],
@@ -361,6 +424,90 @@ describe.each(getConfiguredTestDialects())(
       });
       expect(asked.told).toEqual([["wrap.part.held.word", "REQUIRED"]]);
       expect(asked.refused).toHaveLength(1);
+    });
+
+    it("judges a new entry with the title and the address the create makes", async () => {
+      expect(
+        await both(NAMED, { slug: "example", ifExample: "x" })
+      ).toMatchObject({
+        told: [],
+        saved: { title: "example", slug: "example", ifExample: "x" },
+      });
+      expect(await both(NAMED, { name: "Ann", ifExample: "x" })).toMatchObject({
+        told: [["ifExample", NOT_YOURS]],
+        saved: { title: "Ann", slug: "ann", ifExample: null },
+      });
+      // What it makes is held to the field too.
+      expect(await both(NAMED, { name: "Much too long" })).toEqual({
+        told: [["title", "TOO_LONG"]],
+        refused: [["title", "TOO_LONG"]],
+      });
+    });
+
+    it("tells of an address the rules take from a new entry", async () => {
+      expect(await both(LOCKED, { title: "T" })).toEqual({
+        told: [["slug", "REQUIRED"]],
+        refused: [["slug", "REQUIRED"]],
+      });
+    });
+
+    it("asks which field group an item is where its field's list has one", async () => {
+      const create = (only: Item) =>
+        ed().create({ collection: BLOCKS, data: { title: "T", only } });
+      const named = { _componentType: CARD, word: "w" };
+      expect(await both(BLOCKS, { title: "T", only: named })).toMatchObject({
+        told: [],
+        saved: { only: [{ word: "w" }] },
+      });
+      for (const only of [
+        { word: "w" },
+        { _componentType: RULED_ITEM, word: "w" },
+      ]) {
+        const answer = await ed().fields.check({
+          collection: BLOCKS,
+          data: { title: "T", only },
+        });
+        if (answer.kind !== "checked") throw new Error(answer.kind);
+        expect(answer.problems).toMatchObject([
+          {
+            path: "only._componentType",
+            code: "INVALID_OPTION",
+            needs: `an object with _componentType, one of: ${CARD}`,
+          },
+        ]);
+        await expect(create(only)).rejects.toMatchObject({
+          code: "VALIDATION_ERROR",
+        });
+      }
+      // One that is there need not say it again.
+      const { item } = await t.nextly.create({
+        collection: BLOCKS,
+        data: { title: "T", only: named },
+      });
+      const id = String((item as { id: unknown }).id);
+      expect(await both(BLOCKS, { only: { word: "x" } }, id)).toMatchObject({
+        told: [],
+        saved: { only: [{ word: "x" }] },
+      });
+    });
+
+    it("leaves a field's own validate to the save, in a group and a row too", async () => {
+      const held = { word: "w" };
+      vouches = 0;
+      const data = { title: "T", vouched: { held }, vouchers: [{ held }] };
+      const answer = await ed().fields.check({ collection: BLOCKS, data });
+      expect(answer).toMatchObject({ kind: "checked", problems: [] });
+      expect(vouches).toBe(0);
+      // The control: the save runs it, and the check asks everything else.
+      expect((await both(BLOCKS, data)).refused).toEqual([
+        ["vouched.held.word", "CUSTOM"],
+        ["vouchers[0].held.word", "CUSTOM"],
+      ]);
+      expect(vouches).toBeGreaterThan(0);
+      const long = { vouched: { held: { word: "much too long" } } };
+      expect((await both(BLOCKS, { title: "T", ...long })).told).toEqual([
+        ["vouched.held.word", "TOO_LONG"],
+      ]);
     });
 
     it("reads an item's decimal as its own row holds it", async () => {

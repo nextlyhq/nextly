@@ -399,6 +399,15 @@ export class CollectionsHandler {
     return this.entryService.canUpdateEntry(params);
   }
 
+  /** Fills the slug and the title in `data`, in place, as a create of it does. */
+  async fillSlugAndTitle(params: {
+    collectionName: string;
+    data: Record<string, unknown>;
+    locale?: string;
+  }): Promise<void> {
+    return this.entryService.fillSlugAndTitle(params);
+  }
+
   /** Whether a save that names no status keeps the entry, or a new one, a draft. */
   async saveKeepsDraft(params: {
     collectionName: string;

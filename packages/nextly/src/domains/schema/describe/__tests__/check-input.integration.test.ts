@@ -1160,12 +1160,6 @@ describe.each(getConfiguredTestDialects())(
         });
         expect(problems).toEqual([
           {
-            path: "title",
-            code: "REQUIRED",
-            message: expect.any(String),
-            needs: "text",
-          },
-          {
             path: "",
             code: "REQUIRED",
             message:
