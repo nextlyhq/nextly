@@ -14,6 +14,7 @@ import { aiPluginsForStart } from "../../domains/ai/ai-switch";
 import { NextlyError } from "../../errors/nextly-error";
 import { CORE_OPERATIONS } from "../../operations/core";
 import { assembleOperationList } from "../../operations/list";
+import { collectAITasks } from "../ai-tasks/registry";
 import type { AITaskDeclaration, AITaskOfPlugin } from "../ai-tasks/types";
 import { definePlugin } from "../define-plugin";
 import type { PluginDefinition } from "../plugin-context";
@@ -128,6 +129,20 @@ describe("AI tasks as operations", () => {
     const makes = maker();
     expect(await added([withTask("first"), aiPlugin(makes, [])])).toEqual([]);
     expect(makes).not.toHaveBeenCalled();
+  });
+
+  it("are made of no declaration the start refuses, so the start is what names it", async () => {
+    const makes = maker();
+    const broken = {
+      ...withTask("first"),
+      contributes: {
+        aiTasks: [undefined, "x", {}, { name: "" }, altText, altText],
+      },
+    } as unknown as PluginDefinition;
+    expect(await added([broken, aiPlugin(makes)])).toEqual([
+      "ai.tasks.first.alt-text",
+    ]);
+    expect(() => collectAITasks([broken])).toThrow();
   });
 
   it("are held to the list's checks, as the plugin's own are", async () => {

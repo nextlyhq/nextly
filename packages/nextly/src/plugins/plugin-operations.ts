@@ -192,17 +192,24 @@ function fromPlugin(plugin: PluginDefinition, operations: unknown): unknown {
   );
 }
 
-/** Every AI task the plugins in `running` declare, each with the plugin that declares it. */
+/**
+ * Every AI task the plugins in `running` declare, each with the plugin that
+ * declares it. What the start refuses of them (a value that is no list, a task
+ * with no name, a name declared twice: `collectAITasks`) is left out, so the
+ * start names the plugin that declares it, and the list doesn't say it of the
+ * plugin that provides AI.
+ */
 function aiTasksOf(running: readonly PluginDefinition[]): AITaskOfPlugin[] {
   return running.flatMap(plugin => {
     const tasks: unknown = plugin.contributes?.aiTasks;
-    // A value that is not a list is the start's to refuse, naming the plugin.
-    return Array.isArray(tasks)
-      ? (tasks as AITaskOfPlugin[]).map(task => ({
-          ...task,
-          owner: plugin.name,
-        }))
-      : [];
+    if (!Array.isArray(tasks)) return [];
+    const byName = new Map<string, AITaskOfPlugin>();
+    for (const task of tasks as (Partial<AITaskOfPlugin> | null)[]) {
+      const name = task?.name;
+      if (typeof name !== "string" || name === "" || byName.has(name)) continue;
+      byName.set(name, { ...(task as AITaskOfPlugin), owner: plugin.name });
+    }
+    return [...byName.values()];
   });
 }
 
