@@ -1,7 +1,8 @@
 /**
  * Every tool the endpoint serves, registered in one place, and the names of the
  * inputs each declares: what a record of a call may name, since a caller can
- * send any name it likes.
+ * send any name it likes, and what the admin's pages say of an app's levels
+ * (`what-they-do.ts`).
  *
  * @module tools/served
  */

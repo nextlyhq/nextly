@@ -120,7 +120,7 @@ describe("nextly setup token, replacing the install's token", () => {
     expect(run.stdout).not.toContain(TOKEN);
     expect(run.stderr).not.toContain(TOKEN);
     expect(run.stdout).toContain(
-      "Replaced this install's setup token in its database"
+      "Made a new setup token in this install's database"
     );
     expect(run.stdout).toContain("nextly setup token --reveal");
     // It did replace it: the token it made, unseen, is the one setup accepts.
