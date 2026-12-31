@@ -29,4 +29,4 @@
 "@nextlyhq/module-specifiers": patch
 ---
 
-A server that holds two copies of Nextly, bundled by the app or installed twice, no longer fails on a host that starts Node.js with `require` of ES modules turned off, as AWS Lambda and Vercel functions do. The copy that did not start the services could not find the blocks engine, so reading a Single with its rich text as HTML ended in an internal error.
+A server that holds two copies of Nextly, bundled by the app or installed twice, finds the blocks engine from either copy, also where Node.js runs with `require` of ES modules turned off, as on AWS Lambda and Vercel functions.
