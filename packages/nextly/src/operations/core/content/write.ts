@@ -37,12 +37,6 @@ import type {
 } from "../../../errors/public-data";
 import { isPublicState } from "../../../lib/content-states";
 import { canonicalJson } from "../../../shared/lib/canonical-json";
-import {
-  isEmptyRequiredValue,
-  type ValidatableField,
-} from "../../../shared/lib/entry-validation";
-import { applyFieldDefaults } from "../../../shared/lib/field-defaults";
-import { getFieldFunctions } from "../../../shared/lib/field-level-registry";
 import { convertRichTextToMarkdown } from "../../../shared/lib/rich-text-markdown";
 import { shownText } from "../../../shared/lib/shown-text";
 import type {
@@ -106,10 +100,6 @@ interface Looked {
   /** The entry as the person reads it, its waiting draft in place; none for a new one. */
   readonly before: ContentItem | undefined;
   readonly checked: Extract<CheckedInput, { kind: "checked" }>;
-  /** The names of the fields the person is told of. */
-  readonly told: ReadonlySet<string>;
-  /** The fields that must have a value before it can be published. */
-  readonly required: readonly string[];
   /** The texts that couldn't be had back, each with why. */
   readonly forGood: readonly TextForGood[];
   /** When a release that is planned already publishes this draft, where one does. */
@@ -229,11 +219,15 @@ function ofAnotherLanguage(
  * again over work it hasn't read.
  */
 function withoutRevision(error: NextlyError): NextlyError {
-  const { currentVersion: _now, ...told } = (error.publicData ??
+  const { currentVersion: now, ...told } = (error.publicData ??
     {}) as Partial<StaleVersionPublicData>;
   return new NextlyError({
     code: error.code,
-    publicMessage: error.publicMessage,
+    // The save's own refusal says it in its words.
+    publicMessage:
+      now !== undefined && error.publicMessage.includes(now)
+        ? `Somebody saved this since you read it. ${READ_AGAIN}`
+        : error.publicMessage,
     publicData: told,
     logContext: error.logContext,
   });
@@ -645,10 +639,6 @@ async function look(context: OperationContext, input: Input): Promise<Looked> {
     locale,
     before,
     checked,
-    told: new Set(described.source.fields.map(({ name }) => name)),
-    required: described.source.fields.flatMap(field =>
-      field.required === true ? [field.name] : []
-    ),
     forGood: await writtenOverForGood(
       checked,
       removeRows ?? [],
@@ -818,49 +808,23 @@ async function save(looked: Looked, byAgent: boolean): Promise<string> {
   }
 }
 
-const isEmpty = (value: unknown): boolean =>
-  value === undefined ||
-  value === null ||
-  value === "" ||
-  (Array.isArray(value) && value.length === 0);
-
-/**
- * The entry as the save will leave it, a new one with its defaults; told before it is made, so
- * without a field the person is told nothing of, as the read after a save leaves it out.
- */
-function asSaved({ names, before, checked, told }: Looked): ContentItem {
-  const { kind, slug } = names.source;
-  const item: ContentItem = { ...before, ...checked.data };
-  if (before !== undefined) return item;
-  applyFieldDefaults(
-    item,
-    names.fields as readonly ValidatableField[],
-    getFieldFunctions(kind, slug)
-  );
-  // The site makes the address of a new entry from its title.
-  if (isEmpty(item.slug) && !isEmpty(item.title)) item.slug = item.title;
-  const without = new Set(checked.withoutDefault);
-  return Object.fromEntries(
-    Object.entries(item).filter(
-      ([name]) => told.has(name) && !without.has(name)
-    )
-  );
-}
+/** The entry as the save will leave it, as the check foresees it. */
+const asSaved = ({ before, checked }: Looked): ContentItem => ({
+  ...before,
+  ...checked.foreseen,
+});
 
 /** What a run answers, or a dry run in its place: told from the entry before it and `after` it. */
 function answerOf(
-  {
-    named,
-    names,
-    locale,
-    before,
-    checked,
-    required,
-    forGood,
-    goesLiveAt,
-  }: Looked,
+  { named, names, locale, before, checked, forGood, goesLiveAt }: Looked,
   after: ContentItem | undefined,
-  made: { readonly saved: SavedOutput["saved"]; id?: string; rev?: string }
+  made: {
+    readonly saved: SavedOutput["saved"];
+    readonly id?: string;
+    readonly rev?: string;
+    /** What is still needed of the entry as it was saved; as was foreseen, where that isn't known. */
+    readonly needed?: readonly string[];
+  }
 ): SavedOutput {
   const { kind, slug } = names.source;
   const id = made.id ?? named.id ?? (before && idOf(before));
@@ -875,7 +839,7 @@ function answerOf(
       ? {}
       : { goesLiveAt }),
     changed: changedFields(names.fields, before ?? {}, after ?? {}),
-    missing: required.filter(name => isEmptyRequiredValue(after?.[name])),
+    missing: made.needed ?? checked.needed ?? [],
     lost: lostFormatting(checked.texts),
     removed: removedBlocks(checked.texts),
     forGood: forGood.map(({ path }) => placeIn(path)),
@@ -884,6 +848,20 @@ function answerOf(
         ? `/admin/singles/${slug}`
         : `/admin/collections/${slug}${id === undefined ? "" : `/${encodeURIComponent(id)}`}`,
   };
+}
+
+/** What the entry needs as it is stored now, a hook's change among it: the check of no change says. */
+async function neededNow(
+  nextly: Content,
+  named: Named,
+  locale: Looked["locale"]
+): Promise<readonly string[] | undefined> {
+  const now = await nextly.fields.check({
+    ...named,
+    ...locale,
+    data: {},
+  } as Parameters<Content["fields"]["check"]>[0]);
+  return now.kind === "checked" ? now.needed : undefined;
 }
 
 /** Creates or changes an entry, or a Single, as a draft. */
@@ -904,5 +882,14 @@ export async function saveContent(
     isSingle ? named : { ...named, id },
     locale
   );
-  return answerOf(looked, after, { saved: "draft", id, rev: revOf(after) });
+  return answerOf(looked, after, {
+    saved: "draft",
+    id,
+    rev: revOf(after),
+    needed: await neededNow(
+      nextly,
+      isSingle ? named : { ...named, id },
+      locale
+    ),
+  });
 }

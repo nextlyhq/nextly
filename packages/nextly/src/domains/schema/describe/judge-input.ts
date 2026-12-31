@@ -18,6 +18,7 @@ import { callerAccessGrants } from "../../../shared/lib/field-level-registry";
 
 import { judgedEntity } from "./complete-input";
 import type { Asked, Level } from "./describe-source";
+import { foreseenOf, type Foreseen } from "./input-foreseen";
 import type { EntryChanged, Judging, LinkGiven } from "./input-judging";
 import { madeEntities } from "./input-made";
 import type { InputProblem, Item } from "./input-places";
@@ -29,8 +30,8 @@ export interface JudgedInput {
   readonly data: Item;
   readonly links: readonly LinkGiven[];
   readonly problems: readonly InputProblem[];
-  /** A new entry's own fields that stay without their default, for the writer may not give it. */
-  readonly withoutDefault: readonly string[];
+  /** The entry as the save leaves it; told only where nothing is wrong. */
+  readonly foreseen: Foreseen | undefined;
 }
 
 /** What there is to judge. */
@@ -84,7 +85,10 @@ export async function judgeInput(input: InputToJudge): Promise<JudgedInput> {
   const data = await judgedEntity(whole, top, given, entry?.seen, judging);
   const made = await madeEntities(judging);
   const ruled = await askTheRules(data, made.refused, judging);
-  await askTheFields({ data, made: made.values, ...ruled }, judging);
+  const absent = await askTheFields(
+    { data, made: made.values, ...ruled },
+    judging
+  );
   for (const [at, id] of input.removeRows.entries()) {
     if (judging.removed.has(id)) continue;
     judging.problems.push({
@@ -97,6 +101,9 @@ export async function judgeInput(input: InputToJudge): Promise<JudgedInput> {
     data,
     links: judging.links,
     problems: judging.problems,
-    withoutDefault: made.withoutDefault,
+    foreseen:
+      judging.problems.length > 0
+        ? undefined
+        : await foreseenOf(whole, data, made, absent, judging),
   };
 }

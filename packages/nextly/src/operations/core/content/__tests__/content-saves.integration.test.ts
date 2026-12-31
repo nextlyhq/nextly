@@ -49,6 +49,7 @@ import {
   LETTERS,
   made,
   MANY,
+  NAMED,
   PAPERS,
   POSTS,
   richTextOf,
@@ -333,6 +334,25 @@ describe.each(getConfiguredTestDialects())("saving content (%s)", dialect => {
     expect((adas.result as SavedOutput).changed).toContain("approval");
   });
 
+  it("foretells the title and the address of a new entry as the save makes them", async () => {
+    const foretellsAsSaved = async (fields: object) => {
+      const input = { collection: NAMED, fields };
+      const dry = await site.run(ed, "content.create", input, { dryRun: true });
+      const { changed, missing } = savedBy(
+        await site.run(ed, "content.create", input)
+      );
+      expect(dry.result).toMatchObject({ changed, missing });
+      return { changed: [...changed].sort(), missing };
+    };
+    // Its title and its address are made from its name.
+    expect(await foretellsAsSaved({ name: "Spring menu" })).toEqual({
+      changed: ["name", "slug", "title"],
+      missing: [],
+    });
+    // With no name either, it waits for both.
+    expect((await foretellsAsSaved({})).missing).toEqual(["title"]);
+  });
+
   it("makes an entry, or a Single's first document, of nothing but its defaults", async () => {
     const empty = { collection: PAPERS, fields: {} };
     const planned = await site.run(ed, "content.create", empty, {
@@ -528,15 +548,19 @@ describe.each(getConfiguredTestDialects())("saving content (%s)", dialect => {
       });
       const now = await draftOf(ed, { single });
       expect(now.headline).toBe("Between");
-      return (outcome.error as NextlyError).publicData;
+      const { publicMessage, publicData } = outcome.error as NextlyError;
+      return { says: publicMessage, publicData, revision: String(now._rev) };
     };
     // Nothing is there for the look to find, so the save alone refuses it.
     const [one, two] = FRESH;
-    expect(await tells(one, await site.agentPass("ed"))).not.toHaveProperty(
-      "currentVersion"
-    );
+    const agents = await tells(one, await site.agentPass("ed"));
+    expect(agents.publicData).not.toHaveProperty("currentVersion");
+    expect(agents.says).not.toContain(agents.revision);
+    expect(agents.says).toContain("Read it again");
     // The control: a person is given it.
-    expect(await tells(two, ed)).toHaveProperty("currentVersion");
+    const persons = await tells(two, ed);
+    expect(persons.publicData).toHaveProperty("currentVersion");
+    expect(persons.says).toContain(persons.revision);
   });
 
   it("says of a revision of another language that it is one, not that the entry changed", async () => {

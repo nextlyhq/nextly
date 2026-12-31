@@ -93,6 +93,8 @@ export const PAPERS = "cr-papers";
 export const TEXTS = "cr-texts";
 /** With a required field whose default the owner alone may give. */
 export const SIGNED = "cr-signed";
+/** With a `name`, which a new entry's required title and its address are made from. */
+export const NAMED = "cr-named";
 /** Draft and published, and no version of either is kept. */
 export const LOOSE = "cr-loose";
 /** A change waits as a draft, and one version alone is kept. */
@@ -358,6 +360,16 @@ const collections = [
     ],
   }),
   defineCollection({
+    slug: NAMED,
+    dbName: "cr_named",
+    status: true,
+    fields: [
+      text({ name: "name" }),
+      text({ name: "title", required: true }),
+      text({ name: "slug" }),
+    ],
+  }),
+  defineCollection({
     slug: TEXTS,
     dbName: "cr_texts",
     status: true,
@@ -604,6 +616,8 @@ export async function contentSite(dialect: TestDialect): Promise<ContentSite> {
       ["update", PAPERS],
       ["read", SIGNED],
       ["create", SIGNED],
+      ["read", NAMED],
+      ["create", NAMED],
       ["create", TEXTS],
       ["update", TEXTS],
       ["create", LOOSE],
