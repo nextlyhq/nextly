@@ -3178,11 +3178,54 @@ describe("an operation's own code going wrong", () => {
     }
   );
 
+  it("runs what asks a person something only once they said yes to its plan", async () => {
+    const run = async (confirm?: () => Promise<boolean>) => {
+      const { plan, run: ran } = spiesOf(fixtures.publish);
+      ran.mockClear();
+      plan?.mockImplementationOnce(() =>
+        Promise.resolve({
+          steps: ["Publish it."],
+          triggers: [],
+          target: {},
+          asks: "Publish it?",
+        })
+      );
+      const outcome = await list.run(
+        {
+          operation: "posts.publish",
+          input: { id: "128" },
+          door: "local",
+          caller: personCaller(world, ALL_PERMISSIONS),
+        },
+        {
+          activity: NO_ROWS,
+          approval: recordingRules(world),
+          ...(confirm === undefined ? {} : { confirm }),
+        }
+      );
+      return [
+        outcome.status,
+        outcome.exitCode,
+        codeOf(outcome),
+        ran.mock.calls.length,
+      ];
+    };
+    const no = ["refused", 2, "OPERATION_NOT_CONFIRMED", 0];
+    // Nobody to ask, a no, and asking that failed.
+    expect(await run()).toEqual(no);
+    expect(await run(() => Promise.resolve(false))).toEqual(no);
+    expect(
+      (await run(() => Promise.reject(new Error("closed")))).slice(0, 2)
+    ).toEqual(["failed", 1]);
+    expect((await run(() => Promise.resolve(true)))[3]).toBe(1);
+  });
+
   it.each([
     [
       "says whether it removes data for good with something not true or false",
       { removesForGood: "no" },
     ],
+    ["asks a person something not text", { asks: true }],
     [
       "counts a summary in part of an item",
       {

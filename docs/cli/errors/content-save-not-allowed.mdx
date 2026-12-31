@@ -1,0 +1,24 @@
+---
+title: CONTENT_SAVE_NOT_ALLOWED
+description: "The person a command runs as may read the entry or the Single, and not save it, so nothing was saved."
+---
+
+## Cause
+
+The person a command runs as may read the entry or the Single, and not save it, so nothing was saved.
+
+The person's role holds the permission, and the collection's or the Single's own access rule for `create` or `update` says no for this entry.
+
+## Fix
+
+- Ask somebody who may change it, or run the command as that person.
+- If the rule should allow it, change `access` in the collection's or the Single's configuration.
+
+## Example
+
+```text
+✗ You may not save this. Nothing was saved.
+  Why:  The permission is there, and the collection's or the Single's own rule on who may create or change it says no.
+  Next: Ask somebody who may change it, or run the command as them.
+  Docs: https://nextlyhq.com/docs/cli/errors/content-save-not-allowed  (CONTENT_SAVE_NOT_ALLOWED)
+```

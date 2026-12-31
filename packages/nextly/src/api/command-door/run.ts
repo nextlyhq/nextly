@@ -186,6 +186,12 @@ export interface CommandDoorActor {
   readonly apiKeys?: OperationApiKeysContext;
 }
 
+/** The credentials that are an agent's. */
+const AGENT_CREDENTIALS: ReadonlySet<CommandDoorCredentialKind> = new Set([
+  "agent-pass",
+  "agent-key",
+]);
+
 /** What the door runs operations with. */
 export interface CommandDoorRunDeps {
   /** The site's operation list: core's operations and each plugin's. */
@@ -591,7 +597,9 @@ export async function commandDoorCallOf(
  * names one, else as a refusal of the caller (`FORBIDDEN`'s status), its
  * code and message kept. A run refused before anything was changed asks the
  * caller to fix something named, which is what a 403 says; the command
- * line's own refusal codes name no HTTP status of their own.
+ * line's own refusal codes name no HTTP status of their own. One with a
+ * status says in its data that the run was refused, since a run that failed
+ * can end with the same code, and the command line ends with another exit code.
  *
  * @experimental
  */
@@ -600,8 +608,19 @@ export function refusalOf(error: unknown): NextlyError {
   // The command line's reading of one of Nextly's own errors: that error goes
   // out, with what it says for a program, such as when to try again.
   const { cause } = error;
-  if (NextlyError.is(cause) && cause.code === error.code) return cause;
-  if (Object.hasOwn(NEXTLY_ERROR_STATUS, error.code)) return error;
+  const own = NextlyError.is(cause) && cause.code === error.code ? cause : null;
+  if (own !== null || Object.hasOwn(NEXTLY_ERROR_STATUS, error.code)) {
+    const said = own ?? error;
+    return new NextlyError({
+      code: said.code,
+      publicMessage: said.publicMessage,
+      publicData: { ...said.publicData, runRefused: true },
+      statusCode: said.statusCode,
+      ...(said.messageKey === undefined ? {} : { messageKey: said.messageKey }),
+      logContext: said.logContext,
+      cause: said,
+    });
+  }
   return new NextlyError({
     code: error.code,
     publicMessage: error.publicMessage,
@@ -654,7 +673,10 @@ function answerOf(op: ListedOperation, outcome: OperationRunOutcome): Response {
         ...(outcome.job === undefined ? {} : { job: outcome.job }),
       });
     case "planned":
-      return respondAction(`Planned ${words}. Nothing was changed.`, ended);
+      return respondAction(`Planned ${words}. Nothing was changed.`, {
+        ...ended,
+        ...(outcome.result === null ? {} : { result: outcome.result }),
+      });
     case "held":
       // Accepted, not yet acted on: a run held for a person's approval.
       return respondAccepted(`${words} waits for a person's approval.`, {
@@ -755,6 +777,7 @@ export async function runAtCommandDoor(
       input: call.input,
       door: DOOR,
       caller: actor.caller,
+      byAgent: AGENT_CREDENTIALS.has(actor.credential),
       ...(call.dryRun === true ? { dryRun: true } : {}),
     },
     {

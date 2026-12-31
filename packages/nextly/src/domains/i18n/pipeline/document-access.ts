@@ -132,6 +132,8 @@ export interface DocumentReadOptions {
    * still runs.
    */
   hooksWaived?: boolean;
+  /** The document only where it is live in `locale`, as visitors read it. */
+  published?: boolean;
   /** For a Single with no document yet, the one its first save starts from: its defaults. */
   orItsDefaults?: boolean;
 }
@@ -159,7 +161,8 @@ export async function readDocumentIn(
     fieldAccessUser: caller.fieldAccessUser,
     locale,
     fallbackLocale: false as const,
-    status: "all" as const,
+    status:
+      options.published === true ? ("published" as const) : ("all" as const),
     includeWorkingDraft: options.draft === true,
     ...(options.everyLanguage === true
       ? {

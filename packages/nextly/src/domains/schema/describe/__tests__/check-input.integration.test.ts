@@ -798,7 +798,7 @@ describe.each(getConfiguredTestDialects())(
             kind: "blog",
             seo: {
               stars: "four",
-              body: "words",
+              body: 7,
               tags: tag,
               tag: [tag],
               nosuch: 1,
@@ -1329,6 +1329,11 @@ describe.each(getConfiguredTestDialects())(
         kind: "checked",
         data: { other: "x" },
         problems: [],
+        texts: [],
+        isChanged: true,
+        // An untitled draft waits for its address as well.
+        foreseen: { other: "x", slug: null, title: "" },
+        needed: ["title"],
       });
       expect(
         await told({

@@ -201,6 +201,7 @@ describe("each coding tool's MCP file starts the project's own nextly mcp", () =
         operations: async () =>
           (await assembleOperationList({ core: CORE_OPERATIONS, plugins: [] }))
             .operations,
+        views: () => Promise.resolve([]),
         handCommands: () => [],
         packageManager: "pnpm",
         packageStep: version => {

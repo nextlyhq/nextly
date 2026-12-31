@@ -13,7 +13,8 @@
  *   would allow the other command too.
  * - Changes on a live site: every command whose operation may write and runs on a saved site's
  *   door gets an ask rule, its aliases too, so the coding tool asks its person first whichever
- *   name the command is typed by.
+ *   name the command is typed by. So do the commands a project's own collections and Singles have
+ *   (`nextly posts create`), which are typed by words of their own and stand in no operation list.
  * - Risky tools: every tool of the local MCP server, `nextly mcp`, whose operation can reach
  *   `change` or `critical`, raise rules included, gets an ask rule. The tool names are the ones
  *   `nextly mcp` hands the server, from the same list (`operations/tool-names.ts`); which
@@ -28,6 +29,7 @@
  * @experimental
  */
 import { highestLevel, servedOnDoor } from "../../operations/agent-tools";
+import type { ContentView } from "../../operations/core/content/views";
 import type { RiskLevel } from "../../operations/definition";
 import { onCommandLine } from "../../operations/doors";
 import { levelRank } from "../../operations/levels";
@@ -45,7 +47,10 @@ export interface RuleSets {
    * holds.
    */
   readonly reads: readonly string[];
-  /** The command words of every operation that may write on a saved site, and of each of its aliases. */
+  /**
+   * The command words of every operation that may write on a saved site, of each of its aliases, and
+   * of each such command of the project's collections and Singles.
+   */
   readonly siteChanges: readonly string[];
   /** The local server's tools whose operation can reach `change` or `critical`. */
   readonly riskyTools: readonly string[];
@@ -69,13 +74,21 @@ function typedAs(
   ];
 }
 
+/** A command of a project's own collection or Single, as far as its rule needs it. */
+type ProjectCommand = Pick<
+  ContentView,
+  "command" | "aliases" | "level" | "raise" | "long" | "doors"
+>;
+
 /**
  * The rule sets of `operations`, the whole assembled list; `handCommands` are the words of every
- * command still registered by hand, which a read's allow rule must not reach either.
+ * command still registered by hand, which a read's allow rule must not reach either, and
+ * `projectCommands` those of the project's collections and Singles (`contentViews`).
  */
 export function ruleSetsOf(
   operations: readonly ListedOperation[],
-  handCommands: readonly string[] = []
+  handCommands: readonly string[] = [],
+  projectCommands: readonly ProjectCommand[] = []
 ): RuleSets {
   const names = toolNameMap(operations).names;
   const reads: string[] = [];
@@ -103,6 +116,15 @@ export function ruleSetsOf(
       reads.push(operation.command.join(" "));
     }
   });
+  // Each shows or changes what the site holds, so none is a quiet read.
+  for (const command of projectCommands) {
+    const words = typedAs(command);
+    if (!mayWrite(command)) siteReads.push(...words);
+    else {
+      writes.push(...words);
+      if (command.doors.includes("site")) siteChanges.push(...words);
+    }
+  }
   // Every command a read's prefix rule could reach that a coding tool asks before: the list's
   // writers, its reads of what the site holds, and the commands registered by hand, which carry no
   // level.

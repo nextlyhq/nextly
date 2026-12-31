@@ -225,6 +225,7 @@ export async function withLocalDoor<T>(
                     input,
                     door: "local",
                     caller,
+                    byAgent: true,
                   },
                   {
                     approval,

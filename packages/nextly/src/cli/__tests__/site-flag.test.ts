@@ -1248,7 +1248,7 @@ describe("a person's own change on a live site", () => {
   });
 
   it("refuses --yes on a run with no site, exit 2, rather than taking it and ignoring it", async () => {
-    // `--yes` answers only a live site's question: a run on this machine asks none.
+    // `--yes` answers only a live site's question, and never what a run on this machine asks.
     const given = await run("posts", "publish", "--id", "128", "--yes");
     expect(given.code).toBe(2);
     expect(given.stderr).toContain("INPUT_REFUSED");

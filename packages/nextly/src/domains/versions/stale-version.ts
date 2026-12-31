@@ -147,6 +147,30 @@ export type VersionCheck =
   | { kind: "overwrite"; given?: DecodedVersion }
   | { kind: "unjudged" };
 
+/**
+ * What a save of a Single gives as its version to make the Single's first document, and nothing
+ * where there is one: no read gives a version of a document that isn't there.
+ *
+ * @experimental
+ */
+export const NEW_DOCUMENT_VERSION = "new";
+
+/**
+ * How a save that may only make the first document is judged: against a version below any that a
+ * document has, in each of `locales`, so one that is there is a later one. The row the save itself
+ * inserts is not judged by it.
+ */
+export function firstDocumentCheck(locales: readonly string[]): VersionCheck {
+  return {
+    kind: "judge",
+    given: {
+      main: 0,
+      languages: Object.fromEntries(locales.map(code => [code, 0])),
+    },
+    raw: NEW_DOCUMENT_VERSION,
+  };
+}
+
 /** The version a check carries, judged or overwritten. */
 export function givenOf(check: VersionCheck): DecodedVersion | undefined {
   return check.kind === "unjudged" ? undefined : check.given;
