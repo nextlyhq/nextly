@@ -190,6 +190,9 @@ async function adoptColumnsAlreadyAdded(
   localization: LocalizationMigrationIntent | undefined,
   upSql: string
 ): Promise<string> {
+  if (localization?.kind === "enable") {
+    return withoutCopyAStartFinished(adapter, localization, upSql);
+  }
   if (localization?.kind !== "adds" && localization?.kind !== "joins")
     return upSql;
   const { companionTable } = localization.spec;
@@ -277,6 +280,41 @@ function packUpStatements(
     : keep
         .map(statement => `${statement};`)
         .join("\n--> statement-breakpoint\n");
+}
+
+/**
+ * The UP an `enable` file should run here: the file's own, less its copy into the translations
+ * table where a start made that table and recorded its copy of the main values as finished (the
+ * transition record says `seeded`). The file was written from a recorded state that had no
+ * translations table, as for an entity whose only translated field sits inside a group with no
+ * name, which an earlier release did not see; its copy is a plain insert of every entry's
+ * default-language row, which the rows that start copied refuse, so `nextly migrate` failed on
+ * them. Where the record says anything else the file runs as written: a table nothing records as
+ * filled is not this file's to take over.
+ */
+async function withoutCopyAStartFinished(
+  adapter: DrizzleAdapter,
+  localization: LocalizationMigrationIntent,
+  upSql: string
+): Promise<string> {
+  const { companionTable } = localization.spec;
+  if (!(await adapter.tableExists(companionTable))) return upSql;
+  const [{ resolveTransitionStore }, { readI18nTransitionState }] =
+    await Promise.all([
+      import("../../../domains/i18n/migration/transition-recorder"),
+      import("../../../domains/i18n/migration/transition-state"),
+    ]);
+  const recorded = await readI18nTransitionState(
+    await resolveTransitionStore(adapter),
+    localization.entity,
+    localization.spec.collection
+  );
+  if (recorded.status !== "seeded") return upSql;
+  const statements = splitSqlStatements(upSql, adapter.dialect);
+  const keep = statements.filter(
+    statement => !isCopyOf(companionTable, adapter.dialect, statement)
+  );
+  return packUpStatements(keep, statements.length, upSql);
 }
 
 /**
