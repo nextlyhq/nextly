@@ -464,7 +464,7 @@ function formDataOf(form: HTMLFormElement): FormData {
   return data;
 }
 
-/** The page's answers as a plain post sends them. */
+/** The page's answers as a plain post sends them, each line break as `\r\n`. */
 export function postOf(form: HTMLFormElement): {
   answers: Map<string, string[]>;
   request: Request;
@@ -472,7 +472,8 @@ export function postOf(form: HTMLFormElement): {
   const answers = new Map<string, string[]>();
   for (const [name, value] of formDataOf(form)) {
     if (typeof value !== "string") continue;
-    answers.set(name, [...(answers.get(name) ?? []), value]);
+    const sent = value.replace(/\r\n?|\n/g, "\r\n");
+    answers.set(name, [...(answers.get(name) ?? []), sent]);
   }
   return {
     answers,

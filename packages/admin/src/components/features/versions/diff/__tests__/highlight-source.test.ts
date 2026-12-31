@@ -32,13 +32,13 @@ function marksOf(
 }
 
 /** The construct covering the first occurrence of `needle` in `line`. */
-function constructAt(
+async function constructAt(
   text: string,
   language: string,
   lineIndex: number,
   needle: string
-): string | undefined {
-  const spans = highlightSource(text, language);
+): Promise<string | undefined> {
+  const spans = await highlightSource(text, language);
   const line = text.split("\n")[lineIndex] ?? "";
   const at = line.indexOf(needle);
   expect(at).toBeGreaterThanOrEqual(0);
@@ -88,72 +88,72 @@ describe("paintRun — never loses text", () => {
 });
 
 describe("highlightSource — reads the configured language", () => {
-  it("colours a property name and a string value differently in json", () => {
+  it("colours a property name and a string value differently in json", async () => {
     const json = '{\n  "title": "hello"\n}';
-    expect(constructAt(json, "json", 1, '"title"')).toBe("function");
-    expect(constructAt(json, "json", 1, '"hello"')).toBe("string");
+    expect(await constructAt(json, "json", 1, '"title"')).toBe("function");
+    expect(await constructAt(json, "json", 1, '"hello"')).toBe("string");
   });
 
-  it("colours a json literal from the shared palette, not as a keyword", () => {
+  it("colours a json literal from the shared palette, not as a keyword", async () => {
     // The drift the hand-written tokenizer carried: `true`, `false` and `null`
     // are number-coloured everywhere else in this admin, because they are the
     // same kind of literal as the numbers they sit among.
     const json = '{\n  "featured": true\n}';
-    expect(constructAt(json, "json", 1, "true")).toBe("number");
+    expect(await constructAt(json, "json", 1, "true")).toBe("number");
   });
 
-  it("colours SQL, which used to render as plain text", () => {
+  it("colours SQL, which used to render as plain text", async () => {
     const sql = "SELECT id\nFROM posts";
-    expect(constructAt(sql, "sql", 0, "SELECT")).toBe("keyword");
+    expect(await constructAt(sql, "sql", 0, "SELECT")).toBe("keyword");
   });
 
-  it("colours python", () => {
+  it("colours python", async () => {
     const py = "def run():\n    return 1";
-    expect(constructAt(py, "python", 0, "def")).toBe("keyword");
+    expect(await constructAt(py, "python", 0, "def")).toBe("keyword");
   });
 
-  it("colours typescript", () => {
+  it("colours typescript", async () => {
     const ts = "const a = 1;\nconst b = 2;";
-    expect(constructAt(ts, "typescript", 0, "const")).toBe("keyword");
+    expect(await constructAt(ts, "typescript", 0, "const")).toBe("keyword");
   });
 
-  it("refuses a language nothing here reads, rather than guessing at one", () => {
+  it("refuses a language nothing here reads, rather than guessing at one", async () => {
     // Colouring Rust with a JavaScript grammar paints some of it wrongly and a
     // reader cannot tell which parts, which is worse than colouring none.
-    expect(highlightSource("fn main() {}", "rust")).toBeNull();
-    expect(highlightSource("hello", "plaintext")).toBeNull();
+    expect(await highlightSource("fn main() {}", "rust")).toBeNull();
+    expect(await highlightSource("hello", "plaintext")).toBeNull();
   });
 
-  it("declines a document past its size bound instead of blocking on it", () => {
-    expect(highlightSource("a".repeat(200_001), "json")).toBeNull();
+  it("declines a document past its size bound instead of blocking on it", async () => {
+    expect(await highlightSource("a".repeat(200_001), "json")).toBeNull();
   });
 });
 
 describe("highlightSource — constructs that span lines", () => {
-  it("keeps a css block comment a comment on its SECOND line", () => {
+  it("keeps a css block comment a comment on its SECOND line", async () => {
     // The property per-line parsing cannot have. Read alone, `color: red;`
     // is a declaration and colours as one — inside a comment it is prose, and
     // a comparison that colours it as code says the opposite of the truth.
     const css = "a {\n  /* note:\n     color: red; */\n  top: 0;\n}";
-    expect(constructAt(css, "css", 2, "color")).toBe("comment");
+    expect(await constructAt(css, "css", 2, "color")).toBe("comment");
   });
 
-  it("still colours real code after the comment closes", () => {
+  it("still colours real code after the comment closes", async () => {
     // The control: a highlighter that marked everything after a comment opener
     // as comment would pass the test above and be useless.
     const css = "a {\n  /* note:\n     color: red; */\n  top: 0;\n}";
-    expect(constructAt(css, "css", 3, "top")).toBe("function");
+    expect(await constructAt(css, "css", 3, "top")).toBe("function");
   });
 
-  it("keeps a python docstring a string on its second line", () => {
+  it("keeps a python docstring a string on its second line", async () => {
     const py = 'def f():\n    """line one\n    line two"""\n    return 1';
-    expect(constructAt(py, "python", 2, "line two")).toBe("string");
+    expect(await constructAt(py, "python", 2, "line two")).toBe("string");
   });
 
-  it("gives every line of the document an entry, blank ones included", () => {
+  it("gives every line of the document an entry, blank ones included", async () => {
     // Lines are looked up by index, so a missing entry would shift every
     // construct after it onto the wrong line.
     const json = '{\n\n  "a": 1\n}';
-    expect(highlightSource(json, "json")).toHaveLength(4);
+    expect(await highlightSource(json, "json")).toHaveLength(4);
   });
 });

@@ -30,6 +30,15 @@ interface PluginAuditKindBase {
   kind: string;
   /** The metadata keys its rows may carry; any other key is dropped. */
   metadataKeys?: string[];
+  /**
+   * Set where each of its rows names one collection's entry, by the metadata
+   * keys `collection` and `entryId`, and is to be read only by who may read
+   * that entry, beside the settings read every plugin's kind asks. An owner is
+   * shown the row of an entry that is gone without its id. Set `metadataKeys`
+   * to carry both keys. While no running plugin declares the kind, every row
+   * of it that names an entry is read so.
+   */
+  heldToEntry?: true;
 }
 
 /**
@@ -321,6 +330,8 @@ export interface PublishedPluginAuditKind {
    * kind published before facts were, which reads as declaring none.
    */
   facts?: readonly string[];
+  /** Whether its rows are read only by who may read the entry they name (`heldToEntry`). */
+  heldToEntry?: true;
 }
 
 /**
@@ -335,7 +346,11 @@ export function pluginAuditKindsPublished(
   for (const entry of declared) {
     const reading = readings.get(entry.kind);
     const facts = pluginKindFacts(entry);
-    kinds.set(entry.kind, reading ? { reading, facts } : { facts });
+    kinds.set(entry.kind, {
+      ...(reading ? { reading } : {}),
+      facts,
+      ...(entry.heldToEntry === true ? { heldToEntry: true as const } : {}),
+    });
   }
   return kinds;
 }

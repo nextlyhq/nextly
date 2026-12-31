@@ -3078,7 +3078,7 @@ function leafPaths(value: unknown, prefix: string): string[] {
  * reads as an edit and refuses a publish that touches nothing. Of text, number,
  * boolean, JSON, group and date, only the date arrives in two representations.
  */
-function sameStoredValue(a: unknown, b: unknown): boolean {
+export function sameStoredValue(a: unknown, b: unknown): boolean {
   return isDeepStrictEqual(asComparable(a), asComparable(b));
 }
 

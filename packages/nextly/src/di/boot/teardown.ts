@@ -139,10 +139,10 @@ export async function destroyRegisteredPlugins(): Promise<void> {
 function stopLimitStore(): Promise<void> {
   const close = globalForReg.__nextly_closeLimitStore;
   globalForReg.__nextly_closeLimitStore = undefined;
-  // And the database store the owner-email limits keep apart from it.
-  const closeOwnerEmails = globalForReg.__nextly_closeOwnerEmailLimitStore;
-  globalForReg.__nextly_closeOwnerEmailLimitStore = undefined;
-  return Promise.all([close?.(), closeOwnerEmails?.()]).then(() => undefined);
+  // And the database store of the limits that always count in the database.
+  const closeDatabase = globalForReg.__nextly_closeDatabaseLimitStore;
+  globalForReg.__nextly_closeDatabaseLimitStore = undefined;
+  return Promise.all([close?.(), closeDatabase?.()]).then(() => undefined);
 }
 
 export async function shutdownServices(): Promise<void> {

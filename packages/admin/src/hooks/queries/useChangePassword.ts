@@ -15,6 +15,7 @@ import { useMutation, type UseMutationResult } from "@tanstack/react-query";
 import { csrfTokenForWrite } from "@admin/lib/api/csrf";
 import { isApiError } from "@admin/lib/api/parseApiError";
 import { protectedApi } from "@admin/lib/api/protectedApi";
+import { endingOwnSessions } from "@admin/lib/auth/ending-own-sessions";
 
 /** What the form sends: the current password and the new one. */
 export interface PasswordChange {
@@ -55,7 +56,10 @@ export function passwordChangeRefusal(error: unknown): PasswordChangeRefusal {
   return "other";
 }
 
-/** Send a change; the caller signs the person out once it succeeds. */
+/**
+ * Send a change; the caller signs the person out once it succeeds. `notice` is
+ * what the sign-in page says then, whichever way it is reached.
+ */
 async function changeOwnPassword(change: PasswordChange): Promise<void> {
   const token = await csrfTokenForWrite();
   // Left off when no token could be had: an empty header reads as a token
@@ -67,10 +71,11 @@ async function changeOwnPassword(change: PasswordChange): Promise<void> {
   );
 }
 
-export function useChangePassword(): UseMutationResult<
-  void,
-  Error,
-  PasswordChange
-> {
-  return useMutation({ mutationFn: changeOwnPassword });
+export function useChangePassword(
+  notice: string
+): UseMutationResult<void, Error, PasswordChange> {
+  return useMutation({
+    mutationFn: change =>
+      endingOwnSessions(notice, () => changeOwnPassword(change)),
+  });
 }

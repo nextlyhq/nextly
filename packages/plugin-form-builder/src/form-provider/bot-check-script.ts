@@ -41,8 +41,19 @@ export const BOT_CHECK_SCRIPT = `
 // the form (a file still uploading) is asked again; posted directly only in
 // a browser without it.
 function resume(form) {
+  markHeld(form, false);
   if (HTMLFormElement.prototype.requestSubmit) HTMLFormElement.prototype.requestSubmit.call(form);
   else HTMLFormElement.prototype.submit.call(form);
+}
+// While a send is held, the visitor sees the form as being sent, as the page
+// builder's form marks its own sends: a check can take seconds.
+function markHeld(form, held) {
+  const mark = (element, name) => {
+    if (held) element.setAttribute(name, "true");
+    else element.removeAttribute(name);
+  };
+  mark(form, "aria-busy");
+  for (const button of form.querySelectorAll('[type="submit"]')) mark(button, "aria-disabled");
 }
 // A token is spent by the send it went with: the provider checks it once. A
 // page that answers a send in place, leaving the visitor on the form, would
@@ -200,6 +211,7 @@ function turnstile(input, siteKey) {
   // or not) sends again. A script still loading is given up on too, so a
   // retry loads it again rather than waiting on the same load.
   function abandonHeldSend() {
+    if (held) markHeld(form, false);
     held = false;
     limit.stop();
     attempt++;
@@ -220,6 +232,7 @@ function turnstile(input, siteKey) {
       if (input.value !== "") return;
       event.preventDefault();
       held = true;
+      markHeld(form, true);
       limit.start();
     });
     spentOnSend(form, input, () => {
@@ -281,6 +294,7 @@ function recaptcha(input, siteKey) {
   // As for Turnstile: wherever the visitor is told, the attempt is given up,
   // its late answer ignored, and a script that never arrived forgotten.
   function abandonHeldSend() {
+    if (held) markHeld(form, false);
     held = false;
     limit.stop();
     attempt++;
@@ -300,6 +314,7 @@ function recaptcha(input, siteKey) {
     event.preventDefault();
     if (held) return;
     held = true;
+    markHeld(form, true);
     const mine = ++attempt;
     limit.start();
     start()

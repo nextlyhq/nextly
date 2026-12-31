@@ -163,7 +163,7 @@ export interface AnswerContext {
 }
 
 /** `text` on one line, with the characters Markdown would read as markup escaped. */
-function escapeInline(text: string): string {
+export function escapeInline(text: string): string {
   return oneLine(text).replace(
     /[\\`*_[\]<>#|!~]/g,
     character => `\\${character}`
